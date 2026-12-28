@@ -1,9 +1,15 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OPEN_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { OCPP_VERSION_MISMATCH } from '@evtivity/lib';
 import type { DomainEvent } from '@evtivity/lib';
-import { toDateOrNull, writeReservationAudit } from '@evtivity/database';
+import {
+  eventTimeAtMostNow,
+  getReservationSettings,
+  toDateOrNull,
+  writeReservationAudit,
+} from '@evtivity/database';
 import type { RawTimestamp } from '@evtivity/database';
 import { withPaymentActor } from '@evtivity/payments';
 import { refreshFleetReservationStatuses } from '@evtivity/services/fleet-reservation-status';
@@ -134,7 +140,7 @@ export async function projectReserveNowResult(
   const [row] = await sql<UnackedHoldRow[]>`
     SELECT id, driver_id, expires_at FROM reservations
     WHERE station_id = ${stationUuid} AND reservation_id = ${reservationOcppId}
-      AND status IN ('active', 'scheduled') AND station_ack_at IS NULL
+      AND status IN ${sql([...OPEN_RESERVATION_STATUSES])} AND station_ack_at IS NULL
     LIMIT 1
   `;
   if (row == null) return;
@@ -198,7 +204,7 @@ export async function projectReservationStatusUpdate(
   const [row] = await sql<UnackedHoldRow[]>`
     SELECT id, driver_id, expires_at FROM reservations
     WHERE station_id = ${stationUuid} AND reservation_id = ${reservationOcppId}
-      AND status IN ('active', 'scheduled')
+      AND status IN ${sql([...OPEN_RESERVATION_STATUSES])}
     LIMIT 1
   `;
   if (row == null) return;
@@ -299,6 +305,8 @@ export interface StartedReservationInput {
   ocppReservationId: number | null;
   /** The idToken that started the session, if any. */
   idToken: string | null;
+  /** The time of the event that started the session or presented the token. */
+  at: string;
   /**
    * Nobody presented a token yet (cable plugged in first): the starter may be
    * the holder, so a hold of the EVSE is neither linked nor taken by another.
@@ -323,6 +331,7 @@ function onceStep<T>(attempt: ProjectionAttempt | undefined, key: string, step: 
 
 type StartedCandidateRow = {
   id: string;
+  station_id: string;
   reservation_id: number;
   driver_id: string | null;
   token_id: string | null;
@@ -333,6 +342,8 @@ type StartedCandidateRow = {
   session_token_id: string | null;
   session_evse_id: string | null;
   session_reservation_id: string | null;
+  /** At this EVSE or for the whole station, and it holds now or from the Buffer Time on. */
+  in_window: boolean;
   id_token_id: string | null;
   id_token_driver_id: string | null;
 };
@@ -366,11 +377,12 @@ function isNonHolder(row: StartedCandidateRow): boolean {
  *   driver or token), or a starter the CSMS cannot resolve to a driver, links
  *   it; a starter resolved to another driver takes it and does not link;
  * - without an echoed id, an `active` hold on the station whose EVSE is the
- *   session's EVSE (or none) and whose window contains now: its holder links
+ *   session's EVSE (or none) and whose window contains now, or a `scheduled`
+ *   one that begins within the Buffer Time of the start: its holder links
  *   it; a start by someone else takes only a hold of the session's EVSE (a
  *   station-wide hold is not taken by a start on another EVSE).
  *
- * Linking moves `active -> in_use` (audit `used`). A taken hold stays
+ * Linking moves `active` or `scheduled` to `in_use` (audit `used`). A taken hold stays
  * `active`, its no-show fee is waived (decision E13), audit `taken_by_other`,
  * and its holder is told. Returns the linked reservation's row id.
  */
@@ -380,15 +392,22 @@ export async function linkStartedReservation(
 ): Promise<string | null> {
   const { sql } = deps;
   const { sessionId, stationUuid, ocppReservationId, idToken } = input;
-  const candidates =
+  const { bufferMinutes } = await getReservationSettings();
+  const buffer = `${String(Math.max(0, bufferMinutes))} minutes`;
+  // A start delivered late counts at its own time: a transaction of yesterday
+  // does not use the reservation of today.
+  const startedAt = eventTimeAtMostNow(input.at).toISOString();
+  const candidates: StartedCandidateRow[] =
     ocppReservationId != null
       ? await sql<StartedCandidateRow[]>`
-          SELECT r.id, r.reservation_id, r.driver_id, r.token_id, r.evse_id, r.status, r.expires_at,
+          SELECT r.id, r.station_id, r.reservation_id, r.driver_id, r.token_id, r.evse_id, r.status,
+                 r.expires_at,
                  cs.driver_id AS session_driver_id, cs.token_id AS session_token_id,
                  cs.evse_id AS session_evse_id, cs.reservation_id AS session_reservation_id,
+                 false AS in_window,
                  dt.id AS id_token_id, dt.driver_id AS id_token_driver_id
           FROM charging_sessions cs
-          JOIN reservations r ON r.station_id = cs.station_id
+          JOIN reservations r ON r.station_id = cs.station_id OR r.id = cs.reservation_id
           LEFT JOIN LATERAL (
             -- Card ids match regardless of letter case: the exact spelling,
             -- else one case variant of another type than a vehicle id; two
@@ -406,18 +425,19 @@ export async function linkStartedReservation(
             LIMIT 1
           ) dt ON true
           WHERE cs.id = ${sessionId} AND cs.station_id = ${stationUuid}
-            AND r.reservation_id = ${ocppReservationId}
-            AND (r.status = 'active' OR r.id = cs.reservation_id)
+            AND (r.id = cs.reservation_id
+              OR (r.status = 'active' AND r.reservation_id = ${ocppReservationId}))
           ORDER BY (r.id = cs.reservation_id) DESC NULLS LAST
-          LIMIT 1
         `
       : await sql<StartedCandidateRow[]>`
-          SELECT r.id, r.reservation_id, r.driver_id, r.token_id, r.evse_id, r.status, r.expires_at,
+          SELECT r.id, r.station_id, r.reservation_id, r.driver_id, r.token_id, r.evse_id, r.status,
+                 r.expires_at,
                  cs.driver_id AS session_driver_id, cs.token_id AS session_token_id,
                  cs.evse_id AS session_evse_id, cs.reservation_id AS session_reservation_id,
+                 w.in_window,
                  dt.id AS id_token_id, dt.driver_id AS id_token_driver_id
           FROM charging_sessions cs
-          JOIN reservations r ON r.station_id = cs.station_id
+          JOIN reservations r ON r.station_id = cs.station_id OR r.id = cs.reservation_id
           LEFT JOIN LATERAL (
             -- Card ids match regardless of letter case: the exact spelling,
             -- else one case variant of another type than a vehicle id; two
@@ -434,46 +454,70 @@ export async function linkStartedReservation(
             ORDER BY (t.id_token = ${idToken}) DESC, t.id
             LIMIT 1
           ) dt ON true
-          WHERE cs.id = ${sessionId} AND cs.station_id = ${stationUuid}
-            AND (
-              r.id = cs.reservation_id
-              OR (
-                r.status = 'active'
-                AND (r.evse_id = cs.evse_id OR r.evse_id IS NULL)
-                AND (r.starts_at IS NULL OR r.starts_at <= now())
-                AND r.expires_at > now()
+          CROSS JOIN LATERAL (
+            SELECT (
+              r.station_id = cs.station_id
+              AND (r.evse_id = cs.evse_id OR r.evse_id IS NULL)
+              AND r.expires_at > now()
+              AND (
+                (r.status = 'active' AND (r.starts_at IS NULL OR r.starts_at <= now()))
+                -- Not on the station yet: the holder came within the Buffer Time.
+                OR (r.status = 'scheduled'
+                  AND COALESCE(r.starts_at, r.created_at) <= ${startedAt}::timestamptz + ${buffer}::interval)
               )
-            )
-          ORDER BY (r.id = cs.reservation_id) DESC NULLS LAST, (r.evse_id IS NULL) ASC,
+            ) IS TRUE AS in_window
+          ) w
+          WHERE cs.id = ${sessionId} AND cs.station_id = ${stationUuid}
+            AND (r.id = cs.reservation_id OR w.in_window)
+          ORDER BY (r.id = cs.reservation_id) DESC NULLS LAST, (r.status = 'active') DESC,
+                   (r.evse_id IS NULL) ASC,
                    r.expires_at ASC
         `;
 
   const linked = candidates.find((r) => r.id === r.session_reservation_id);
-  if (linked != null) {
-    await linkReservation(deps, input, linked);
-    return linked.id;
-  }
-  if (ocppReservationId != null) {
-    const echoed = candidates[0];
-    if (echoed == null) return null;
+  const echoed =
+    ocppReservationId != null
+      ? candidates.find(
+          (r) => r.reservation_id === ocppReservationId && r.station_id === stationUuid,
+        )
+      : undefined;
+  if (echoed != null) {
     // The station enforced the hold before echoing its id (OCPP H01), so
     // only a starter resolved to another driver takes it; an unresolved one
     // (roaming, guest, a token the CSMS does not know) links it.
     const starterResolved = echoed.session_driver_id != null || echoed.id_token_driver_id != null;
-    if (starterResolved && isNonHolder(echoed)) {
-      await markTakenByOther(deps, input, echoed);
-      return null;
-    }
-    await linkReservation(deps, input, echoed);
-    return echoed.id;
+    if (starterResolved && isNonHolder(echoed)) await markTakenByOther(deps, input, echoed);
+    else if (await linkReservation(deps, input, echoed, buffer)) return echoed.id;
   }
-  const held = candidates.find(isHolder);
-  if (held != null) {
-    await linkReservation(deps, input, held);
-    return held.id;
+  if (linked != null) {
+    // The start was let in with this reservation. Used by this session already (a
+    // rerun, the activation), or still the starter's own, at this place.
+    const alreadyUsed = linked.status === 'in_use' || linked.status === 'used';
+    const ownHere =
+      isHolder(linked) &&
+      linked.station_id === stationUuid &&
+      (linked.evse_id == null || linked.evse_id === linked.session_evse_id);
+    if (
+      linked !== echoed &&
+      (alreadyUsed || ownHere) &&
+      (await linkReservation(deps, input, linked, buffer))
+    ) {
+      return linked.id;
+    }
+    // Cancelled, moved, or given to another driver, EVSE or station since: the
+    // session goes on without it and pays no holding fee for it.
+    await sql`
+      UPDATE charging_sessions SET reservation_id = NULL, updated_at = now()
+      WHERE id = ${sessionId} AND reservation_id = ${linked.id}
+    `;
+  }
+  if (ocppReservationId != null) return null;
+  const open = candidates.filter((r) => r.in_window);
+  for (const row of open.filter(isHolder)) {
+    if (await linkReservation(deps, input, row, buffer)) return row.id;
   }
   if (input.awaitingToken) return null;
-  for (const row of candidates) {
+  for (const row of open) {
     if (row.evse_id != null && row.evse_id === row.session_evse_id && isNonHolder(row)) {
       await markTakenByOther(deps, input, row);
     }
@@ -482,33 +526,63 @@ export async function linkStartedReservation(
 }
 
 /**
- * Links the session to the reservation and moves the hold `active -> in_use`
- * (one guarded writer audits). A holder who started with another of their
- * cards keeps the `reservationTokenMismatch` marker on the session.
+ * Links the session to the reservation and moves the hold `active -> in_use`,
+ * or `scheduled -> in_use` when the holder came within the Buffer Time, so the
+ * activation finds nothing to send (one guarded writer audits). Both are one
+ * statement that decides on the row as it is then: cancelled, moved, or given to
+ * another driver or EVSE since it was read, nothing is written and the answer is
+ * false. A holder who started with another of their cards keeps the
+ * `reservationTokenMismatch` marker on the session.
  */
 async function linkReservation(
   deps: ProjectionDeps,
   input: StartedReservationInput,
   row: StartedCandidateRow,
-): Promise<void> {
+  buffer: string,
+): Promise<boolean> {
   const { sql, logger, lookups, notify } = deps;
   const { sessionId, stationUuid, attempt } = input;
-  await sql`
-    UPDATE charging_sessions SET reservation_id = ${row.id}, updated_at = now()
-    WHERE id = ${sessionId}
-  `;
   // A rerun whose first run lost the answer of this write (it may have
   // committed) also takes an `in_use` hold this session is linked to as moved:
-  // the first run wrote no audit row for it. The link above is this session's,
-  // and only this write moves a hold to `in_use`.
-  const rerun = attempt != null && attempt.number > 1;
-  const moved = await memoStep(attempt, 'started:reservation-in-use', () =>
-    sql<Array<{ id: string; fleet_reservation_id: string | null }>>`
-      UPDATE reservations SET status = 'in_use', updated_at = now()
-      WHERE id = ${row.id} AND (status = 'active' OR (${rerun}::boolean AND status = 'in_use'))
-      RETURNING id, fleet_reservation_id
-    `.then((rows) => rows.map((r) => ({ id: r.id, fleet_reservation_id: r.fleet_reservation_id }))),
+  // the first run wrote no audit row for it. Only the write that moves a hold to
+  // `in_use` links a session to it.
+  const isLinked = row.id === row.session_reservation_id;
+  const rerun = isLinked && attempt != null && attempt.number > 1;
+  const moved = await memoStep(attempt, `started:reservation-in-use:${row.id}`, () =>
+    sql<Array<{ id: string; fleet_reservation_id: string | null; status_before: string }>>`
+      WITH pre AS (
+        SELECT id, status, station_id, evse_id, driver_id,
+               COALESCE(starts_at, created_at) AS begins_at
+        FROM reservations WHERE id = ${row.id} FOR UPDATE
+      ), moved AS (
+        UPDATE reservations SET status = 'in_use', updated_at = now()
+        FROM pre
+        WHERE reservations.id = pre.id
+          AND ((${rerun}::boolean AND pre.status = 'in_use')
+            OR ((pre.status = 'active'
+                OR (pre.status = 'scheduled' AND pre.begins_at <= now() + ${buffer}::interval))
+              AND pre.station_id = ${stationUuid}
+              AND pre.evse_id IS NOT DISTINCT FROM ${row.evse_id}
+              AND pre.driver_id IS NOT DISTINCT FROM ${row.driver_id}))
+        RETURNING reservations.id, fleet_reservation_id, pre.status AS status_before
+      ), linked AS (
+        UPDATE charging_sessions s SET reservation_id = moved.id, updated_at = now()
+        FROM moved WHERE s.id = ${sessionId}
+      )
+      SELECT id, fleet_reservation_id, status_before FROM moved
+    `.then((rows) =>
+      rows.map((r) => ({
+        id: r.id,
+        fleet_reservation_id: r.fleet_reservation_id,
+        // A rerun finds its own first write. Taken as `active`, the station is told to
+        // release it, which changes nothing when it never had it.
+        status_before: r.status_before === 'in_use' ? 'active' : r.status_before,
+      })),
+    ),
   );
+  if (moved.length === 0 && !(isLinked && (row.status === 'in_use' || row.status === 'used'))) {
+    return false;
+  }
   if (moved.length > 0) {
     await refreshFleetReservationStatuses(
       moved.map((m) => m.fleet_reservation_id),
@@ -522,7 +596,7 @@ async function linkReservation(
           actor: 'system',
           driverIdBefore: row.driver_id,
           driverIdAfter: row.driver_id,
-          statusBefore: 'active',
+          statusBefore: moved[0]?.status_before ?? 'active',
           statusAfter: 'in_use',
           notes: `session ${sessionId}`,
         },
@@ -534,7 +608,9 @@ async function linkReservation(
     // H01.FR.15, 1.6 section 5.13). Without it, a hold that is not bound to this
     // EVSE may still keep another connector Reserved until it expires, so the
     // station is told to release it. One that no longer has it answers Rejected.
+    // A scheduled one never reached the station.
     if (
+      moved[0]?.status_before !== 'scheduled' &&
       input.ocppReservationId == null &&
       (row.evse_id == null || row.evse_id !== row.session_evse_id)
     ) {
@@ -550,8 +626,10 @@ async function linkReservation(
 
   // A reservation bound to a token, started with another token of its
   // driver: logged and marked on the session, never blocked (the
-  // transaction is already underway).
-  if (row.token_id != null && row.session_token_id !== row.token_id) {
+  // transaction is already underway). An early start in the portal carries the
+  // driver id, no token: nothing differs.
+  const earlyPortalStart = row.status === 'scheduled' && row.session_token_id == null;
+  if (row.token_id != null && row.session_token_id !== row.token_id && !earlyPortalStart) {
     logger.warn(
       {
         sessionId,
@@ -573,6 +651,7 @@ async function linkReservation(
       WHERE id = ${sessionId}
     `;
   }
+  return true;
 }
 
 /**

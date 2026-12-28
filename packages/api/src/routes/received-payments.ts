@@ -7,6 +7,7 @@
 // tables. Ledger data is company-wide money, so every route needs access to every site,
 // else 404 (P11). Fleet users never reach the ledger (no fleet scope).
 
+import { PAYMENT_MAX_CENTS } from '@evtivity/lib/finance-lists';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { and, asc, count, eq, gte, ilike, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
@@ -57,8 +58,7 @@ const paymentAccessDenied = {
 } as const;
 const invoiceAccessDenied = { error: 'Invoice not found', code: 'INVOICE_NOT_FOUND' } as const;
 
-const MAX_CENTS = 2_147_483_647;
-const cents = z.number().int().min(1).max(MAX_CENTS);
+const cents = z.number().int().min(1).max(PAYMENT_MAX_CENTS);
 
 const receivedPaymentItem = z
   .object({

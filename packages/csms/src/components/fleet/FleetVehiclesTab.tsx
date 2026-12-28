@@ -63,7 +63,7 @@ export function FleetVehiclesTab({
   const {
     data: response,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['fleets', fleetId, 'vehicles', page, limit, urlSort.params],

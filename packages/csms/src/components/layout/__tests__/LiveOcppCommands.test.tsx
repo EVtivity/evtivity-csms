@@ -167,6 +167,39 @@ describe('LiveOcppWindow', () => {
     expect(screen.queryByTestId('live-ocpp-line-5')).toBeNull();
   });
 
+  it('says that it is paused when another station is picked, and loads it on Resume', async () => {
+    apiGet.mockResolvedValue({ data: [line(5, '2026-11-03T14:02:11Z')] });
+    const focus = { id: 'sta_bbbbbbbbbbbb', stationId: 'CS-2' };
+    const { rerender } = render(
+      <LiveOcppWindow siteId={SITE} focusStation={null} onClose={vi.fn()} />,
+    );
+    await screen.findByTestId('live-ocpp-line-5');
+    fireEvent.click(screen.getByTestId('live-ocpp-pause'));
+    rerender(<LiveOcppWindow siteId={SITE} focusStation={focus} onClose={vi.fn()} />);
+    expect(screen.getByTestId('live-ocpp-state').textContent).toBe(
+      'sites.layoutView.liveOcpp.paused',
+    );
+    fireEvent.click(screen.getByTestId('live-ocpp-pause'));
+    expect(screen.getByTestId('live-ocpp-state').textContent).toBe(
+      'sites.layoutView.liveOcpp.loading',
+    );
+    await screen.findByTestId('live-ocpp-line-5');
+    expect(String(apiGet.mock.calls.at(-1)?.[0])).toContain('stationId=sta_bbbbbbbbbbbb');
+  });
+
+  it('does not say that it retries while it is paused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    apiGet.mockRejectedValue(new Error('down'));
+    render(<LiveOcppWindow siteId={SITE} focusStation={null} onClose={vi.fn()} />);
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByTestId('live-ocpp-pause'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('live-ocpp-state').textContent).toBe(
+      'sites.layoutView.liveOcpp.paused',
+    );
+    warn.mockRestore();
+  });
+
   it('says when loading fails and keeps retrying', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     apiGet.mockRejectedValue(new Error('down'));

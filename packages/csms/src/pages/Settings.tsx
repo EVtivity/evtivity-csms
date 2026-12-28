@@ -104,22 +104,24 @@ export function Settings(): React.JSX.Element {
   const hasAllSiteAccess = useHasAllSiteAccess();
   const isFleetUser = useIsFleetUser();
   const [showSystemInfo, setShowSystemInfo] = useState(false);
+  // `GET /v1/settings` answers only with settings.system:read.
+  const canReadSystem = !isFleetUser && hasPermissionCheck(permissions, 'settings.system:read');
 
   const {
     data: settings,
-    isError: settingsFailed,
+    isLoadingError: settingsFailed,
     refetch: refetchSettings,
   } = useQuery({
     queryKey: ['settings'],
     queryFn: () => api.get<Record<string, unknown>>('/v1/settings'),
-    enabled: !isFleetUser,
+    enabled: canReadSystem,
   });
 
   const canReadSecurity =
     hasAllSiteAccess && hasPermissionCheck(permissions, 'settings.security:read');
   const {
     data: securitySettings,
-    isError: securitySettingsFailed,
+    isLoadingError: securitySettingsFailed,
     refetch: refetchSecuritySettings,
   } = useQuery({
     queryKey: ['security-settings'],
@@ -130,7 +132,7 @@ export function Settings(): React.JSX.Element {
 
   const settingsLoad = {
     settings,
-    loadFailed: settingsFailed,
+    loadFailed: settingsFailed || !canReadSystem,
     onRetry: () => {
       void refetchSettings();
     },
@@ -285,9 +287,15 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('payment') && (
           <TabsContent value="payment">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <PaymentSettings settings={settings} />}
-            </LoadedSettings>
+            {/* The payment provider tabs read their own routes; only the tabs with company
+                settings wait for them, and those need settings.system:read. */}
+            {canReadSystem ? (
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <PaymentSettings settings={settings} />}
+              </LoadedSettings>
+            ) : (
+              <PaymentSettings />
+            )}
           </TabsContent>
         )}
 

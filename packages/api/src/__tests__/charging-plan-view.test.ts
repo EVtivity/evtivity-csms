@@ -55,6 +55,9 @@ vi.mock('drizzle-orm', () => ({
   sql: vi.fn(),
 }));
 
+const choices = vi.hoisted(() => vi.fn(() => Promise.resolve(new Map<string, string[]>())));
+vi.mock('../lib/session-vehicle-choice.js', () => ({ assignableVehiclesOfSessions: choices }));
+
 import { siteChargingPlanView } from '../lib/charging-plan-view.js';
 
 const departure = {
@@ -133,7 +136,7 @@ describe('siteChargingPlanView', () => {
       licensePlate: 'BUS-1',
       bodyType: 'bus',
     });
-    expect(view['unidentifiedSessions']).toEqual([sessionRow]);
+    expect(view['unidentifiedSessions']).toEqual([{ ...sessionRow, assignableVehicleIds: [] }]);
   });
 
   it('keeps the planner output and the site time zone while the plan runs', async () => {

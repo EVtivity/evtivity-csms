@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { vehicleYearOptions } from '@evtivity/lib/vehicle-year';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
@@ -22,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import { BlockButton, UnblockButton } from '@/components/block-button';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -41,7 +43,6 @@ import {
   batteryInputValue,
   formatBatteryValue,
   vehicleBatteryErrors,
-  type VehicleBattery,
 } from '@/components/VehicleBatteryFields';
 import {
   VehicleAcPhasesField,
@@ -56,7 +57,6 @@ import {
   preconditioningMinutesBody,
   preconditioningPowerBody,
   vehiclePreconditioningErrors,
-  type VehiclePreconditioning,
 } from '@/components/VehiclePreconditioningFields';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -99,15 +99,54 @@ interface VehicleLookup {
   models: { make: string; model: string }[];
 }
 
-const CURRENT_YEAR = new Date().getFullYear();
-const YEAR_OPTIONS: string[] = Array.from({ length: CURRENT_YEAR + 1 - 2010 + 1 }, (_, i) =>
-  String(CURRENT_YEAR + 1 - i),
-);
+const YEAR_OPTIONS = vehicleYearOptions();
 
 interface Driver {
   id: string;
   firstName: string;
   lastName: string;
+}
+
+function vehicleForm(vehicle: Vehicle | undefined) {
+  const appearance: VehicleAppearance = {
+    color: isVehicleColor(vehicle?.color) ? vehicle.color : null,
+    bodyType: isVehicleBodyType(vehicle?.bodyType) ? vehicle.bodyType : null,
+  };
+  return {
+    make: vehicle?.make ?? '',
+    model: vehicle?.model ?? '',
+    year: vehicle?.year ?? '',
+    vin: vehicle?.vin ?? '',
+    licensePlate: vehicle?.licensePlate ?? '',
+    appearance,
+    battery: {
+      batteryCapacityKwh: batteryInputValue(vehicle?.batteryCapacityKwh),
+      maxChargePowerKw: batteryInputValue(vehicle?.maxChargePowerKw),
+    },
+    acPhases: acPhasesOf(vehicle?.acPhases),
+    preconditioning: preconditioningInputValues(vehicle),
+    evccid: vehicle?.evccid != null ? formatVehicleId(vehicle.evccid) : '',
+  };
+}
+
+function vehicleBody(form: ReturnType<typeof vehicleForm>) {
+  // An emptied optional field removes the stored value.
+  const orNull = (value: string): string | null => (value.trim() !== '' ? value.trim() : null);
+  return {
+    make: form.make,
+    model: form.model,
+    year: orNull(form.year),
+    vin: orNull(form.vin),
+    licensePlate: orNull(form.licensePlate),
+    evccid: orNull(form.evccid),
+    color: form.appearance.color,
+    bodyType: form.appearance.bodyType,
+    batteryCapacityKwh: batteryBodyValue(form.battery.batteryCapacityKwh),
+    maxChargePowerKw: batteryBodyValue(form.battery.maxChargePowerKw),
+    acPhases: form.acPhases,
+    preconditioningPowerKw: preconditioningPowerBody(form.preconditioning),
+    preconditioningMinutes: preconditioningMinutesBody(form.preconditioning),
+  };
 }
 
 export function VehicleDetail(): React.JSX.Element {
@@ -121,26 +160,8 @@ export function VehicleDetail(): React.JSX.Element {
   const canReadAudit = useHasPermission('audit:read');
   const [activeTab, setActiveTab] = useTab('details');
   const [blockOpen, setBlockOpen] = useState(false);
-  const [evccid, setEvccid] = useState('');
 
   const [editing, setEditing] = useState(false);
-  const [make, setMake] = useState('');
-  const [model, setModel] = useState('');
-  const [year, setYear] = useState('');
-  const [vin, setVin] = useState('');
-  const [licensePlate, setLicensePlate] = useState('');
-  const [appearance, setAppearance] = useState<VehicleAppearance>({
-    color: null,
-    bodyType: null,
-  });
-  const [battery, setBattery] = useState<VehicleBattery>({
-    batteryCapacityKwh: '',
-    maxChargePowerKw: '',
-  });
-  const [acPhases, setAcPhases] = useState<VehicleAcPhases | null>(null);
-  const [preconditioning, setPreconditioning] = useState<VehiclePreconditioning>(
-    preconditioningInputValues(),
-  );
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -149,6 +170,33 @@ export function VehicleDetail(): React.JSX.Element {
     queryFn: () => api.get<Vehicle>(`/v1/drivers/${id ?? ''}/vehicles/${vehicleId ?? ''}`),
     enabled: id != null && vehicleId != null,
   });
+
+  const [form, setForm, , base] = useLoadedValues(vehicleForm(vehicle), undefined, {
+    recordId: editing ? (vehicleId ?? '') : 'closed',
+  });
+  const {
+    make,
+    model,
+    year,
+    vin,
+    licensePlate,
+    appearance,
+    battery,
+    acPhases,
+    preconditioning,
+    evccid,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setMake = setField('make');
+  const setModel = setField('model');
+  const setYear = setField('year');
+  const setVin = setField('vin');
+  const setLicensePlate = setField('licensePlate');
+  const setAppearance = setField('appearance');
+  const setBattery = setField('battery');
+  const setAcPhases = setField('acPhases');
+  const setPreconditioning = setField('preconditioning');
+  const setEvccid = setField('evccid');
 
   const { data: driver } = useQuery({
     queryKey: ['drivers', id],
@@ -225,7 +273,7 @@ export function VehicleDetail(): React.JSX.Element {
   const {
     data: usage,
     isLoading: usageLoading,
-    isError: usageFailed,
+    isLoadingError: usageFailed,
   } = useQuery({
     queryKey: ['drivers', id, 'vehicles', vehicleId, 'usage'],
     queryFn: () =>
@@ -246,22 +294,6 @@ export function VehicleDetail(): React.JSX.Element {
 
   function startEdit(): void {
     if (vehicle == null) return;
-    setMake(vehicle.make ?? '');
-    setModel(vehicle.model ?? '');
-    setYear(vehicle.year ?? '');
-    setVin(vehicle.vin ?? '');
-    setLicensePlate(vehicle.licensePlate ?? '');
-    setAppearance({
-      color: isVehicleColor(vehicle.color) ? vehicle.color : null,
-      bodyType: isVehicleBodyType(vehicle.bodyType) ? vehicle.bodyType : null,
-    });
-    setBattery({
-      batteryCapacityKwh: batteryInputValue(vehicle.batteryCapacityKwh),
-      maxChargePowerKw: batteryInputValue(vehicle.maxChargePowerKw),
-    });
-    setAcPhases(acPhasesOf(vehicle.acPhases));
-    setPreconditioning(preconditioningInputValues(vehicle));
-    setEvccid(vehicle.evccid != null ? formatVehicleId(vehicle.evccid) : '');
     setHasSubmitted(false);
     updateMutation.reset();
     setEditing(true);
@@ -296,45 +328,7 @@ export function VehicleDetail(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
-    // An emptied optional field removes the stored value.
-    const optional = (value: string, stored: string | null): string | null | undefined => {
-      const trimmed = value.trim();
-      if (trimmed !== '') return trimmed;
-      return stored != null ? null : undefined;
-    };
-    const yearValue = optional(year, vehicle?.year ?? null);
-    const vinValue = optional(vin, vehicle?.vin ?? null);
-    const plateValue = optional(licensePlate, vehicle?.licensePlate ?? null);
-    const evccidValue = optional(evccid, vehicle?.evccid ?? null);
-    const capacityValue = batteryBodyValue(battery.batteryCapacityKwh);
-    const maxPowerValue = batteryBodyValue(battery.maxChargePowerKw);
-    const preconditioningPowerValue = preconditioningPowerBody(preconditioning);
-    const preconditioningMinutesValue = preconditioningMinutesBody(preconditioning);
-    updateMutation.mutate({
-      make,
-      model,
-      ...(yearValue !== undefined ? { year: yearValue } : {}),
-      ...(vinValue !== undefined ? { vin: vinValue } : {}),
-      ...(plateValue !== undefined ? { licensePlate: plateValue } : {}),
-      ...(evccidValue !== undefined ? { evccid: evccidValue } : {}),
-      ...(appearance.color !== (vehicle?.color ?? null) ? { color: appearance.color } : {}),
-      ...(appearance.bodyType !== (vehicle?.bodyType ?? null)
-        ? { bodyType: appearance.bodyType }
-        : {}),
-      ...(capacityValue !== (vehicle?.batteryCapacityKwh ?? null)
-        ? { batteryCapacityKwh: capacityValue }
-        : {}),
-      ...(maxPowerValue !== (vehicle?.maxChargePowerKw ?? null)
-        ? { maxChargePowerKw: maxPowerValue }
-        : {}),
-      ...(acPhases !== acPhasesOf(vehicle?.acPhases) ? { acPhases } : {}),
-      ...(preconditioningPowerValue !== (vehicle?.preconditioningPowerKw ?? null)
-        ? { preconditioningPowerKw: preconditioningPowerValue }
-        : {}),
-      ...(preconditioningMinutesValue !== (vehicle?.preconditioningMinutes ?? 30)
-        ? { preconditioningMinutes: preconditioningMinutesValue }
-        : {}),
-    });
+    updateMutation.mutate(changedFields(vehicleBody(form), vehicleBody(base)));
   }
 
   if (isLoading) {

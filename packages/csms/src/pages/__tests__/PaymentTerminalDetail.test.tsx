@@ -415,6 +415,7 @@ describe('PaymentTerminalDetail Details tab', () => {
 
   it('saves the edited label', async () => {
     renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }));
     fireEvent.change(await screen.findByLabelText('paymentTerminals.fields.label'), {
       target: { value: 'Bay 2 reader' },
     });
@@ -422,10 +423,11 @@ describe('PaymentTerminalDetail Details tab', () => {
     await waitFor(() => {
       expect(apiMock.patch).toHaveBeenCalledWith('/v1/payment-terminals/ptm_1', {
         label: 'Bay 2 reader',
-        vendor: null,
-        model: 'VP6825',
-        serialNumber: 'SIM-1',
       });
+    });
+    // Saved: the dialog is gone.
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
   });
 });

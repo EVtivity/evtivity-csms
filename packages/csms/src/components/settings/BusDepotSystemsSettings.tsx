@@ -191,7 +191,12 @@ function SystemList({
     presystemId: string;
     password: string;
   } | null>(null);
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: DEPOT_SYSTEMS_KEY,
     queryFn: () => api.get<DepotSystemList>('/v1/depot-systems'),
   });

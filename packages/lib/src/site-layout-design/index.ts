@@ -7,6 +7,7 @@ export {
   MAX_COORD_M,
   MAX_SIZE_M,
   MAX_POINTS,
+  SHAPE_FAULT,
   angleDeg,
   pointSchema,
   rectGeometry,
@@ -37,6 +38,9 @@ export {
   LAYERS,
   SURFACE_MATERIALS,
   SURFACE_KINDS,
+  LABEL_TEXT_MAX,
+  SPACE_NUMBER_MAX,
+  SIGN_TEXT_MAX,
   ELEMENT_SCHEMAS,
   ELEMENT_KINDS,
   KINDS,
@@ -58,9 +62,17 @@ export {
   UPGRADERS,
   readElement,
   checkElementForWrite,
+  elementFault,
   readElements,
 } from './versions.js';
-export type { Upgrader, UpgraderChains, SkipReason, ReadResult, WriteResult } from './versions.js';
+export type {
+  Upgrader,
+  UpgraderChains,
+  SkipReason,
+  ReadResult,
+  ElementFault,
+  WriteResult,
+} from './versions.js';
 export {
   scaleForDistance,
   fitToPoints,
@@ -84,7 +96,7 @@ export type {
   ReportItem,
   Conversion,
 } from './floor.js';
-export { UNIT_VIEW_ID_SEPARATOR, stationIdOfViewId } from './floor.js';
+export { FLOOR_NAME_MAX, UNIT_VIEW_ID_SEPARATOR, stationIdOfViewId } from './floor.js';
 export { POINT_MARK_RADIUS_M, PLAN_TEXT_M, PLAN_ROLES, planPrimitives } from './primitives.js';
 export type { PlanRole, PlanPrimitive } from './primitives.js';
 export {
@@ -154,6 +166,7 @@ export {
   withSkippedElements,
   designToStored,
   checkDesignForWrite,
+  skippedToStore,
   MAX_DESIGN_POINTS,
 } from './design.js';
 export type {
@@ -162,6 +175,7 @@ export type {
   SkippedElement,
   DesignReadResult,
   DesignWriteResult,
+  DesignRefusal,
   KeptElement,
 } from './design.js';
 export {

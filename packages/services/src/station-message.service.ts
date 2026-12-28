@@ -1,8 +1,15 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STARTED_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { eq, and, gt, inArray, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
+import {
+  CABLE_ONLY_STATUSES,
+  SUSPENDED_STATUSES,
+  isStatusIn,
+  statusOfChargingState,
+} from '@evtivity/lib/charger-status';
 import {
   latestSessionPowerW,
   db,
@@ -24,6 +31,8 @@ import {
   getCompanyPriceDisplay,
   getCompanyTaxBasis,
   resolveStationDisplayPricing,
+  resolveStationsDisplayPricing,
+  type StationDisplayPricing,
   isOperatorStation,
 } from '@evtivity/database';
 import {
@@ -506,8 +515,26 @@ async function dispatchAndUpsert(
 
 interface IdleResolution {
   state: 'available' | 'occupied' | 'reserved';
+  /** A session runs and no connector is free. */
+  charging?: boolean;
   driverFirstName?: string;
   reservationExpiresAt?: string;
+}
+
+/**
+ * The idle state of a station without a reservation, from the statuses of its connectors and,
+ * where they need it, whether a session is active.
+ */
+function idleStateOf(statuses: readonly string[], hasActiveSession: boolean): IdleResolution {
+  const isOccupied = statuses.some((s) => isStatusIn(CABLE_ONLY_STATUSES, s));
+  if (!hasActiveSession) return { state: isOccupied ? 'occupied' : 'available' };
+  return noConnectorFree(statuses)
+    ? { state: 'available', charging: true }
+    : { state: 'available' };
+}
+
+function noConnectorFree(statuses: readonly string[]): boolean {
+  return statuses.length > 0 && !statuses.includes('available');
 }
 
 async function resolveIdleState(
@@ -521,12 +548,8 @@ async function resolveIdleState(
     .where(eq(evses.stationId, internalStationId));
 
   const statuses = connectorRows.map((r) => r.status);
-  const isReserved = statuses.includes('reserved');
-  const isOccupied = statuses.some((s) =>
-    ['occupied', 'preparing', 'ev_connected', 'finishing'].includes(s),
-  );
 
-  if (isReserved) {
+  if (statuses.includes('reserved')) {
     const now = new Date();
     const [reservation] = await db
       .select({
@@ -541,7 +564,7 @@ async function resolveIdleState(
       .where(
         and(
           eq(reservations.stationId, internalStationId),
-          inArray(reservations.status, ['active', 'in_use']),
+          inArray(reservations.status, [...STARTED_RESERVATION_STATUSES]),
           gt(reservations.expiresAt, now),
         ),
       )
@@ -559,7 +582,7 @@ async function resolveIdleState(
     return result;
   }
 
-  if (isOccupied) {
+  if (noConnectorFree(statuses) || statuses.some((s) => isStatusIn(CABLE_ONLY_STATUSES, s))) {
     const [activeSession] = await db
       .select({ id: chargingSessions.id })
       .from(chargingSessions)
@@ -571,12 +594,86 @@ async function resolveIdleState(
       )
       .limit(1);
 
-    if (activeSession == null) {
-      return { state: 'occupied' };
-    }
+    return idleStateOf(statuses, activeSession != null);
   }
 
   return { state: 'available' };
+}
+
+/** The company settings every idle, faulted and unavailable screen shows. */
+async function readScreenSettings() {
+  const [company, pricingFormat, currency, priceDisplay, taxBasis] = await Promise.all([
+    getCompanySettings(),
+    getStationMessagePricingFormat(),
+    getCompanyCurrency(),
+    getCompanyPriceDisplay(),
+    getCompanyTaxBasis(),
+  ]);
+  return { ...company, pricingFormat, currency, priceDisplay, taxBasis };
+}
+
+interface IdleScreen {
+  slot: number;
+  state: 'Idle' | 'Faulted' | 'Unavailable';
+  templateState: StationMessageState;
+  ctx: StationMessageContext;
+}
+
+/** The Idle, Faulted and Unavailable screens a station gets now, in the order they are sent. */
+function idleScreens(
+  station: { stationOcppId: string; ocppProtocol: string | null },
+  idle: IdleResolution,
+  displayPricing: StationDisplayPricing,
+  settings: Awaited<ReturnType<typeof readScreenSettings>>,
+  language: StationMessageLanguage,
+): IdleScreen[] {
+  // An OCPP 1.6 display shows what it gets at once, whatever the station does (2.x keeps the text
+  // for its Idle state): no "Plug in to start" to a driver who charges.
+  if (!isOcpp2x(station.ocppProtocol) && idle.charging === true) return [];
+
+  // Prices at the point of sale follow company.priceDisplay: gross adds the
+  // tariff tax (EU Price Indication Directive 98/6/EC, PAngV).
+  const baseCtx: StationMessageContext = {
+    companyName: settings.companyName,
+    brandLine: settings.brandLine,
+    stationOcppId: station.stationOcppId,
+    supportPhone: settings.supportPhone,
+    ...buildStationPriceContext({
+      tariff: displayPricing.tariff,
+      byKind: displayPricing.byKind,
+      priceDisplay: settings.priceDisplay,
+      taxBasis: settings.taxBasis,
+      pricingFormat: settings.pricingFormat,
+      currency: settings.currency,
+      language,
+    }),
+  };
+  const idleCtx: StationMessageContext = { ...baseCtx };
+  if (idle.driverFirstName != null) idleCtx.driverFirstName = idle.driverFirstName;
+  if (idle.reservationExpiresAt != null) idleCtx.reservationExpiresAt = idle.reservationExpiresAt;
+
+  const idleScreen: IdleScreen = {
+    slot: STATION_MESSAGE_SLOT_IDLE,
+    state: 'Idle',
+    templateState: idle.state,
+    ctx: idleCtx,
+  };
+  if (!isOcpp2x(station.ocppProtocol)) return [idleScreen];
+  return [
+    idleScreen,
+    {
+      slot: STATION_MESSAGE_SLOT_FAULTED,
+      state: 'Faulted',
+      templateState: 'faulted',
+      ctx: baseCtx,
+    },
+    {
+      slot: STATION_MESSAGE_SLOT_UNAVAILABLE,
+      state: 'Unavailable',
+      templateState: 'unavailable',
+      ctx: baseCtx,
+    },
+  ];
 }
 
 /**
@@ -615,100 +712,36 @@ export async function pushAllStationMessages(
   if (options.afterBoot === true) await forgetStationPushes(internalStationId);
 
   const language = await resolveDisplayLanguage(station.siteLanguage);
-  const [
-    { companyName, supportPhone, brandLine },
-    pricingFormat,
-    idle,
-    currency,
-    priceDisplay,
-    taxBasis,
-    displayPricing,
-  ] = await Promise.all([
-    getCompanySettings(),
-    getStationMessagePricingFormat(),
+  const [settings, idle, displayPricing] = await Promise.all([
+    readScreenSettings(),
     resolveIdleState(internalStationId, language),
-    getCompanyCurrency(),
-    getCompanyPriceDisplay(),
-    getCompanyTaxBasis(),
     // An idle screen does not know the EVSE yet: the station's only kind, the
     // price AC and DC agree on, else both (AC and DC tariffs).
     resolveStationDisplayPricing(client, internalStationId),
   ]);
 
-  // Prices at the point of sale follow company.priceDisplay: gross adds the
-  // tariff tax (EU Price Indication Directive 98/6/EC, PAngV).
-  const baseCtx: StationMessageContext = {
-    companyName,
-    brandLine,
-    stationOcppId,
-    supportPhone,
-    ...buildStationPriceContext({
-      tariff: displayPricing.tariff,
-      byKind: displayPricing.byKind,
-      priceDisplay,
-      taxBasis,
-      pricingFormat,
-      currency,
-      language,
-    }),
-  };
-
-  const idleCtx: StationMessageContext = { ...baseCtx };
-  if (idle.driverFirstName != null) {
-    idleCtx.driverFirstName = idle.driverFirstName;
-  }
-  if (idle.reservationExpiresAt != null) {
-    idleCtx.reservationExpiresAt = idle.reservationExpiresAt;
-  }
-
   const deliveries: SlotDelivery[] = [];
-  const note = (delivery: SlotDelivery | null): void => {
-    if (delivery != null) deliveries.push(delivery);
-  };
   try {
-    const idleContent = await renderStationMessage(idle.state, idleCtx, language);
-    note(
-      await dispatchAndUpsert(
+    const screens = idleScreens(
+      { stationOcppId, ocppProtocol },
+      idle,
+      displayPricing,
+      settings,
+      language,
+    );
+    for (const screen of screens) {
+      const delivery = await dispatchAndUpsert(
         internalStationId,
         stationOcppId,
         ocppProtocol,
-        STATION_MESSAGE_SLOT_IDLE,
-        'Idle',
-        idle.state,
-        idleContent,
+        screen.slot,
+        screen.state,
+        screen.templateState,
+        await renderStationMessage(screen.templateState, screen.ctx, language),
         log,
-      ),
-    );
-
-    if (!isOcpp2x(ocppProtocol)) return renderOutcome(deliveries);
-
-    const faultedContent = await renderStationMessage('faulted', baseCtx, language);
-    note(
-      await dispatchAndUpsert(
-        internalStationId,
-        stationOcppId,
-        ocppProtocol,
-        STATION_MESSAGE_SLOT_FAULTED,
-        'Faulted',
-        'faulted',
-        faultedContent,
-        log,
-      ),
-    );
-
-    const unavailableContent = await renderStationMessage('unavailable', baseCtx, language);
-    note(
-      await dispatchAndUpsert(
-        internalStationId,
-        stationOcppId,
-        ocppProtocol,
-        STATION_MESSAGE_SLOT_UNAVAILABLE,
-        'Unavailable',
-        'unavailable',
-        unavailableContent,
-        log,
-      ),
-    );
+      );
+      if (delivery != null) deliveries.push(delivery);
+    }
   } catch (err: unknown) {
     log.warn({ stationId: stationOcppId, error: err }, 'Failed to push station messages');
     // A slot whose record could not be written is sent again.
@@ -770,21 +803,22 @@ interface TransactionMapping {
 }
 
 function mapChargingState(chargingState: string | null): TransactionMapping | null {
-  if (chargingState === 'Charging') {
+  const status = statusOfChargingState(chargingState ?? '');
+  if (status === 'charging') {
     return {
       templateState: 'charging',
       slot: STATION_MESSAGE_SLOT_CHARGING,
       dispatchState: 'Charging',
     };
   }
-  if (chargingState === 'SuspendedEV' || chargingState === 'SuspendedEVSE') {
+  if (isStatusIn(SUSPENDED_STATUSES, status)) {
     return {
       templateState: 'suspended',
       slot: STATION_MESSAGE_SLOT_SUSPENDED,
       dispatchState: 'Suspended',
     };
   }
-  if (chargingState === 'Discharging') {
+  if (status === 'discharging') {
     return {
       templateState: 'discharging',
       slot: STATION_MESSAGE_SLOT_DISCHARGING,
@@ -1348,10 +1382,98 @@ export async function runStationTransaction(
   );
 }
 
+/** How many stations of a re-push are compared at once. */
+export const STATION_MESSAGE_REPUSH_CHUNK = 200;
+
+interface RepushStation {
+  id: string;
+  stationOcppId: string;
+  ocppProtocol: string | null;
+}
+
+/**
+ * The stations of a chunk a re-push has to visit: every one but those that hold their Idle,
+ * Faulted and Unavailable screens already. It reads and renders what `pushAllStationMessages`
+ * does for one station, with the same few queries however many stations the chunk has. A visited
+ * station is read again under its render lock, so nothing is sent from what is read here.
+ */
+async function stationsToVisit(stations: readonly RepushStation[]): Promise<RepushStation[]> {
+  if (!(await isStationMessageEnabled())) return [];
+  const ids = stations.map((s) => s.id);
+  const [facts, connectorRows, sessionRows, pushRows, settings, pricing] = await Promise.all([
+    db
+      .select({
+        id: chargingStations.id,
+        kind: chargingStations.kind,
+        siteLanguage: sites.stationMessageLanguage,
+      })
+      .from(chargingStations)
+      .leftJoin(sites, eq(chargingStations.siteId, sites.id))
+      .where(inArray(chargingStations.id, ids)),
+    db
+      .select({ stationId: evses.stationId, status: connectors.status })
+      .from(connectors)
+      .innerJoin(evses, eq(connectors.evseId, evses.id))
+      .where(inArray(evses.stationId, ids)),
+    db
+      .select({ stationId: chargingSessions.stationId })
+      .from(chargingSessions)
+      .where(and(inArray(chargingSessions.stationId, ids), eq(chargingSessions.status, 'active'))),
+    db
+      .select({
+        stationId: stationMessagePushes.stationId,
+        slot: stationMessagePushes.ocppMessageId,
+        contentHash: stationMessagePushes.contentHash,
+      })
+      .from(stationMessagePushes)
+      .where(inArray(stationMessagePushes.stationId, ids)),
+    readScreenSettings(),
+    resolveStationsDisplayPricing(client, ids),
+  ]);
+  const factsOf = new Map(facts.map((f) => [f.id, f]));
+  const charging = new Set(sessionRows.map((s) => s.stationId));
+  const statusesOf = new Map<string, string[]>();
+  for (const row of connectorRows) {
+    const statuses = statusesOf.get(row.stationId) ?? [];
+    statuses.push(row.status);
+    statusesOf.set(row.stationId, statuses);
+  }
+  const heldBy = new Map(pushRows.map((p) => [`${p.stationId}|${String(p.slot)}`, p.contentHash]));
+
+  const toVisit: RepushStation[] = [];
+  for (const station of stations) {
+    const fact = factsOf.get(station.id);
+    const statuses = statusesOf.get(station.id) ?? [];
+    const displayPricing = pricing.get(station.id);
+    // A reserved screen names the driver and the end of the reservation: the visit reads them.
+    if (
+      fact == null ||
+      displayPricing == null ||
+      station.ocppProtocol == null ||
+      statuses.includes('reserved')
+    ) {
+      toVisit.push(station);
+      continue;
+    }
+    if (fact.kind === 'local_controller') continue;
+    const language = await resolveDisplayLanguage(fact.siteLanguage);
+    const idle = idleStateOf(statuses, charging.has(station.id));
+    for (const screen of idleScreens(station, idle, displayPricing, settings, language)) {
+      const rendered = await renderStationMessage(screen.templateState, screen.ctx, language);
+      if (rendered.length === 0) continue;
+      const content = stationMessageContentFor(station.ocppProtocol, rendered);
+      if (heldBy.get(`${station.id}|${String(screen.slot)}`) === sha256Hex(content)) continue;
+      toVisit.push(station);
+      break;
+    }
+  }
+  return toVisit;
+}
+
 /**
  * Re-renders the Idle, Faulted and Unavailable screens of every online station
  * (or of one site's stations). The content hash skips stations whose screen
- * did not change. A re-push of many stations leaves conformance test stations
+ * did not change: they are found a chunk at a time and not visited. A re-push of many stations leaves conformance test stations
  * out; a re-push of one station by id does not.
  */
 export async function pushAllMessagesToAllStations(
@@ -1391,7 +1513,7 @@ export async function pushAllMessagesToAllStations(
     .where(and(...conditions));
 
   let pushed = 0;
-  const pushStation = async (station: (typeof onlineStations)[number]): Promise<void> => {
+  const pushStation = async (station: RepushStation): Promise<void> => {
     try {
       let outcome: StationRenderOutcome = NO_RETRY;
       await render(station.id, async () => {
@@ -1423,11 +1545,38 @@ export async function pushAllMessagesToAllStations(
   };
   // A bounded pool: each runner takes the next station when its last one is
   // done, so a silent station holds one runner and the rest move on (OO-1).
+  const waiting: RepushStation[] = [];
   let next = 0;
+  let comparing: Promise<void> | null = null;
+  const compareChunk = async (chunk: RepushStation[]): Promise<void> => {
+    let toVisit = chunk;
+    // One station is read by its visit alone.
+    if (onlineStations.length > 1) {
+      try {
+        toVisit = await stationsToVisit(chunk);
+      } catch (err: unknown) {
+        log.warn({ error: err }, 'Station message comparison failed, visiting every station');
+      }
+    }
+    waiting.push(...toVisit);
+  };
+  const nextStation = async (): Promise<RepushStation | undefined> => {
+    while (waiting.length === 0) {
+      if (comparing == null) {
+        if (next >= onlineStations.length) return undefined;
+        const chunk = onlineStations.slice(next, next + STATION_MESSAGE_REPUSH_CHUNK);
+        next += chunk.length;
+        comparing = compareChunk(chunk).finally(() => {
+          comparing = null;
+        });
+      }
+      await comparing;
+    }
+    return waiting.shift();
+  };
   const runner = async (): Promise<void> => {
-    while (next < onlineStations.length) {
-      const station = onlineStations[next++];
-      if (station != null) await pushStation(station);
+    for (let station = await nextStation(); station != null; station = await nextStation()) {
+      await pushStation(station);
     }
   };
   await Promise.all(

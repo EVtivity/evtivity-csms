@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { INVOICE_KINDS, type InvoiceKind } from '@evtivity/lib/finance-lists';
 import {
   pgTable,
   pgEnum,
@@ -38,8 +39,7 @@ export const invoiceStatusEnum = pgEnum('invoice_status', [
 ]);
 
 /** An invoice, or a credit note that credits one (negative amounts). */
-export const INVOICE_KINDS = ['invoice', 'credit_note'] as const;
-export type InvoiceKind = (typeof INVOICE_KINDS)[number];
+export { INVOICE_KINDS, type InvoiceKind };
 
 export const invoices = pgTable(
   'invoices',

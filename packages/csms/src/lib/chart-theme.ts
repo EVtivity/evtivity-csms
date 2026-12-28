@@ -121,61 +121,6 @@ export function securitySeverityColors(isDark: boolean): Record<SecuritySeverity
     : { critical: '#dc2626', high: '#ea580c', medium: '#d97706', low: '#2563eb', info: '#4b5563' };
 }
 
-export const STATUS_COLORS: Record<string, string> = {
-  available: '#3b82f6',
-  occupied: '#3b82f6',
-  charging: '#22c55e',
-  discharging: '#22c55e',
-  preparing: '#06b6d4',
-  ev_connected: '#06b6d4',
-  reserved: '#f97316',
-  suspended_ev: '#f59e0b',
-  suspended_evse: '#f59e0b',
-  idle: '#f59e0b',
-  finishing: '#8b5cf6',
-  faulted: '#ef4444',
-  // Not a fault: turned off by an operator, a maintenance window or the station.
-  unavailable: '#64748b',
-  removed: '#9ca3af',
-};
-
-/**
- * Status colors of a chart slice. A slice has no icon beside it, so faulted is the only red
- * and unavailable gets a color of its own.
- */
-export const STATUS_SLICE_COLORS: Record<string, string> = {
-  ...STATUS_COLORS,
-  unavailable: '#475569',
-};
-
-/**
- * Status colors for small line icons on a card (the 2D charger card's port
- * pictograms and payment terminal mark): at least 3:1 against the card in
- * each theme (WCAG 2.2 SC 1.4.11). The light theme takes the 600 shade where
- * the 500 shade of `STATUS_COLORS` falls below 3:1 on white.
- */
-export const STATUS_ICON_COLORS: Record<'light' | 'dark', Record<string, string>> = {
-  light: {
-    ...STATUS_COLORS,
-    charging: '#16a34a',
-    discharging: '#16a34a',
-    preparing: '#0891b2',
-    ev_connected: '#0891b2',
-    reserved: '#ea580c',
-    suspended_ev: '#d97706',
-    suspended_evse: '#d97706',
-    idle: '#d97706',
-    removed: '#6b7280',
-  },
-  dark: { ...STATUS_COLORS },
-};
-
-/** The icon color of a connector status in a theme (an unknown status shows as a fault). */
-export function statusIconColor(status: string, dark: boolean): string {
-  const map = STATUS_ICON_COLORS[dark ? 'dark' : 'light'];
-  return map[status] ?? map['faulted'] ?? '#ef4444';
-}
-
 export const PAYMENT_STATUS_COLORS: Record<string, string> = {
   pending: '#f59e0b',
   pre_authorized: '#3b82f6',

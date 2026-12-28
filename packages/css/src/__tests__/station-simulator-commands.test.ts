@@ -779,8 +779,6 @@ describe('simple CSMS requests', () => {
     ['UsePriorityCharging', { status: 'Accepted' }],
     ['UpdateDynamicSchedule', { status: 'Accepted' }],
     ['AFRRSignal', { status: 'Accepted' }],
-    ['ClosePeriodicEventStream', {}],
-    ['OpenPeriodicEventStream', { status: 'Accepted' }],
     ['ClearDERControl', { status: 'Accepted' }],
     ['GetDERControl', { status: 'Accepted' }],
     ['SetDERControl', { status: 'Accepted' }],

@@ -68,7 +68,7 @@ export function FleetChargingSessionsWidget({
         info={t('dashboard.fleet.chargingSessionsInfo')}
         testId="fleet-charging-sessions"
       >
-        {query.isError ? (
+        {query.isLoadingError ? (
           <ErrorState
             onRetry={() => {
               void query.refetch();

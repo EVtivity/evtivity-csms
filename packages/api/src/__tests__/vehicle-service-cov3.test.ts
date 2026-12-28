@@ -8,9 +8,12 @@
 // every change writes its audit rows.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 
 const q = vi.hoisted(() => ({
   selects: [] as unknown[],
+  wheres: [] as unknown[],
   executes: [] as unknown[],
   returns: [] as unknown[],
   inserts: [] as unknown[],
@@ -27,6 +30,10 @@ function settle(value: unknown): Promise<unknown> {
 function selectChain(): Record<string, unknown> {
   const b: Record<string, unknown> = {};
   for (const method of ['from', 'where', 'for', 'limit', 'orderBy']) b[method] = () => b;
+  b['where'] = (condition: unknown) => {
+    q.wheres.push(condition);
+    return b;
+  };
   b['then'] = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
     settle(q.selects.shift()).then(res, rej);
   return b;
@@ -85,6 +92,7 @@ import {
   setDriverSessionVehicle,
   setVehicleBlocked,
   updateVehicle,
+  isKnownVehicleId,
 } from '../services/vehicle.service.js';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 
@@ -758,5 +766,19 @@ describe('setDriverSessionVehicle', () => {
     await setVehicle('veh_1');
     expect(q.writeAudit).toHaveBeenCalledTimes(1);
     expect(q.markSitePlanStale).not.toHaveBeenCalled();
+  });
+});
+
+describe('isKnownVehicleId', () => {
+  it('finds a vehicle by its VIN or EVCCID in any spelling, Autocharge on or off', async () => {
+    q.wheres = [];
+    q.selects = [[{ id: 'veh_1' }], []];
+    expect(await isKnownVehicleId('vid:92:d5:0a:69:3f:80')).toBe(true);
+    const { sql, params } = new PgDialect().sqlToQuery(q.wheres[0] as SQL);
+    expect(params).toContain('92D50A693F80');
+    expect(sql).toContain('"vin" in');
+    expect(sql).toContain('"evccid" in');
+    expect(sql).not.toContain('autocharge');
+    expect(await isKnownVehicleId('NOPE')).toBe(false);
   });
 });

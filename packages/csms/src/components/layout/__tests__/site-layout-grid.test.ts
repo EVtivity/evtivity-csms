@@ -394,6 +394,7 @@ describe('site layout 3D lot', () => {
   it('gives every charger model a logo panel the scene builds when a logo is set', () => {
     const models: ChargerLogoModel[] = [
       'dc',
+      'satellite',
       'ac',
       'ac_socket',
       'truck_mcs',
@@ -415,7 +416,8 @@ describe('site layout 3D lot', () => {
       const built =
         scene.includes(`logoPanel('${model}'`) ||
         (model.startsWith('pantograph') && scene.includes('logoPanel(model,')) ||
-        ((model === 'dc' || model === 'ac') && scene.includes("logoPanel(dc ? 'dc' : 'ac'"));
+        (['dc', 'ac', 'ac_socket'].includes(model) &&
+          scene.includes("logoPanel(sockets != null ? 'ac_socket' : dc ? 'dc' : 'ac'"));
       expect(built, model).toBe(true);
     }
   });

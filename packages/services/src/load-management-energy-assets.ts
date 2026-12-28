@@ -565,8 +565,7 @@ export async function applyEnergyAssets(
     // Credit: a supply-side asset on its transformer only, a load-side one on
     // every strict ancestor of its panel (D8), bottom-up. A single-phase asset
     // gives no per-phase credit. A three-phase asset at a single-phase point
-    // (made single-phase after the asset connected: the writer refuses it on
-    // a write) gives no credit at all: its power flows on that point's phases
+    // (stored before the writers refused it both ways) gives no credit at all: its power flows on that point's phases
     // only, which the CSMS cannot tell. A three-phase asset gives per-phase
     // credit only while every node from its connection point up to the
     // credited one is three-phase: a single-phase node on the path carries

@@ -23,8 +23,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
+import { maintenanceWindowEnd } from '@/lib/maintenance-window-end';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
 import { useListPage } from '@/hooks/use-list-page';
 
@@ -43,6 +44,8 @@ interface MaintenanceEventDetail {
   status: 'scheduled' | 'active' | 'completed' | 'cancelled';
   plannedStartAt: string;
   plannedEndAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
   reason: string | null;
 }
 
@@ -127,7 +130,13 @@ export function MaintenanceEventStations(): React.JSX.Element {
   if (phaseFilter !== '') params.set('phase', phaseFilter);
   for (const [key, value] of Object.entries(listSort.params)) params.set(key, value);
 
-  const { data } = useQuery({
+  const {
+    data,
+    isLoading,
+    error: listError,
+    isLoadingError: listFailed,
+    refetch: refetchList,
+  } = useQuery({
     queryKey: [
       'maintenance',
       'event-stations',
@@ -157,7 +166,7 @@ export function MaintenanceEventStations(): React.JSX.Element {
       {event != null && (
         <p className="text-sm text-muted-foreground">
           {formatDateTime(event.plannedStartAt, timezone)} —{' '}
-          {formatDateTime(event.plannedEndAt, timezone)}
+          {formatDateTime(maintenanceWindowEnd(event), timezone)}
           {event.reason != null && event.reason.length > 0 ? ` · ${event.reason}` : ''}
         </p>
       )}
@@ -212,7 +221,20 @@ export function MaintenanceEventStations(): React.JSX.Element {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.length === 0 ? (
+                {isLoading ? (
+                  <TableStateRow colSpan={8}>
+                    <LoadingState />
+                  </TableStateRow>
+                ) : listFailed ? (
+                  <TableStateRow colSpan={8}>
+                    <ErrorState
+                      error={listError}
+                      onRetry={() => {
+                        void refetchList();
+                      }}
+                    />
+                  </TableStateRow>
+                ) : rows.length === 0 ? (
                   <TableStateRow colSpan={8}>
                     <EmptyState>{t('maintenance.noStationResults')}</EmptyState>
                   </TableStateRow>
@@ -227,7 +249,7 @@ export function MaintenanceEventStations(): React.JSX.Element {
                           {stateText(t, r.commandStatus)}
                         </Badge>
                       </TableCell>
-                      <TableCell className="max-w-xs truncate text-sm" title={r.error ?? ''}>
+                      <TableCell className="min-w-48 max-w-md whitespace-normal wrap-anywhere text-sm">
                         {r.error != null && r.error.length > 0 ? (
                           r.error
                         ) : (

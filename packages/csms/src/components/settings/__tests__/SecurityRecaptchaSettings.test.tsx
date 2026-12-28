@@ -135,7 +135,6 @@ describe('switching reCAPTCHA on', () => {
       enabled: true,
       siteKey: 'typed-key',
       secretKey: 'typed-secret',
-      threshold: 0.5,
       checkToken: 'browser-token',
     });
   });

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES } from '@evtivity/lib/record-status';
 import { sql } from 'drizzle-orm';
 import { db, paymentReconciliationRuns } from '@evtivity/database';
 import type { PaymentContext } from './context.js';
@@ -63,11 +64,7 @@ const BATCH_SIZE = 200;
 const PARALLEL_LOOKUPS = 10;
 
 /** Statuses of a record whose payments were captured. */
-const CAPTURED_STATUSES: ReadonlySet<PaymentStatus> = new Set([
-  'captured',
-  'partially_refunded',
-  'refunded',
-]);
+const CAPTURED_STATUSES: ReadonlySet<PaymentStatus> = new Set(COLLECTED_PAYMENT_STATUSES);
 
 function discrepancy(
   record: PaymentRecord,

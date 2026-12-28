@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { legalNameErrors } from '@/lib/legal-document-names';
 import { LEGAL_DOCUMENTS_KEY, legalDocumentProblemMessages } from '@/lib/legal-documents';
@@ -43,12 +44,19 @@ export function LegalDocumentRenameDialog({
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const savedToast = useSavedToast();
-  const [names, setNames] = useState<LegalDocumentNames>(loadedNames);
+  const [names, setNames, , base] = useLoadedValues<LegalDocumentNames>(loadedNames, undefined, {
+    recordId: open ? documentKey : 'closed',
+  });
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const mutation = useMutation({
-    mutationFn: (next: LegalDocumentNames) =>
-      api.patch(`/v1/legal-documents/${encodeURIComponent(documentKey)}`, { names: next }),
+    // The API changes the names that differ from the loaded ones (`base`): a
+    // language another user named meanwhile stays.
+    mutationFn: () =>
+      api.patch(`/v1/legal-documents/${encodeURIComponent(documentKey)}`, {
+        names: normalizeLegalNames(names),
+        base: { names: base },
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: LEGAL_DOCUMENTS_KEY });
       void queryClient.invalidateQueries({ queryKey: ['audit', 'setting'] });
@@ -58,7 +66,6 @@ export function LegalDocumentRenameDialog({
   });
 
   function changeOpen(next: boolean): void {
-    if (next) setNames(loadedNames);
     setHasSubmitted(false);
     mutation.reset();
     onOpenChange(next);
@@ -80,7 +87,7 @@ export function LegalDocumentRenameDialog({
             e.preventDefault();
             setHasSubmitted(true);
             if (Object.keys(errors).length > 0) return;
-            mutation.mutate(normalizeLegalNames(names));
+            mutation.mutate();
           }}
         >
           <DialogBody className="space-y-4">

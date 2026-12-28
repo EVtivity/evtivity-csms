@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import type { TFunction } from 'i18next';
+import { createInstance, type TFunction } from 'i18next';
+import de from '@/i18n/locales/de.json';
+import en from '@/i18n/locales/en.json';
+import es from '@/i18n/locales/es.json';
+import zh from '@/i18n/locales/zh.json';
+import zhTW from '@/i18n/locales/zh-TW.json';
 import {
   auditFieldChanges,
+  auditChoiceLabel,
   auditFieldLabel,
   humanizeFieldKey,
   isRedactedValue,
@@ -74,23 +80,122 @@ describe('auditFieldChanges', () => {
 
 describe('field labels', () => {
   it('humanizes stored keys', () => {
-    expect(humanizeFieldKey('carbonRegionCode')).toBe('Carbon region code');
-    expect(humanizeFieldKey('max_power_kw')).toBe('Max power kw');
-    expect(humanizeFieldKey('address.postalCode')).toBe('Address postal code');
-    expect(humanizeFieldKey('OCPPVersion')).toBe('Ocpp version');
+    expect(humanizeFieldKey('carbonRegionCode')).toBe('Carbon Region Code');
+    expect(humanizeFieldKey('max_power_kw')).toBe('Max Power Kw');
+    expect(humanizeFieldKey('address.postalCode')).toBe('Address Postal Code');
+    expect(humanizeFieldKey('OCPPVersion')).toBe('Ocpp Version');
   });
 
   it('uses a translation when one exists, else the humanized key', () => {
     const t = ((key: string, opts: { defaultValue: string }) =>
       key === 'audit.fields.name' ? 'Name' : opts.defaultValue) as unknown as TFunction;
     expect(auditFieldLabel(t, 'name')).toBe('Name');
-    expect(auditFieldLabel(t, 'siteId')).toBe('Site id');
+    expect(auditFieldLabel(t, 'siteId')).toBe('Site Id');
   });
+
+  it('names a field of a nested record after both, and a value per record by its id', async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    expect(auditFieldLabel(i18n.t, 'panel.voltageV')).toBe('Panel: Voltage (V)');
+    expect(auditFieldLabel(i18n.t, 'maxContinuousKw.pnl_a1b2c3d4e5f6')).toBe(
+      'Continuous Capacity (kW): pnl_a1b2c3d4e5f6',
+    );
+  });
+
+  it.each(Object.entries({ en, de, es, zh, 'zh-TW': zhTW }))(
+    'shows a fixed choice as its form does in %s',
+    async (lng, locale) => {
+      const i18n = createInstance();
+      await i18n.init({ lng, resources: { [lng]: { translation: locale } } });
+      const label = (key: string, value: unknown): string | null =>
+        auditChoiceLabel(i18n.t, key, value);
+      expect(label('siteType', 'parking_lot')).toBe(locale.sites.layoutSettings.siteTypeParkingLot);
+      expect(label('chargerPlacement', 'lot_edge')).toBe(
+        locale.sites.layoutSettings.chargerPlacementLotEdge,
+      );
+      expect(label('dataPlan', 'cellular')).toBe(locale.dataPlan.plans.cellular);
+      expect(label('strategy', 'priority_based')).toBe(locale.loadManagement.priorityBased);
+      expect(label('transformer.kind', 'step_down')).toBe(locale.loadManagement.kindStepDown);
+      expect(label('freeVendEnabled', false)).toBe(locale.common.no);
+      expect(label('stationMessageLanguage', 'de')).toBe('Deutsch');
+      expect(label('name', 'parking_lot')).toBeNull();
+    },
+  );
 
   it('recognizes the redaction markers', () => {
     expect(isRedactedValue('<redacted>')).toBe(true);
     expect(isRedactedValue('[redacted]')).toBe(true);
     expect(isRedactedValue('redacted')).toBe(false);
     expect(isRedactedValue(null)).toBe(false);
+  });
+});
+
+describe('labels of the rating of a unit', () => {
+  it.each(Object.entries({ en, de, es, zh, 'zh-TW': zhTW }))(
+    'are the ones of its form in %s',
+    async (lng, locale) => {
+      const i18n = createInstance();
+      await i18n.init({ lng, resources: { [lng]: { translation: locale } } });
+      expect(
+        ['maxCurrentA', 'phases', 'maxPowerKw', 'continuousLoadPercent'].map((key) =>
+          auditFieldLabel(i18n.t, `unitBudget.${key}`),
+        ),
+      ).toEqual([
+        locale.loadManagement.unitBudgetMaxCurrent,
+        locale.loadManagement.unitBudgetPhases,
+        locale.loadManagement.unitBudgetMaxPower,
+        locale.loadManagement.continuousLoad,
+      ]);
+      // The same key on a tariff is the limit of its sessions, not a fuse.
+      expect(auditFieldLabel(i18n.t, 'maxCurrentA')).toBe(locale.pricing.maxCurrent);
+    },
+  );
+});
+
+describe('labels of the electricity rate fields', () => {
+  const locales = { en, de, es, zh, 'zh-TW': zhTW };
+  // What the electricity rate routes store: an update flat, a new and a deleted rate nested.
+  const KEYS = [
+    'electricityRateId',
+    'ratePerKwh',
+    'restrictions',
+    'electricityRate.id',
+    'electricityRate.siteId',
+    'electricityRate.name',
+    'electricityRate.ratePerKwh',
+    'electricityRate.restrictions',
+    'electricityRate.priority',
+    'electricityRate.isDefault',
+    'electricityRate.createdAt',
+    'electricityRate.updatedAt',
+    'electricityCostCents',
+    'electricityCostsReplaced',
+    'electricityCostsFilled',
+    'sessionsWithoutElectricityCost',
+  ];
+
+  it.each(Object.entries(locales))('has a text for every field in %s', async (lng, locale) => {
+    const i18n = createInstance();
+    await i18n.init({ lng, resources: { [lng]: { translation: locale } } });
+    const labels = KEYS.map((key) => auditFieldLabel(i18n.t, key));
+    expect(labels).not.toContain('Rate Per Kwh');
+    for (const [i, key] of KEYS.entries()) {
+      expect(i18n.exists(`audit.fields.${key}`), key).toBe(true);
+      expect(labels[i]).not.toContain('returned an object');
+    }
+  });
+
+  it('writes the unit as the form does', async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    expect(auditFieldLabel(i18n.t, 'ratePerKwh')).toBe(en.sites.ratePerKwh);
+    expect(auditFieldLabel(i18n.t, 'electricityRate.ratePerKwh')).toBe(en.sites.ratePerKwh);
+  });
+
+  it('names the address and the state of a refused form as the form does', () => {
+    for (const locale of Object.values(locales)) {
+      expect(locale.audit.fields.address).toBe(locale.sites.address);
+      expect(locale.audit.fields.state).toBe(locale.sites.state);
+    }
   });
 });

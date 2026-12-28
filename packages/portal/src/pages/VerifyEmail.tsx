@@ -267,7 +267,7 @@ function CorrectEmailForm({
   }
 
   return (
-    <form className="w-full space-y-3" onSubmit={(e) => void save(e)}>
+    <form noValidate className="w-full space-y-3" onSubmit={(e) => void save(e)}>
       {error != null && <SaveError error={error} />}
       <FormField id="correct-email" label={t('auth.email')} as="custom">
         <EmailField id="correct-email" value={email} onChange={setEmail} />

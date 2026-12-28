@@ -6,6 +6,7 @@
 // newer version is skipped with a reason (kept in the draft as it was), and
 // writing refuses anything but a valid element of the current version.
 
+import { SHAPE_FAULT } from './geometry.js';
 import {
   ELEMENT_KINDS,
   ELEMENT_SCHEMAS,
@@ -75,6 +76,35 @@ export function readElement(
     return skip('invalid', `${kind}: ${parsed.error.issues[0]?.message ?? 'invalid'}`, raw);
   }
   return { ok: true, element: parsed.data };
+}
+
+/** Why an element cannot be stored, for the page to say in the user's language. */
+export type ElementFault =
+  | keyof typeof SHAPE_FAULT
+  /** A point lies more than `MAX_COORD_M` from the site. */
+  | 'tooFar'
+  /** A side is longer than `MAX_SIZE_M`. */
+  | 'tooLarge'
+  /** More than `MAX_POINTS` corners. */
+  | 'tooManyCorners'
+  | 'other';
+
+/** Why `ELEMENT_SCHEMAS` refuses an element. */
+export function elementFault(element: unknown): ElementFault {
+  if (!isRecord(element) || !isElementKind(element['kind'])) return 'other';
+  const parsed = ELEMENT_SCHEMAS[element['kind']].safeParse(element);
+  const issues = parsed.success ? [] : parsed.error.issues;
+  // Two crossed halves can cancel each other's area out: the crossing is named first.
+  for (const [fault, message] of Object.entries(SHAPE_FAULT)) {
+    if (issues.some((i) => i.message === message)) return fault as keyof typeof SHAPE_FAULT;
+  }
+  const [issue] = issues;
+  if (issue == null) return 'other';
+  if (issue.path[0] !== 'geometry') return 'other';
+  const at = issue.path.at(-1);
+  if (at === 'x' || at === 'z') return 'tooFar';
+  if (issue.code !== 'too_big') return 'other';
+  return at === 'points' ? 'tooManyCorners' : 'tooLarge';
 }
 
 export type WriteResult = { ok: true; element: DesignElement } | { ok: false; detail: string };

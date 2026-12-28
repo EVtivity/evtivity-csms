@@ -12,6 +12,7 @@ import { MoveDownIconButton } from '@/components/move-down-icon-button';
 import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { RestoreIconButton } from '@/components/restore-icon-button';
 import { RetireIconButton } from '@/components/retire-icon-button';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Collapsible } from '@/components/ui/collapsible';
@@ -29,7 +30,6 @@ import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentName,
   legalDocumentPath,
-  moveLegalDocumentKey,
   type LegalDocumentSummary,
 } from '@/lib/legal-documents';
 import { LegalDocumentAddDialog } from './LegalDocumentAddDialog';
@@ -69,7 +69,9 @@ export function LegalDocumentList({
   }
 
   const reorder = useMutation({
-    mutationFn: (keys: string[]) => api.put('/v1/legal-documents/order', { keys }),
+    // One document moves in the order stored now: a move another user made stays.
+    mutationFn: (move: { key: string; by: -1 | 1 }) =>
+      api.put('/v1/legal-documents/order', { move }),
     onSettled: invalidate,
   });
 
@@ -83,12 +85,7 @@ export function LegalDocumentList({
   });
 
   function move(key: string, by: -1 | 1): void {
-    const keys = moveLegalDocumentKey(
-      active.map((doc) => doc.key),
-      key,
-      by,
-    );
-    if (keys != null) reorder.mutate(keys);
+    reorder.mutate({ key, by });
   }
 
   const stop = (e: React.MouseEvent): void => {
@@ -104,16 +101,20 @@ export function LegalDocumentList({
           description={t('legalDocuments.description')}
           actions={
             canWrite && (
-              <CreateButton
-                access={canWrite}
-                label={t('legalDocuments.documents.add')}
-                disabled={atLimit}
-                title={atLimit ? t('legalDocuments.documents.limitReached') : undefined}
-                testId="legal-add-document"
-                onClick={() => {
-                  setAdding(true);
-                }}
-              />
+              <DisabledWithReason
+                reason={t('legalDocuments.documents.limitReached')}
+                active={atLimit}
+              >
+                <CreateButton
+                  access={canWrite}
+                  label={t('legalDocuments.documents.add')}
+                  disabled={atLimit}
+                  testId="legal-add-document"
+                  onClick={() => {
+                    setAdding(true);
+                  }}
+                />
+              </DisabledWithReason>
             )
           }
         />

@@ -298,3 +298,62 @@ describe('scheduled ChangeAvailability applies when the transaction ends (OCPP 1
     expect(trackedStatus(sim, 1)).toBe('Available');
   });
 });
+
+describe.each(['ocpp2.1', 'ocpp1.6'] as const)(
+  'the whole station with a running transaction (%s)',
+  (protocol) => {
+    const whole = (operative: boolean): Record<string, unknown> =>
+      protocol === 'ocpp1.6'
+        ? { connectorId: 0, type: operative ? 'Operative' : 'Inoperative' }
+        : { operationalStatus: operative ? 'Operative' : 'Inoperative' };
+
+    /** Three EVSEs, the first two charge. */
+    function station(): StationSimulator {
+      const config = makeConfig(protocol);
+      const evse = config.evses[0];
+      if (evse == null) throw new Error('no EVSE');
+      config.evses = [1, 2, 3].map((evseId) => ({ ...evse, evseId }));
+      const sim = new StationSimulator(config, txAwareSql());
+      Object.defineProperty(sim.client, 'sendCall', {
+        value: vi.fn(async () => ({ status: 'Accepted' })),
+        writable: true,
+      });
+      Object.defineProperty(sim.client, 'isConnected', { value: true, writable: true });
+      startInMemoryTransaction(sim, 1);
+      startInMemoryTransaction(sim, 2);
+      const contexts = (sim as unknown as { evseContexts: Map<number, TestEvseContext> })
+        .evseContexts;
+      contexts.set(3, {
+        state: 'Available',
+        authorizedToken: null,
+        authorizedTokenType: null,
+        transactionId: null,
+        remoteStartId: null,
+        cablePlugged: false,
+      });
+      return sim;
+    }
+    const statuses = (sim: StationSimulator) => [1, 2, 3].map((id) => trackedStatus(sim, id));
+
+    it('takes the idle EVSE out at once and each other one after its own transaction', async () => {
+      const sim = station();
+      expect((await invoke(sim, 'ChangeAvailability', whole(false)))['status']).toBe('Scheduled');
+      expect(statuses(sim)).toEqual(['Charging', 'Charging', 'Unavailable']);
+      await stopTransaction(sim, 1);
+      expect(statuses(sim)).toEqual(['Unavailable', 'Charging', 'Unavailable']);
+      await stopTransaction(sim, 2);
+      expect(statuses(sim)).toEqual(['Unavailable', 'Unavailable', 'Unavailable']);
+      expect((await invoke(sim, 'ChangeAvailability', whole(false)))['status']).toBe('Accepted');
+    });
+
+    it('gives the idle EVSE back at once when it becomes operative before the end', async () => {
+      const sim = station();
+      await invoke(sim, 'ChangeAvailability', whole(false));
+      expect((await invoke(sim, 'ChangeAvailability', whole(true)))['status']).toBe('Scheduled');
+      expect(statuses(sim)).toEqual(['Charging', 'Charging', 'Available']);
+      await stopTransaction(sim, 1);
+      // The change that waited is gone: the car is still plugged in.
+      expect(trackedStatus(sim, 1)).toBe(protocol === 'ocpp1.6' ? 'Finishing' : 'Occupied');
+    });
+  },
+);

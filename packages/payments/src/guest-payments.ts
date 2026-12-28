@@ -39,6 +39,7 @@ import {
   PaymentValidationError,
 } from './errors.js';
 import { EvseTakenError, evseTaken, lockEvseStarts, takeEvse } from './evse-start-claim.js';
+import { reservationAccess, type ReservationRefusal } from './reservation-access.js';
 import { cancelKey } from './idempotency-keys.js';
 import { cancelCall, captureCall, driveOpenCall } from './open-calls.js';
 import type { OpenCallOutcome } from './open-calls.js';
@@ -135,10 +136,15 @@ export type GuestHoldOutcome =
    */
   | { outcome: 'legal_required'; owed: OwedLegalDocument[]; holdReleased: boolean }
   /**
-   * Another guest's start, or a session, took the EVSE while this card was
-   * being held: the hold is cancelled and nothing is sent to the station.
+   * Another guest's start, a session or a reservation (`reservation`) took the
+   * EVSE while this card was being held: the hold is cancelled and nothing is
+   * sent to the station.
    */
-  | { outcome: 'evse_in_use'; holdReleased: boolean };
+  | {
+      outcome: 'evse_in_use';
+      holdReleased: boolean;
+      reservation: ReservationRefusal | null;
+    };
 
 /**
  * The guest's hold terms: the site (or global) hold, or, when that hold is
@@ -314,7 +320,7 @@ export async function authorizeGuestHold(
       );
       const holdReleased =
         paymentId == null || (await cancelQuietly(provider, paymentId, merchantReference, ctx));
-      return { outcome: 'evse_in_use', holdReleased };
+      return { outcome: 'evse_in_use', holdReleased, reservation: err.reservation };
     }
     ctx.logger.error(
       { err, paymentId, sessionToken: input.sessionToken },
@@ -607,10 +613,14 @@ export type GuestStartClaim =
   /** Another request already sent it (a replayed details step); the session runs or failed. */
   | { claim: 'already_requested' }
   /**
-   * Another start, or a session, has the EVSE: this guest session is
-   * failed and the caller cancels its hold (`rollbackGuestStart`).
+   * Another start, a session or a reservation (`reservation`) has the EVSE: this
+   * guest session is failed and the caller cancels its hold (`rollbackGuestStart`).
    */
-  | { claim: 'evse_in_use'; paymentId: string | null }
+  | {
+      claim: 'evse_in_use';
+      paymentId: string | null;
+      reservation: ReservationRefusal | null;
+    }
   /** No authorized, unexpired guest session under this token. */
   | { claim: 'not_startable' };
 
@@ -653,12 +663,15 @@ export async function claimGuestStart(sessionToken: string): Promise<GuestStartC
         ? { claim: 'already_requested' }
         : { claim: 'not_startable' };
     }
-    if (await evseTaken(tx, { ...place, sessionToken })) {
+    const taken = await evseTaken(tx, { ...place, sessionToken });
+    // The bank may have taken minutes: a reservation can keep the EVSE by now.
+    const reservation = taken ? null : (await reservationAccess(place, null, tx)).refusal;
+    if (taken || reservation != null) {
       await tx
         .update(guestSessions)
         .set({ status: 'failed', updatedAt: new Date() })
         .where(startable);
-      return { claim: 'evse_in_use', paymentId: waiting.paymentId };
+      return { claim: 'evse_in_use', paymentId: waiting.paymentId, reservation };
     }
     await tx
       .update(guestSessions)

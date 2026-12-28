@@ -20,7 +20,6 @@ import { ChartBody } from '@/components/charts/ChartBody';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useAuth, useHasPermission } from '@/lib/auth';
-import { API_BASE_URL } from '@/lib/config';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
@@ -135,6 +134,17 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
   const siteLimitKw = references?.siteLimitKw ?? null;
 
   const options = useMemo<ApexOptions>(() => {
+    // The axis reaches the site limit, else its line lies above the plot and is never seen.
+    const powerAxis = {
+      min: 0,
+      ...(siteLimitKw != null
+        ? {
+            max: (dataMax: number) =>
+              Math.max(Number.isFinite(dataMax) ? dataMax : 0, siteLimitKw * 1.05),
+            forceNiceScale: true,
+          }
+        : {}),
+    };
     const pointText = (point: AllocationPoint | null | undefined): string =>
       point == null
         ? ''
@@ -157,7 +167,12 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
       dataLabels: { enabled: false },
       // Left padding keeps the first time label in view (it was cut off at the plot edge).
       grid: { borderColor: getGridColor(isDark), strokeDashArray: 4, padding: { left: 24 } },
-      legend: { show: true, position: 'bottom', horizontalAlign: 'left' },
+      legend: {
+        show: true,
+        showForSingleSeries: true,
+        position: 'bottom',
+        horizontalAlign: 'left',
+      },
       annotations: {
         yaxis:
           siteLimitKw != null
@@ -188,7 +203,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
         },
       },
       yaxis: {
-        min: 0,
+        ...powerAxis,
         title: { text: t('charts.kW') },
         labels: { formatter: (val: number) => formatNumber(val, 0) },
       },
@@ -203,7 +218,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
             chart: { height: 360 },
             legend: { height: 48, fontSize: '11px' },
             xaxis: { tickAmount: 3, labels: { rotate: 0 } },
-            yaxis: { min: 0, title: { text: '' } },
+            yaxis: { ...powerAxis, title: { text: '' } },
           },
         },
       ],
@@ -260,7 +275,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
             label={t('loadManagement.chart.export')}
             onClick={() => {
               downloadApiFile(
-                `${API_BASE_URL}/v1/sites/${siteId}/load-management/allocations/export?${params}`,
+                `/v1/sites/${siteId}/load-management/allocations/export?${params}`,
                 `load-allocations-${siteId}.csv`,
               ).catch((err: unknown) => {
                 toast({ title: getErrorMessage(err, t), variant: 'destructive' });
@@ -279,7 +294,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
       <ChartBody
         state={{
           isLoading: seriesQuery.isLoading,
-          isError: seriesQuery.isError,
+          isError: seriesQuery.isLoadingError,
           onRetry: () => {
             void seriesQuery.refetch();
           },
@@ -302,7 +317,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
           parts={Array.isArray(timelineQuery.data?.parts) ? timelineQuery.data.parts : []}
           timezone={timezone}
           isLoading={timelineQuery.isLoading}
-          isError={timelineQuery.isError}
+          isError={timelineQuery.isLoadingError}
           onRetry={() => {
             void timelineQuery.refetch();
           }}

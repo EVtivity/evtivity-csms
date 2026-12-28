@@ -26,6 +26,7 @@ interface UsePaginatedQueryResult<T> {
   search: string;
   setSearch: (search: string) => void;
   isLoading: boolean;
+  /** The page could not be loaded and there is nothing to show; false while only a refresh failed. */
   isError: boolean;
   /** Loads the current page again (the Retry of a load error). */
   refetch: () => void;
@@ -96,7 +97,7 @@ export function usePaginatedQuery<T>(
   const {
     data: response,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: [...(typeof queryKey === 'string' ? [queryKey] : queryKey), url],

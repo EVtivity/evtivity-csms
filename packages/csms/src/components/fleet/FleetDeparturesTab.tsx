@@ -216,7 +216,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
         }
         bodyClassName="space-y-4"
         isLoading={departures.isLoading}
-        isError={departures.isError}
+        isError={departures.isLoadingError}
         onRetry={() => {
           void departures.refetch();
         }}
@@ -379,7 +379,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
         }
         bodyClassName="space-y-4"
         isLoading={schedules.isLoading}
-        isError={schedules.isError}
+        isError={schedules.isLoadingError}
         onRetry={() => {
           void schedules.refetch();
         }}

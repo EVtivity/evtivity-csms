@@ -35,6 +35,8 @@ import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { MfaChallenge } from '@/components/MfaChallenge';
 import { rememberReturnPath, safeReturnPath } from '@/lib/return-path';
 import { SaveError } from '@/components/ui/field-error';
+import { AlertTriangle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormField } from '@/components/ui/form-field';
 
 const DEV_AUTO_LOGIN = import.meta.env.VITE_PORTAL_AUTO_LOGIN;
@@ -89,6 +91,7 @@ export function Login(): React.JSX.Element {
   const mfaEnrollment = useAuth((s) => s.mfaEnrollment);
   const completeMfaLogin = useAuth((s) => s.completeMfaLogin);
   const isAuthenticated = useAuth((s) => s.isAuthenticated);
+  const signOutNotConfirmed = useAuth((s) => s.signOutNotConfirmed);
   const [passkeyMessage, setPasskeyMessage] = useState<PasskeyErrorText | null>(null);
   const [passkeyPending, setPasskeyPending] = useState(false);
   // Bumped to start the autofill prompt again after one ended.
@@ -326,6 +329,12 @@ export function Login(): React.JSX.Element {
   return (
     <AuthLayout recaptchaEnabled={securityPublic?.recaptchaEnabled}>
       <AuthCardHeader title={t('auth.signIn')}>
+        {signOutNotConfirmed && (
+          <Alert variant="warning" className="mt-2 text-left">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{t('auth.signOutNotConfirmed')}</AlertDescription>
+          </Alert>
+        )}
         {error != null && <SaveError className="mt-2">{t(error)}</SaveError>}
         {passkeyMessage != null && !passkeyMessage.quiet && (
           <SaveError className="mt-2">{passkeyMessage.message}</SaveError>

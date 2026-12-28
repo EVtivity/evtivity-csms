@@ -19,7 +19,7 @@ import {
   STATION_DISPLAY_STATES,
   stationDisplayState,
   type StationDisplayState,
-} from '@/lib/station-display-state';
+} from '@evtivity/lib/charger-status';
 import type { LayoutStation } from './StationCard';
 import { stationLayoutKindOf } from './site-layout-free';
 

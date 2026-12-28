@@ -25,7 +25,12 @@ export function OcppMessageLog({ stationDbId, timezone }: OcppMessageLogProps): 
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [actionFilter, setActionFilter] = useState('');
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['stations', stationDbId, 'ocpp-logs', page, limit, actionFilter],
     queryFn: () => {
       const params = new URLSearchParams({

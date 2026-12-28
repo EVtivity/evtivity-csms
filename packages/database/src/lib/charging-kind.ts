@@ -66,21 +66,40 @@ export async function loadStationEvseKinds(
   sql: postgres.Sql,
   stationUuid: string,
 ): Promise<Map<string, ChargingKind | 'mixed' | null>> {
+  return (await loadStationsEvseKinds(sql, [stationUuid])).get(stationUuid) ?? new Map();
+}
+
+/**
+ * `loadStationEvseKinds` of many stations in one query, by station. A station without an
+ * in-service EVSE is not in the map.
+ */
+export async function loadStationsEvseKinds(
+  sql: postgres.Sql,
+  stationUuids: readonly string[],
+): Promise<Map<string, Map<string, ChargingKind | 'mixed' | null>>> {
+  if (stationUuids.length === 0) return new Map();
   // LEFT JOIN: an EVSE without connectors comes back once with a null id.
-  const rows = await sql<Array<Omit<ConnectorRow, 'id'> & { id: string | null; evse_id: string }>>`
-    SELECT e.id AS evse_id, c.id, c.connector_type, c.max_power_kw::text AS max_power_kw
+  const rows = await sql<
+    Array<Omit<ConnectorRow, 'id'> & { id: string | null; station_id: string; evse_id: string }>
+  >`
+    SELECT e.station_id, e.id AS evse_id, c.id, c.connector_type,
+           c.max_power_kw::text AS max_power_kw
     FROM evses e
     LEFT JOIN connectors c ON c.evse_id = e.id AND c.retired_at IS NULL
-    WHERE e.station_id = ${stationUuid} AND e.retired_at IS NULL
+    WHERE e.station_id = ANY(${[...stationUuids]}::text[]) AND e.retired_at IS NULL
   `;
-  const byEvse = new Map<string, ConnectorRow[]>();
+  const byEvse = new Map<string, { stationId: string; connectors: ConnectorRow[] }>();
   for (const r of rows) {
-    const list = byEvse.get(r.evse_id) ?? [];
-    if (r.id != null) list.push({ ...r, id: r.id });
-    byEvse.set(r.evse_id, list);
+    const evse = byEvse.get(r.evse_id) ?? { stationId: r.station_id, connectors: [] };
+    if (r.id != null) evse.connectors.push({ ...r, id: r.id });
+    byEvse.set(r.evse_id, evse);
   }
-  const out = new Map<string, ChargingKind | 'mixed' | null>();
-  for (const [evse, list] of byEvse) out.set(evse, kindOfRows(list));
+  const out = new Map<string, Map<string, ChargingKind | 'mixed' | null>>();
+  for (const [evseUuid, evse] of byEvse) {
+    const kinds = out.get(evse.stationId) ?? new Map<string, ChargingKind | 'mixed' | null>();
+    kinds.set(evseUuid, kindOfRows(evse.connectors));
+    out.set(evse.stationId, kinds);
+  }
   return out;
 }
 

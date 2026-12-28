@@ -3,6 +3,7 @@
 
 import { useParams, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
+import { useElapsedTime } from '@/hooks/use-elapsed-time';
 import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
@@ -37,7 +38,7 @@ import { api, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { readStartKey } from '@/lib/guest-start-key';
 import { costContainsTax } from '@evtivity/lib/price-display';
-import { formatCents, formatEnergy, formatDate } from '@/lib/utils';
+import { formatCents, formatEnergy, formatDate, formatDuration } from '@/lib/utils';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { StopButton } from '@/components/stop-button';
 import type { SessionEndReason } from '@evtivity/lib/session-end-reason';
@@ -99,44 +100,6 @@ function statusLabel(status: string, t: (key: string) => string): string {
   }
 }
 
-function useElapsedTime(startedAt: string | null | undefined, isActive: boolean): string {
-  const [now, setNow] = useState(Date.now());
-
-  useEffect(() => {
-    if (!isActive || startedAt == null) return;
-    const interval = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(interval);
-    };
-  }, [isActive, startedAt]);
-
-  if (startedAt == null) return 'n/a';
-  const ms = (isActive ? now : Date.now()) - new Date(startedAt).getTime();
-  if (ms < 0) return 'n/a';
-  const totalSeconds = Math.floor(ms / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) return `${String(hours)}h ${String(minutes)}m`;
-  return `${String(minutes)}m ${String(seconds)}s`;
-}
-
-function formatStaticDuration(
-  startedAt: string | null | undefined,
-  endedAt: string | null | undefined,
-): string {
-  if (startedAt == null || endedAt == null) return 'n/a';
-  const ms = new Date(endedAt).getTime() - new Date(startedAt).getTime();
-  if (ms < 0) return 'n/a';
-  const totalMinutes = Math.round(ms / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) return `${String(hours)}h ${String(minutes)}m`;
-  return `${String(minutes)}m`;
-}
-
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
@@ -154,7 +117,7 @@ export function GuestSession(): React.JSX.Element {
   const {
     data: session,
     isLoading,
-    isError,
+    isRefetchError,
     error,
     refetch,
   } = useQuery({
@@ -343,7 +306,7 @@ export function GuestSession(): React.JSX.Element {
           />
         </div>
 
-        {isError && (
+        {isRefetchError && (
           <Alert variant="warning" role="status" data-testid="guest-connection-lost">
             <AlertTriangle className="h-4 w-4" />
             <AlertDescription>{t('guestSession.connectionLost')}</AlertDescription>
@@ -377,7 +340,7 @@ export function GuestSession(): React.JSX.Element {
           <StatTile
             icon={Clock}
             label={t('guestSession.duration')}
-            value={isActive ? elapsed : formatStaticDuration(session.startedAt, session.endedAt)}
+            value={isActive ? elapsed : formatDuration(session.startedAt, session.endedAt)}
           />
           <StatTile
             icon={ReceiptText}
@@ -392,7 +355,7 @@ export function GuestSession(): React.JSX.Element {
                 ? t('sessionDetail.free')
                 : session.currency != null
                   ? formatCents(costCents, session.currency)
-                  : 'n/a'
+                  : '-'
             }
           />
           <StatTile

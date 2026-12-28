@@ -283,7 +283,7 @@ export function SessionDetailsTab({
                 code={session.stoppedReason}
               />
             ) : (
-              '--'
+              '-'
             )}
           </Row>
           {session.reservationId != null && (

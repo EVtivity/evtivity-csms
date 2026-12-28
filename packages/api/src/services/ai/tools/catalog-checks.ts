@@ -10,6 +10,7 @@
 import type { AiCatalogOperation, AiCatalogTool, AiToolMethod } from './catalog-types.js';
 import { CASE_PINS } from './policy.js';
 import type { ToolPolicy } from './policy.js';
+import { takesNull } from './schema.js';
 import { isSecretShapedKey } from '@evtivity/ai/redact';
 
 const SPEC_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -172,6 +173,40 @@ function schemaFieldPaths(
     if (Array.isArray(list)) for (const child of list) out.push(...schemaFieldPaths(child, prefix));
   }
   return out;
+}
+
+/** The optional fields of an object schema that take null, at any depth, by path. */
+function optionalNullFields(schema: unknown, prefix = ''): string[] {
+  if (schema === null || typeof schema !== 'object') return [];
+  const node = schema as Record<string, unknown>;
+  const required = Array.isArray(node['required']) ? (node['required'] as unknown[]) : [];
+  const out: string[] = [];
+  for (const [name, child] of Object.entries(
+    (node['properties'] ?? {}) as Record<string, unknown>,
+  )) {
+    if (!required.includes(name) && takesNull(child)) out.push(`${prefix}${name}`);
+    out.push(...optionalNullFields(child, `${prefix}${name}.`));
+  }
+  out.push(...optionalNullFields(node['items'], `${prefix}[].`));
+  for (const key of ['anyOf', 'oneOf', 'allOf']) {
+    const list = node[key];
+    if (Array.isArray(list)) for (const v of list) out.push(...optionalNullFields(v, prefix));
+  }
+  return out;
+}
+
+/**
+ * No strict tool has a field that is optional and takes null: a strict model
+ * must send every field, so it cannot tell "leave it" from "clear it".
+ */
+export function strictNullProblems(tools: readonly AiCatalogTool[]): string[] {
+  return tools
+    .filter((tool) => tool.strict)
+    .flatMap((tool) =>
+      optionalNullFields(tool.validation).map(
+        (path) => `${tool.name}: strict, and '${path}' is optional and takes null`,
+      ),
+    );
 }
 
 function argumentNames(tool: AiCatalogTool): Set<string> {

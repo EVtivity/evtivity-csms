@@ -59,6 +59,11 @@ describe('getQueryKeysForEvent', () => {
     expect(hasKey(keys, ['ocpi-sessions'])).toBe(true);
   });
 
+  it('reloads the partner pages when a partner registers', () => {
+    const keys = getQueryKeysForEvent(makeEvent('roaming.partner.changed'));
+    expect(hasKey(keys, ['ocpi-partners'])).toBe(true);
+  });
+
   it('invalidates roaming CDRs on roaming.cdr.changed', () => {
     const keys = getQueryKeysForEvent(makeEvent('roaming.cdr.changed'));
     expect(hasKey(keys, ['ocpi-cdrs'])).toBe(true);
@@ -254,6 +259,14 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('displayMessage.updated'))).toEqual([]);
   });
 
+  it.each(['displayMessage.updated', 'reservation.changed', 'station.configurations'])(
+    '%s refreshes the open layout of its site',
+    (type) => {
+      const keys = getQueryKeysForEvent(makeEvent(type, { stationId: 'sta-1', siteId: 'S-1' }));
+      expect(hasKey(keys, ['sites', 'S-1', 'layout'])).toBe(true);
+    },
+  );
+
   it('station.chargingProfiles refreshes the station charging profiles', () => {
     expect(
       getQueryKeysForEvent(makeEvent('station.chargingProfiles', { stationId: 'sta-1' })),
@@ -371,6 +384,10 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('pricing.changed'))).toEqual([
       ['pricing-groups'],
       ['pricing-holidays'],
+      // The price displays of the open layout of any site.
+      ['sites'],
     ]);
+    const ofDriver = getQueryKeysForEvent(makeEvent('pricing.changed', { driverId: 'D-1' }));
+    expect(hasKey(ofDriver, ['sites'])).toBe(false);
   });
 });

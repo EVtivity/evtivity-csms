@@ -36,6 +36,7 @@ import {
 } from '@evtivity/lib';
 import {
   clearAutochargeCache,
+  clearFreeVendCache,
   clearLocalControllerSettingCache,
   clearSimSettingsCache,
   clearStationMessageSettingsCache,
@@ -130,8 +131,12 @@ export async function subscribeOcppEventSettingsInvalidation(
         log.info('Notification settings cache invalidated');
       }
       if (msg.kind === 'autocharge') {
-        // The autocharge.enabled setting or a site override changed.
+        // The autocharge.enabled setting or a site override changed, or a station moved.
         clearAutochargeCache();
+      }
+      if (msg.kind === 'free_vend') {
+        // A site was switched, or a station moved: the next start reads the new value.
+        clearFreeVendCache();
       }
       if (msg.kind === 'station_message') {
         // One-shot station messages render here.

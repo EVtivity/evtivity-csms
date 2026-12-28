@@ -54,7 +54,7 @@ export function PricingGroupScheduleTab({
   const {
     data: schedule,
     isLoading: scheduleLoading,
-    isError: scheduleError,
+    isLoadingError: scheduleError,
     refetch: refetchSchedule,
   } = useQuery({
     queryKey: ['tariff-schedule', groupId],

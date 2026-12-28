@@ -6,6 +6,7 @@
 // and today's layout. Lines and areas drop with a default size the handles
 // then reshape.
 
+import type { TFunction } from 'i18next';
 import { US_LOT_DIMENSIONS, type LotDimensions } from '../site-layout-grid';
 import {
   BUILDING_STYLES,
@@ -370,4 +371,31 @@ export function paletteElement(
     }
   })();
   return { ...base, ...g } as DesignElement;
+}
+
+/** The name of a tile. */
+export function tileName(tile: PaletteTile, t: TFunction): string {
+  if (tile.face != null) return t(`layoutDesigner.signFaces.${tile.face}`);
+  if (tile.style != null) return t(`layoutDesigner.buildingStyles.${tile.style}`);
+  if (tile.variant != null) return t(`layoutDesigner.tileVariants.${tile.variant}`);
+  return t(`layoutDesigner.kinds.${tile.kind}`);
+}
+
+/** What tells the tiles of one kind apart on a drawn element: its sign face, its style or its use. */
+function marksOf(e: DesignElement): string {
+  const { face, style, use } = e as { face?: string; style?: string; use?: string };
+  return [e.kind, face, style, use].join('|');
+}
+
+/** The tile of each set of marks. The plain tile wins over a variant with the same marks: an entrance is drawn as any lane. */
+const TILE_BY_MARKS: ReadonlyMap<string, PaletteTile> = new Map(
+  Object.values(PALETTE)
+    .flat()
+    .sort((a, b) => Number(a.variant == null) - Number(b.variant == null))
+    .map((tile) => [marksOf(paletteElement(tile, { x: 0, z: 0 }, 'tile', '')), tile]),
+);
+
+/** The tile an element is drawn from, null for one no tile draws. */
+export function tileOfElement(e: DesignElement): PaletteTile | null {
+  return TILE_BY_MARKS.get(marksOf(e)) ?? null;
 }

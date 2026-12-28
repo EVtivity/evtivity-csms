@@ -127,7 +127,9 @@ export function UserCreate(): React.JSX.Element {
     if (accessKind === 'fleets' && kind !== 'fleets') setSelectedFleetIds([]);
     setAccessKind(kind);
     setSelectedPermissions(permissionCatalog.defaultsFor(selectedRoleName));
-  }, [roleId, roles]);
+    // By name, not by the roles list: a list read again must not undo the
+    // permissions the user picked.
+  }, [selectedRoleName]);
   const createMutation = useMutation({
     mutationFn: async (body: {
       email: string;

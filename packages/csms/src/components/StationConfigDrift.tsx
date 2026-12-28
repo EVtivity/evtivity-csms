@@ -49,7 +49,11 @@ export function StationConfigDrift({
 }: StationConfigDriftProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const canRead = useHasPermission('settings.stationConfig:read');
-  const { data, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     // Under the key of the Configurations tab, so whatever refreshes the tab refreshes this too.
     queryKey: ['stations', stationId, 'configurations', 'drift'],
     queryFn: () => api.get<ConfigDriftItem[]>(`/v1/stations/${stationId}/config-drift`),

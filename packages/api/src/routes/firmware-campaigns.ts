@@ -253,7 +253,7 @@ const updateCampaignBody = z.object({
   firmwareChecksum: firmwareChecksumField.nullable().optional(),
   name: z.string().min(1).optional(),
   firmwareUrl: z.url().max(2000).optional(),
-  version: z.string().optional(),
+  version: z.string().nullable().optional().describe('Firmware version; null clears it'),
   retries: retriesField.nullable().optional(),
   retryInterval: retryIntervalField.nullable().optional(),
   installDateTime: installDateTimeField.nullable().optional(),

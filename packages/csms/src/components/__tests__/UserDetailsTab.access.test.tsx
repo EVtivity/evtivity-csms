@@ -99,8 +99,7 @@ describe('UserDetailsTab: the role decides the access', () => {
       expect(patchMock).toHaveBeenCalledTimes(1);
     });
     const body = patchMock.mock.calls[0]?.[1] as Record<string, unknown>;
-    expect(body).not.toHaveProperty('roleId');
-    expect(body).toMatchObject({ accessScope: 'fleets', fleetIds: ['flt_1'] });
+    expect(body).toEqual({});
   });
 
   it('offers a site role All Sites and Sites only', async () => {

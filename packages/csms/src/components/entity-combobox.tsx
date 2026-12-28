@@ -158,7 +158,7 @@ export function EntityCombobox<T extends { id: string }>({
         ? valueLabel
         : picked.data != null
           ? getLabel(picked.data)
-          : picked.isError
+          : picked.isLoadingError
             ? value
             : (valueLabel ?? '');
     return (
@@ -189,6 +189,7 @@ export function EntityCombobox<T extends { id: string }>({
       query={input}
       onQueryChange={setInput}
       items={items}
+      searched={results.data != null && search === input.trim()}
       getKey={(item) => item.id}
       placeholder={placeholder}
       aria-label={ariaLabel ?? (id == null ? placeholder : undefined)}

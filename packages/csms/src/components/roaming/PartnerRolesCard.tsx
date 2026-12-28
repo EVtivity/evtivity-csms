@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -41,12 +41,13 @@ export function PartnerRolesCard({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const approvedKey = [...approvedRoles].sort().join(',');
-  const [selected, setSelected] = useState<string[]>(approvedRoles);
-
-  // A save or another user's change reloads the partner: start from it again.
-  useEffect(() => {
-    setSelected(approvedKey === '' ? [] : approvedKey.split(','));
-  }, [approvedKey]);
+  // A pick stays when the partner is read again, and what another user approved
+  // or withdrew meanwhile applies to the list.
+  const [selected, setSelected, takeNextLoad, base] = useLoadedValues<string[]>(
+    approvedKey === '' ? [] : approvedKey.split(','),
+    undefined,
+    { recordId: partnerId },
+  );
 
   const declared = roleNamesOf(declaredRoles);
   const held = declared.filter((r) => !approvedRoles.includes(r));
@@ -54,8 +55,12 @@ export function PartnerRolesCard({
 
   const saveMutation = useMutation({
     mutationFn: (roles: string[]) =>
-      api.patch(`/v1/ocpi/partners/${partnerId}`, { approvedRoles: roles }),
-    onSuccess: () => {
+      api.patch(`/v1/ocpi/partners/${partnerId}`, {
+        approvedRoles: roles,
+        base: { approvedRoles: base },
+      }),
+    onSuccess: (_saved, roles) => {
+      takeNextLoad(roles);
       void queryClient.invalidateQueries({ queryKey: ['ocpi-partners'] });
       toast({ variant: 'success', title: t('roaming.partners.approvedRolesSaved') });
     },

@@ -5,6 +5,7 @@
 // snapshot of the depot system's sites. Pure: the services package reads the
 // snapshot from the database (features/vdv-463.md, "Charging information").
 
+import type { VdvProcessState } from '../charger-status/index.js';
 import type {
   Vdv463ChargingPointFaultCode,
   Vdv463ChargingPointStatus,
@@ -26,12 +27,7 @@ import type {
 } from './schemas.js';
 
 /** The process state from OCPP, before the plan's Queued and rejected states. */
-export type OcppProcessState =
-  | 'Preparing'
-  | 'Charging'
-  | 'SuspendedEV'
-  | 'SuspendedEVSE'
-  | 'Finishing';
+export type OcppProcessState = VdvProcessState;
 
 export interface PredictionSnapshot {
   minSocPercent: number | null;

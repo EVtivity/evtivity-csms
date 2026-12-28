@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
+import { stationAvailabilitySql, statusListSql } from '@evtivity/lib/charger-status/sql';
+import { DOWN_STATUSES } from '@evtivity/lib/charger-status';
 import { createId } from './id.js';
 
 // The only writer of connector status and station availability. Availability
@@ -13,52 +15,6 @@ import { createId } from './id.js';
 export type StationAvailability = 'available' | 'unavailable' | 'faulted';
 export type StationDisabledReason = 'operator' | 'security';
 export type StationFirmwareState = 'installing' | 'failed';
-export type StationStatusReason =
-  | 'operator_disabled'
-  | 'security_disabled'
-  | 'firmware_failed'
-  | 'station_faulted'
-  | 'connector_faulted'
-  | 'firmware_installing'
-  | 'station_unavailable';
-
-// A retired EVSE or connector is out of service: its reports never fault the
-// station.
-function connectorFaultedSql(stationAlias: string): string {
-  return `EXISTS (
-    SELECT 1 FROM connectors sc JOIN evses se ON se.id = sc.evse_id
-    WHERE se.station_id = ${stationAlias}.id AND sc.status = 'faulted'
-      AND se.retired_at IS NULL AND sc.retired_at IS NULL
-  )`;
-}
-
-// SQL CASE that computes availability for the charging_stations row aliased
-// `stationAlias`. Shared by this module and the API display status so the rule
-// exists once. The alias is a code constant, never user input.
-export function stationAvailabilitySql(stationAlias: string): string {
-  const s = stationAlias;
-  return `(CASE
-    WHEN ${s}.disabled_reason IS NOT NULL THEN 'unavailable'
-    WHEN ${s}.firmware_state = 'failed' OR ${s}.reported_status = 'faulted' OR ${connectorFaultedSql(s)} THEN 'faulted'
-    WHEN ${s}.firmware_state = 'installing' OR ${s}.reported_status = 'unavailable' THEN 'unavailable'
-    ELSE 'available'
-  END)`;
-}
-
-// SQL CASE for why the station is not available, null when it is.
-export function stationStatusReasonSql(stationAlias: string): string {
-  const s = stationAlias;
-  return `(CASE
-    WHEN ${s}.disabled_reason = 'operator' THEN 'operator_disabled'
-    WHEN ${s}.disabled_reason = 'security' THEN 'security_disabled'
-    WHEN ${s}.firmware_state = 'failed' THEN 'firmware_failed'
-    WHEN ${s}.reported_status = 'faulted' THEN 'station_faulted'
-    WHEN ${connectorFaultedSql(s)} THEN 'connector_faulted'
-    WHEN ${s}.firmware_state = 'installing' THEN 'firmware_installing'
-    WHEN ${s}.reported_status = 'unavailable' THEN 'station_unavailable'
-    ELSE NULL
-  END)`;
-}
 
 export interface AvailabilityChange {
   availabilityChanged: boolean;
@@ -446,36 +402,10 @@ export async function applyEvseChargingState(
     UPDATE connectors
     SET status = ${status}, status_reported_at = ${reportedAt}::timestamptz, updated_at = now()
     WHERE evse_id = ${evseUuid}
-      AND status NOT IN ('faulted', 'unavailable')
+      AND status NOT IN (${sql.unsafe(statusListSql(DOWN_STATUSES))})
       AND (status_reported_at IS NULL OR ${reportedAt}::timestamptz IS NULL
         OR ${reportedAt}::timestamptz >= status_reported_at)
     RETURNING id
   `;
   return rows.length > 0;
-}
-
-export interface StationLevelState {
-  disabledReason: string | null;
-  firmwareState: string | null;
-  reportedStatus: string | null;
-}
-
-// True when the whole station cannot charge: disabled, installing or failed
-// firmware, or the station reports itself unavailable or faulted. A faulted
-// connector is not included; it only blocks that connector.
-export function isStationLevelUnavailable(state: StationLevelState): boolean {
-  return (
-    state.disabledReason != null ||
-    state.firmwareState != null ||
-    state.reportedStatus === 'unavailable' ||
-    state.reportedStatus === 'faulted'
-  );
-}
-
-// SQL form of isStationLevelUnavailable for the charging_stations row aliased
-// `stationAlias`. Never NULL. The alias is a code constant, never user input.
-export function stationLevelUnavailableSql(stationAlias: string): string {
-  const s = stationAlias;
-  return `(${s}.disabled_reason IS NOT NULL OR ${s}.firmware_state IS NOT NULL
-    OR COALESCE(${s}.reported_status = 'unavailable' OR ${s}.reported_status = 'faulted', false))`;
 }

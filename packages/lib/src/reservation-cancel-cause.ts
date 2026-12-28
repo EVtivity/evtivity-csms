@@ -1,12 +1,32 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+/** Every reason a cancelled reservation can store (the database enum `reservation_cancel_reason`). */
+export const RESERVATION_CANCEL_REASONS = [
+  'driver_initiated',
+  'operator_manual',
+  'expired_no_show',
+  'station_rejected_occupied',
+  'station_rejected_other',
+  'station_offline_at_activation',
+  'evse_in_use_at_activation',
+  'station_faulted_at_activation',
+  'system_cleanup',
+  // The station never answered ReserveNow, or went offline or faulted while it held the EVSE.
+  'station_no_response',
+  'station_unavailable_during_hold',
+  // A maintenance window at its time (v0.1.57; older ones hold `system_cleanup`).
+  'maintenance',
+] as const;
+export type ReservationCancelReason = (typeof RESERVATION_CANCEL_REASONS)[number];
+
 /** Why a reservation was cancelled, as far as its driver needs to know. */
 export const RESERVATION_CANCEL_CAUSES = [
   'port_in_use',
   'station_unavailable',
   'not_confirmed',
   'not_available',
+  'maintenance',
   'operator',
 ] as const;
 export type ReservationCancelCause = (typeof RESERVATION_CANCEL_CAUSES)[number];
@@ -22,6 +42,7 @@ const CAUSES: Readonly<Record<string, ReservationCancelCause>> = {
   station_no_response: 'not_confirmed',
   // Dropped by the station, or cancelled by the system for a reason that is not the driver's.
   system_cleanup: 'not_available',
+  maintenance: 'maintenance',
   operator_manual: 'operator',
 };
 

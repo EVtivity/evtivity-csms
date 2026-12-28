@@ -15,7 +15,11 @@ const { state, tree, siteIdsMock, markSitePlanStaleMock } = vi.hoisted(() => {
     public readonly field: string;
     public readonly statusCode = 400;
     public readonly code = 'VALIDATION_ERROR';
-    constructor(message: string, field: string) {
+    constructor(
+      message: string,
+      field: string,
+      public readonly refusal?: { code: string; values?: Record<string, string> },
+    ) {
       super(message);
       this.field = field;
     }
@@ -278,7 +282,30 @@ describe('transformer routes', () => {
     });
   });
 
-  it('PATCH updates through the writer with the row it read and marks the plan stale', async () => {
+  it('PATCH answers a change its panels do not allow with the code and their names', async () => {
+    setupDbResults([transformerRow], []);
+    tree.updateTransformer.mockRejectedValue(
+      new tree.LoadTreeValidationError('It feeds Main', 'ratedKva', {
+        code: 'TRANSFORMER_FEEDS_PANEL',
+        values: { panels: 'Main' },
+      }),
+    );
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/sites/${SITE}/transformers/tfm_a`,
+      headers: auth,
+      payload: { ratedKva: null },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: 'It feeds Main',
+      code: 'TRANSFORMER_FEEDS_PANEL',
+      field: 'ratedKva',
+      details: { panels: 'Main' },
+    });
+  });
+
+  it('PATCH updates through the writer and marks the plan stale', async () => {
     setupDbResults([transformerRow], [{ id: 'pnl_a' }]);
     tree.updateTransformer.mockResolvedValue({ ...transformerRow, loadingLimitPercent: 80 });
     const res = await app.inject({
@@ -292,7 +319,6 @@ describe('transformer routes', () => {
       {
         siteId: SITE,
         transformerId: 'tfm_a',
-        existing: transformerRow,
         set: { loadingLimitPercent: 80, ratedKva: null },
       },
       caller,

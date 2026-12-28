@@ -17,7 +17,7 @@ import {
   useMeasurePlaces,
   type OverlayShape,
 } from './CanvasOverlay';
-import { placedLabels } from './label-places';
+import { labelRect, placedLabels, type Rect } from './label-places';
 import { SelectionActions } from './SelectionActions';
 import type { Appearance } from '@evtivity/lib/site-layout-design';
 import { measureRange } from './shape-ops';
@@ -42,14 +42,8 @@ export function gapLabelAt(from: Screen, to: Screen): Screen {
 }
 /** How far past the selection's right edge its turn handle stands, in meters. */
 const TURN_HANDLE_M = 1.5;
-/** Space between the selection and its bar, in px. */
-const BAR_GAP_PX = 12;
-/** The same past the measurements an item has round it. */
-const BAR_GAP_MEASURED_PX = 44;
-/** The bar's height (one row of icon buttons), in px. */
-const BAR_HEIGHT_PX = 44;
-/** The top of the stage the toolbar covers, in px: the bar goes under the selection rather than there. */
-const TOP_CLEAR_PX = 96;
+/** Half the size of a handle, in px. */
+const HANDLE_HALF_PX = 10;
 
 function pathOf(pts: readonly Screen[], closed: boolean): string {
   return (
@@ -61,7 +55,6 @@ function pathOf(pts: readonly Screen[], closed: boolean): string {
 export function SelectionOverlay({
   api,
   own,
-  topClearPx = TOP_CLEAR_PX,
   view: selectionView,
   box,
   count,
@@ -87,8 +80,6 @@ export function SelectionOverlay({
   api: DesignerSceneApi | null;
   /** What the canvas draws round the one selected item (`CanvasOverlay`). */
   own: OverlayShape | null;
-  /** The top of the stage the toolbar covers. */
-  topClearPx?: number | undefined;
   view: SelectionView | null;
   box: SelectBox | null;
   count: number;
@@ -151,17 +142,19 @@ export function SelectionOverlay({
         ]
           .map(screen)
           .filter((p): p is Screen => p != null);
-  const top = corners.length === 4 ? Math.min(...corners.map((p) => p.y)) : null;
-  const middleX =
-    corners.length === 4
-      ? (Math.min(...corners.map((p) => p.x)) + Math.max(...corners.map((p) => p.x))) / 2
-      : null;
-  // The bar goes over what the selection draws (its full height), else under it.
+  // What the selection draws (its full height), else its outline: the bar goes beside it.
   const drawn = view != null ? api.screenBoxOf(ids) : null;
-  const boxTop = drawn?.minY ?? top;
-  const boxBottom =
-    drawn?.maxY ?? (corners.length === 4 ? Math.max(...corners.map((p) => p.y)) : null);
-  const barX = drawn != null ? (drawn.minX + drawn.maxX) / 2 : middleX;
+  const drawnBox: Rect | null =
+    drawn != null
+      ? { left: drawn.minX, right: drawn.maxX, top: drawn.minY, bottom: drawn.maxY }
+      : corners.length === 4
+        ? {
+            left: Math.min(...corners.map((p) => p.x)),
+            right: Math.max(...corners.map((p) => p.x)),
+            top: Math.min(...corners.map((p) => p.y)),
+            bottom: Math.max(...corners.map((p) => p.y)),
+          }
+        : null;
   // The distances keep clear of the selected item's own handles and measurements.
   const covered =
     own == null
@@ -175,9 +168,34 @@ export function SelectionOverlay({
     gapEnds.map(({ g, x, y }) => ({ x, y, text: `${formatNumberUpTo(g.valueM, 2)} m` })),
     covered,
   );
-  const barGap = own != null && own.measures.length > 0 ? BAR_GAP_MEASURED_PX : BAR_GAP_PX;
-  const above = boxTop != null && boxTop - barGap - BAR_HEIGHT_PX >= topClearPx;
-  const barY = above ? boxTop - barGap : (boxBottom ?? 0) + barGap;
+  // The move and turn handles of several items. The turn handle stands past the right edge.
+  const groupHandles =
+    view == null || !handles || view.moving
+      ? []
+      : (['move', 'turn'] as const).flatMap((kind) => {
+          const z = (view.bounds.minZ + view.bounds.maxZ) / 2;
+          const x =
+            kind === 'move'
+              ? (view.bounds.minX + view.bounds.maxX) / 2
+              : view.bounds.maxX + TURN_HANDLE_M;
+          const at = screen({ x, z });
+          return at == null ? [] : [{ kind, at }];
+        });
+  // The bar keeps clear of every handle, measurement, distance and text of the selection.
+  const taken: Rect[] = [
+    ...covered,
+    ...gapPlaces.map((place) => place.rect),
+    ...groupHandles.map(({ at }) => ({
+      left: at.x - HANDLE_HALF_PX,
+      right: at.x + HANDLE_HALF_PX,
+      top: at.y - HANDLE_HALF_PX,
+      bottom: at.y + HANDLE_HALF_PX,
+    })),
+    ...(own?.texts ?? []).flatMap((f) => {
+      const at = screen(f.at);
+      return at == null ? [] : [labelRect(at.x, at.y, f.value)];
+    }),
+  ];
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" {...ownPress}>
@@ -268,39 +286,26 @@ export function SelectionOverlay({
           </div>
         );
       })}
-      {view != null &&
-        handles &&
-        !view.moving &&
-        (['move', 'turn'] as const).map((kind) => {
-          const mid = {
-            x: (view.bounds.minX + view.bounds.maxX) / 2,
-            z: (view.bounds.minZ + view.bounds.maxZ) / 2,
-          };
-          // The turn handle stands past the selection's right edge, clear of the action buttons.
-          const at = screen(
-            kind === 'move' ? mid : { x: view.bounds.maxX + TURN_HANDLE_M, z: mid.z },
-          );
-          if (at == null) return null;
-          return (
-            <button
-              key={kind}
-              type="button"
-              data-designer-ui
-              aria-label={t(`layoutDesigner.handles.${kind}`)}
-              title={t(`layoutDesigner.handles.${kind}`)}
-              className={HANDLE_CLASS[kind]}
-              style={{ left: at.x, top: at.y }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onHandleDown(kind, e);
-              }}
-            />
-          );
-        })}
-      {view != null && !view.moving && barX != null && boxTop != null && (
+      {groupHandles.map(({ kind, at }) => (
+        <button
+          key={kind}
+          type="button"
+          data-canvas-part
+          data-designer-ui
+          aria-label={t(`layoutDesigner.handles.${kind}`)}
+          title={t(`layoutDesigner.handles.${kind}`)}
+          className={HANDLE_CLASS[kind]}
+          style={{ left: at.x, top: at.y }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onHandleDown(kind, e);
+          }}
+        />
+      ))}
+      {view != null && !view.moving && drawnBox != null && (
         <SelectionActions
-          at={{ x: barX, y: barY }}
-          below={!above}
+          box={drawnBox}
+          taken={taken}
           count={count}
           grouped={grouped}
           pinned={pinned}

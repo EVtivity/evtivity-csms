@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FieldError } from './field-error';
 import { Input } from './input';
 import { PopoverListbox, popoverOptionClass } from './popover-listbox';
 
@@ -15,6 +17,11 @@ export interface SearchComboboxProps<T> {
   onQueryChange: (query: string) => void;
   /** The results for `query`; the caller searches (usually an API call). */
   items: readonly T[];
+  /**
+   * False while `items` is no answer to `query` (loading, failed, too few letters): only an
+   * answered search without a result says so in the list.
+   */
+  searched?: boolean | undefined;
   getKey: (item: T) => string;
   renderItem: (item: T) => React.ReactNode;
   onSelect: (item: T) => void;
@@ -47,6 +54,7 @@ export function SearchCombobox<T>({
   query,
   onQueryChange,
   items,
+  searched = true,
   getKey,
   renderItem,
   onSelect,
@@ -65,7 +73,29 @@ export function SearchCombobox<T>({
   const containerRef = React.useRef<HTMLDivElement>(null);
   const listRef = React.useRef<HTMLUListElement>(null);
   const listId = React.useId();
-  const shown = open && items.length > 0;
+  const noResults = searched && items.length === 0 && query.trim() !== '';
+  const shown = open && (items.length > 0 || noResults);
+  const { t } = useTranslation();
+  const [refused, setRefused] = React.useState(false);
+  // A pick clears the text, so text that is still there was never picked. A form that went on
+  // would leave it out without a word: a filter for one station then means every station.
+  const unpicked = query.trim() !== '';
+  const showUnpicked = refused && unpicked;
+
+  React.useEffect(() => {
+    const form = containerRef.current?.closest('form');
+    if (form == null || !unpicked) return;
+    function refuse(e: SubmitEvent): void {
+      if (e.target !== form) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setRefused(true);
+    }
+    form.addEventListener('submit', refuse, true);
+    return () => {
+      form.removeEventListener('submit', refuse, true);
+    };
+  }, [unpicked]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -119,14 +149,14 @@ export function SearchCombobox<T>({
 
   return (
     <div ref={containerRef} className={cn('relative', className)}>
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
       <Input
         id={id}
         value={query}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        aria-describedby={describedBy}
-        aria-invalid={invalid === true ? true : undefined}
+        aria-describedby={showUnpicked ? `${listId}-unpicked` : describedBy}
+        aria-invalid={invalid === true || showUnpicked ? true : undefined}
         autoFocus={autoFocus}
         disabled={disabled}
         role="combobox"
@@ -144,7 +174,11 @@ export function SearchCombobox<T>({
           setOpen(true);
         }}
         onKeyDown={handleKeyDown}
-        className={cn('pl-9', onClose != null && 'pr-9', invalid === true && 'border-destructive')}
+        className={cn(
+          'pl-9',
+          onClose != null && 'pr-9',
+          (invalid === true || showUnpicked) && 'border-destructive',
+        )}
       />
       {onClose != null && (
         <button
@@ -156,8 +190,23 @@ export function SearchCombobox<T>({
           <X className="h-4 w-4" />
         </button>
       )}
+      {showUnpicked && (
+        <FieldError id={`${listId}-unpicked`} className="mt-2">
+          {t('validation.pickFromList')}
+        </FieldError>
+      )}
       {shown && (
         <PopoverListbox ref={listRef} anchorRef={containerRef} id={listId}>
+          {noResults && (
+            <li
+              role="option"
+              aria-disabled="true"
+              aria-selected={false}
+              className="px-3 py-2 text-sm text-muted-foreground"
+            >
+              {t('common.noResults')}
+            </li>
+          )}
           {items.map((item, i) => (
             <li
               key={getKey(item)}

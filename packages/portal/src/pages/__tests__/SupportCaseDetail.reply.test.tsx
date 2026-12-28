@@ -128,6 +128,32 @@ describe('support case reply box', () => {
     expect(screen.queryByText('supportCases.reopenNote')).toBeNull();
   });
 
+  it('keeps what was typed while the message before it was on its way', async () => {
+    getMock.mockResolvedValue(supportCase());
+    let answer: (reply: unknown) => void = () => undefined;
+    postMock.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    const field = await screen.findByLabelText<HTMLTextAreaElement>(
+      'supportCases.messagePlaceholder',
+    );
+    fireEvent.change(field, { target: { value: 'Still not working' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.change(field, { target: { value: 'It is station 4' } });
+    const reads = getMock.mock.calls.length;
+    answer({ id: 9 });
+    await waitFor(() => {
+      expect(getMock.mock.calls.length).toBeGreaterThan(reads);
+    });
+    expect(field.value).toBe('It is station 4');
+  });
+
   it('sends on Enter and starts a new line on Shift+Enter', async () => {
     getMock.mockResolvedValue(supportCase());
     postMock.mockResolvedValue({ id: 9 });

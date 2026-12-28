@@ -72,7 +72,13 @@ import { cn } from '@/lib/utils';
 import { ManagedTabLink } from './ManagedTabLink';
 import { ToolButton } from './ToolButton';
 import type { ElementKind } from '@evtivity/lib/site-layout-design';
-import { PALETTE, PALETTE_TABS, type PaletteTab, type PaletteTile } from './palette-defaults';
+import {
+  PALETTE,
+  PALETTE_TABS,
+  tileName,
+  type PaletteTab,
+  type PaletteTile,
+} from './palette-defaults';
 
 /** The drag data type of a palette tile. */
 export const PALETTE_DRAG = 'application/x-evtivity-layout-element';
@@ -180,14 +186,6 @@ export function PaletteStrip({
   const { t } = useTranslation();
   const touch = useMediaQuery('(pointer: coarse)');
   const [tab, setTab] = useState<PaletteTab | 'power'>('spaces');
-  const name = (tile: PaletteTile): string =>
-    tile.face != null
-      ? t(`layoutDesigner.signFaces.${tile.face}`)
-      : tile.style != null
-        ? t(`layoutDesigner.buildingStyles.${tile.style}`)
-        : tile.variant != null
-          ? t(`layoutDesigner.tileVariants.${tile.variant}`)
-          : t(`layoutDesigner.kinds.${tile.kind}`);
   return (
     <div
       className={cn(
@@ -241,7 +239,7 @@ export function PaletteStrip({
       >
         {(tab === 'power' ? [] : PALETTE[tab]).map((tile) => {
           const Icon = TILE_ICON[tile.key] ?? Square;
-          const label = name(tile);
+          const label = tileName(tile, t);
           const picture = thumbnail?.(tile) ?? null;
           return (
             <Button

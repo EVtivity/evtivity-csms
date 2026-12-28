@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -20,6 +21,7 @@ import type { AvatarData } from '@/components/AccountAvatar';
 import { AvatarField } from '@/components/avatar/AvatarField';
 import { useToast } from '@/components/ui/toast';
 import { applyAvatarChoice, userAvatarPath, type AvatarChoice } from '@/lib/avatar';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { updateUserNeedsProof } from '@evtivity/lib/admin-equivalent';
@@ -37,7 +39,6 @@ import {
   offeredRoles,
   userAccessBody,
   userAccessKindOf,
-  type UserAccessKind,
 } from '@/components/user/UserAccessField';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { roleLabel } from '@/lib/role-label';
@@ -94,6 +95,32 @@ export interface UserDetailsTabProps {
   canAdminister: boolean;
 }
 
+function userForm(user: UserDetailUser) {
+  return {
+    email: user.email,
+    firstName: user.firstName ?? '',
+    lastName: user.lastName ?? '',
+    phone: user.phone ?? '',
+    roleId: user.roleId,
+    isActive: user.isActive,
+    accessKind: userAccessKindOf(user),
+    selectedSiteIds: user.siteIds,
+    selectedFleetIds: user.fleetIds ?? [],
+  };
+}
+
+function userBody(form: ReturnType<typeof userForm>) {
+  return {
+    email: form.email.trim(),
+    firstName: form.firstName,
+    lastName: form.lastName,
+    phone: form.phone.trim() || null,
+    roleId: form.roleId,
+    isActive: form.isActive,
+    access: userAccessBody(form.accessKind, form.selectedSiteIds, form.selectedFleetIds),
+  };
+}
+
 export function UserDetailsTab({
   user,
   userId,
@@ -111,15 +138,30 @@ export function UserDetailsTab({
   const canEditAvatar = useHasPermission('users:write');
 
   const [editing, setEditing] = useState(false);
-  const [email, setEmail] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [roleId, setRoleId] = useState('');
-  const [isActive, setIsActive] = useState(true);
-  const [accessKind, setAccessKind] = useState<UserAccessKind>('sites');
-  const [selectedSiteIds, setSelectedSiteIds] = useState<string[]>([]);
-  const [selectedFleetIds, setSelectedFleetIds] = useState<string[]>([]);
+  const [form, setForm, , base] = useLoadedValues(userForm(user), undefined, {
+    recordId: editing ? userId : 'closed',
+  });
+  const {
+    email,
+    firstName,
+    lastName,
+    phone,
+    roleId,
+    isActive,
+    accessKind,
+    selectedSiteIds,
+    selectedFleetIds,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setEmail = setField('email');
+  const setFirstName = setField('firstName');
+  const setLastName = setField('lastName');
+  const setPhone = setField('phone');
+  const setRoleId = setField('roleId');
+  const setIsActive = setField('isActive');
+  const setAccessKind = setField('accessKind');
+  const setSelectedSiteIds = setField('selectedSiteIds');
+  const setSelectedFleetIds = setField('selectedFleetIds');
   const featureFlags = useFeatureFlags();
   // The Fleet Manager role is offered only once Fleets is known to be on.
   const fleetEnabled = featureFlags.isLoaded && featureFlags.flags.fleetEnabled;
@@ -169,6 +211,8 @@ export function UserDetailsTab({
       hasAllSiteAccess?: boolean;
       siteIds?: string[];
       fleetIds?: string[];
+      /** The lists as loaded: the API applies the difference. */
+      base?: { siteIds?: string[]; fleetIds?: string[] };
       proof?: FactorProof;
     }) => api.patch<UserDetailUser>(`/v1/users/${userId}`, body),
     onError: (err: unknown) => {
@@ -182,15 +226,6 @@ export function UserDetailsTab({
   });
 
   function startEdit(): void {
-    setEmail(user.email);
-    setFirstName(user.firstName ?? '');
-    setLastName(user.lastName ?? '');
-    setPhone(user.phone ?? '');
-    setRoleId(user.roleId);
-    setIsActive(user.isActive);
-    setAccessKind(userAccessKindOf(user));
-    setSelectedSiteIds(user.siteIds);
-    setSelectedFleetIds(user.fleetIds ?? []);
     setProof(null);
     setProofFailure(null);
     setProofRound((n) => n + 1);
@@ -202,7 +237,7 @@ export function UserDetailsTab({
     const errors: Record<string, string> = {};
     if (canAdminister && email.trim() === '') {
       errors.email = t('validation.required');
-    } else if (canAdminister && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    } else if (canAdminister && !isEmailAddress(email.trim())) {
       errors.email = t('validation.email');
     }
     if (roleId.trim() === '') {
@@ -238,22 +273,31 @@ export function UserDetailsTab({
     e.preventDefault();
     setHasSubmittedEdit(true);
     if (Object.keys(editErrors).length > 0) return;
+    const edited = changedFields(userBody(form), userBody(base));
     if (!canAdminister) {
-      updateMutation.mutate({ firstName, lastName });
+      updateMutation.mutate({
+        ...(edited.firstName !== undefined ? { firstName } : {}),
+        ...(edited.lastName !== undefined ? { lastName } : {}),
+      });
       return;
     }
     if (needsProof && proof == null) return;
-    const trimmedEmail = email.trim();
+    const { email: editedEmail, access, ...fields } = edited;
     updateMutation.mutate({
       ...(needsProof && proof != null ? { proof } : {}),
-      ...(trimmedEmail.toLowerCase() !== user.email.toLowerCase() ? { email: trimmedEmail } : {}),
-      firstName,
-      lastName,
-      phone: phone.trim() || null,
-      // Only a changed role: the API replaces the permissions with the role defaults.
-      ...(roleId !== user.roleId ? { roleId } : {}),
-      isActive,
-      ...userAccessBody(accessKind, selectedSiteIds, selectedFleetIds),
+      ...fields,
+      ...(emailChanged && editedEmail !== undefined ? { email: editedEmail } : {}),
+      // The role and the access are checked together (the API replaces the
+      // permissions with the role defaults on a changed role).
+      ...(access === undefined && fields.roleId === undefined
+        ? {}
+        : fields.roleId !== undefined || accessKind !== base.accessKind || accessKind === 'all'
+          ? userAccessBody(accessKind, selectedSiteIds, selectedFleetIds)
+          : // The same kind of access: only the sites or fleets given or taken
+            // here, so one another person took away does not come back.
+            accessKind === 'fleets'
+            ? { fleetIds: selectedFleetIds, base: { fleetIds: base.selectedFleetIds } }
+            : { siteIds: selectedSiteIds, base: { siteIds: base.selectedSiteIds } }),
     });
   }
 

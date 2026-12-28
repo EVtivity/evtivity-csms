@@ -20,6 +20,7 @@ function setupDbResults(...results: unknown[][]) {
 function makeChain() {
   const chain: Record<string, unknown> = {};
   const methods = [
+    'for',
     'select',
     'from',
     'where',

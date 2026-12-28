@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
@@ -35,7 +36,7 @@ export interface AiDefaults {
   providers: AiProviderModels[];
 }
 
-const PROMPT_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'];
+const PROMPT_LANGUAGES: readonly string[] = UI_LANGUAGES;
 
 /** The prompt language for a UI language; anything else gets English. */
 export function aiPromptLanguage(language: string | undefined): string {

@@ -50,6 +50,9 @@ export interface LayoutReplayBarProps {
   onExit: () => void;
 }
 
+/** A hidden tab or a stalled page runs no step for a while: the replay goes on where it was. */
+const LONGEST_STEP_MS = 1000;
+
 export function LayoutReplayBar({
   date,
   onDateChange,
@@ -72,18 +75,23 @@ export function LayoutReplayBar({
   const today = zonedDay(new Date(), timezone);
   const earliest = zonedDay(new Date(Date.now() - REPLAY_MAX_DAYS * 86_400_000), timezone);
 
-  // Playing moves `speed` replayed minutes every real second, ten steps a second.
+  // Playing moves `speed` replayed minutes every real second, in up to ten steps. Each step
+  // counts the time that passed, since a slow drawing lets fewer of them run.
   const minuteRef = useRef(minute);
   minuteRef.current = minute;
   useEffect(() => {
     if (!playing) return;
+    let last = performance.now();
     const id = window.setInterval(() => {
-      const next = minuteRef.current + speed / 10;
+      const now = performance.now();
+      const next = minuteRef.current + (speed * Math.min(now - last, LONGEST_STEP_MS)) / 1000;
+      last = now;
       if (next >= lastMinute) {
         onMinuteChange(lastMinute);
         onPlayingChange(false);
         return;
       }
+      minuteRef.current = next;
       onMinuteChange(next);
     }, 100);
     return () => {

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { copyText } from '@/components/ui/clipboard';
+import { floatingHost } from '@/lib/floating-host';
 
 /** How long a copy control shows its check mark and the Copied bubble. */
 const COPIED_FEEDBACK_MS = 2000;
@@ -25,7 +26,11 @@ export function useCopyFeedback<T extends HTMLElement>(): {
   const { t } = useTranslation();
   const ref = useRef<T | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [pos, setPos] = useState<{
+    x: number;
+    y: number;
+    container: HTMLElement;
+  } | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(
@@ -37,9 +42,15 @@ export function useCopyFeedback<T extends HTMLElement>(): {
 
   const copy = useCallback((text: string) => {
     const show = (didFail: boolean): void => {
-      const rect = ref.current?.getBoundingClientRect();
+      const el = ref.current;
+      const rect = el?.getBoundingClientRect();
+      const container = el instanceof HTMLElement ? floatingHost(el).container : document.body;
       setFailed(didFail);
-      setPos(rect != null ? { x: rect.right, y: rect.top + rect.height / 2 } : { x: 0, y: 0 });
+      setPos({
+        x: rect?.right ?? 0,
+        y: rect != null ? rect.top + rect.height / 2 : 0,
+        container,
+      });
       if (timer.current != null) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
         setPos(null);
@@ -67,7 +78,7 @@ export function useCopyFeedback<T extends HTMLElement>(): {
           >
             {failed ? t('common.copyFailed') : t('common.copied')}
           </div>,
-          document.body,
+          pos.container,
         )
       : null;
 

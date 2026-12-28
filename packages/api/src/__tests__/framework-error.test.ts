@@ -40,6 +40,13 @@ async function build(): Promise<FastifyInstance> {
   instance.get('/denied', () => {
     throw Object.assign(new Error('No Authorization was found in request.headers'), {
       statusCode: 401,
+      code: 'FST_JWT_NO_AUTHORIZATION_IN_HEADER',
+    });
+  });
+  instance.get('/provider', () => {
+    throw Object.assign(new Error('Invalid API Key provided'), {
+      statusCode: 401,
+      code: 'api_key_expired',
     });
   });
   instance.get('/limited', () => {
@@ -112,6 +119,14 @@ describe('framework error codes', () => {
       429,
       'RATE_LIMITED',
     ]);
+  });
+
+  it('gives the 401 of another service not as the end of the session', async () => {
+    const res = await (await build()).inject({ method: 'GET', url: '/provider' });
+    expect([res.statusCode, res.json<{ code: string }>().code]).toEqual([500, 'INTERNAL_ERROR']);
+    expect(frameworkClientError(Object.assign(new Error('no'), { statusCode: 401 }))).toBeNull();
+    const signature = { statusCode: 401, code: 'FAST_JWT_MISSING_SIGNATURE' };
+    expect(frameworkClientError(Object.assign(new Error('no'), signature))?.status).toBe(401);
   });
 
   it('leaves server errors to the caller', () => {

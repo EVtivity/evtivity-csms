@@ -29,6 +29,7 @@ import { ListPageHeader } from '@/components/ui/list-page-header';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
@@ -94,13 +95,13 @@ function FleetNamesCell({ user }: { user: User }): React.JSX.Element {
   );
 }
 
+const FILTER_KEYS = ['roleId', 'status', 'accessScope'] as const;
+
 export function UsersPage(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [filterRoleId, setFilterRoleId] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterAccess, setFilterAccess] = useState('');
+  const urlFilters = useUrlFilters(FILTER_KEYS);
   // A site-restricted user never sees a fleet user, so it gets no access filter.
   const showAccessFilter = useHasAllSiteAccess();
   // Resend Invite needs users:write, as the API.
@@ -122,9 +123,9 @@ export function UsersPage(): React.JSX.Element {
     'users',
     '/v1/users',
     {
-      roleId: filterRoleId,
-      status: filterStatus,
-      accessScope: filterAccess,
+      roleId: urlFilters.values.roleId,
+      status: urlFilters.values.status,
+      accessScope: urlFilters.values.accessScope,
       ...listSort.params,
     },
     { search: listSearch },
@@ -209,9 +210,9 @@ export function UsersPage(): React.JSX.Element {
             <FormField id="field-users-role" label={t('users.role')} as="custom">
               <Select
                 aria-label={t('users.role')}
-                value={filterRoleId}
+                value={urlFilters.values.roleId}
                 onChange={(e) => {
-                  setFilterRoleId(e.target.value);
+                  urlFilters.set({ roleId: e.target.value });
                 }}
               >
                 <option value="">{t('users.allRoles')}</option>
@@ -225,9 +226,9 @@ export function UsersPage(): React.JSX.Element {
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
-                value={filterStatus}
+                value={urlFilters.values.status}
                 onChange={(e) => {
-                  setFilterStatus(e.target.value);
+                  urlFilters.set({ status: e.target.value });
                 }}
               >
                 <option value="">{t('users.allStatuses')}</option>
@@ -239,9 +240,9 @@ export function UsersPage(): React.JSX.Element {
               <FormField id="field-users-access" label={t('users.access.label')} as="custom">
                 <Select
                   aria-label={t('users.access.label')}
-                  value={filterAccess}
+                  value={urlFilters.values.accessScope}
                   onChange={(e) => {
-                    setFilterAccess(e.target.value);
+                    urlFilters.set({ accessScope: e.target.value });
                   }}
                 >
                   <option value="">{t('users.access.allScopes')}</option>
@@ -253,9 +254,9 @@ export function UsersPage(): React.JSX.Element {
           </>
         );
         const activeFilterCount =
-          (filterRoleId !== '' ? 1 : 0) +
-          (filterStatus !== '' ? 1 : 0) +
-          (filterAccess !== '' ? 1 : 0);
+          (urlFilters.values.roleId !== '' ? 1 : 0) +
+          (urlFilters.values.status !== '' ? 1 : 0) +
+          (urlFilters.values.accessScope !== '' ? 1 : 0);
         return (
           <Card>
             <CardContent className="p-4">
@@ -265,9 +266,7 @@ export function UsersPage(): React.JSX.Element {
                 filters={filters}
                 activeCount={activeFilterCount}
                 onClearAll={() => {
-                  setFilterRoleId('');
-                  setFilterStatus('');
-                  setFilterAccess('');
+                  urlFilters.clear();
                 }}
                 gridClassName={showAccessFilter ? 'md:grid-cols-4' : 'md:grid-cols-3'}
               />

@@ -12,8 +12,12 @@ import { RevenueChart } from '@/components/charts/RevenueChart';
 import { PopularTimesChart } from '@/components/charts/PopularTimesChart';
 import { StationUptimeChart } from '@/components/charts/StationUptimeChart';
 import { DateRangeControl } from '@/components/DateRangeControl';
+import { ChartBody, queryState } from '@/components/charts/ChartBody';
+import { ChartCard } from '@/components/charts/ChartCard';
+import { CHART_MAX_RANGE_DAYS } from '@/lib/date-range';
 import { useDateRange } from '@/hooks/useDateRange';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
 import {
   formatCents,
@@ -91,6 +95,7 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
         days={range.days}
         from={range.customFrom}
         to={range.customTo}
+        maxRangeDays={CHART_MAX_RANGE_DAYS}
         onPresetChange={range.handlePreset}
         onCustomChange={range.handleCustom}
       />
@@ -100,7 +105,8 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
   const {
     data: metrics,
     isLoading: metricsLoading,
-    isError: metricsError,
+    isLoadingError: metricsError,
+    error: metricsFailure,
     refetch: refetchMetrics,
   } = useQuery({
     queryKey: [resource, id, 'metrics'],
@@ -108,14 +114,14 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
     refetchInterval: 60_000,
   });
 
-  const { data: meterData } = useQuery({
+  const power = useQuery({
     queryKey: [resource, id, 'meter-values'],
     queryFn: () =>
       api.get<MeterValueSeries[]>(`${base}/meter-values?hours=24&measurand=Power.Active.Import`),
     refetchInterval: 30_000,
   });
 
-  const { data: energyData } = useQuery({
+  const energy = useQuery({
     queryKey: [resource, id, 'energy-history', energyRange.dateQuery],
     queryFn: () =>
       api.get<{ date: string; energyWh: number }[]>(
@@ -123,7 +129,7 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
       ),
   });
 
-  const { data: revenueData } = useQuery({
+  const revenue = useQuery({
     queryKey: [resource, id, 'revenue-history', revenueRange.dateQuery],
     queryFn: () =>
       api.get<{ date: string; revenueCents: number | null; sessionCount: number }[]>(
@@ -131,7 +137,7 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
       ),
   });
 
-  const { data: popularTimesData } = useQuery({
+  const popularTimes = useQuery({
     queryKey: [resource, id, 'popular-times'],
     queryFn: () =>
       api.get<{ dow: number; hour: number; avgSessions: number }[]>(
@@ -139,19 +145,44 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
       ),
   });
 
-  const { data: uptimeData } = useQuery({
+  const uptime = useQuery({
     queryKey: [resource, id, 'uptime-history'],
     queryFn: () =>
       api.get<{ date: string; uptimePercent: number }[]>(`${base}/uptime-history?days=30`),
     enabled: kind === 'station',
   });
 
+  // The site or station is gone: one message, no cards of a record that has no numbers.
+  if (metricsError && metricsFailure instanceof ApiError && metricsFailure.status === 404) {
+    return (
+      <TabPanel
+        title={t(kind === 'station' ? 'stations.metrics' : 'sites.metrics')}
+        isError
+        errorMessage={getErrorMessage(metricsFailure, t)}
+      />
+    );
+  }
+
+  /** The card of a chart that could not be read. The charts without data show no card at all. */
+  function failedChart(title: string, query: Parameters<typeof queryState>[0]): React.JSX.Element {
+    return (
+      <ChartCard title={title}>
+        <ChartBody state={queryState(query)} isEmpty={false} emptyText="">
+          {null}
+        </ChartBody>
+      </ChartCard>
+    );
+  }
+
   return (
     <>
       <TabPanel
         title={t(kind === 'station' ? 'stations.metrics' : 'sites.metrics')}
+        description={
+          metrics != null ? t('metrics.periodNote', { months: metrics.periodMonths }) : undefined
+        }
         isLoading={metricsLoading}
-        isError={metricsError && metrics == null}
+        isError={metricsError}
         onRetry={() => {
           void refetchMetrics();
         }}
@@ -269,13 +300,19 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
       </TabPanel>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {meterData != null && <StationPowerChart data={meterData} />}
-        <StationEnergyChart data={energyData ?? []} actions={dateControl(energyRange)} />
+        {power.isLoadingError && failedChart(t('charts.powerKw'), power)}
+        {power.data != null && <StationPowerChart data={power.data} />}
+        <StationEnergyChart
+          data={energy.data ?? []}
+          state={queryState(energy)}
+          actions={dateControl(energyRange)}
+        />
       </div>
 
       {canReadPayments && (
         <RevenueChart
-          data={(revenueData ?? []).map((d) => ({ ...d, revenueCents: d.revenueCents ?? 0 }))}
+          data={(revenue.data ?? []).map((d) => ({ ...d, revenueCents: d.revenueCents ?? 0 }))}
+          state={queryState(revenue)}
           currency={metrics?.currency}
           currencyError={metricsError}
           onRetry={() => {
@@ -285,12 +322,14 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
         />
       )}
 
-      {kind === 'station' && uptimeData != null && uptimeData.length > 0 && (
-        <StationUptimeChart data={uptimeData} />
+      {uptime.isLoadingError && failedChart(t('charts.uptimePerDay'), uptime)}
+      {kind === 'station' && uptime.data != null && uptime.data.length > 0 && (
+        <StationUptimeChart data={uptime.data} />
       )}
 
-      {popularTimesData != null && popularTimesData.length > 0 && (
-        <PopularTimesChart data={popularTimesData} />
+      {popularTimes.isLoadingError && failedChart(t('charts.popularTimes'), popularTimes)}
+      {popularTimes.data != null && popularTimes.data.length > 0 && (
+        <PopularTimesChart data={popularTimes.data} />
       )}
     </>
   );

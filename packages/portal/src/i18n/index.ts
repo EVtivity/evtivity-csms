@@ -3,6 +3,7 @@
 
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
+import { DRIVER_STATUS_LABELS, withStatusLabels } from '@evtivity/lib/charger-status';
 import { initialUiLanguage, isUiLanguage } from '@evtivity/lib/languages';
 import en from './locales/en.json';
 
@@ -30,7 +31,7 @@ i18n.on('languageChanged', (lng: string) => {
 
 void i18n.use(initReactI18next).init({
   resources: {
-    en: { translation: en },
+    en: { translation: withStatusLabels(en, DRIVER_STATUS_LABELS.en) },
   },
   lng: savedLanguage,
   fallbackLng: {
@@ -56,8 +57,12 @@ export async function loadLanguage(requested: string): Promise<void> {
     await i18n.changeLanguage(lang);
     return;
   }
-  const module = (await import(`./locales/${lang}.json`)) as { default: Record<string, unknown> };
-  i18n.addResourceBundle(lang, 'translation', module.default);
+  const module = (await import(`./locales/${lang}.json`)) as { default: { status: object } };
+  i18n.addResourceBundle(
+    lang,
+    'translation',
+    withStatusLabels(module.default, DRIVER_STATUS_LABELS[lang]),
+  );
   await i18n.changeLanguage(lang);
 }
 

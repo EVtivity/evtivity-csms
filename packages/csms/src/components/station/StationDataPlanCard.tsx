@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { DATA_PLANS, isDataPlan } from '@evtivity/lib/station-data-plan';
@@ -37,13 +38,16 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('stations:write');
   const current = station.dataPlan ?? '';
-  const [choice, setChoice] = useState<string>(current);
+  const [{ choice }, setForm, takeNextLoad] = useLoadedValues({ choice: current }, undefined, {
+    recordId: station.id,
+  });
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const saveMutation = useMutation({
     mutationFn: (dataPlan: DataPlan | null) =>
       api.patch(`/v1/stations/${station.id}`, { dataPlan }),
     onSuccess: () => {
+      takeNextLoad({ choice });
       savedToast();
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['stations', station.id] });
@@ -80,7 +84,7 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
                 id="station-data-plan"
                 value={choice}
                 onChange={(e) => {
-                  setChoice(e.target.value);
+                  setForm({ choice: e.target.value });
                 }}
               >
                 {DATA_PLANS.map((plan) => (

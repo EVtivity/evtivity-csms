@@ -15,5 +15,6 @@ export function migrationFileProblems(contents: string): string[];
 export function applyMigrationFile(
   sql: MigrationSql,
   file: { contents: string; hash: string; when: number },
+  waitMs?: number,
 ): Promise<void>;
 export function lockMigrations(sql: MigrationSql): Promise<void>;

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { RESERVATION_CANCEL_REASONS } from '@evtivity/lib/reservation-cancel-cause';
 import { describe, expect, it } from 'vitest';
 import {
   DRIVER_ACTION_CODES,
@@ -27,22 +28,6 @@ function flatten(node: unknown, prefix = ''): string[] {
     flatten(v, prefix === '' ? k : `${prefix}.${k}`),
   );
 }
-
-// Every reason of the reservation_cancel_reason enum, with the two that lane
-// R1 adds in migration 0450.
-const CANCEL_REASONS = [
-  'driver_initiated',
-  'operator_manual',
-  'expired_no_show',
-  'station_rejected_occupied',
-  'station_rejected_other',
-  'station_no_response',
-  'station_offline_at_activation',
-  'evse_in_use_at_activation',
-  'station_faulted_at_activation',
-  'station_unavailable_during_hold',
-  'system_cleanup',
-];
 
 describe('portal driver AI and reservation locale keys (v0.1.45, lane K1)', () => {
   it('has a text for every notice version the server accepts, the same keys in every locale', () => {
@@ -77,7 +62,7 @@ describe('portal driver AI and reservation locale keys (v0.1.45, lane K1)', () =
         'sentToTeam',
       ].map((k) => `supportCases.ai.${k}`),
       ...flatten(value(en, 'supportCases.ai.notice')).map((k) => `supportCases.ai.notice.${k}`),
-      ...CANCEL_REASONS.map((r) => `reservations.cancelReason.${r}`),
+      ...RESERVATION_CANCEL_REASONS.map((r) => `reservations.cancelReason.${r}`),
       'errors.DRIVER_AI_NOTICE_OUTDATED',
       'errors.SUPPORT_CASE_AI_NOT_AWAITING_FEEDBACK',
     ];

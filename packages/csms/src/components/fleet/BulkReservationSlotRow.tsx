@@ -92,10 +92,13 @@ export function BulkReservationSlotRow({
       onChange({ ...slot, connectorKey: '' });
       return;
     }
-    if (connectorsQuery.isSuccess && !connectorOptions.some((o) => o.key === slot.connectorKey)) {
+    if (
+      connectorsQuery.data != null &&
+      !connectorOptions.some((o) => o.key === slot.connectorKey)
+    ) {
       onChange({ ...slot, connectorKey: '' });
     }
-  }, [slot.station?.id, connectorsQuery.isSuccess, slot, onChange, connectorOptions]);
+  }, [slot.station?.id, connectorsQuery.data, slot, onChange, connectorOptions]);
 
   return (
     <div className="rounded-md border p-3 space-y-3">
@@ -126,13 +129,13 @@ export function BulkReservationSlotRow({
               <Select disabled aria-label={t('reservations.connector')}>
                 <option value="">{t('reservations.selectStationFirst')}</option>
               </Select>
-            ) : connectorsQuery.isError ? (
+            ) : connectorsQuery.isLoadingError ? (
               <ErrorState
                 onRetry={() => {
                   void connectorsQuery.refetch();
                 }}
               />
-            ) : !connectorsQuery.isSuccess ? (
+            ) : connectorsQuery.data == null ? (
               <Select disabled aria-label={t('reservations.connector')}>
                 <option value="">{t('common.loading')}</option>
               </Select>

@@ -292,7 +292,7 @@ describe('Load management site scope', () => {
 
   describe('GET /sites/:siteId/panels/:panelId/circuits', () => {
     it('filters circuits to a panel of the URL site', async () => {
-      setupDbResults([]);
+      setupDbResults([{ id: 'pnl_b' }], []);
       const res = await app.inject({
         method: 'GET',
         url: '/sites/sit_a/panels/pnl_b/circuits',

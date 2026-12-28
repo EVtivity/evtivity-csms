@@ -34,6 +34,9 @@ import {
   WEB_PAYMENT_SETTING_DEFAULTS,
 } from './web-payment-settings.js';
 
+/** The longest payment terms of the company and of a fleet. */
+export const INVOICE_PAYMENT_TERMS_MAX_DAYS = 365;
+
 /** What a number setting takes. The page, the API and the seed read it here. */
 export interface NumberSettingRule {
   min: number;
@@ -59,7 +62,7 @@ const RULES: Readonly<Record<string, NumberSettingRule>> = {
   'guest.startsPerIpPerHour': { min: 0, max: 10_000, default: 30 },
   // 0: idle fees start at once. At most one day.
   'idling.gracePeriodMinutes': { min: 0, max: 1440, default: 30 },
-  'invoice.paymentTermsDays': { min: 0, max: 365, default: 30 },
+  'invoice.paymentTermsDays': { min: 0, max: INVOICE_PAYMENT_TERMS_MAX_DAYS, default: 30 },
   'ocpp.offlineCommandTtlHours': { min: 1, max: 8760, default: 24 },
   'payments.platformFeePercent': { min: 0, max: 100, decimal: true, default: 0 },
   'payments.preAuthAmountCents': {

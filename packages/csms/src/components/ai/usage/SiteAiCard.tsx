@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
@@ -12,11 +13,10 @@ import { FormField } from '@/components/ui/form-field';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
-import { aiRequestErrorText } from '../ai-error-text';
 import { UsageBar } from './UsageBar';
 import { SavedMessage } from '@/components/saved-message';
 import { AI_USAGE_KEY, useAiCostFormatter, useSiteAiUsage } from './usage-api';
-import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 
 /** The site PATCH bound (`routes/sites.ts`). */
 const MAX_SITE_BUDGET = 1_000_000_000_000;
@@ -57,17 +57,23 @@ export function SiteAiCard({
   // The budget overrides the company AI budget setting, so it also needs settings.ai:write.
   const canWriteAi = useHasPermission('settings.ai:write');
   const canEdit = allSites && canWriteSites && canWriteAi;
+  const missingAreas = [
+    ...(canWriteSites ? [] : [t('users.permissionGroups.sites')]),
+    ...(canWriteAi ? [] : [t('users.permissionGroups.settings.ai')]),
+  ];
   const { data: usage, isError: usageError } = useSiteAiUsage(siteId, canReadUsage);
   const formatCost = useAiCostFormatter();
 
   const stored = site.aiMonthlyTokenBudget;
   const storedText = stored == null ? '' : String(stored);
-  const [budget, setBudget] = useState(storedText);
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  useEffect(() => {
-    setBudget(storedText);
-    setHasSubmitted(false);
-  }, [storedText]);
+  const [{ budget }, setValues, takeNextLoad] = useLoadedValues(
+    { budget: storedText },
+    () => {
+      setHasSubmitted(false);
+    },
+    { recordId: siteId },
+  );
 
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.patch(`/v1/sites/${siteId}`, body),
@@ -88,7 +94,13 @@ export function SiteAiCard({
     <TabPanel
       data-testid="ai-site-card"
       title={t('sites.tabs.ai')}
-      description={!allSites ? t('aiUsage.allSitesOnly') : undefined}
+      description={
+        !allSites
+          ? t('aiUsage.allSitesOnly')
+          : missingAreas.length > 0
+            ? t('aiUsage.needsWritePermission', { areas: missingAreas.join(', ') })
+            : undefined
+      }
       bodyClassName="space-y-6"
     >
       {usageError && <ErrorState />}
@@ -120,7 +132,19 @@ export function SiteAiCard({
         </div>
       )}
 
-      <FormField id="site-ai-budget" label={t('aiUsage.siteBudget')} as="custom">
+      <FormField
+        id="site-ai-budget"
+        label={t('aiUsage.siteBudget')}
+        help={t('aiUsage.siteBudgetHelp')}
+        error={
+          hasSubmitted && invalid
+            ? t('validation.wholeNumberRange', {
+                min: 0,
+                max: formatNumber(MAX_SITE_BUDGET, 0),
+              })
+            : undefined
+        }
+      >
         <Input
           id="site-ai-budget"
           type="number"
@@ -132,14 +156,13 @@ export function SiteAiCard({
           disabled={!canEdit}
           value={budget}
           onChange={(e) => {
-            setBudget(e.target.value);
+            setValues({ budget: e.target.value });
             patch.reset();
           }}
         />
-        <FieldHint invalid={hasSubmitted && invalid}>{t('aiUsage.siteBudgetHelp')}</FieldHint>
       </FormField>
 
-      {patch.isError && <SaveError>{aiRequestErrorText(patch.error, t)}</SaveError>}
+      {patch.isError && <SaveError error={patch.error} />}
       {canEdit && (
         <div className="flex items-center justify-end gap-4">
           {patch.isSuccess && !dirty && <SavedMessage>{t('settings.aiSaved')}</SavedMessage>}
@@ -151,7 +174,14 @@ export function SiteAiCard({
             onClick={() => {
               setHasSubmitted(true);
               if (invalid) return;
-              patch.mutate({ aiMonthlyTokenBudget: parsed });
+              patch.mutate(
+                { aiMonthlyTokenBudget: parsed },
+                {
+                  onSuccess: () => {
+                    takeNextLoad({ budget });
+                  },
+                },
+              );
             }}
           />
         </div>

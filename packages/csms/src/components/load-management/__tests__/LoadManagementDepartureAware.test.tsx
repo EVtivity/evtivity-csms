@@ -103,8 +103,6 @@ describe('LoadManagement Departure Aware strategy', () => {
     fireEvent.submit(buffer.closest('form') as HTMLFormElement);
     await waitFor(() => {
       expect(putMock).toHaveBeenCalledWith('/v1/sites/sit_1/load-management', {
-        strategy: 'departure_aware',
-        isEnabled: true,
         departureBufferMinutes: 60,
       });
     });

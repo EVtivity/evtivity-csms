@@ -27,8 +27,11 @@ import {
 import {
   changedFields,
   LoadTreeValidationError,
+  lockedTreeWrite,
+  threePhaseAssetRefusal,
   writeTreeAudit,
   type LoadTreeWriteContext,
+  type TreeTx,
 } from './load-management-tree.js';
 
 export type EnergyAssetRow = typeof siteEnergyAssets.$inferSelect;
@@ -74,6 +77,7 @@ type AssetShape = Pick<
  * layout have no connection).
  */
 async function assertAssetShape(
+  tx: TreeTx,
   siteId: string,
   asset: AssetShape,
   options: EnergyAssetWriteOptions,
@@ -117,17 +121,13 @@ async function assertAssetShape(
     throw new LoadTreeValidationError(
       'A connected battery that may charge from the grid needs a maximum charge power or an inverter rating',
       'maxChargeKw',
+      { code: 'ENERGY_ASSET_CHARGE_POWER_REQUIRED' },
     );
   }
   if (!checkConnection) return;
   const threePhase = (asset.phases ?? 3) === 3;
-  const singlePhasePoint = (): LoadTreeValidationError =>
-    new LoadTreeValidationError(
-      'A three-phase energy asset connects only at a three-phase panel or transformer',
-      'phases',
-    );
   if (transformerId != null) {
-    const [row] = await db
+    const [row] = await tx
       .select({ id: transformers.id, phases: transformers.phases })
       .from(transformers)
       .where(and(eq(transformers.id, transformerId), eq(transformers.siteId, siteId)));
@@ -137,17 +137,17 @@ async function assertAssetShape(
         'connectionTransformerId',
       );
     }
-    if (threePhase && row.phases !== 3) throw singlePhasePoint();
+    if (threePhase && row.phases !== 3) throw threePhaseAssetRefusal();
   }
   if (panelId != null) {
-    const [row] = await db
+    const [row] = await tx
       .select({ id: panels.id, phases: panels.phases })
       .from(panels)
       .where(and(eq(panels.id, panelId), eq(panels.siteId, siteId)));
     if (row == null) {
       throw new LoadTreeValidationError('Panel not found on this site', 'connectionPanelId');
     }
-    if (threePhase && row.phases !== 3) throw singlePhasePoint();
+    if (threePhase && row.phases !== 3) throw threePhaseAssetRefusal();
   }
 }
 
@@ -162,16 +162,18 @@ export async function createEnergyAsset(
   ctx: LoadTreeWriteContext,
   options: EnergyAssetWriteOptions & { ifMissing?: boolean },
 ): Promise<EnergyAssetRow | null> {
-  await assertAssetShape(values.siteId, values, options, true);
-  const insert = db.insert(siteEnergyAssets).values({
-    ...values,
-    gridCharging: values.gridCharging ?? (values.type === 'solar' ? 'never' : 'possible'),
+  const created = await lockedTreeWrite(values.siteId, async (tx) => {
+    await assertAssetShape(tx, values.siteId, values, options, true);
+    const insert = tx.insert(siteEnergyAssets).values({
+      ...values,
+      gridCharging: values.gridCharging ?? (values.type === 'solar' ? 'never' : 'possible'),
+    });
+    const rows =
+      options.ifMissing === true
+        ? await insert.onConflictDoNothing({ target: siteEnergyAssets.id }).returning()
+        : await insert.returning();
+    return rows[0];
   });
-  const rows =
-    options.ifMissing === true
-      ? await insert.onConflictDoNothing({ target: siteEnergyAssets.id }).returning()
-      : await insert.returning();
-  const created = rows[0];
   if (created == null) return null;
   await writeTreeAudit(created.siteId, ctx, {
     before: null,
@@ -197,16 +199,14 @@ export async function moveCarportRow(
 }
 
 /**
- * Updates an energy asset of the site. `existing` is the row the caller read
- * (read here when absent); `onlyIf` narrows the update to a row still in a
- * given state. Returns the updated row, or null when no row changed (nothing
+ * Updates an energy asset of the site; `onlyIf` narrows the update to a row
+ * still in a given state. Returns the updated row, or null when no row changed (nothing
  * audited).
  */
 export async function updateEnergyAsset(
   input: {
     siteId: string;
     assetId: string;
-    existing?: EnergyAssetRow;
     set: EnergyAssetChanges;
     onlyIf?: SQL | undefined;
   },
@@ -214,41 +214,43 @@ export async function updateEnergyAsset(
   options: EnergyAssetWriteOptions,
 ): Promise<EnergyAssetRow | null> {
   const { siteId, assetId } = input;
-  let existing = input.existing;
-  if (existing == null) {
-    [existing] = await db
+  const written = await lockedTreeWrite(siteId, async (tx) => {
+    const [existing] = await tx
       .select()
       .from(siteEnergyAssets)
       .where(and(eq(siteEnergyAssets.id, assetId), eq(siteEnergyAssets.siteId, siteId)));
     if (existing == null) return null;
-  }
 
-  const merged = { ...existing, ...input.set };
-  const connectionChanged =
-    (merged.connectionTransformerId ?? null) !== existing.connectionTransformerId ||
-    (merged.connectionPanelId ?? null) !== existing.connectionPanelId;
-  const phasesChanged = merged.phases !== existing.phases;
-  // Existing simulated telemetry stays while the process does not allow it:
-  // the read side ignores it, and an edit of the name must not fail.
-  const telemetryChanged = merged.telemetry !== existing.telemetry;
-  await assertAssetShape(
-    siteId,
-    merged,
-    { allowSimulated: options.allowSimulated || !telemetryChanged },
-    connectionChanged || phasesChanged,
-  );
+    const merged = { ...existing, ...input.set };
+    const connectionChanged =
+      (merged.connectionTransformerId ?? null) !== existing.connectionTransformerId ||
+      (merged.connectionPanelId ?? null) !== existing.connectionPanelId;
+    const phasesChanged = merged.phases !== existing.phases;
+    // Existing simulated telemetry stays while the process does not allow it:
+    // the read side ignores it, and an edit of the name must not fail.
+    const telemetryChanged = merged.telemetry !== existing.telemetry;
+    await assertAssetShape(
+      tx,
+      siteId,
+      merged,
+      { allowSimulated: options.allowSimulated || !telemetryChanged },
+      connectionChanged || phasesChanged,
+    );
 
-  const rows = await db
-    .update(siteEnergyAssets)
-    .set({ ...input.set, updatedAt: input.set.updatedAt ?? new Date() })
-    .where(
-      input.onlyIf == null
-        ? eq(siteEnergyAssets.id, assetId)
-        : and(eq(siteEnergyAssets.id, assetId), input.onlyIf),
-    )
-    .returning();
-  const updated = rows[0];
-  if (updated == null) return null;
+    const rows = await tx
+      .update(siteEnergyAssets)
+      .set({ ...input.set, updatedAt: input.set.updatedAt ?? new Date() })
+      .where(
+        input.onlyIf == null
+          ? eq(siteEnergyAssets.id, assetId)
+          : and(eq(siteEnergyAssets.id, assetId), input.onlyIf),
+      )
+      .returning();
+    const updated = rows[0];
+    return updated == null ? null : { existing, updated };
+  });
+  if (written == null) return null;
+  const { existing, updated } = written;
 
   const change = changedFields(existing, updated);
   await writeTreeAudit(siteId, ctx, {
@@ -271,7 +273,9 @@ export async function deleteEnergyAsset(
   ctx: LoadTreeWriteContext,
 ): Promise<void> {
   const { siteId, asset } = input;
-  await db.delete(siteEnergyAssets).where(eq(siteEnergyAssets.id, asset.id));
+  await lockedTreeWrite(siteId, async (tx) => {
+    await tx.delete(siteEnergyAssets).where(eq(siteEnergyAssets.id, asset.id));
+  });
   await writeTreeAudit(siteId, ctx, {
     before: { energyAsset: asset },
     after: null,

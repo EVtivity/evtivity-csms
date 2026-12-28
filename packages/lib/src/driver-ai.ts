@@ -16,6 +16,7 @@
  * Setting defaults live with the other AI defaults (`ai-config.ts`), not here.
  */
 
+import { SUPPORT_CASE_CATEGORIES, type SupportCaseCategory } from './support-case-options.js';
 import { z } from 'zod';
 import { UI_LANGUAGES } from './languages.js';
 
@@ -117,20 +118,7 @@ export const DRIVER_AI_AUDIT_ACTIONS = [
 ] as const;
 export type DriverAiAuditAction = (typeof DRIVER_AI_AUDIT_ACTIONS)[number];
 
-/**
- * `support_case_category`, mirrored from the database enum so browser code and
- * the answer schema can use it. A database test keeps the two equal.
- */
-export const SUPPORT_CASE_CATEGORIES = [
-  'billing_dispute',
-  'charging_failure',
-  'connector_damage',
-  'account_issue',
-  'payment_problem',
-  'reservation_issue',
-  'general_inquiry',
-] as const;
-export type SupportCaseCategory = (typeof SUPPORT_CASE_CATEGORIES)[number];
+export { SUPPORT_CASE_CATEGORIES, type SupportCaseCategory };
 
 /** What the answer may suggest the driver do. A model can only pick from this list. */
 export const DRIVER_ACTION_CODES = [

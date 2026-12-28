@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/load-rules/load-limit-records';
 import type postgres from 'postgres';
 import type { ServiceLogger } from '@evtivity/lib';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
@@ -56,6 +57,8 @@ export interface LimitCheckDeps {
   now: () => Date;
   wait: (ms: number) => Promise<void>;
   log: ServiceLogger;
+  /** Aborted when this process stops: the run ends and takes its test limits back. */
+  signal?: AbortSignal;
 }
 
 interface CheckEvse {
@@ -85,6 +88,20 @@ export class LimitCheckAborted extends Error {
   }
 }
 
+/** An operator cancelled the run: no further test limit goes out, and those sent are taken back. */
+export class LimitCheckCancelled extends Error {
+  constructor() {
+    super('Charging Limit Check cancelled');
+  }
+}
+
+/** Another process took the run over, so this one works on it no more. */
+export class LimitCheckLost extends Error {
+  constructor() {
+    super('Charging Limit Check taken over by another process');
+  }
+}
+
 /** A known profile holds the id or the slot of a test profile: the step sends nothing more. */
 class LimitCheckSlotTaken extends Error {
   constructor(readonly conflicts: LimitCheckConflict[]) {
@@ -99,8 +116,18 @@ export interface StepRun {
   steps: LimitCheckStep[];
   pendingClears: PendingClear[];
   known: KnownProfile[];
-  /** Persists the run's steps, known profiles and pending clears (before every send). */
+  /**
+   * Persists the run's steps, known profiles and pending clears (before every send) and keeps the
+   * lease. Throws LimitCheckLost when the run is not ours.
+   */
   persist: () => Promise<void>;
+  /**
+   * Keeps the lease before a command, so no other process takes over a run that still works, and
+   * says whether the run was cancelled. Throws LimitCheckLost as `persist`.
+   */
+  renew: () => Promise<{ cancelled: boolean }>;
+  /** Test limits whose send outlived the lease: they are taken back once more. */
+  lostSends: PendingClear[];
 }
 
 const REPORT_WAIT_MS = 10_000;
@@ -108,7 +135,6 @@ const REPORT_POLL_MS = 250;
 const CLEARED_COPY_WAIT_MS = 5_000;
 const COMPOSITE_DURATION_S = 60;
 const GATE_DURATION_S = 604_800;
-const COMMAND_TIMEOUT_MS = 35_000;
 const CONFIG_KEYS_16 = [
   'SupportedFeatureProfiles',
   'ChargingScheduleAllowedChargingRateUnit',
@@ -255,6 +281,20 @@ export async function stationIdleState(
   return row.online ? 'idle' : 'offline';
 }
 
+/**
+ * A Local Controller sets the limits of a member of its zone (plan I4), and the
+ * controller's own station limit is the zone budget: no test profiles. Asked at the
+ * start, at the confirmation and before each send: a zone can take the station meanwhile.
+ */
+export async function isInControllerZone(sql: postgres.Sql, stationId: string): Promise<boolean> {
+  const rows = await sql`
+    SELECT 1 FROM charging_stations cs
+    JOIN panels p ON p.local_controller_id = COALESCE(cs.local_controller_id, cs.id)
+    WHERE cs.id = ${stationId}
+      AND (cs.local_controller_id IS NOT NULL OR cs.kind = 'local_controller') LIMIT 1`;
+  return rows.length > 0;
+}
+
 /** The station is online and idle, else the run stops (C1, C4). */
 async function assertIdle(run: Pick<StepRun, 'deps' | 'station'>): Promise<void> {
   const state = await stationIdleState(run.deps.sql, run.station.id);
@@ -319,8 +359,13 @@ async function command(
   payload: Record<string, unknown>,
   version?: string,
 ): Promise<CommandResult> {
+  if (run.deps.signal?.aborted === true) throw new LimitCheckAborted('interrupted');
+  const { cancelled } = await run.renew();
+  // The one gate of every test limit: a cancel stored before this point stops it. A clear is
+  // sent by `clearTestProfile`, never held back.
+  if (cancelled && action === 'SetChargingProfile') throw new LimitCheckCancelled();
   const result = await run.deps.send(run.station.ocppId, action, payload, version, {
-    timeoutMs: COMMAND_TIMEOUT_MS,
+    timeoutMs: OCPP_COMMAND_RESPONSE_TIMEOUT_MS,
     noQueue: true,
   });
   if (result.offline === true) throw new LimitCheckAborted('station_offline');
@@ -570,9 +615,11 @@ async function sendTestProfile(
   await assertIdle(run);
   const conflicts = await slotConflictsNow(run, shape, [target]);
   if (conflicts.length > 0) throw new LimitCheckSlotTaken(conflicts);
-  if (!run.pendingClears.some((c) => c.profileId === target.profileId)) {
-    run.pendingClears.push({ evseId: target.evseId, profileId: target.profileId });
+  if (await isInControllerZone(run.deps.sql, run.station.id)) {
+    throw new LimitCheckAborted('controller_zone');
   }
+  const held = run.pendingClears.some((c) => c.profileId === target.profileId);
+  if (!held) run.pendingClears.push({ evseId: target.evseId, profileId: target.profileId });
   await run.persist();
   const request = buildTestProfileRequest({
     shape,
@@ -584,7 +631,27 @@ async function sendTestProfile(
   });
   result.request = request;
   const [clock] = await run.deps.sql<{ at: Date | string }[]>`SELECT now() AS at`;
-  const reply = await command(run, 'SetChargingProfile', request);
+  let reply: CommandResult;
+  try {
+    reply = await command(run, 'SetChargingProfile', request);
+  } catch (err) {
+    // Never sent, so there is nothing to take back.
+    const isUnsent =
+      err instanceof LimitCheckCancelled ||
+      (err instanceof LimitCheckAborted && err.reason === 'interrupted');
+    if (isUnsent && !held) run.pendingClears.pop();
+    throw err;
+  }
+  // Still ours after the answer: whoever takes the run over later clears a limit that is in
+  // place. Lost meanwhile, the clear of the other process may have passed the limit.
+  try {
+    await run.renew();
+  } catch (err) {
+    if (err instanceof LimitCheckLost) {
+      run.lostSends.push({ evseId: target.evseId, profileId: target.profileId });
+    }
+    throw err;
+  }
   await assertIdle(run);
   result.reply = replyOf(reply);
   result.reasonCode = reasonCodeOf(reply);
@@ -618,16 +685,17 @@ async function readComposite(
 
 /** Clears one test profile by its id; only Accepted or Unknown drop the pending clear. */
 export async function clearTestProfile(
-  run: Pick<StepRun, 'deps' | 'station' | 'pendingClears' | 'persist'>,
+  run: Pick<StepRun, 'deps' | 'station' | 'pendingClears' | 'persist' | 'renew'>,
   clear: PendingClear,
   result?: LimitCheckEvseResult,
 ): Promise<boolean> {
+  await run.renew();
   const reply = await run.deps.send(
     run.station.ocppId,
     'ClearChargingProfile',
     { chargingProfileId: clear.profileId },
     undefined,
-    { timeoutMs: COMMAND_TIMEOUT_MS, noQueue: true },
+    { timeoutMs: OCPP_COMMAND_RESPONSE_TIMEOUT_MS, noQueue: true },
   );
   if (result != null) result.clear = { reply: replyOf(reply) };
   const status = reply.response?.['status'];

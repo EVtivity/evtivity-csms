@@ -49,7 +49,10 @@ export interface StationLimitRecordView {
   kind: 'evse_defaults' | 'station_limit';
   /** The records of the station's method: the station limit (EVSE 0), else one per connector default. */
   records: Array<{ evseNumber: number; status: LimitRecordStatus }>;
-  /** Retired records of the earlier method still to clear: the station limit (EVSE 0) or EVSE defaults. */
+  /**
+   * What the station may still hold of the earlier method, each until its clear is accepted:
+   * the station limit (EVSE 0) on EVSE defaults, retired EVSE defaults and retired TxProfiles.
+   */
   retired: Array<{ evseNumber: number }>;
 }
 
@@ -71,6 +74,11 @@ export function limitRecordStatus(record: LimitRecord | undefined): LimitRecordS
 
 /** The view of a station's limit records, for the switch-over of a Charging Limit Check. */
 export function stationLimitRecordView(entry: AppliedAllocation): StationLimitRecordView {
+  const cleared = limitCleared(entry.limit);
+  const retiredEvses = [
+    ...(entry.retiredDefaults ?? []),
+    ...(entry.retiredEvses ?? []).filter((e) => e.cleared !== true),
+  ].map((r) => ({ evseNumber: r.evseNumber }));
   if (onEvseDefaults(entry)) {
     return {
       kind: 'evse_defaults',
@@ -78,15 +86,15 @@ export function stationLimitRecordView(entry: AppliedAllocation): StationLimitRe
         evseNumber: d.evseNumber,
         status: limitRecordStatus(d.limit),
       })),
-      // The station limit of the earlier method, until its clear is accepted.
-      retired:
-        entry.limit.state !== 'unknown' && !limitCleared(entry.limit) ? [{ evseNumber: 0 }] : [],
+      // A station limit not known to be cleared is owed its clear (`stationLimitClearDue`).
+      retired: [...(cleared ? [] : [{ evseNumber: 0 }]), ...retiredEvses],
     };
   }
   return {
     kind: 'station_limit',
-    records: [{ evseNumber: 0, status: limitRecordStatus(entry.limit) }],
-    retired: (entry.retiredDefaults ?? []).map((d) => ({ evseNumber: d.evseNumber })),
+    // An accepted clear holds no limit: the next station limit was not sent yet.
+    records: [{ evseNumber: 0, status: cleared ? 'unknown' : limitRecordStatus(entry.limit) }],
+    retired: retiredEvses,
   };
 }
 
@@ -374,7 +382,12 @@ export function stationLimitStatus(input: StationLimitStatusInput): StationLimit
   if (input.heldForLimitCheck) issues.push(issue('held_for_limit_check'));
   // Reserved online with no other cause: its limit goes out every cycle until it answers.
   const otherReserveCause = issues.length > 0;
-  if (statuses.includes('awaiting') || (input.isOnline && input.reserved && !otherReserveCause)) {
+  // A cleared station limit under the Whole-Station Limit keeps no power, but nothing is in force.
+  const notSentYet = entry != null && !onEvseDefaults(entry) && limitCleared(entry.limit);
+  if (
+    statuses.includes('awaiting') ||
+    (input.isOnline && (input.reserved || notSentYet) && !otherReserveCause)
+  ) {
     const reset =
       entry != null && unboundLimitReasons(entry).some((r) => r.reason === 'limit_reset');
     issues.push(issue('waiting_for_reply', reset ? { cause: 'limit_reset' } : {}));

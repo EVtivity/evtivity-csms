@@ -131,9 +131,6 @@ describe('SecurityPasswordSessionSettings', () => {
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith('/v1/security/password-policy', {
         minLength: 14,
-        requireUppercase: true,
-        requireLowercase: true,
-        requireNumber: true,
         requireSymbol: true,
       });
     });
@@ -158,8 +155,6 @@ describe('SecurityPasswordSessionSettings', () => {
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith('/v1/security/sessions', {
         operatorAccessMinutes: 15,
-        operatorRefreshDays: 30,
-        driverAccessMinutes: 60,
         driverRefreshDays: 90,
       });
     });

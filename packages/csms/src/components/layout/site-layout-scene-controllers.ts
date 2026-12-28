@@ -5,13 +5,17 @@
 // for it, by default the
 // wall enclosure beside the first switchboard (on a strut frame on the
 // equipment pad, or on the facade beside a wall panelboard), else beside
-// the first transformer, else beside the first DC charger. The other
+// the first transformer, else on free ground near the first DC charger
+// (`controllerPlace`). The other
 // styles: an enclosure on its own post, a small outdoor cabinet, a window
 // in the switchboard door with the modules behind it, or only the antenna
 // on the host charger's roof.
 
 import * as THREE from 'three';
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { STATUS_COLORS } from '@evtivity/lib/charger-status';
+import type { Point } from '@evtivity/lib/site-layout-design';
+import { EQUIPMENT_HALF_M } from './designer/footprints';
+import { controllerPlace } from './site-layout-controller-place';
 import { SCENE_COLORS } from './site-layout-colors';
 import { stateLight } from './site-layout-daylight';
 import type { ControllerStyleId } from './site-layout-charger-styles';
@@ -33,7 +37,7 @@ import type { SceneSlice } from './site-layout-scene-context';
 import type { Palette, ScenePanel, SceneStation } from './site-layout-scene-types';
 
 type ControllersCtx = SceneSlice<
-  'layout' | 'M' | 'modelKit' | 'modelOf' | 'objects' | 'site' | 'track',
+  'layout' | 'M' | 'modelKit' | 'modelOf' | 'objects' | 'poseOf' | 'site' | 'track',
   'buildControllers'
 >;
 
@@ -42,6 +46,8 @@ const BESIDE_SWITCHBOARD_M = OUTDOOR_SWITCHBOARD.pad.widthM / 2 + 0.4;
 const BESIDE_WALL_PANEL_M = 0.6;
 const BESIDE_TRANSFORMER_M = 2.2;
 const BESIDE_CHARGER_M = 1.6;
+/** Half the ground of a charger: a DC pad's 1.6 m (`CHARGER_PAD`). */
+const CHARGER_HALF_M = 0.8;
 /** A second controller stands this much further along (derived: a frame pad and a gap). */
 const NEXT_CONTROLLER_M = 0.9;
 /** The post and the cabinet stand this much further out than the frame. */
@@ -52,6 +58,8 @@ interface Spot {
   z: number;
   turn: number;
   wall: boolean;
+  /** How far the post and the cabinet stand out from it (`POST_OUT_M` beside other equipment). */
+  outM: number;
 }
 
 /** A point `along` meters along a host's own x, turned with it. */
@@ -74,24 +82,26 @@ export function controllerMaterials(
     trim: scn.M(SCENE_COLORS.dark1, { roughness: 0.6 }),
     metal: scn.M(SCENE_COLORS.signPost, { roughness: 0.45, metalness: 0.25 }),
     rubber: scn.M(SCENE_COLORS.rubber, { roughness: 0.9 }),
-    light: scn.track(stateLight(STATUS_COLORS['available'] ?? palette.paint)),
+    light: scn.track(stateLight(STATUS_COLORS.available)),
     concrete: scn.M(palette.concrete, { roughness: 0.95, surface: 'concrete' }),
   };
 }
 
 export function installControllers(scn: ControllersCtx): void {
+  // The controllers of this build that found their own ground (`controllerPlace`).
+  let placed: Array<Point & { halfM: number }> = [];
   /** The default spot of the `i`-th controller beside the site's power equipment. */
   function spotOf(i: number): Spot | null {
     const panels: readonly ScenePanel[] = scn.layout.panels;
     const board = panels.find((p) => p.model === 'switchboard');
     if (board != null) {
       const at = along(board.x, board.z, board.turn, BESIDE_SWITCHBOARD_M + i * NEXT_CONTROLLER_M);
-      return { ...at, turn: board.turn, wall: false };
+      return { ...at, turn: board.turn, wall: false, outM: POST_OUT_M };
     }
     const wall = panels.find((p) => p.model === 'wall');
     if (wall != null) {
       const at = along(wall.x, wall.z, wall.turn, BESIDE_WALL_PANEL_M + i * NEXT_CONTROLLER_M);
-      return { ...at, turn: wall.turn, wall: true };
+      return { ...at, turn: wall.turn, wall: true, outM: POST_OUT_M };
     }
     const tr = scn.layout.transformers[0];
     if (tr != null) {
@@ -100,14 +110,27 @@ export function installControllers(scn: ControllersCtx): void {
         z: tr.z,
         turn: 0,
         wall: false,
+        outM: POST_OUT_M,
       };
     }
     const host = hostStation();
     const group = host != null ? scn.objects.get(host.id)?.group : undefined;
     if (group == null) return null;
     const s = stationSpot(group);
-    const at = along(s.x, s.z, s.turn, -(BESIDE_CHARGER_M + i * NEXT_CONTROLLER_M));
-    return { ...at, turn: s.turn, wall: false };
+    const { batteries, designed } = scn.layout;
+    const at = controllerPlace(
+      s,
+      s.turn,
+      BESIDE_CHARGER_M,
+      designed?.allElements ?? designed?.elements ?? [],
+      [
+        ...scn.layout.stations.map((c) => ({ ...scn.poseOf(c).point, halfM: CHARGER_HALF_M })),
+        ...batteries.map((battery) => ({ x: battery.x, z: battery.z, halfM: EQUIPMENT_HALF_M })),
+        ...placed,
+      ],
+    );
+    placed.push({ ...at, halfM: NEXT_CONTROLLER_M / 2 });
+    return { ...at, turn: s.turn, wall: false, outM: 0 };
   }
 
   /** The charger a built-in controller sits in: the first DC charger, else the first one. */
@@ -120,6 +143,7 @@ export function installControllers(scn: ControllersCtx): void {
   }
 
   function buildControllers(palette: Palette): void {
+    placed = [];
     const list = scn.layout.controllers ?? [];
     const m = controllerMaterials(scn, palette);
     list.forEach((c, i) => {
@@ -177,7 +201,7 @@ export function installControllers(scn: ControllersCtx): void {
       }
       case 'post_enclosure': {
         const out = new THREE.Group();
-        out.position.z = POST_OUT_M;
+        out.position.z = spot.outM;
         out.add(scn.modelOf(kit('controller-post', createControllerPostKit), 'controller', m));
         out.add(
           scn.modelOf(
@@ -197,7 +221,7 @@ export function installControllers(scn: ControllersCtx): void {
           'controller',
           m,
         );
-        cab.position.z = POST_OUT_M;
+        cab.position.z = spot.outM;
         g.add(cab);
         return g;
       }

@@ -141,11 +141,12 @@ describe('api refresh and action logging', () => {
     expect(window.location.href).toBe('/');
   });
 
-  it('treats a refresh network error as a failed refresh', async () => {
+  it('stays on the page when the renewal gets no answer: the session may be good', async () => {
+    const before = window.location.href;
     fetchMock.mockResolvedValueOnce(res(401)).mockRejectedValueOnce(new TypeError('offline'));
 
-    await expect(api.get('/v1/sites')).rejects.toMatchObject({ status: 401 });
-    expect(window.location.href).toBe('/login');
+    await expect(api.get('/v1/sites')).rejects.toThrow(new TypeError('offline'));
+    expect(window.location.href).toBe(before);
   });
 
   it('shares one refresh between concurrent 401s', async () => {

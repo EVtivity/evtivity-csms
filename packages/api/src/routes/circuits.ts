@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { BREAKER_RATING_MAX_AMPS } from '@evtivity/lib/electrical-limits';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, sql, inArray } from 'drizzle-orm';
@@ -36,6 +37,7 @@ import { replanSiteAfterWrite } from '../lib/site-plan-stale.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { loadTreeContext, writeStationLoadAudit } from '../lib/load-management-audit.js';
 import { stationConnectedKw } from '@evtivity/services/load-management-site-status';
+import { withTreeValidation } from '../lib/load-tree-validation.js';
 import { PHASE_ROTATIONS } from '@evtivity/load-rules/phase-rotation';
 import {
   PANEL_VOLTAGES,
@@ -81,7 +83,12 @@ const phaseRotationDescription =
 
 const createCircuitBody = z.object({
   name: z.string().min(1).max(255),
-  breakerRatingAmps: z.number().int().min(1).max(10000).describe('Breaker rating in amps'),
+  breakerRatingAmps: z
+    .number()
+    .int()
+    .min(1)
+    .max(BREAKER_RATING_MAX_AMPS)
+    .describe('Breaker rating in amps'),
   phaseConnections: phaseConnectionsSchema,
   voltageV: circuitVoltageSchema
     .optional()
@@ -98,7 +105,7 @@ const createCircuitBody = z.object({
 
 const updateCircuitBody = z.object({
   name: z.string().min(1).max(255).optional(),
-  breakerRatingAmps: z.number().int().min(1).max(10000).optional(),
+  breakerRatingAmps: z.number().int().min(1).max(BREAKER_RATING_MAX_AMPS).optional(),
   phaseConnections: z
     .enum(phaseConnectionValues)
     .nullable()
@@ -128,7 +135,12 @@ const circuitItem = z
     id: z.string().describe('Identifier'),
     panelId: z.string().describe('Parent panel identifier'),
     name: z.string().max(255).describe('Display name'),
-    breakerRatingAmps: z.number().int().min(1).max(10000).describe('Breaker rating in amps'),
+    breakerRatingAmps: z
+      .number()
+      .int()
+      .min(1)
+      .max(BREAKER_RATING_MAX_AMPS)
+      .describe('Breaker rating in amps'),
     maxContinuousKw: z
       .number()
       .min(0)
@@ -261,20 +273,24 @@ export function circuitRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const created = await createCircuit(
-        siteId,
-        {
-          panelId,
-          name: body.name,
-          breakerRatingAmps: body.breakerRatingAmps,
-          continuousLoadPercent: body.continuousLoadPercent ?? null,
-          phaseConnections: body.phaseConnections ?? null,
-          voltageV: body.voltageV ?? null,
-          phaseRotation: body.phaseRotation ?? null,
-          sortOrder: body.sortOrder ?? 0,
-        },
-        loadTreeContext(request),
+      const result = await withTreeValidation(reply, () =>
+        createCircuit(
+          siteId,
+          {
+            panelId,
+            name: body.name,
+            breakerRatingAmps: body.breakerRatingAmps,
+            continuousLoadPercent: body.continuousLoadPercent ?? null,
+            phaseConnections: body.phaseConnections ?? null,
+            voltageV: body.voltageV ?? null,
+            phaseRotation: body.phaseRotation ?? null,
+            sortOrder: body.sortOrder ?? 0,
+          },
+          loadTreeContext(request),
+        ),
       );
+      if (result.refused) return;
+      const created = result.value;
       if (created == null) {
         await reply.status(500).send({ error: 'Failed to create circuit', code: 'CREATE_FAILED' });
         return;
@@ -302,7 +318,10 @@ export function circuitRoutes(app: FastifyInstance): void {
         params: zodSchema(panelParams),
         response: {
           200: arrayResponse(circuitItem),
-          404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
+          404: errorWith('Site or panel not found', [
+            ERROR_CODES.SITE_NOT_FOUND,
+            ERROR_CODES.PANEL_NOT_FOUND,
+          ]),
         },
       },
     },
@@ -313,6 +332,15 @@ export function circuitRoutes(app: FastifyInstance): void {
       const siteIds = await getUserSiteIds(userId);
       if (!siteInScope(siteIds, siteId)) {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
+        return;
+      }
+
+      const [panel] = await db
+        .select({ id: panels.id })
+        .from(panels)
+        .where(and(eq(panels.id, panelId), eq(panels.siteId, siteId)));
+      if (panel == null) {
+        await reply.status(404).send({ error: 'Panel not found', code: 'PANEL_NOT_FOUND' });
         return;
       }
 
@@ -420,8 +448,6 @@ export function circuitRoutes(app: FastifyInstance): void {
 
       const updateData: CircuitChanges = { updatedAt: new Date() };
       if (body.phaseRotation !== undefined) updateData.phaseRotation = body.phaseRotation;
-      // A rotation names three phases: a circuit moved to fewer drops it.
-      else if (existing.phaseRotation != null && phasesAfter < 3) updateData.phaseRotation = null;
       if (body.name != null) updateData.name = body.name;
       if (body.breakerRatingAmps != null) updateData.breakerRatingAmps = body.breakerRatingAmps;
       if (body.phaseConnections !== undefined) updateData.phaseConnections = body.phaseConnections;
@@ -433,10 +459,11 @@ export function circuitRoutes(app: FastifyInstance): void {
       // The writer computes the capacity from the breaker, the voltage, the
       // phases and the Continuous Load (%).
 
-      const updated = await updateCircuit(
-        { siteId, circuitId, existing, set: updateData },
-        loadTreeContext(request),
+      const result = await withTreeValidation(reply, () =>
+        updateCircuit({ siteId, circuitId, set: updateData }, loadTreeContext(request)),
       );
+      if (result.refused) return;
+      const updated = result.value;
       if (updated == null) {
         await reply.status(404).send({ error: 'Circuit not found', code: 'CIRCUIT_NOT_FOUND' });
         return;

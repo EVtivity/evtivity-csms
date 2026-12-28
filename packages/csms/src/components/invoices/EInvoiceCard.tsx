@@ -8,8 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { DownloadButton } from '@/components/download-button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
-import { ApiError } from '@/lib/api';
-import { API_BASE_URL } from '@/lib/config';
+import { apiFileName, downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 
 /** The e-invoice frozen at issue, as GET /v1/invoices/:id answers it. */
@@ -31,26 +30,14 @@ export interface EInvoiceCardProps {
   creditedInvoiceNumber?: string | undefined;
 }
 
-function fileNameOf(res: Response, fallback: string): string {
-  const header = res.headers.get('content-disposition') ?? '';
-  return /filename="([^"]+)"/.exec(header)?.[1] ?? fallback;
-}
-
 /** Downloads the e-invoice frozen on an invoice at issue (made on the first download). */
 export async function downloadEInvoice(
   invoice: { id: string; invoiceNumber: string },
   format: EInvoiceFormat,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/v1/invoices/${invoice.id}/einvoice`, {
-    credentials: 'include',
-  });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-  const blob = await res.blob();
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = fileNameOf(res, `${invoice.invoiceNumber}-${format}`);
-  link.click();
-  URL.revokeObjectURL(link.href);
+  await downloadApiFile(`/v1/invoices/${invoice.id}/einvoice`, (headers) =>
+    apiFileName(headers, `${invoice.invoiceNumber}-${format}`),
+  );
 }
 
 /** The invoice's e-invoice: its state and one download in the format frozen at issue. */

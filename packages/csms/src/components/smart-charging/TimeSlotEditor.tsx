@@ -90,12 +90,9 @@ export function TimeSlotEditor({
       const parsed = parseFloat(value);
       existing.limit = Number.isNaN(parsed) ? null : parsed;
     } else {
-      const parsed = parseInt(value, 10);
-      if (isNaN(parsed)) {
-        delete existing.numberPhases;
-      } else {
-        existing.numberPhases = parsed;
-      }
+      // Empty is the default. A text that is no number is NaN, which no save sends.
+      if (value === '') delete existing.numberPhases;
+      else existing.numberPhases = parseInt(value, 10);
     }
 
     onChange(sortPeriods(updated));

@@ -70,6 +70,31 @@ describe('safety margin', () => {
     expect(screen.queryByText('loadManagement.limitAfterMargin')).toBeNull();
   });
 
+  it('draws one bar for the whole node, with the credit in it, beside the phase bars', () => {
+    const facts = (over: Partial<DetailNode>): number => {
+      cleanup();
+      render(
+        <>
+          <MarginFacts node={node(over)} />
+          <NodeLoadBars node={node(over)} />
+        </>,
+      );
+      return screen.getAllByTestId('power-bar-figures').length;
+    };
+    expect(facts({})).toBe(1);
+    expect(screen.queryByTestId('power-bar-credit')).toBeNull();
+    expect(facts({ supplyCreditKw: 20 })).toBe(1);
+    expect(screen.getAllByTestId('power-bar-credit')).toHaveLength(1);
+    const phases = {
+      phases: 3,
+      perPhaseCapacityKw: 30,
+      phaseLoad: { L1: 6.5, L2: 0, L3: 0 },
+      supplyCreditKw: 20,
+    } as Partial<DetailNode>;
+    expect(facts(phases)).toBe(4);
+    expect(screen.getAllByTestId('power-bar-credit')).toHaveLength(1);
+  });
+
   it('takes a third of the margin off each phase', () => {
     render(
       <NodeLoadBars

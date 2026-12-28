@@ -119,6 +119,13 @@ export class MaintenanceConflictError extends AppError {
   }
 }
 
+/** True while a started maintenance window covers the station. */
+export async function isUnderMaintenance(stationId: string): Promise<boolean> {
+  const now = new Date();
+  const conflicts = await findMaintenanceConflicts(stationId, now, new Date(now.getTime() + 1));
+  return conflicts.some((event) => event.status === 'active');
+}
+
 export async function assertNoMaintenanceConflict(
   stationId: string,
   startsAt: Date,

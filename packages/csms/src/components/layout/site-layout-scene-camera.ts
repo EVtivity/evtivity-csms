@@ -467,12 +467,23 @@ export function installCamera(scn: CameraCtx): void {
 
   function focusStation(stationId: string, sizeM: number | null = null): void {
     const obj = scn.objects.get(stationId);
-    if (obj == null) return;
+    if (obj == null) {
+      focusController(stationId, sizeM);
+      return;
+    }
     const p = new THREE.Vector3(0, 0.8, 0);
     obj.group.localToWorld(p);
     focusAt(p, sizeM);
   }
   scn.focusStation = focusStation;
+
+  /** A Local Controller stands beside the power equipment, or on a charger (`buildControllers`). */
+  function focusController(id: string, sizeM: number | null): void {
+    const model = scn.site.children.find((o) => o.userData['controllerId'] === id);
+    if (model == null) return;
+    model.updateWorldMatrix(true, true);
+    focusAt(new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3()), sizeM);
+  }
 
   function transformerLabelPoint(id: string): ScreenPoint | null {
     const g = scn.transformerObjects.get(id);

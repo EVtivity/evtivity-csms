@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ErrorState } from '@/components/ui/content-state';
 import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
@@ -18,7 +19,6 @@ import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import type { PricingGroup } from '@/lib/types';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
 
 export function PricingGroupDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -29,7 +29,12 @@ export function PricingGroupDetail(): React.JSX.Element {
 
   const [tab, setTab] = useTab('details');
 
-  const { data: group, isLoading } = useQuery({
+  const {
+    data: group,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['pricing-groups', id],
     queryFn: () => api.get<PricingGroup>(`/v1/pricing-groups/${id ?? ''}`),
     enabled: id != null,
@@ -40,7 +45,16 @@ export function PricingGroupDetail(): React.JSX.Element {
   }
 
   if (group == null) {
-    return <FieldError>{t('pricing.groupDetails')}</FieldError>;
+    return (
+      <DetailPage backTo="/pricing" title={t('nav.pricing')}>
+        <ErrorState
+          error={error}
+          onRetry={() => {
+            void refetch();
+          }}
+        />
+      </DetailPage>
+    );
   }
 
   return (

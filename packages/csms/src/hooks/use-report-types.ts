@@ -32,7 +32,11 @@ const EMPTY_FORMATS: string[] = [];
 
 /** The report types the server registers. They change only when the server restarts. */
 export function useReportTypes(): ReportTypes {
-  const { data, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['report-types'],
     queryFn: () => api.get<ReportTypeInfo[]>('/v1/reports/types'),
     staleTime: Infinity,

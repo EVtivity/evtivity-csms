@@ -209,6 +209,16 @@ describe('stationLimitStatus', () => {
   });
 
   it('names a reset limit as the cause of waiting for a reply', () => {
+    // A cleared station limit is no limit in force, although no power is kept for it.
+    expect(
+      stationLimitStatus({
+        ...base,
+        entry: {
+          ...base.entry,
+          limit: { state: 'accepted', commandId: 'c', mightKw: null },
+        } as never,
+      }).map((i) => [i.state, i.cause]),
+    ).toEqual([['waiting_for_reply', 'limit_reset']]);
     const reset = stationLimitStatus({
       ...base,
       entry: stationEntry({ state: 'unknown', mightKw: null, sentProfileIds: [1000000000] }),

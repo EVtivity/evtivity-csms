@@ -4,6 +4,7 @@
 import { apiFieldErrors } from '@evtivity/lib/api-field-errors';
 import { hasPermission } from '@evtivity/lib/permissions';
 import { PAGE_ACCOUNT_HEADER, SESSION_ACCOUNT_CHANGED } from '@evtivity/lib/page-account';
+import { createSessionRenewal, sendWithSession } from '@evtivity/lib/session-request';
 import { API_BASE_URL } from './config';
 import { pageAccount } from './page-account';
 import { actionLogPermissions } from './action-log-permissions';
@@ -57,37 +58,22 @@ export function getApiErrorFieldDetails(err: unknown): Record<string, string> {
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-let refreshPromise: Promise<boolean> | null = null;
-
-async function attemptRefresh(): Promise<boolean> {
-  try {
-    const res = await fetch(`${BASE_URL}/v1/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-    return res.ok;
-  } catch (err) {
-    console.warn('Refresh the session failed', err);
-    return false;
-  }
-}
-
-// One refresh at a time: concurrent 401s wait for the same refresh call.
-function refreshOnce(): Promise<boolean> {
-  if (refreshPromise == null) {
-    refreshPromise = attemptRefresh().finally(() => {
-      refreshPromise = null;
-    });
-  }
-  return refreshPromise;
-}
+/** One renewal at a time: concurrent 401s wait for the same call. */
+const renewSession = createSessionRenewal(
+  () => fetch(`${BASE_URL}/v1/auth/refresh`, { method: 'POST', credentials: 'include' }),
+  (status, body) => new ApiError(status, body),
+);
 
 // Sign-in steps run without a session: their 401 is the answer (wrong credentials, an
-// expired MFA token), not an expired session to renew.
+// expired MFA token), not an expired session to renew, and a repeat would count as a second
+// wrong password or code toward the lockout.
 function isSignInStep(path: string): boolean {
   return (
     path.endsWith('/auth/login') ||
     path.endsWith('/auth/refresh') ||
+    path.endsWith('/auth/force-change-password') ||
+    path.endsWith('/auth/mfa/verify') ||
+    path.endsWith('/auth/mfa/resend') ||
     path.startsWith('/v1/auth/passkey/') ||
     path.startsWith('/v1/auth/webauthn/')
   );
@@ -102,11 +88,9 @@ function isAccountChanged(body: unknown): boolean {
  * The headers every write with the session cookie carries: the CSRF token and the account
  * this page was loaded for. The only place that sets them (page-write-headers-guard.test.ts).
  */
-export function writeHeaders(): Record<string, string> {
+function writeHeaders(csrf: string | null, account: string | null): Record<string, string> {
   const headers: Record<string, string> = {};
-  const csrf = getCsrfToken();
   if (csrf != null) headers['X-CSRF-Token'] = csrf;
-  const account = pageAccount.id();
   if (account != null) headers[PAGE_ACCOUNT_HEADER] = account;
   return headers;
 }
@@ -146,56 +130,75 @@ async function sendRequest(path: string, init: RequestInit, isWrite: boolean): P
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {
-    ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
-    ...(init?.headers as Record<string, string> | undefined),
+function fetchInSession(
+  path: string,
+  init: SessionInit,
+): Promise<{ res: Response; sessionLost: boolean }> {
+  const write = MUTATING_METHODS.has(init.method ?? 'GET');
+  const account = pageAccount.id();
+  return sendWithSession({
+    write,
+    csrfToken: getCsrfToken,
+    // A sign-out that does not reach the server leaves the session open.
+    renew: () => renewSession({ skipPause: path.endsWith('/auth/logout') }),
+    send: (csrf) =>
+      sendRequest(
+        path,
+        {
+          ...init,
+          headers: { ...init.headers, ...(write ? writeHeaders(csrf, account) : {}) },
+          credentials: 'include',
+        },
+        write,
+      ),
+  });
+}
+
+type SessionInit = Omit<RequestInit, 'headers'> & { headers?: Record<string, string> };
+
+/** A sign-in step: its answer is final, there is no session to renew. */
+function signInStepFetch(path: string, init: SessionInit): Promise<Response> {
+  const write = MUTATING_METHODS.has(init.method ?? 'GET');
+  const headers = {
+    ...init.headers,
+    ...(write ? writeHeaders(getCsrfToken(), pageAccount.id()) : {}),
   };
+  return sendRequest(path, { ...init, headers, credentials: 'include' }, write);
+}
 
-  const method = init?.method ?? 'GET';
-  const isWrite = MUTATING_METHODS.has(method);
-  if (isWrite) Object.assign(headers, writeHeaders());
-
-  const res = await sendRequest(path, { ...init, headers, credentials: 'include' }, isWrite);
-
-  if (res.status === 401 && !isSignInStep(path)) {
-    const refreshed = await refreshOnce();
-
-    if (refreshed) {
-      const retryRes = await fetch(`${BASE_URL}${path}`, {
-        ...init,
-        headers,
-        credentials: 'include',
-      });
-      if (retryRes.ok) {
-        if (retryRes.status === 204) return undefined as T;
-        return retryRes.json() as Promise<T>;
-      }
-      // The session was renewed and the retry got its own answer (a refused proof, a
-      // validation error): report that answer, not a lost session.
-      if (retryRes.status !== 401) {
-        const retryBody: unknown = await (retryRes.json() as Promise<unknown>).catch(() => null);
-        if (isAccountChanged(retryBody)) pageAccount.reload();
-        throw new ApiError(retryRes.status, retryBody);
-      }
-    }
-
-    // Do not redirect to /login for the hydration call (/users/me).
-    // The auth store catch handler sets isAuthenticated=false, and
-    // ProtectedRoute handles the redirect. A hard redirect here would
-    // cause an infinite loop: mount -> hydrate -> 401 -> redirect -> mount.
-    if (!path.endsWith('/users/me')) {
-      const { pathname, search, hash } = window.location;
-      window.location.href = loginPathFor(`${pathname}${search}${hash}`);
-    }
-    throw new ApiError(401, null);
+/**
+ * A request with the session cookie, for the callers that read the reply themselves (a file,
+ * a stream). Renews an expired session and repeats, each time with the CSRF token of now
+ * (`sendWithSession`) and always with the account the first try had: a repeat after somebody
+ * else signed in stays refused. When the session is over, the page goes to the sign-in.
+ */
+export async function sessionFetch(path: string, init: SessionInit): Promise<Response> {
+  const { res, sessionLost } = await fetchInSession(path, init);
+  if (!sessionLost) return res;
+  // Do not redirect to /login for the hydration call (/users/me).
+  // The auth store catch handler sets isAuthenticated=false, and
+  // ProtectedRoute handles the redirect. A hard redirect here would
+  // cause an infinite loop: mount -> hydrate -> 401 -> redirect -> mount.
+  if (!path.endsWith('/users/me')) {
+    const { pathname, search, hash } = window.location;
+    window.location.href = loginPathFor(`${pathname}${search}${hash}`);
   }
+  throw new ApiError(401, null);
+}
 
-  if (!res.ok) {
-    const body: unknown = await (res.json() as Promise<unknown>).catch(() => null);
-    if (isAccountChanged(body)) pageAccount.reload();
-    throw new ApiError(res.status, body);
-  }
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const options = {
+    ...init,
+    headers: {
+      ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers as Record<string, string> | undefined),
+    },
+  };
+  const res = isSignInStep(path)
+    ? await signInStepFetch(path, options)
+    : await sessionFetch(path, options);
+
+  if (!res.ok) throw await refusedWrite(res);
 
   if (res.status === 204) {
     return undefined as T;
@@ -261,13 +264,11 @@ function logAction(method: string, path: string, body?: unknown): void {
   if (sanitized != null) {
     metadata['body'] = sanitized;
   }
-  // Use raw fetch instead of request() to avoid 401 redirect logic.
-  // Access logging is fire-and-forget and should never trigger navigation.
-  fetch(`${BASE_URL}/v1/access-logs`, {
+  // Not request(): access logging is fire-and-forget and never leads to the sign-in page.
+  fetchInSession('/v1/access-logs', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...writeHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, metadata }),
-    credentials: 'include',
   }).catch(() => {});
 }
 
@@ -327,22 +328,12 @@ export async function postStream(
   body: unknown,
   signal: AbortSignal,
 ): Promise<ReadableStream<Uint8Array>> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'text/event-stream',
-    ...writeHeaders(),
-  };
-  const init: RequestInit = {
+  const res = await sessionFetch(path, {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(body),
-    credentials: 'include',
     signal,
-  };
-  let res = await fetch(`${BASE_URL}${path}`, init);
-  if (res.status === 401 && (await refreshOnce())) {
-    res = await fetch(`${BASE_URL}${path}`, init);
-  }
+  });
   if (!res.ok) throw await refusedWrite(res);
   if (res.body == null) throw new ApiError(res.status, null);
   return res.body;

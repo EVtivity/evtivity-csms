@@ -13,17 +13,6 @@ export const BOOT_LOST_END_REASON = 'PowerLoss';
  */
 export const BOOT_LOST_GRACE_SECONDS = 120;
 
-/**
- * OCPP 1.6 connector statuses that say a transaction runs on the connector.
- * Preparing and Finishing mean there is none, and OCPP 2.x Occupied says
- * nothing about it (its TransactionEvents decide).
- */
-export const BOOT_TRANSACTION_RUNNING_STATUSES: ReadonlySet<string> = new Set([
-  'charging',
-  'suspended_ev',
-  'suspended_evse',
-]);
-
 /** A connector of a station, as a status report names it. */
 export interface BootCheckConnector {
   stationUuid: string;

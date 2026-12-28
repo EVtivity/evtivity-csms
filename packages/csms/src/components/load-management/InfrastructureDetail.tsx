@@ -22,7 +22,11 @@ import { UnmanagedLoadForm } from './UnmanagedLoadForm';
 import { AssignStationDialog } from './AssignStationDialog';
 import { TransformerForm } from './TransformerForm';
 import { type CircuitStationStatus } from './CircuitStationTable';
-import { type InfrastructureSelection, type TransformerItem } from './load-management-types';
+import {
+  flattenPanelNodes,
+  type InfrastructureSelection,
+  type TransformerItem,
+} from './load-management-types';
 import { CircuitFacts } from './CircuitFacts';
 import { FactPair } from './FactPair';
 import { PanelFacts } from './PanelFacts';
@@ -97,7 +101,12 @@ export function InfrastructureDetail({
       setUnmanagedDeleteLoad(null);
     },
   });
-  const [unmanagedEditLoad, setUnmanagedEditLoad] = useState<DetailUnmanaged | null>(null);
+  const [pickedEditLoad, setUnmanagedEditLoad] = useState<DetailUnmanaged | null>(null);
+  // As read last, so the form sends the current value of a field nobody edits in it.
+  const unmanagedEditLoad =
+    pickedEditLoad == null
+      ? null
+      : (findUnmanaged(hierarchy, String(pickedEditLoad.id)) ?? pickedEditLoad);
   const [unmanagedDeleteLoad, setUnmanagedDeleteLoad] = useState<DetailUnmanaged | null>(null);
   const [panelDeleteOpen, setPanelDeleteOpen] = useState(false);
   const panelDelete = useMutation({
@@ -179,12 +188,14 @@ export function InfrastructureDetail({
     title = station.stationId;
     badges = stationBadges(t, station);
     stationId = station.id;
+    // Null for a station on no circuit: also right after it was removed from one.
+    const path = findStationPath(hierarchy, station.id);
     body = (
       <StationBody
         key={station.id}
         siteId={siteId}
         station={station}
-        path={findStationPath(hierarchy, station.id)}
+        path={path}
         strategy={strategy}
         canWrite={canWrite}
         initialCheckOpen={
@@ -193,7 +204,7 @@ export function InfrastructureDetail({
         }
       />
     );
-    if (canWrite) {
+    if (canWrite && path != null) {
       actions = (
         <RemoveButton
           access={canWrite}
@@ -589,7 +600,11 @@ export function InfrastructureDetail({
         open={panelDeleteOpen}
         onOpenChange={setPanelDeleteOpen}
         title={t('loadManagement.deletePanel')}
-        description={t('loadManagement.confirmDeletePanel')}
+        description={t(
+          panelNode != null && flattenPanelNodes(panelNode.childPanels).length > 0
+            ? 'loadManagement.confirmDeletePanelWithSubPanels'
+            : 'loadManagement.confirmDeletePanel',
+        )}
         confirmLabel={t('common.delete')}
         confirmIcon={<Trash2 className="h-4 w-4" />}
         onConfirm={() => {

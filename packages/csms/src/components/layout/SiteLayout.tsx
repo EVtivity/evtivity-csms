@@ -51,6 +51,8 @@ import {
   replayFrame,
   replayLastMinute,
   replayMoment,
+  withoutLiveSupply,
+  withoutTerminalState,
   type ReplayDay,
   type ReplaySpeed,
 } from './site-layout-replay';
@@ -168,31 +170,42 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
 
   // A replayed moment draws through the same view as live data.
   const replayLast = replay.data != null ? replayLastMinute(replay.data) : 0;
+  const moment = replay.data != null ? replayMoment(replay.data, replayMinute) : null;
   const frame = useMemo(
     () =>
-      replay.data == null
-        ? null
-        : replayFrame(replay.data, stations, replayMoment(replay.data, replayMinute)),
-    [replay.data, stations, replayMinute],
+      replay.data == null || moment == null ? null : replayFrame(replay.data, stations, moment),
+    [replay.data, stations, moment],
   );
   const shownStations = replaying && frame != null ? frame.stations : stations;
   const shownPower = replaying && frame != null ? frame.power : stationPowerMap;
+
+  // A replayed day shows no reading of now.
+  const hierarchy = useMemo(() => {
+    const nodes = loadManagement?.hierarchy;
+    if (nodes == null) return null;
+    return replaying ? withoutLiveSupply(nodes) : nodes;
+  }, [loadManagement, replaying]);
+  const shownTerminals = useMemo(
+    () => (replaying ? withoutTerminalState(terminals) : terminals),
+    [terminals, replaying],
+  );
 
   const designer = useMemo(
     () =>
       designerSite({
         stations: shownStations,
         stored: site.data?.layoutSettings ?? null,
+        savedType: site.data?.siteType,
         equipment,
         equipmentHidden: site.data != null && site.data.powerEquipment == null,
-        hierarchy: loadManagement?.hierarchy ?? null,
+        hierarchy,
         region,
         roadSigns: roadSignSet(site.data ?? {}),
         california: site.data != null && isCaliforniaSite(site.data),
         logoUrl,
         controllers,
       }),
-    [shownStations, site.data, equipment, loadManagement, region, logoUrl, controllers],
+    [shownStations, site.data, equipment, hierarchy, region, logoUrl, controllers],
   );
 
   // The legend lists only what this site shows.
@@ -254,7 +267,7 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
         speed={replaySpeed}
         onSpeedChange={setReplaySpeed}
         isLoading={replay.isLoading}
-        isError={replay.isError}
+        isError={replay.isLoadingError}
         onRetry={() => {
           void replay.refetch();
         }}
@@ -266,7 +279,7 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
     <TabPanel
       title={t('sites.layout')}
       isLoading={layout.isLoading || site.isLoading}
-      isError={layout.isError || site.isError}
+      isError={layout.isLoadingError || site.isLoadingError}
       onRetry={() => {
         void layout.refetch();
         void site.refetch();
@@ -352,14 +365,16 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
             }}
             stageClassName={STAGE_HEIGHT_CLASS}
             live={{
-              terminals,
+              terminals: shownTerminals,
               insights,
               currentDrawKw: (id) => shownPower.get(id)?.currentDrawKw,
               allocatedLimitKw: (id) => shownPower.get(id)?.allocatedLimitKw,
               loadManaged: loadManagement?.config?.isEnabled === true,
               liveOcppSiteId: replaying ? undefined : siteId,
               loadStations: replaying ? undefined : loadManagement?.stations,
+              powerStations: loadManagement?.stations,
               replaying,
+              replayedAt: replaying && moment != null ? new Date(moment).toISOString() : undefined,
               fullScreenFooter: replayBar,
               onFullScreenChange: setStageFullScreen,
             }}

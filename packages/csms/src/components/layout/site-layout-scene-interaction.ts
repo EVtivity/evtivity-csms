@@ -33,6 +33,7 @@ type InteractionCtx = SceneSlice<
   | 'layout'
   | 'linkLabels'
   | 'objects'
+  | 'options'
   | 'renderer'
   | 'site'
   | 'solarObjects'
@@ -178,7 +179,8 @@ export function installInteraction(scn: InteractionCtx): void {
     return scn.site.worldToLocal(p);
   }
   function onPointerDown(e: PointerEvent): void {
-    downAt = { x: e.clientX, y: e.clientY };
+    // A second finger makes it a pinch: no finger of it picks or taps.
+    downAt = e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
   }
   scn.onPointerDown = onPointerDown;
   // The station under a mouse or pen pointer, reported once per change.
@@ -195,7 +197,9 @@ export function installInteraction(scn: InteractionCtx): void {
     hoveredEquipment = key;
     scn.callbacks.onEquipmentHover?.(key);
   }
-  function onPointerLeave(): void {
+  function onPointerLeave(e: PointerEvent): void {
+    // A finger leaves with every lift, right after the tap that showed a label.
+    if (e.pointerType === 'touch') return;
     hoverStation(null);
     hoverEquipment(null);
   }
@@ -231,7 +235,7 @@ export function installInteraction(scn: InteractionCtx): void {
   scn.onPointerMove = onPointerMove;
   function onPointerUp(e: PointerEvent): void {
     trackTap(e);
-    if (downAt != null && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) return;
+    if (downAt == null || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) return;
     const hit = pick(e);
     scn.callbacks.onPick(hit?.kind === 'station' ? hit.id : null);
     // A tap (touch) shows the label of the equipment under it; a tap elsewhere hides it.
@@ -302,6 +306,7 @@ export function installInteraction(scn: InteractionCtx): void {
   let lastTap: { x: number; y: number; timeMs: number } | null = null;
   let lastPointerType = 'mouse';
   function focusUnder(e: { clientX: number; clientY: number }): void {
+    if (scn.options.doubleClickFocus === false) return;
     const target = focusTarget(e);
     if (target != null) scn.focusAt(target.point, target.heightM);
   }
@@ -314,7 +319,7 @@ export function installInteraction(scn: InteractionCtx): void {
   function trackTap(e: PointerEvent): void {
     lastPointerType = e.pointerType;
     if (e.pointerType !== 'touch') return;
-    if (downAt != null && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) {
+    if (downAt == null || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) {
       lastTap = null;
       return;
     }

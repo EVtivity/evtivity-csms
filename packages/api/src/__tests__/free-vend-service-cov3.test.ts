@@ -21,7 +21,9 @@ const q = vi.hoisted(() => ({
   inserts: [] as unknown[],
   sets: [] as unknown[],
   writeAudit: vi.fn(),
-  clearFreeVendCache: vi.fn(),
+  invalidate: vi.fn(),
+  endOpen: vi.fn(),
+  expireQueued: vi.fn(),
   push: vi.fn(),
   ocpi: vi.fn(),
 }));
@@ -56,10 +58,14 @@ vi.mock('@evtivity/database', async (importOriginal) => {
     ...actual,
     db: { transaction: (fn: (t: unknown) => unknown) => fn(tx) },
     writeAudit: q.writeAudit,
-    clearFreeVendCache: q.clearFreeVendCache,
   };
 });
-vi.mock('../lib/config-push.js', () => ({ pushTemplateToSiteStations: q.push }));
+vi.mock('@evtivity/services/free-vend-push', () => ({
+  endOpenFreeVendPushes: q.endOpen,
+  expireQueuedFreeVendValues: q.expireQueued,
+  pushFreeVendSwitch: q.push,
+}));
+vi.mock('../lib/station-site-invalidation.js', () => ({ invalidateFreeVendCaches: q.invalidate }));
 vi.mock('../lib/ocpi-location-push.js', () => ({ publishOcpiLocationPush: q.ocpi }));
 
 import { setSiteFreeVend } from '../services/free-vend.service.js';
@@ -75,11 +81,14 @@ const actor = {
 
 type Site = Parameters<typeof setSiteFreeVend>[0];
 
+const SWITCHED_AT = new Date('2026-12-27T10:00:00Z');
+
 function site(overrides: Record<string, unknown> = {}): Site {
   return {
     id: 'sit_1',
     name: 'Depot',
     freeVendEnabled: false,
+    freeVendSwitchedAt: SWITCHED_AT,
     freeVendTemplateId21: null,
     freeVendTemplateId16: null,
     freeVendRestoreTemplateId21: null,
@@ -95,7 +104,12 @@ beforeEach(() => {
   q.returns.length = 0;
   q.inserts.length = 0;
   q.sets.length = 0;
-  q.push.mockReset().mockImplementation((id: string) => Promise.resolve(`push-${id}`));
+  q.invalidate.mockReset();
+  q.endOpen.mockReset();
+  q.expireQueued.mockReset();
+  q.push
+    .mockReset()
+    .mockImplementation((_siteId: string, id: string) => Promise.resolve(`push-${id}`));
 });
 
 describe('setSiteFreeVend on', () => {
@@ -149,10 +163,20 @@ describe('setSiteFreeVend on', () => {
       'auto-created for free-vend on site sit_1',
       'free-vend enabled',
     ]);
-    expect(q.clearFreeVendCache).toHaveBeenCalled();
+    // The other processes know before a station or the operator does.
+    expect(q.invalidate).toHaveBeenCalledTimes(1);
+    expect(q.invalidate.mock.invocationCallOrder[0]).toBeLessThan(
+      q.push.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(q.expireQueued).not.toHaveBeenCalled();
+    // The open rows of all four templates end in the switch transaction.
+    expect(q.endOpen.mock.calls[0]?.[1]).toMatchObject({
+      freeVendTemplateId21: 'ctm_free21',
+      freeVendRestoreTemplateId16: 'ctm_rest16',
+    });
     expect(q.ocpi).toHaveBeenCalledWith('sit_1', null, log);
-    expect(q.push).toHaveBeenCalledWith('ctm_free21', 'sit_1');
-    expect(q.push).toHaveBeenCalledWith('ctm_free16', 'sit_1');
+    expect(q.push).toHaveBeenCalledWith('sit_1', 'ctm_free21', true, SWITCHED_AT);
+    expect(q.push).toHaveBeenCalledWith('sit_1', 'ctm_free16', true, SWITCHED_AT);
   });
 
   it('keeps existing templates and replaces the restore values that changed', async () => {
@@ -241,6 +265,11 @@ describe('setSiteFreeVend off', () => {
       freeVendRestoreTemplateId16: 'ctm_rest16',
     });
     expect(notes().at(-1)).toBe('free-vend disabled');
+    expect(q.expireQueued).toHaveBeenCalledWith(
+      expect.anything(),
+      'sit_1',
+      expect.objectContaining({ freeVendRestoreTemplateId21: 'ctm_rest21' }),
+    );
     expect(q.ocpi).toHaveBeenCalledTimes(1);
   });
 });

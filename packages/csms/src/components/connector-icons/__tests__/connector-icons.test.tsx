@@ -23,7 +23,7 @@ import {
 } from '@evtivity/lib/connector-faces';
 import { CONNECTOR_SPECS, type ConnectorKind } from '../../layout/site-layout-connectors';
 import { ConnectorTypeIcon } from '../../ConnectorTypeIcon';
-import { statusIconColor } from '@/lib/chart-theme';
+import { statusIconColor } from '@evtivity/lib/charger-status';
 
 afterEach(() => {
   cleanup();

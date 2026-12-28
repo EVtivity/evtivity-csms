@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Radio } from '@/components/ui/radio';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AiInsightScopeMode } from '@evtivity/lib/ai-insights';
@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Spinner } from '@/components/ui/spinner';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
@@ -63,7 +64,12 @@ function ScopeStations({
   onStationChange: (stationId: string, enabled: boolean, stored: boolean) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...AI_INSIGHT_SCOPE_KEY, 'stations', siteId],
     queryFn: () =>
       api.get<ScopeStation[]>(
@@ -135,25 +141,30 @@ export function AiInsightsScopeCard({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: AI_INSIGHT_SCOPE_KEY,
     queryFn: () => api.get<AiInsightScopeData>('/v1/settings/ai/insights-scope'),
     staleTime: 60_000,
   });
-  const [mode, setMode] = useState<AiInsightScopeMode>('all');
   const [siteDraft, setSiteDraft] = useState<Map<string, boolean>>(new Map());
   const [stationDraft, setStationDraft] = useState<Map<string, boolean>>(new Map());
   const [search, setSearch] = useState('');
   const siteListRef = useRef<HTMLDivElement>(null);
   const storedMode = data?.mode;
-  useEffect(() => {
-    if (storedMode != null) setMode(storedMode);
-  }, [storedMode]);
+  const [{ mode }, setForm, takeNextLoad] = useLoadedValues<{ mode: AiInsightScopeMode }>({
+    mode: storedMode ?? 'all',
+  });
 
   const save = useMutation({
     mutationFn: () =>
       api.put('/v1/settings/ai/insights-scope', {
-        mode,
+        // The mode goes only when picked, so a mode another user set stays.
+        ...(mode !== storedMode ? { mode } : {}),
         ...(mode === 'selected'
           ? {
               sites: [...siteDraft].map(([siteId, selected]) => ({ siteId, selected })),
@@ -162,6 +173,7 @@ export function AiInsightsScopeCard({
           : {}),
       }),
     onSuccess: () => {
+      takeNextLoad({ mode });
       setSiteDraft(new Map());
       setStationDraft(new Map());
       void queryClient.invalidateQueries({ queryKey: AI_INSIGHT_SCOPE_KEY });
@@ -237,7 +249,7 @@ export function AiInsightsScopeCard({
                       value={m}
                       checked={mode === m}
                       onChange={() => {
-                        setMode(m);
+                        setForm({ mode: m });
                         save.reset();
                       }}
                     />

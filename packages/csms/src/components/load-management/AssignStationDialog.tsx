@@ -107,6 +107,7 @@ export function AssignStationDialog({
                 <EntityLink
                   fallback={null}
                   to={limitCheckPath(siteId, selectedId)}
+                  onClick={close}
                   className="text-link hover:underline"
                 >
                   {t('loadManagement.runLimitCheck')}
@@ -132,6 +133,7 @@ export function AssignStationDialog({
                 query={filter}
                 onQueryChange={setFilter}
                 items={availableStations}
+                searched={unassigned.length > 0}
                 getKey={(station) => station.id}
                 placeholder={t('loadManagement.searchComponents')}
                 onSelect={(station) => {

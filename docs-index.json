@@ -712,7 +712,7 @@
   {
     "path": "/docs/csms/load-management-limit-check",
     "title": "Test a Station with the Charging Limit Check",
-    "description": "Find out which limit method a station follows and apply it, or pick a method yourself."
+    "description": "Find out which limit method a station follows, and use it or any other method."
   },
   {
     "path": "/docs/csms/load-management-limit-methods",

@@ -70,7 +70,7 @@ export function StationLimitProfiles({
         </p>
       )}
       {station.stationLimit != null && <StationLimitTable limit={station.stationLimit} />}
-      {station.usesUnits === true && unitsQuery.isError && (
+      {station.usesUnits === true && unitsQuery.isLoadingError && (
         <SaveError>{t('loadManagement.unitsLoadFailed')}</SaveError>
       )}
       <EvseLimitsTable

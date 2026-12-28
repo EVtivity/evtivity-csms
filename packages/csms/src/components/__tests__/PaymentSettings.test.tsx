@@ -162,7 +162,7 @@ const SITE_CONFIG = {
   isEnabled: true,
 };
 
-let siteConfig: Record<string, unknown> = SITE_CONFIG;
+let siteConfig: Record<string, unknown> | null = SITE_CONFIG;
 
 const WALLET_DOMAIN_PATH = '/v1/settings/stripe/payment-method-domain';
 
@@ -184,8 +184,8 @@ function mockGets(
     if (url.startsWith('/v1/sites?')) {
       return Promise.resolve({ data: [{ id: 'sit_1', name: 'Main Street' }], total: 1 });
     }
-    if (url === '/v1/sites/payment-configs') return Promise.resolve([]);
-    if (url === '/v1/sites/sit_1/payment-config') return Promise.resolve(siteConfig);
+    if (url === '/v1/sites/payment-configs')
+      return Promise.resolve(siteConfig == null ? [] : [siteConfig]);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -239,6 +239,37 @@ afterEach(() => {
     domain: 'portal.example.com',
     registration: null,
   };
+});
+
+describe('Site Configurations while the sites are read', () => {
+  it.each(['/v1/sites?', '/v1/sites/payment-configs'])(
+    'says that it loads, then the error with Retry, and never that there is no site: %s',
+    async (path) => {
+      mockGets();
+      const answer = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+      let fail: ((err: Error) => void) | null = null;
+      let broken = true;
+      getMock.mockImplementation((url: string) =>
+        broken && url.startsWith(path)
+          ? new Promise((_resolve, reject) => {
+              fail = reject;
+            })
+          : answer(url),
+      );
+      renderSettings('/settings?sub=siteConfigs');
+      await waitFor(() => {
+        expect(fail).not.toBeNull();
+      });
+      expect(screen.getAllByLabelText('common.loading').length).toBeGreaterThan(0);
+      expect(screen.queryByText('settings.siteConfigsNoSites')).toBeNull();
+      (fail as unknown as (err: Error) => void)(new Error('down'));
+      const retry = await screen.findByRole('button', { name: 'common.retry' });
+      expect(screen.queryByText('settings.siteConfigsNoSites')).toBeNull();
+      broken = false;
+      fireEvent.click(retry);
+      expect(await screen.findByText('Main Street')).toBeTruthy();
+    },
+  );
 });
 
 describe('PaymentSettings sub-tabs', () => {
@@ -808,6 +839,76 @@ describe('PaymentSettings Stripe tab', () => {
     });
     const body = putMock.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(body).not.toHaveProperty('stripeConnectedAccountId');
+    // Only the switch turns payments on or off.
+    expect(body).not.toHaveProperty('isEnabled');
+  });
+});
+
+describe("PaymentSettings switch of a site's own payment settings", () => {
+  const NOTES = [
+    'settings.siteOwnPaymentsOff',
+    'settings.siteOwnPaymentsNone',
+    'settings.siteOwnPaymentsStarted',
+  ];
+  const shown = (): string[] => NOTES.filter((note) => screen.queryByText(note) != null);
+  async function openSite(): Promise<HTMLInputElement> {
+    renderSettings('/settings?sub=siteConfigs');
+    fireEvent.click(await screen.findByText('Main Street'));
+    expect(screen.getByText('settings.siteOwnPaymentsHelp')).toBeTruthy();
+    const input = asInput(await screen.findByLabelText('payments.connectedAccountId'));
+    return input;
+  }
+
+  it('says that the values are not used while the switch is off, and nothing while it is on', async () => {
+    siteConfig = { ...SITE_CONFIG, isEnabled: false };
+    mockGets();
+    await openSite();
+    await waitFor(() => {
+      expect(shown()).toEqual(['settings.siteOwnPaymentsOff']);
+    });
+    cleanup();
+    siteConfig = { ...SITE_CONFIG, isEnabled: true };
+    await openSite();
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole('switch', { name: 'settings.sitePaymentsEnabled' })
+          .getAttribute('aria-checked'),
+      ).toBe('true');
+    });
+    expect(shown()).toEqual([]);
+  });
+
+  it('says before and after the first save that it turns the own settings on', async () => {
+    siteConfig = null;
+    mockGets();
+    putMock.mockImplementation(() => {
+      siteConfig = { ...SITE_CONFIG, payoutAccountId: 'acct_first' };
+      return Promise.resolve({});
+    });
+    const input = await openSite();
+    await waitFor(() => {
+      expect(shown()).toEqual(['settings.siteOwnPaymentsNone']);
+    });
+    fireEvent.change(input, { target: { value: 'acct_first' } });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(shown()).toEqual(['settings.siteOwnPaymentsStarted']);
+    });
+    fireEvent.change(input, { target: { value: 'acct_second' } });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+    expect(await screen.findByText('settings.stripeSaved')).toBeTruthy();
+    expect(shown()).toEqual([]);
+  });
+
+  it('says what is missing to a user with access to some sites who may read none of it', () => {
+    permission.hasAllSiteAccess = false;
+    permission.canReadSystem = false;
+    permission.canWrite = false;
+    mockGets();
+    renderSettings('/settings?sub=siteConfigs');
+    expect(screen.getByText('settings.paymentNothingToRead')).toBeTruthy();
+    expect(screen.queryByRole('tab')).toBeNull();
   });
 });
 
@@ -874,14 +975,28 @@ describe('PaymentSettings settings reload', () => {
     mockGets();
     const client = renderSettings('/settings?sub=siteConfigs');
     const input = await connectedAccount();
-    const url = '/v1/sites/sit_1/payment-config';
+    const url = '/v1/sites/payment-configs';
     siteConfig = { ...SITE_CONFIG, payoutAccountId: 'acct_reloaded' };
-    await reload(client, url, ['sites', 'sit_1', 'payment-config']);
+    await reload(client, url, ['all-payment-configs']);
     expect(input.value).toBe('acct_reloaded');
     fireEvent.change(input, { target: { value: 'acct_edit' } });
     siteConfig = { ...SITE_CONFIG, payoutAccountId: 'acct_other' };
-    await reload(client, url, ['sites', 'sit_1', 'payment-config']);
+    await reload(client, url, ['all-payment-configs']);
     expect(input.value).toBe('acct_edit');
+  });
+
+  it('keeps the stored site values when a later read fails, never the values of a new site', async () => {
+    siteConfig = { ...SITE_CONFIG, preAuthAmountCents: 12000 };
+    mockGets();
+    const client = renderSettings('/settings?sub=siteConfigs');
+    const input = await connectedAccount();
+    const answer = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    getMock.mockImplementation((url: string) =>
+      url.includes('payment-config') ? Promise.reject(new Error('500')) : answer(url),
+    );
+    await client.invalidateQueries();
+    expect(input.value).toBe('acct_site_1');
+    expect(asInput(screen.getByLabelText('settings.stripePreAuthAmount')).value).toBe('120.00');
   });
 
   it('takes the stored site config after its own save', async () => {
@@ -890,7 +1005,8 @@ describe('PaymentSettings settings reload', () => {
       siteConfig = { ...SITE_CONFIG, preAuthAmountCents: 6000 };
       return Promise.resolve({});
     });
-    renderSettings('/settings?sub=siteConfigs');
+    const client = renderSettings('/settings?sub=siteConfigs');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
     const input = await connectedAccount();
     const preAuth = asInput(screen.getByLabelText('settings.stripePreAuthAmount'));
     fireEvent.change(preAuth, { target: { value: '60' } });
@@ -900,6 +1016,8 @@ describe('PaymentSettings settings reload', () => {
     await waitFor(() => {
       expect(preAuth.value).toBe('60.00');
     });
+    // The Payout Account card above the form reads its account again.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites', 'sit_1', 'payout-account'] });
   });
 });
 

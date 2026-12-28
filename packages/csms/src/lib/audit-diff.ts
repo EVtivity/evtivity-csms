@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { TFunction } from 'i18next';
+import type { ParseKeys, TFunction } from 'i18next';
+import { LANGUAGE_NAMES } from '@evtivity/lib/languages';
+import { DESIGNER_SITE_TYPES } from '@evtivity/lib/site-layout-design';
 
 /** The marker values the API and the database write for a hidden secret. */
 const REDACTED_VALUES = new Set(['<redacted>', '[redacted]']);
@@ -91,7 +93,7 @@ export function isRedactedValue(value: unknown): boolean {
   return typeof value === 'string' && REDACTED_VALUES.has(value);
 }
 
-/** A stored field key as words: `carbonRegionCode` -> `Carbon region code`. */
+/** A stored field key as words, in title case like the labels: `carbonRegionCode` -> `Carbon Region Code`. */
 export function humanizeFieldKey(key: string): string {
   const words = key
     .split('.')
@@ -106,7 +108,7 @@ export function humanizeFieldKey(key: string): string {
     .join(' ')
     .toLowerCase();
   if (words === '') return key;
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return words.replace(/(^| )[a-z]/g, (start) => start.toUpperCase());
 }
 
 /** Whether a field holds an amount of money in cents (`prepaidBalanceCents`, `limit_cents`). */
@@ -114,9 +116,81 @@ export function isCentsField(key: string): boolean {
   return /(?:Cents|_cents)$/.test(key);
 }
 
-/** The field's label: an `audit.fields.<key>` translation, else the humanized key. */
+/** Fields of a nested record with a form label of their own: `maxCurrentA` alone is the limit of a tariff. */
+const FORM_FIELD_LABELS: Record<string, ParseKeys> = {
+  'unitBudget.maxCurrentA': 'loadManagement.unitBudgetMaxCurrent',
+  'unitBudget.phases': 'loadManagement.unitBudgetPhases',
+  'unitBudget.maxPowerKw': 'loadManagement.unitBudgetMaxPower',
+  'unitBudget.continuousLoadPercent': 'loadManagement.continuousLoad',
+};
+
+/**
+ * The field's label: an `audit.fields.<key>` translation, else the humanized key. The texts are
+ * those of the forms (`field-names.test.ts`), so a history and a refused save name a field alike.
+ */
 export function auditFieldLabel(t: TFunction, key: string): string {
-  return t(`audit.fields.${key}`, {
-    defaultValue: humanizeFieldKey(isCentsField(key) ? key.replace(/_?cents$/i, '') : key),
-  });
+  const formLabel = FORM_FIELD_LABELS[key];
+  if (formLabel != null) return t(formLabel);
+  const own: string = t(`audit.fields.${key}`, { defaultValue: '' });
+  if (own !== '') return own;
+  // A field of a nested record: `panel.voltageV` is the Voltage (V) of the Panel.
+  const dot = key.indexOf('.');
+  if (dot > 0) {
+    const [record, field] = [key.slice(0, dot), key.slice(dot + 1)];
+    const name = RECORD_ID.test(field) ? field : auditFieldLabel(t, field);
+    return `${auditFieldLabel(t, record)}: ${name}`;
+  }
+  return humanizeFieldKey(isCentsField(key) ? key.replace(/_?cents$/i, '') : key);
+}
+
+/** An id of ours (`pnl_a1b2c3d4e5f6`), the key of a value per record. */
+const RECORD_ID = /^[a-z]{3}_[0-9a-z]{12}$/;
+
+/** The label of each fixed choice, by the field that stores it. */
+const CHOICES: Record<string, Record<string, string>> = {
+  siteType: Object.fromEntries(
+    DESIGNER_SITE_TYPES.map((type) => [type, `layoutDesigner.siteTypes.${type}`]),
+  ),
+  chargerPlacement: {
+    islands: 'sites.layoutSettings.chargerPlacementIslands',
+    lot_edge: 'sites.layoutSettings.chargerPlacementLotEdge',
+  },
+  dataPlan: {
+    wifi_or_wired: 'dataPlan.plans.wifi_or_wired',
+    cellular: 'dataPlan.plans.cellular',
+  },
+  strategy: {
+    equal_share: 'loadManagement.equalShare',
+    priority_based: 'loadManagement.priorityBased',
+    departure_aware: 'loadManagement.departureAware',
+  },
+  kind: { service: 'loadManagement.kindService', step_down: 'loadManagement.kindStepDown' },
+  type: { battery: 'loadManagement.assetTypeBattery', solar: 'loadManagement.assetTypeSolar' },
+  gridCharging: {
+    never: 'loadManagement.gridChargingNever',
+    possible: 'loadManagement.gridChargingPossible',
+  },
+  telemetry: {
+    none: 'loadManagement.telemetryNone',
+    api: 'loadManagement.telemetryApi',
+    simulated: 'loadManagement.telemetrySimulated',
+  },
+  payoutAccountStatus: Object.fromEntries(
+    ['onboarding', 'action_required', 'pending', 'active', 'disabled'].map((status) => [
+      status,
+      `payments.payoutAccountStatus.${status}`,
+    ]),
+  ),
+};
+
+/** A stored choice as its form shows it (`parking_lot` -> Parking Lot), else null. */
+export function auditChoiceLabel(t: TFunction, key: string, value: unknown): string | null {
+  if (typeof value === 'boolean') return t(value ? 'common.yes' : 'common.no');
+  if (typeof value !== 'string') return null;
+  const field = key.slice(key.lastIndexOf('.') + 1);
+  if (field === 'stationMessageLanguage') {
+    return (LANGUAGE_NAMES as Record<string, string>)[value] ?? null;
+  }
+  const label = CHOICES[field]?.[value];
+  return label != null ? t(label as never) : null;
 }

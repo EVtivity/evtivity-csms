@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { formatCardBrand } from '@/lib/card-brand';
+import { formatCardBrand } from '@evtivity/lib/card-brand';
 import { useTranslation } from 'react-i18next';
 import { CreditCard } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
@@ -39,7 +39,7 @@ export function PaymentMethods(): React.JSX.Element {
   const {
     data: methods,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['portal-payment-methods'],

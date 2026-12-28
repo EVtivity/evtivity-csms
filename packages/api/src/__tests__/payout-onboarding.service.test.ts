@@ -135,7 +135,7 @@ describe('createPayoutInvite', () => {
     state.selectResults.push([site({ contactEmail: null })]);
     await expect(createPayoutInvite('sit_1', { send: 'email' }, ctx)).rejects.toMatchObject({
       statusCode: 400,
-      code: 'EMAIL_REQUIRED',
+      code: 'SITE_CONTACT_EMAIL_REQUIRED',
     });
     expect(state.inserts).toHaveLength(0);
   });

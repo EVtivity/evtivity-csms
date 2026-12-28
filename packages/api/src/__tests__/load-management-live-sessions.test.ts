@@ -54,7 +54,13 @@ describe('Station Live View sessions', () => {
     const { sql } = fakeSql();
     const names = await loadLiveSessionNames(sql, sessions, ALL);
     expect(
-      liveSessions(sessions, new Map([['ses_2', Date.parse('2026-12-02T10:20:00Z')]]), names, ALL),
+      liveSessions(
+        sessions,
+        new Map([['ses_2', Date.parse('2026-12-02T10:20:00Z')]]),
+        new Set(['ses_1', 'ses_2']),
+        names,
+        ALL,
+      ),
     ).toEqual([
       {
         sessionId: 'ses_1',
@@ -62,6 +68,7 @@ describe('Station Live View sessions', () => {
         startedAt: '2026-12-02T10:00:00.000Z',
         drawKw: 7.4,
         paused: false,
+        waiting: true,
         pauseHeldUntil: null,
         tariff: { id: 'trf_premium', name: 'Premium', loadPriority: 8, maxCurrentA: 16 },
         driver: { id: 'drv_1', name: 'Lena Berg' },
@@ -72,6 +79,8 @@ describe('Station Live View sessions', () => {
         startedAt: '2026-12-02T10:00:00.000Z',
         drawKw: null,
         paused: true,
+        // A pause explains the session already.
+        waiting: false,
         pauseHeldUntil: '2026-12-02T10:20:00.000Z',
         tariff: null,
         driver: { id: 'drv_2', name: null },
@@ -84,7 +93,7 @@ describe('Station Live View sessions', () => {
     const none = { pricing: false, drivers: false };
     const names = await loadLiveSessionNames(sql, sessions, none);
     expect(texts).toEqual([]);
-    const out = liveSessions(sessions, new Map(), names, none);
+    const out = liveSessions(sessions, new Map(), new Set(), names, none);
     for (const s of out) {
       expect(s).not.toHaveProperty('tariff');
       expect(s).not.toHaveProperty('driver');

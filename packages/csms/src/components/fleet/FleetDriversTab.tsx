@@ -98,7 +98,7 @@ export function FleetDriversTab({
   const {
     data: response,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['fleets', fleetId, 'drivers', page, limit, urlSort.params],

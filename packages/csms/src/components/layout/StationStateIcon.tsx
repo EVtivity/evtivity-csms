@@ -28,7 +28,7 @@ import {
   STATION_DISPLAY_STATES,
   type ConnectorIconName,
   type StationDisplayState,
-} from '@/lib/station-display-state';
+} from '@evtivity/lib/charger-status';
 import type { LayoutStation } from './StationCard';
 import type { LayoutConnectionType } from './site-layout-legend';
 

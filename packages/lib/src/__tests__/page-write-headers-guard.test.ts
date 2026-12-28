@@ -6,8 +6,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // A write with the session cookie names the account its page was loaded for (X-Page-Account).
-// `writeHeaders()` of each app's lib/api.ts sets it with the CSRF
-// token, so a raw `fetch` that writes has to use it.
+// `sessionFetch()` of each app's lib/api.ts sets it with the CSRF token and repeats a write
+// whose session was renewed under it, so no other source writes with a raw `fetch`.
 
 const PACKAGES_DIR = path.resolve(import.meta.dirname, '../../..');
 
@@ -30,15 +30,11 @@ function sources(dir: string): string[] {
 export function writesByItself(source: string): boolean {
   const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   if (/X-CSRF-Token/i.test(code)) return true;
-  return (
-    /(?<![\w.])fetch\(/.test(code) &&
-    /method:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/.test(code) &&
-    !/\bwriteHeaders\(\)/.test(code)
-  );
+  return /(?<![\w.])fetch\(/.test(code) && /method:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/.test(code);
 }
 
 describe('page write headers guard', () => {
-  it('sends every write of the page with writeHeaders', () => {
+  it('sends every write of the page with sessionFetch', () => {
     const found = ['csms/src', 'portal/src']
       .flatMap((dir) => sources(path.join(PACKAGES_DIR, dir)))
       .filter((file) => !file.endsWith(path.join('lib', 'api.ts')))
@@ -50,12 +46,10 @@ describe('page write headers guard', () => {
       expect(found, `${file} needs no exception`).toContain(file);
   });
 
-  it('knows a write of its own from a read and from one with the shared headers', () => {
+  it('knows a write of its own from a read and from one with the shared function', () => {
     expect(writesByItself("await fetch(url, { method: 'POST', body })")).toBe(true);
     expect(writesByItself("headers['X-CSRF-Token'] = csrf")).toBe(true);
     expect(writesByItself("await fetch(url, { credentials: 'include' })")).toBe(false);
-    expect(writesByItself("await fetch(url, { method: 'POST', headers: writeHeaders() })")).toBe(
-      false,
-    );
+    expect(writesByItself("await sessionFetch(path, { method: 'POST' })")).toBe(false);
   });
 });

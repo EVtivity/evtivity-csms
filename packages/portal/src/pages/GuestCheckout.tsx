@@ -16,7 +16,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { EvPlugAnimation } from '@/components/EvPlugAnimation';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { api, ApiError } from '@/lib/api';
-import { isEmailAddress } from '@/lib/email-address';
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { getErrorMessage } from '@/lib/error-message';
 import { checkGuestConnectorStatus, qrTransactionLimits } from '@/lib/charger-utils';
 import { guestStartExtras } from '@/lib/guest-start';
@@ -154,7 +154,7 @@ function FreeStartForm({
   }
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       {error !== '' && <SaveError>{error}</SaveError>}
       {guestStart.notice}
       <p className="text-sm text-muted-foreground">{t('charger.freeCharging')}</p>
@@ -405,7 +405,7 @@ export function GuestCheckout(): React.JSX.Element {
     );
   }
 
-  if (legalVersions.isError) {
+  if (legalVersions.isLoadingError) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-4">
         <AuthBranding companyName={companyName} companyLogo={companyLogo} />

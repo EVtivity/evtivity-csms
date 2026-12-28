@@ -206,7 +206,7 @@ describe('Station Unit budget routes', () => {
         siteId: SITE,
         stationId: STATION,
         unitId: UNIT,
-        budget: { kind: 'ac', maxCurrentA: 32, continuousLoadPercent: null },
+        budget: { kind: 'ac', maxCurrentA: 32 },
       },
       expect.objectContaining({ actor: 'operator', actorUserId: USER }),
     );
@@ -242,13 +242,26 @@ describe('Station Unit budget routes', () => {
     );
   });
 
+  it('PUT passes only the fields it was sent, null phases included', async () => {
+    tree.setUnitLoadBudget.mockResolvedValue({ ok: true, changed: true, budget: acBudget });
+    for (const payload of [
+      { continuousLoadPercent: 60 },
+      { maxCurrentA: 40 },
+      { phases: null },
+      {},
+    ]) {
+      const res = await app.inject({ method: 'PUT', url: BUDGET_URL, headers: auth, payload });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(tree.setUnitLoadBudget.mock.lastCall?.[0]).toMatchObject({ budget: payload });
+      expect(
+        Object.keys((tree.setUnitLoadBudget.mock.lastCall?.[0] as { budget: object }).budget),
+      ).toEqual(Object.keys(payload));
+    }
+  });
+
   it.each([
-    [{ kind: 'ac' }, 'maxCurrentA'],
     [{ kind: 'ac', maxCurrentA: 32.25 }, 'maxCurrentA'],
-    [{ kind: 'ac', maxCurrentA: 32, maxPowerKw: 10 }, 'maxPowerKw'],
-    [{ kind: 'dc' }, 'maxPowerKw'],
     [{ kind: 'dc', maxPowerKw: 50.125 }, 'maxPowerKw'],
-    [{ kind: 'dc', maxPowerKw: 50, phases: 3 }, 'phases'],
   ])('PUT refuses %j naming %s', async (payload, field) => {
     const res = await app.inject({ method: 'PUT', url: BUDGET_URL, headers: auth, payload });
     expect(res.statusCode).toBe(400);
@@ -284,6 +297,27 @@ describe('Station Unit budget routes', () => {
     });
     expect(res.statusCode).toBe(status);
     expect(res.json().code).toBe(code);
+  });
+
+  it('PUT answers a fuse rating that is too low with its code and the lowest one', async () => {
+    const refusal = { code: 'UNIT_LOAD_BUDGET_TOO_LOW', values: { minimumA: 12, percent: 50 } };
+    tree.setUnitLoadBudget.mockRejectedValue(
+      Object.assign(new tree.LoadTreeValidationError('The Fuse Rating', 'maxCurrentA'), {
+        refusal,
+      }),
+    );
+    const res = await app.inject({
+      method: 'PUT',
+      url: BUDGET_URL,
+      headers: auth,
+      payload: { kind: 'ac', maxCurrentA: 10, phases: 3, continuousLoadPercent: 50 },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      code: 'UNIT_LOAD_BUDGET_TOO_LOW',
+      field: 'maxCurrentA',
+      details: { minimumA: 12, percent: 50 },
+    });
   });
 
   it('PUT answers a phases refusal of the writer with the field', async () => {

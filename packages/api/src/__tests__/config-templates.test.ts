@@ -56,6 +56,7 @@ function makeChain() {
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: {
+    transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ insert: () => makeChain() })),
     select: vi.fn(() => makeChain()),
     selectDistinct: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
@@ -65,6 +66,7 @@ vi.mock('@evtivity/database', async () => ({
   },
   configTemplates: {},
   effectiveDataPlanSql: {},
+  configTemplateInForce: vi.fn(() => ({ inForce: true })),
   configTemplatePushes: {},
   configTemplatePushStations: {},
   chargingStations: {},
@@ -122,6 +124,11 @@ const mockSendOcppCommand = vi
 
 vi.mock('@evtivity/services/ocpp-command', () => ({
   sendOcppCommandAndWait: (...args: unknown[]) => mockSendOcppCommand(...args),
+}));
+
+const mockIsActiveFreeVendTemplate = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
+vi.mock('@evtivity/services/free-vend-push', () => ({
+  isActiveFreeVendTemplate: mockIsActiveFreeVendTemplate,
 }));
 
 vi.mock('../lib/site-access.js', () => ({
@@ -762,8 +769,17 @@ describe('Config template routes', () => {
       };
       const onlineStations = [{ id: 'sta-1', stationId: 'STATION-001' }];
       // DB calls: 1. select template, 2. select matching online stations,
-      // 3. insert push record (returning), 4. insert push station rows
-      setupDbResults([template], onlineStations, [{ id: 'push-1' }], []);
+      // 3. insert push record (returning), 4. insert push station rows, then the station's
+      // row checked before the send and at the result
+      const held = [{ id: 1 }];
+      setupDbResults(
+        [template],
+        onlineStations,
+        [{ id: 'push-1' }],
+        [{ rowId: 1, id: 'sta-1' }],
+        held,
+        held,
+      );
 
       const res = await app.inject({
         method: 'POST',
@@ -792,6 +808,7 @@ describe('Config template routes', () => {
           ]),
         }),
         undefined,
+        { noQueue: false },
       );
     });
 
@@ -806,8 +823,19 @@ describe('Config template routes', () => {
         { id: 'sta-1', stationId: 'STATION-001' },
         { id: 'sta-2', stationId: 'STATION-002' },
       ];
-      // DB calls: 1. template, 2. online stations, 3. insert push, 4. insert push stations
-      setupDbResults([template], onlineStations, [{ id: 'push-1' }], []);
+      // DB calls: 1. template, 2. online stations, 3. insert push, 4. insert push stations,
+      // then each station's row checked before the send and at the result
+      const held = [{ id: 1 }];
+      setupDbResults(
+        [template],
+        onlineStations,
+        [{ id: 'push-1' }],
+        [
+          { rowId: 1, id: 'sta-1' },
+          { rowId: 2, id: 'sta-2' },
+        ],
+        ...Array.from({ length: 4 }, () => held),
+      );
 
       const res = await app.inject({
         method: 'POST',
@@ -834,8 +862,16 @@ describe('Config template routes', () => {
         targetFilter: null,
       };
       const onlineStations = [{ id: 'sta-1', stationId: 'STATION-001' }];
-      // DB calls: 1. template, 2. online stations, 3. insert push, 4. insert push stations
-      setupDbResults([template], onlineStations, [{ id: 'push-1' }], []);
+      // DB calls: 1. template, 2. online stations, 3. insert push, 4. insert push stations,
+      // then the station's row checked before each variable and at the result
+      const held = [{ id: 1 }];
+      setupDbResults(
+        [template],
+        onlineStations,
+        [{ id: 'push-1' }],
+        [{ rowId: 1, id: 'sta-1' }],
+        ...Array.from({ length: 3 }, () => held),
+      );
 
       const res = await app.inject({
         method: 'POST',
@@ -907,7 +943,8 @@ describe('Config template routes', () => {
         [template],
         [{ id: 'sta-1', stationId: 'STATION-001' }],
         [{ id: 'push-1' }],
-        [],
+        [{ rowId: 1, id: 'sta-1' }],
+        [{ id: 1 }],
       );
       const res = await app.inject({
         method: 'POST',

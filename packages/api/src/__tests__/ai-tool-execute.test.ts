@@ -134,6 +134,26 @@ describe('preparing a tool call', () => {
     expect(dropStrictNulls({ a: null }, { properties: { a: { type: 'string' } } })).toEqual({});
   });
 
+  it('changes the balancing mode alone, and a NEVI name alone, without a word about the rest', () => {
+    const power = chatbotToolset(['Load Management']);
+    const args = { id: 'sit_000000000001', stationId: 'sta_000000000001', mode: 'evse' };
+    const p = prepareToolCall(power, 'update_station_load_limit_settings', args);
+    if (!p.ok) throw new Error('refused');
+    // The model may leave the method out: the tool is not strict.
+    expect(p.entry.definition.strict).toBe(false);
+    expect(buildToolRequest(p.entry.tool, p.args)).toMatchObject({ body: { mode: 'evse' } });
+    expect(p.args).not.toHaveProperty('method');
+
+    const nevi = chatbotToolset(['NEVI']);
+    const n = prepareToolCall(nevi, 'upsert_nevi_station_data', {
+      stationId: 'sta_000000000001',
+      operatorName: 'New operator',
+    });
+    if (!n.ok) throw new Error('refused');
+    expect(n.entry.definition.strict).toBe(false);
+    expect(n.args).toEqual({ stationId: 'sta_000000000001', operatorName: 'New operator' });
+  });
+
   it.each(['.', '..'])('refuses the dot segment %s as a path value', (id) => {
     const loose = { type: 'object', properties: { id: { type: 'string' } } };
     const tool: AiCatalogTool = { ...TOOL, validation: loose, parameters: loose };

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ocppVersionLabel } from '@/lib/ocpp-version';
 import type { TFunction } from 'i18next';
 import { stateText } from '@/lib/state-text';
 import { ListPageHeader } from '@/components/ui/list-page-header';
@@ -261,7 +262,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
                         {formatDateTime(run.createdAt, timezone)}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline">{run.ocppVersion}</Badge>
+                        <Badge variant="outline">{ocppVersionLabel(run.ocppVersion)}</Badge>
                       </TableCell>
                       <TableCell className="text-xs">
                         {run.sutType === 'cs' ? t('conformance.sutCs') : t('conformance.sutCsms')}

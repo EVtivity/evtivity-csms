@@ -5,7 +5,7 @@
 // so on) and a color.
 // Each pick is one undo step.
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Paintbrush } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,12 +13,22 @@ import { ResetButton } from '@/components/reset-button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { SURFACE_MATERIALS, type Appearance } from '@evtivity/lib/site-layout-design';
+import type { Rect } from './label-places';
+import { menuPlace } from './stage-place';
+import { freeBoxRound } from './use-free-area';
+import { useMenuDismiss } from './use-menu-dismiss';
 import { MATERIAL_LOOK, SURFACE_SWATCHES as SWATCHES } from './surface-materials';
 
+/** The menu's own border, which its scroll height leaves out. */
+const BORDERS_PX = 2;
+
 export function SurfaceLookMenu({
+  item,
   value,
   onChange,
 }: {
+  /** What the selection draws, in px of the stage: the menu opens beside it, so its look shows. */
+  item: Rect;
   /** The look of the first selected surface (absent: the kind's own look). */
   value: Appearance | undefined;
   /** Undefined goes back to the kind's own look. */
@@ -26,11 +36,46 @@ export function SurfaceLookMenu({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number }>({
+    left: 0,
+    top: 0,
+  });
+  useMenuDismiss(open, buttonRef, () => {
+    setOpen(false);
+  });
+  // Every render while open: the bar follows the selection on the screen.
+  useLayoutEffect(() => {
+    const [button, menu] = [buttonRef.current, menuRef.current];
+    const bar = button?.closest('[role="toolbar"]')?.getBoundingClientRect();
+    const stage = button?.closest('[data-designer-stage]')?.getBoundingClientRect();
+    const free = button == null ? null : freeBoxRound(button);
+    if (button == null || menu == null || bar == null || stage == null || free == null) return;
+    const anchor = button.getBoundingClientRect();
+    const at = menuPlace({
+      anchor,
+      avoid: {
+        left: Math.min(bar.left, stage.left + item.left),
+        top: Math.min(bar.top, stage.top + item.top),
+        right: Math.max(bar.right, stage.left + item.right),
+        bottom: Math.max(bar.bottom, stage.top + item.bottom),
+      },
+      free,
+      size: { width: menu.offsetWidth, height: menu.scrollHeight + BORDERS_PX },
+    });
+    const next = { left: at.left - anchor.left, top: at.top - anchor.top, maxHeight: at.maxHeight };
+    setPlace((was) =>
+      was.left === next.left && was.top === next.top && was.maxHeight === next.maxHeight
+        ? was
+        : next,
+    );
+  });
   const label = t('layoutDesigner.look.label');
   const material = value?.material;
   const color = value?.color ?? MATERIAL_LOOK[material ?? 'concrete'].color;
   return (
-    <div className="relative">
+    <div ref={buttonRef} className="relative">
       <Button
         type="button"
         variant="ghost"
@@ -47,9 +92,12 @@ export function SurfaceLookMenu({
       </Button>
       {open && (
         <div
+          ref={menuRef}
           role="group"
           aria-label={label}
-          className="absolute top-full left-1/2 z-20 mt-2 w-64 -translate-x-1/2 space-y-3 rounded-lg border bg-card p-3 shadow-lg"
+          data-designer-menu
+          className="absolute z-20 w-64 space-y-3 overflow-y-auto rounded-lg border bg-card p-3 shadow-lg"
+          style={place}
         >
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-muted-foreground">

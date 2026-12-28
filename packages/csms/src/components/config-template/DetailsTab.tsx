@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/table';
 import { isDataPlan } from '@evtivity/lib/station-data-plan';
 import { configTemplateManageable } from '@/lib/config-template-access';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useHasAllSiteAccess } from '@/lib/auth';
@@ -72,6 +73,38 @@ interface Props {
   template: TemplateDetail;
 }
 
+function templateForm(template: TemplateDetail) {
+  return {
+    editName: template.name,
+    editDescription: template.description ?? '',
+    editOcppVersion: template.ocppVersion as OcppVersion,
+    editVariables: [...template.variables],
+    editFilter: {
+      ...(template.targetFilter?.siteId != null ? { siteId: template.targetFilter.siteId } : {}),
+      ...(template.targetFilter?.vendorId != null
+        ? { vendorId: template.targetFilter.vendorId }
+        : {}),
+      ...(template.targetFilter?.model != null ? { model: template.targetFilter.model } : {}),
+      ...(template.targetFilter?.stationId != null
+        ? { stationId: template.targetFilter.stationId }
+        : {}),
+      ...(isDataPlan(template.targetFilter?.dataPlan)
+        ? { dataPlan: template.targetFilter.dataPlan }
+        : {}),
+    },
+  };
+}
+
+function templateBody(form: ReturnType<typeof templateForm>) {
+  return {
+    name: form.editName,
+    ocppVersion: form.editOcppVersion,
+    variables: templateVariablesForSave(form.editVariables, form.editOcppVersion),
+    description: form.editDescription !== '' ? form.editDescription : null,
+    targetFilter: Object.keys(form.editFilter).length > 0 ? form.editFilter : null,
+  };
+}
+
 export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
@@ -82,11 +115,16 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   const id = template.id;
 
   const [editing, setEditing] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [editOcppVersion, setEditOcppVersion] = useState<OcppVersion>('2.1');
-  const [editVariables, setEditVariables] = useState<TemplateVariable[]>([]);
-  const [editFilter, setEditFilter] = useState<TargetFilterValue>({});
+  const [form, setForm, , base] = useLoadedValues(templateForm(template), undefined, {
+    recordId: editing ? id : 'closed',
+  });
+  const { editName, editDescription, editOcppVersion, editVariables, editFilter } = form;
+  const setField = fieldSetter(setForm);
+  const setEditName = setField('editName');
+  const setEditDescription = setField('editDescription');
+  const setEditOcppVersion = setField('editOcppVersion');
+  const setEditVariables = setField('editVariables');
+  const setEditFilter = setField('editFilter');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -114,7 +152,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   const updateMutation = useMutation({
     mutationFn: (body: {
       name?: string;
-      description?: string;
+      description?: string | null;
       ocppVersion?: OcppVersion;
       variables?: TemplateVariable[];
       targetFilter?: TargetFilterValue | null;
@@ -171,30 +209,13 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   const validationErrors = getValidationErrors();
 
   function startEdit(): void {
-    setEditName(template.name);
-    setEditDescription(template.description ?? '');
-    setEditOcppVersion(template.ocppVersion as OcppVersion);
-    setEditVariables([...template.variables]);
-    setEditFilter({
-      ...(template.targetFilter?.siteId != null ? { siteId: template.targetFilter.siteId } : {}),
-      ...(template.targetFilter?.vendorId != null
-        ? { vendorId: template.targetFilter.vendorId }
-        : {}),
-      ...(template.targetFilter?.model != null ? { model: template.targetFilter.model } : {}),
-      ...(template.targetFilter?.stationId != null
-        ? { stationId: template.targetFilter.stationId }
-        : {}),
-      ...(isDataPlan(template.targetFilter?.dataPlan)
-        ? { dataPlan: template.targetFilter.dataPlan }
-        : {}),
-    });
     setHasSubmitted(false);
     updateMutation.reset();
     setEditing(true);
   }
 
   function addVariable(): void {
-    setEditVariables((prev) => [...prev, { component: '', variable: '', value: '' }]);
+    setEditVariables([...editVariables, { component: '', variable: '', value: '' }]);
   }
 
   function handleEditVersionChange(version: OcppVersion): void {
@@ -285,22 +306,14 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
               e.preventDefault();
               setHasSubmitted(true);
               if (Object.keys(validationErrors).length > 0) return;
-              const body: {
-                name?: string;
-                description?: string;
-                ocppVersion?: OcppVersion;
-                variables?: TemplateVariable[];
-                targetFilter?: TargetFilterValue | null;
-              } = {
-                name: editName,
-                ocppVersion: editOcppVersion,
-                variables: templateVariablesForSave(editVariables, editOcppVersion),
-              };
-              if (editDescription !== '') body.description = editDescription;
-              if (!isStationTemplate) {
-                body.targetFilter = Object.keys(editFilter).length > 0 ? editFilter : null;
-              }
-              updateMutation.mutate(body);
+              const { targetFilter, ...edited } = changedFields(
+                templateBody(form),
+                templateBody(base),
+              );
+              updateMutation.mutate({
+                ...edited,
+                ...(!isStationTemplate && targetFilter !== undefined ? { targetFilter } : {}),
+              });
             }}
           >
             <FormField

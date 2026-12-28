@@ -4,16 +4,15 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { sameJson } from '@evtivity/lib/merge-edits';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { holdsOlderValue } from '@/hooks/use-loaded-values';
 import { settingLabel } from '@/lib/setting-labels';
 
 type Settings = Record<string, unknown>;
 /** Setting keys with the value a save stores, in the order they are written. */
 export type SettingEntries = Record<string, unknown>;
-
-const same = (a: unknown, b: unknown): boolean =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
  * The save of a settings form that writes its keys through `/v1/settings/:key`.
@@ -41,10 +40,11 @@ export function useSettingsSave(
   const cached = queryClient.getQueryData<Settings>(['settings']);
   // The stored settings the form was filled from: they change with `base`, and with the first
   // load when the form was mounted before it (a page opened by its address), also when the
-  // loaded values equal the defaults the form showed.
+  // loaded values equal the defaults the form showed. While `base` keeps the older value of a
+  // field two people changed, the older settings stay: they show that conflict.
   const [seen, setSeen] = useState({ base, stored: cached });
   if (seen.base !== base || (seen.stored == null && cached != null)) {
-    setSeen({ base, stored: cached });
+    setSeen({ base, stored: holdsOlderValue(base) && seen.stored != null ? seen.stored : cached });
   }
   // The values of others the user was told about; the next save replaces them.
   const told = useRef(new Map<string, unknown>());
@@ -52,7 +52,7 @@ export function useSettingsSave(
   const own = useRef(new Map<string, unknown>());
 
   return async (next, before, extraBody = {}) => {
-    const changed = Object.keys(next).filter((key) => !same(next[key], before[key]));
+    const changed = Object.keys(next).filter((key) => !sameJson(next[key], before[key]));
     if (changed.length === 0) return;
 
     const stored = await api.get<Settings | undefined>('/v1/settings');
@@ -61,15 +61,15 @@ export function useSettingsSave(
         ? []
         : Object.keys(next).filter(
             (key) =>
-              !same(stored[key], seen.stored?.[key]) &&
-              !same(stored[key], next[key]) &&
-              !(own.current.has(key) && same(stored[key], own.current.get(key))),
+              !sameJson(stored[key], seen.stored?.[key]) &&
+              !sameJson(stored[key], next[key]) &&
+              !(own.current.has(key) && sameJson(stored[key], own.current.get(key))),
           );
     const names = (keys: string[]): string => keys.map((key) => settingLabel(key, t)).join(', ');
     const conflicts = theirs.filter(
       (key) =>
         changed.includes(key) &&
-        !(told.current.has(key) && same(told.current.get(key), stored?.[key])),
+        !(told.current.has(key) && sameJson(told.current.get(key), stored?.[key])),
     );
     if (conflicts.length > 0) {
       for (const key of conflicts) told.current.set(key, stored?.[key]);

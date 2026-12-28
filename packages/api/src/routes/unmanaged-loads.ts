@@ -23,7 +23,7 @@ const siteIdParam = z.object({
 
 const loadIdParam = z.object({
   siteId: z.string().describe('Site ID'),
-  id: z.string().describe('Unmanaged load ID'),
+  id: z.coerce.number().int().min(1).describe('Unmanaged load ID'),
 });
 
 const createLoadBody = z
@@ -306,7 +306,7 @@ export function unmanagedLoadRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      const { siteId, id } = request.params as z.infer<typeof loadIdParam>;
+      const { siteId, id: loadId } = request.params as z.infer<typeof loadIdParam>;
       const body = request.body as z.infer<typeof updateLoadBody>;
 
       const { userId } = request.user as { userId: string };
@@ -316,7 +316,6 @@ export function unmanagedLoadRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const loadId = Number(id);
       const [existing] = await db
         .select()
         .from(unmanagedLoads)
@@ -410,7 +409,7 @@ export function unmanagedLoadRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      const { siteId, id } = request.params as z.infer<typeof loadIdParam>;
+      const { siteId, id: loadId } = request.params as z.infer<typeof loadIdParam>;
 
       const { userId } = request.user as { userId: string };
       const siteIds = await getUserSiteIds(userId);
@@ -419,7 +418,6 @@ export function unmanagedLoadRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const loadId = Number(id);
       const [existing] = await db
         .select({
           id: unmanagedLoads.id,

@@ -22,13 +22,15 @@ interface DbOp {
 interface MockState {
   results: unknown[][];
   index: number;
+  /** What the lock of an edit finds instead of the row read first. */
+  lockedUser: unknown[] | null;
   ops: DbOp[];
   cfg: Record<string, unknown>;
   publish: null | ((channel: string, message: string) => Promise<void>);
 }
 
 const state = vi.hoisted(
-  (): MockState => ({ results: [], index: 0, ops: [], cfg: {}, publish: null }),
+  (): MockState => ({ results: [], index: 0, lockedUser: null, ops: [], cfg: {}, publish: null }),
 );
 // When true, readMfaConfig answers the code defaults with fallback set: the settings read failed.
 const mfaRead = vi.hoisted(() => ({ fails: false }));
@@ -36,6 +38,7 @@ const mfaRead = vi.hoisted(() => ({ fails: false }));
 function setupDbResults(...results: unknown[][]): void {
   state.results = results;
   state.index = 0;
+  state.lockedUser = null;
 }
 
 function tableName(arg: unknown): string | undefined {
@@ -73,8 +76,16 @@ function makeChain(kind: DbOp['kind'], firstArg: unknown): Record<string, unknow
       return chain;
     };
   }
+  // The user row an edit locks is the one it read first, unless a test says otherwise.
+  const locksUser = (): boolean =>
+    op.table === 'users' &&
+    'mustResetPassword' in ((firstArg ?? {}) as Record<string, unknown>) &&
+    op.calls.some((c) => c.method === 'for');
   let awaited = false;
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
+    if (locksUser()) {
+      return Promise.resolve(state.lockedUser ?? state.results[0]).then(resolve, reject);
+    }
     if (!awaited) {
       awaited = true;
       const r = state.results[state.index] ?? [];
@@ -2076,6 +2087,7 @@ describe('User routes (extended coverage)', () => {
         [{ siteId: 'site-old' }],
         [{ permission: 'stations:read' }],
         [userRow()],
+        [{ siteId: 'site-old' }], // the sites under the lock
         [],
         [],
         // The locked row: role and access still match after the change.
@@ -2116,8 +2128,59 @@ describe('User routes (extended coverage)', () => {
       });
     });
 
+    describe('the site access with `base`', () => {
+      const PRE = [{ siteId: 'site-a' }, { siteId: 'site-b' }];
+      const patchSites = async (
+        locked: { siteId: string }[],
+        siteIds: string[],
+        base: string[],
+      ) => {
+        setupDbResults(
+          [userRow()],
+          [], // the target's permissions (subset of the actor's)
+          PRE, // the sites the edit is checked on
+          [{ name: 'operator' }],
+          siteIds.map((id) => ({ id })), // the sites exist
+          PRE,
+          [{ permission: 'stations:read' }],
+          [userRow()],
+          locked,
+        );
+        const res = await app.inject({
+          method: 'PATCH',
+          url: `/users/${OTHER}`,
+          headers: auth,
+          payload: { siteIds, base: { siteIds: base } },
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        const written = argOf(opsFor('insert', 'userSiteAssignments')[0], 'values') as
+          | { siteId: string }[]
+          | undefined;
+        return (written ?? []).map((row) => row.siteId);
+      };
+
+      it('keeps a site somebody else gave, and never gives back one somebody took', async () => {
+        // Loaded a and b, adds c. Meanwhile b went and d came.
+        expect(
+          await patchSites(
+            [{ siteId: 'site-a' }, { siteId: 'site-d' }],
+            ['site-a', 'site-b', 'site-c'],
+            ['site-a', 'site-b'],
+          ),
+        ).toEqual(['site-a', 'site-d', 'site-c']);
+        expect(auditCall()).toMatchObject({ before: { siteIds: ['site-a', 'site-d'] } });
+      });
+
+      it('gives nothing back that was held at the check and taken before the write', async () => {
+        // The base leaves out site-b, which the user holds: sent as new, it is no addition.
+        expect(await patchSites([{ siteId: 'site-a' }], ['site-a', 'site-b'], ['site-a'])).toEqual([
+          'site-a',
+        ]);
+      });
+    });
+
     it('clears all assignments for an empty siteIds list without a site lookup', async () => {
-      setupDbResults([userRow()], [], [{ name: 'operator' }], [], [], [userRow()], [], [], []);
+      setupDbResults([userRow()], [], [{ name: 'operator' }], [], [], [userRow()], [], [], [], []);
       const res = await app.inject({
         method: 'PATCH',
         url: `/users/${OTHER}`,
@@ -4056,7 +4119,11 @@ describe('User routes (extended coverage)', () => {
         payload: { method: 'email' },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ challengeId: 42 });
+      expect(res.json()).toEqual({
+        challengeId: 42,
+        // The setup says where the code went, as the sign-in does.
+        sentTo: expect.stringMatching(/^.\*{3}@/),
+      });
       expect(createMfaChallenge).toHaveBeenCalledWith(client, {
         userId: OTHER,
         method: 'email',
@@ -4763,7 +4830,11 @@ describe('User routes (extended coverage)', () => {
         payload: { method: 'email' },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ challengeId: 42 });
+      expect(res.json()).toEqual({
+        challengeId: 42,
+        // The setup says where the code went, as the sign-in does.
+        sentTo: expect.stringMatching(/^.\*{3}@/),
+      });
       expect(createMfaChallenge).toHaveBeenCalledWith(client, {
         userId: ME,
         method: 'email',
@@ -5828,6 +5899,7 @@ describe('User routes (extended coverage)', () => {
         [{ siteId: 'site-old' }],
         [{ permission: 'stations:read' }],
         [userRow({ accessScope: 'fleets', roleId: FM_ROLE })], // update returning
+        [{ siteId: 'site-old' }], // the sites under the lock
       );
       const res = await app.inject({
         method: 'PATCH',
@@ -5888,6 +5960,7 @@ describe('User routes (extended coverage)', () => {
         [], // permissions before
         [{ fleetId: FLEET_A }], // fleets before
         [userRow({ accessScope: 'sites' })], // update returning
+        [{ fleetId: FLEET_A }], // the fleets under the lock
       );
       const res = await app.inject({
         method: 'PATCH',
@@ -6123,6 +6196,7 @@ describe('User routes (extended coverage)', () => {
         [], // permissions before
         [{ fleetId: FLEET_A }], // fleets before
         [userRow({ accessScope: 'sites' })], // update returning
+        [{ fleetId: FLEET_A }], // the fleets under the lock
         [], // fleet assignments cleared
         [{ accessScope: 'sites', roleName: 'fleet_manager' }], // a role change committed first
       );
@@ -6148,6 +6222,7 @@ describe('User routes (extended coverage)', () => {
         [{ id: OTHER, accessScope: 'sites' }],
         [], // the target's permissions (subset of the actor's)
         [], // stored permissions
+        [], // the lock of the user
         [], // the before snapshot in the transaction
         [], // delete
         [], // insert
@@ -6364,6 +6439,7 @@ describe('User routes (extended coverage)', () => {
         [{ permission: 'stations:read' }],
         // The stored set, read to tell what the new set grants.
         [{ permission: 'stations:read' }],
+        [{ id: OTHER }], // the lock of the user
         [{ permission: 'stations:read' }],
       );
       const res = await app.inject({
@@ -6395,6 +6471,85 @@ describe('User routes (extended coverage)', () => {
       expect(db.transaction).toHaveBeenCalled();
       expect(bumpSessionVersion).toHaveBeenCalledWith(OTHER, expect.anything());
       expect(announceSessionChange).toHaveBeenCalledWith(OTHER);
+    });
+
+    it('PUT /users/:id/permissions applies the difference from `base` to what is stored under the lock', async () => {
+      setupDbResults(
+        [{ id: OTHER }],
+        [{ permission: 'stations:read' }],
+        [{ permission: 'stations:read' }, { permission: 'users:read' }],
+        [{ id: OTHER }],
+        // Meanwhile somebody took users:read away and gave sessions:read.
+        [{ permission: 'stations:read' }, { permission: 'sessions:read' }],
+      );
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/users/${OTHER}/permissions`,
+        headers: auth,
+        payload: {
+          permissions: ['users:read', 'stations:write'],
+          base: { permissions: ['stations:read'] },
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      // The removal and the addition of this save, the addition of the other
+      // one, and users:read, which was checked as held already, stays away.
+      expect(res.json()).toEqual(['sessions:read', 'stations:write']);
+      expect(auditCall()).toMatchObject({
+        before: { permissions: ['stations:read', 'sessions:read'] },
+        after: { permissions: ['sessions:read', 'stations:write'] },
+      });
+    });
+
+    it('PUT /users/:id/permissions gives back nothing that was taken after the check, without `base` too', async () => {
+      for (const base of [undefined, { permissions: ['stations:read'] }]) {
+        state.ops = [];
+        setupDbResults(
+          [{ id: OTHER }],
+          [{ permission: 'stations:read' }],
+          // Held at the check, so it takes no proof.
+          [{ permission: 'stations:read' }, { permission: 'users:read' }],
+          [{ id: OTHER }],
+          // Taken before the lock.
+          [{ permission: 'stations:read' }],
+        );
+        const res = await app.inject({
+          method: 'PUT',
+          url: `/users/${OTHER}/permissions`,
+          headers: auth,
+          payload: {
+            permissions: ['stations:read', 'users:read'],
+            ...(base != null ? { base } : {}),
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual(['stations:read']);
+      }
+    });
+
+    it('PUT /users/:id/permissions asks for the proof of a grant with `base`, and writes nothing', async () => {
+      const { requireSessionProof } = await import('../lib/session-proof.js');
+      vi.mocked(requireSessionProof).mockImplementationOnce(async (_request, reply) => {
+        await reply.status(400).send({ error: 'proof', code: 'VALIDATION_ERROR', proofKinds: [] });
+        return false;
+      });
+      setupDbResults(
+        [{ id: OTHER }],
+        [{ permission: 'stations:read' }],
+        [{ permission: 'stations:read' }],
+      );
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/users/${OTHER}/permissions`,
+        headers: auth,
+        payload: {
+          permissions: ['stations:read', 'users:read'],
+          // A base that names the new permission as held changes nothing of the rule.
+          base: { permissions: ['stations:write'] },
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(opsFor('delete', 'userPermissions')).toHaveLength(0);
     });
 
     it('PUT /users/:id/permissions refuses an all-site actor granting more than it holds', async () => {

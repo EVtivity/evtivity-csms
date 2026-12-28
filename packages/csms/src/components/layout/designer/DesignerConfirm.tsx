@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The questions of the site layout designer: discard, a redraw (regenerate, a type
+// The questions of the site layout designer: discard, older changes over newer ones, a redraw (regenerate, a type
 // change, layout values) with what it removes, a deleted floor, and a save over the version of another user.
 
 import { useTranslation } from 'react-i18next';
@@ -11,10 +11,13 @@ import { typeChangeNotes } from './type-change-notes';
 import type { Lost, LostCounts, LostNoun } from './keep-drawn';
 import type { Redraw } from './use-design-draft';
 import type { DesignerSite } from './designer-site';
+import type { ChargerPlacement } from '@evtivity/lib/site-layout';
 
 export type Confirm =
   | { kind: 'reset' }
   | { kind: 'stale' }
+  /** Older changes opened over the unsaved changes made since. */
+  | { kind: 'older' }
   | { kind: 'deleteFloor'; index: number }
   /** The site drawn again, with what cannot stay. */
   | { kind: 'redraw'; redraw: Redraw; lost: Lost };
@@ -28,6 +31,8 @@ function textKey(confirm: Confirm | null) {
 interface DesignerConfirmProps {
   confirm: Confirm | null;
   site: DesignerSite;
+  /** The charger placement the layout is drawn with. */
+  placement: ChargerPlacement;
   onClose: () => void;
   onConfirm: (confirm: Confirm) => void;
   /** The other answer to a newer version: open it and drop the own changes. */
@@ -37,6 +42,7 @@ interface DesignerConfirmProps {
 export function DesignerConfirm({
   confirm,
   site,
+  placement,
   onClose,
   onConfirm,
   onOpenTheirs,
@@ -92,7 +98,7 @@ export function DesignerConfirm({
         </InfoNote>
       )}
       {type != null &&
-        typeChangeNotes(site, type).map((note) => (
+        typeChangeNotes(site, type, placement).map((note) => (
           <InfoNote key={note} tone="warning">
             {t(`layoutDesigner.confirm.${note}`, {
               type: t(`layoutDesigner.siteTypes.${type}`),

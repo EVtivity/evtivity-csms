@@ -60,6 +60,17 @@ export function cleanSchema(schema: JsonSchema): JsonSchema {
   return out;
 }
 
+/** The operation itself takes null: the field, or one form of it, is nullable. */
+export function takesNull(schema: unknown): boolean {
+  if (!isObject(schema)) return false;
+  const type = schema['type'];
+  if (schema['nullable'] === true || (Array.isArray(type) && type.includes('null'))) return true;
+  return ['anyOf', 'oneOf'].some((key) => {
+    const variants = schema[key];
+    return Array.isArray(variants) && variants.some(takesNull);
+  });
+}
+
 /** `schema` plus null (the strict form of an optional or OpenAPI-nullable field). */
 function withNull(schema: JsonSchema): JsonSchema {
   const type = schema['type'];
@@ -78,7 +89,9 @@ function withNull(schema: JsonSchema): JsonSchema {
  * The strict-compatible form of a cleaned schema: every object closed and
  * every property required, optional properties nullable. Null when the
  * schema cannot be strict (a free-form object, `oneOf`, `allOf`, an array
- * without items).
+ * without items), or must not be: a strict model sends every field, null for
+ * the ones it does not mean, so a field that is optional and takes null would
+ * be cleared by a call that never meant it.
  */
 export function toStrictSchema(schema: JsonSchema): JsonSchema | null {
   if ('oneOf' in schema || 'allOf' in schema) return null;
@@ -107,6 +120,7 @@ export function toStrictSchema(schema: JsonSchema): JsonSchema | null {
     const strictProps: Record<string, JsonSchema> = {};
     for (const [name, prop] of Object.entries(props)) {
       if (!isObject(prop)) return null;
+      if (!required.has(name) && takesNull(prop)) return null;
       const strict = toStrictSchema(prop);
       if (strict === null) return null;
       strictProps[name] = required.has(name) ? strict : withNull(strict);
@@ -143,7 +157,7 @@ export function dropStrictNulls(value: unknown, schema: JsonSchema): unknown {
   for (const [key, v] of Object.entries(value)) {
     const prop = props[key];
     const propSchema = isObject(prop) ? prop : {};
-    if (v === null && !required.has(key) && propSchema['nullable'] !== true) continue;
+    if (v === null && !required.has(key) && !takesNull(propSchema)) continue;
     out[key] = dropStrictNulls(v, propSchema);
   }
   return out;

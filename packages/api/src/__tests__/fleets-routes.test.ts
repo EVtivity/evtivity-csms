@@ -1643,8 +1643,24 @@ describe('Fleet routes - handler logic', () => {
           sort: undefined,
           order: undefined,
         },
-        { from: null, to: null, driverId: undefined, tokenId: undefined },
+        { from: null, to: null, days: null, driverId: undefined, tokenId: undefined },
       );
+    });
+
+    it('passes picked days to the service, and refuses them beside times', async () => {
+      mockFleetService.getFleetSessions.mockResolvedValue({ data: [], total: 0 });
+      const get = (query: string) =>
+        app.inject({
+          method: 'GET',
+          url: `/fleets/flt_000000000001/sessions?${query}`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+      const days = await get('fromDay=2026-11-01&toDay=2026-11-10&timeZone=Europe/Berlin');
+      expect(days.statusCode).toBe(200);
+      expect(mockFleetService.getFleetSessions.mock.calls[0]?.[5]).toMatchObject({
+        days: { fromDay: '2026-11-01', toDay: '2026-11-10', timeZone: 'Europe/Berlin' },
+      });
+      expect((await get('fromDay=2026-11-01&from=2026-11-01T00:00:00Z')).statusCode).toBe(400);
     });
 
     it('passes the date range, member and card filters to the service', async () => {
@@ -1658,6 +1674,7 @@ describe('Fleet routes - handler logic', () => {
       expect(mockFleetService.getFleetSessions.mock.calls[0]?.[5]).toEqual({
         from: new Date('2026-11-01T00:00:00.000Z'),
         to: new Date('2026-11-10T23:59:59.999Z'),
+        days: null,
         driverId: 'drv_000000000001',
         tokenId: 'dtk_000000000001',
       });
@@ -1703,7 +1720,7 @@ describe('Fleet routes - handler logic', () => {
             10,
             { kind: 'sites', siteIds: null },
             { sort, order },
-            { from: null, to: null, driverId: undefined, tokenId: undefined },
+            { from: null, to: null, days: null, driverId: undefined, tokenId: undefined },
           );
         }
       }
@@ -2097,7 +2114,7 @@ describe('Fleet routes - handler logic', () => {
   });
 });
 
-describe('Fleet routes - site-restricted user (owner decision 2026-10-09)', () => {
+describe('Fleet routes - site-restricted user', () => {
   let app: FastifyInstance;
   let token: string;
   const auth = () => ({ authorization: 'Bearer ' + token });

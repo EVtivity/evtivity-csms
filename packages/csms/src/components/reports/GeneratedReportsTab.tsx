@@ -7,9 +7,11 @@ import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { API_BASE_URL } from '@/lib/config';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { downloadApiFile } from '@/lib/csv-download';
+import { getErrorMessage } from '@/lib/error-message';
 import { formatFileSize } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent } from '@/components/ui/card';
@@ -30,7 +32,7 @@ import { ListFilterBar } from '@/components/FilterBar';
 import { reportStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useReportTypes } from '@/hooks/use-report-types';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
 import { useHasPermission } from '@/lib/auth';
 
 /** The sort keys of `GET /v1/reports` (the API list sort definition in `lib/sorts/`). */
@@ -54,22 +56,9 @@ interface Report {
   completedAt: string | null;
 }
 
-async function downloadReport(id: string, fileName: string): Promise<void> {
-  const baseUrl = API_BASE_URL;
-  const res = await fetch(`${baseUrl}/v1/reports/${id}/download`, {
-    credentials: 'include',
-  });
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export function GeneratedReportsTab(): React.JSX.Element {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
   const canWriteReports = useHasPermission('reports:write');
@@ -86,6 +75,8 @@ export function GeneratedReportsTab(): React.JSX.Element {
   const {
     data: reports,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -174,6 +165,11 @@ export function GeneratedReportsTab(): React.JSX.Element {
                   </TableCell>
                 </TableRow>
               )}
+              {isError && (
+                <TableStateRow colSpan={7}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
+              )}
               {reports?.map((report) => (
                 <TableRow key={report.id}>
                   <TableCell className="font-medium">{report.name}</TableCell>
@@ -198,11 +194,15 @@ export function GeneratedReportsTab(): React.JSX.Element {
                           size="sm"
                           onClick={() => {
                             // A download is listed in the page's History.
-                            void downloadReport(report.id, report.name).finally(() => {
-                              void queryClient.invalidateQueries({
-                                queryKey: ['audit', 'report_schedule'],
+                            downloadApiFile(`/v1/reports/${report.id}/download`, report.name)
+                              .catch((err: unknown) => {
+                                toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+                              })
+                              .finally(() => {
+                                void queryClient.invalidateQueries({
+                                  queryKey: ['audit', 'report_schedule'],
+                                });
                               });
-                            });
                           }}
                         >
                           {t('reports.download')}

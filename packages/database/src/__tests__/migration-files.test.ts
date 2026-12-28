@@ -116,6 +116,24 @@ describe('applyMigrationFile', () => {
       ['commit', true],
     ]);
   });
+
+  it('starts a file over after a deadlock, and gives up after ten', async () => {
+    const deadlock = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    const { sql, calls } = fakeSql();
+    const run = sql.unsafe.bind(sql);
+    let left = 2;
+    sql.unsafe = (query) => (left-- > 0 ? Promise.reject(deadlock) : run(query));
+    await applyMigrationFile(sql, file(NO_TX), 0);
+    expect(calls.map((c) => c.kind)).toEqual(['unsafe', 'unsafe', 'unsafe', 'insert']);
+
+    let tries = 0;
+    sql.unsafe = () => {
+      tries += 1;
+      return Promise.reject(deadlock);
+    };
+    await expect(applyMigrationFile(sql, file(NO_TX), 0)).rejects.toThrow('deadlock detected');
+    expect(tries).toBe(10);
+  });
 });
 
 describe('migrationFileProblems', () => {

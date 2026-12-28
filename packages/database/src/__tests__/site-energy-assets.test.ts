@@ -12,6 +12,8 @@ const { state, writeAuditMock } = vi.hoisted(() => ({
   state: {
     results: [] as unknown[][],
     index: 0,
+    locks: 0,
+    opsBefore: 0,
     ops: [] as Array<{ op: string; table: unknown; calls: Array<[string, unknown[]]> }>,
   },
   writeAuditMock: vi.fn(),
@@ -36,6 +38,14 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
       return chain;
     });
   }
+  // The site row lock: no result of its own and no write.
+  chain['for'] = vi.fn(() => {
+    state.ops.splice(state.ops.indexOf(entry), 1);
+    // Before anything is read: what a write checks must still be so when it is stored.
+    expect(state.ops.length).toBe(state.opsBefore);
+    state.locks++;
+    return Promise.resolve([]);
+  });
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
     const r = state.results[state.index] ?? [];
     state.index++;
@@ -44,14 +54,19 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
   return chain;
 }
 
-vi.mock('../config.js', () => ({
-  db: {
+vi.mock('../config.js', () => {
+  const db = {
     select: vi.fn(() => chainFor('select', null)),
     insert: vi.fn((t: unknown) => chainFor('insert', t)),
     update: vi.fn((t: unknown) => chainFor('update', t)),
     delete: vi.fn((t: unknown) => chainFor('delete', t)),
-  },
-}));
+    transaction: (fn: (tx: unknown) => Promise<unknown>) => {
+      state.opsBefore = state.ops.length;
+      return fn(db);
+    },
+  };
+  return { db };
+});
 
 vi.mock('../lib/audit.js', () => ({ writeAudit: writeAuditMock }));
 
@@ -124,6 +139,7 @@ function inserted(): Record<string, unknown> {
 
 beforeEach(() => {
   state.ops = [];
+  state.locks = 0;
   writeAuditMock.mockReset();
 });
 
@@ -210,9 +226,10 @@ describe('energy assets', () => {
     expect(
       await createEnergyAsset({ ...BATTERY, telemetry: 'simulated' }, CTX, ALLOW),
     ).toMatchObject({ telemetry: 'simulated' });
+    results([BATTERY]);
     const switched = await refusal(
       updateEnergyAsset(
-        { siteId: SITE, assetId: BATTERY.id, existing: BATTERY, set: { telemetry: 'simulated' } },
+        { siteId: SITE, assetId: BATTERY.id, set: { telemetry: 'simulated' } },
         CTX,
         DENY,
       ),
@@ -222,9 +239,9 @@ describe('energy assets', () => {
 
   it('keeps stored simulated telemetry on an unrelated edit', async () => {
     const simulated = { ...BATTERY, telemetry: 'simulated' as const };
-    results([{ ...simulated, name: 'Renamed' }]);
+    results([simulated], [{ ...simulated, name: 'Renamed' }]);
     const row = await updateEnergyAsset(
-      { siteId: SITE, assetId: BATTERY.id, existing: simulated, set: { name: 'Renamed' } },
+      { siteId: SITE, assetId: BATTERY.id, set: { name: 'Renamed' } },
       CTX,
       DENY,
     );
@@ -232,19 +249,21 @@ describe('energy assets', () => {
   });
 
   it('updates an asset, audits the changed fields and notes a telemetry change', async () => {
-    results([{ ...BATTERY, telemetry: 'none', reservePercent: 20 }]);
+    results([BATTERY], [{ ...BATTERY, telemetry: 'none', reservePercent: 20 }]);
     await updateEnergyAsset(
       {
         siteId: SITE,
         assetId: BATTERY.id,
-        existing: BATTERY,
         set: { telemetry: 'none', reservePercent: 20 },
       },
       CTX,
       DENY,
     );
     // The connection point did not change: not read again.
-    expect(state.ops.map((o) => o.op)).toEqual(['update']);
+    expect(state.ops.map((o) => [o.op, o.table])).toEqual([
+      ['select', siteEnergyAssets],
+      ['update', siteEnergyAssets],
+    ]);
     expect(auditArgs()).toMatchObject({
       before: { energyAssetId: BATTERY.id, telemetry: 'api', reservePercent: 10 },
       after: { energyAssetId: BATTERY.id, telemetry: 'none', reservePercent: 20 },
@@ -253,13 +272,12 @@ describe('energy assets', () => {
   });
 
   it('checks a new connection point on update', async () => {
-    results([]);
+    results([BATTERY], []);
     const err = await refusal(
       updateEnergyAsset(
         {
           siteId: SITE,
           assetId: BATTERY.id,
-          existing: BATTERY,
           set: { connectionPanelId: null, connectionTransformerId: 'tfm_other' },
         },
         CTX,
@@ -273,6 +291,7 @@ describe('energy assets', () => {
     results([{ id: 'pnl_1', phases: 1 }]);
     const panel = await refusal(createEnergyAsset(BATTERY, CTX, DENY));
     expect(panel.field).toBe('phases');
+    expect(panel.refusal?.code).toBe('ENERGY_ASSET_NEEDS_THREE_PHASES');
     results([{ id: 'tfm_1', phases: 1 }]);
     const transformer = await refusal(
       createEnergyAsset(
@@ -291,13 +310,12 @@ describe('energy assets', () => {
   });
 
   it('checks the connection point again when the phases change', async () => {
-    results([{ id: 'pnl_1', phases: 1 }]);
+    results([{ ...BATTERY, phases: 1 }], [{ id: 'pnl_1', phases: 1 }]);
     const err = await refusal(
       updateEnergyAsset(
         {
           siteId: SITE,
           assetId: BATTERY.id,
-          existing: { ...BATTERY, phases: 1 },
           set: { phases: 3 },
         },
         CTX,
@@ -305,21 +323,25 @@ describe('energy assets', () => {
       ),
     );
     expect(err.field).toBe('phases');
-    expect(state.ops.map((o) => [o.op, o.table])).toEqual([['select', panels]]);
+    expect(state.ops.map((o) => [o.op, o.table])).toEqual([
+      ['select', siteEnergyAssets],
+      ['select', panels],
+    ]);
   });
 
   it('refuses a connected grid-charging battery without a charge or inverter rating', async () => {
     const unrated = { ...BATTERY, maxChargeKw: null, inverterKw: null };
     const created = await refusal(createEnergyAsset(unrated, CTX, DENY));
     expect(created.field).toBe('maxChargeKw');
+    expect(created.refusal?.code).toBe('ENERGY_ASSET_CHARGE_POWER_REQUIRED');
     expect(state.ops.length).toBe(0);
     // A rating removed later.
+    results([BATTERY]);
     const removed = await refusal(
       updateEnergyAsset(
         {
           siteId: SITE,
           assetId: BATTERY.id,
-          existing: BATTERY,
           set: { maxChargeKw: null, inverterKw: null },
         },
         CTX,
@@ -329,12 +351,12 @@ describe('energy assets', () => {
     expect(removed.field).toBe('maxChargeKw');
     // A connection added later to an unrated battery.
     const unconnected = { ...unrated, connectionPanelId: null };
+    results([unconnected]);
     const connected = await refusal(
       updateEnergyAsset(
         {
           siteId: SITE,
           assetId: BATTERY.id,
-          existing: unconnected,
           set: { connectionPanelId: 'pnl_1' },
         },
         CTX,
@@ -360,6 +382,22 @@ describe('energy assets', () => {
     expect(await createEnergyAsset({ ...unrated, inverterKw: '100' }, CTX, DENY)).toMatchObject({
       inverterKw: '100',
     });
+  });
+
+  it('writes every asset under the site row lock, taken before anything is read', async () => {
+    results([{ id: 'pnl_1', phases: 3 }], [BATTERY]);
+    await createEnergyAsset(BATTERY, CTX, DENY);
+    state.ops = [];
+    results([BATTERY], [BATTERY]);
+    await updateEnergyAsset(
+      { siteId: SITE, assetId: BATTERY.id, set: { name: 'Storage' } },
+      CTX,
+      DENY,
+    );
+    state.ops = [];
+    results([]);
+    await deleteEnergyAsset({ siteId: SITE, asset: BATTERY }, CTX);
+    expect(state.locks).toBe(3);
   });
 
   it('returns null without an audit when the asset is gone', async () => {

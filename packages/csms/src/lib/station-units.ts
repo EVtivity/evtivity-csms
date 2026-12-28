@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { connectorSummaryStatus } from '@evtivity/lib/evse-status';
+import { connectorSummaryStatus } from '@evtivity/lib/charger-status';
 
 /** A unit (physical charger box) of a station, as `GET /v1/stations/:id/units` returns it. */
 export interface StationUnit {

@@ -25,7 +25,8 @@ import {
   applyLimitsToRunningSessions,
 } from '@evtivity/database';
 import { pushSessionLimits } from '../lib/session-limit-push.js';
-import { resolveCalendarRange } from '../lib/date-range.js';
+import { fillDates, resolveCalendarRange } from '../lib/date-range.js';
+import { startedOnDays, type StartDays } from '../lib/session-start-days.js';
 import { sessionCostDetail } from '../lib/session-cost-detail.js';
 import { sessionPrices } from '../lib/session-prices.js';
 import { endedSessionCountSql, sessionSuccessPercent } from '../lib/session-success.js';
@@ -1463,6 +1464,8 @@ export interface FleetSessionFilters {
   from?: Date | null;
   /** Sessions started at or before this time. */
   to?: Date | null;
+  /** Sessions started on these days, in the time zone of their site. */
+  days?: StartDays | null;
   /** Sessions of this member of the fleet (a driver who is not a member lists nothing). */
   driverId?: string | undefined;
   /** Sessions with this RFID card of the fleet (another card lists nothing). */
@@ -1474,6 +1477,7 @@ export function fleetSessionFilterConditions(fleetId: string, filters: FleetSess
   return and(
     filters.from != null ? gte(chargingSessions.startedAt, filters.from) : undefined,
     filters.to != null ? sql`${chargingSessions.startedAt} <= ${filters.to}` : undefined,
+    startedOnDays(filters.days ?? null),
     filters.driverId != null
       ? and(
           eq(chargingSessions.driverId, filters.driverId),
@@ -1561,6 +1565,7 @@ export async function getFleetSessions(
         costCents: sql<number>`coalesce(sum(coalesce(${chargingSessions.finalCostCents}, ${chargingSessions.currentCostCents}, 0)) filter (where upper(${sessionCurrencySql()}) = ${currency}), 0)::float8`,
       })
       .from(chargingSessions)
+      .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
       .where(driverFilter),
   ]);
 
@@ -1590,7 +1595,7 @@ export async function listFleetSessionsForExport(
   fleetId: string,
   reader: FleetReader,
   range: SessionExportRange,
-  filters: Pick<FleetSessionFilters, 'driverId' | 'tokenId'>,
+  filters: Pick<FleetSessionFilters, 'days' | 'driverId' | 'tokenId'>,
 ) {
   const scope = and(
     fleetSessionFilter(fleetId, reader),
@@ -1636,6 +1641,7 @@ export async function listFleetSessionsForExport(
     ? await db
         .select({ id: chargingSessions.id })
         .from(chargingSessions)
+        .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
         .where(and(scope, beforeExportRange(range)))
         .limit(1)
     : [];
@@ -1704,21 +1710,22 @@ export async function getFleetMetrics(fleetId: string, months: number, reader: F
 
 export async function getFleetEnergyHistory(fleetId: string, days: number, reader: FleetReader) {
   const timeZone = await getSystemTimezone();
-  const { since } = resolveCalendarRange({ days: String(days) }, timeZone);
+  const { since, dates } = resolveCalendarRange({ days: String(days) }, timeZone);
 
   const driverFilter = fleetSessionFilter(fleetId, reader);
 
   const rows = await db
     .select({
       date: sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${timeZone})::date::text`,
-      energyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
+      energyWh: sql<string>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
     })
     .from(chargingSessions)
     .where(and(driverFilter, gte(chargingSessions.startedAt, since)))
     .groupBy(sql`1`)
     .orderBy(sql`1`);
 
-  return rows.map((r) => ({ date: r.date, energyWh: r.energyWh }));
+  const charged = rows.map((r) => ({ date: r.date, energyWh: Number(r.energyWh) }));
+  return fillDates(dates, charged, (date) => ({ date, energyWh: 0 }));
 }
 
 export async function getFleetPricingGroup(fleetId: string) {

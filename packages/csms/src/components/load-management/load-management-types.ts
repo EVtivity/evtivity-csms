@@ -3,7 +3,6 @@
 
 import type { TransformerKind } from '@evtivity/load-rules/load-allocation';
 import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/load-rules/energy-supply';
-import { ApiError } from '@/lib/api';
 import { formatNumber } from '@/lib/formatting';
 
 // Shapes and helpers the Load Management tab shares for transformers,
@@ -147,14 +146,6 @@ export function parentPanelIds(nodes: TreeNode[]): Map<string, string | null> {
   };
   visit(nodes, null);
   return parents;
-}
-
-/** The `field` of a 400 VALIDATION_ERROR, or null. */
-export function refusedField(error: unknown): string | null {
-  if (!(error instanceof ApiError)) return null;
-  const body = error.body as { code?: unknown; field?: unknown } | null;
-  if (body == null || typeof body !== 'object') return null;
-  return body.code === 'VALIDATION_ERROR' && typeof body.field === 'string' ? body.field : null;
 }
 
 /** True when readings sent with this lifetime are too short-lived to give any credit. */

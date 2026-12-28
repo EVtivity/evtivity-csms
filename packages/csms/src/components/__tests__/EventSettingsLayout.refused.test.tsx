@@ -81,5 +81,8 @@ describe('a refused notification template', () => {
       expect(putMock).toHaveBeenCalledTimes(2);
     });
     expect(putMock.mock.calls[1]?.[1]).toMatchObject({ bodyHtml: 'Fine' });
+    // The old reason stayed on the page after a save that worked.
+    expect(await screen.findByText('notifications.templateSaved')).toBeTruthy();
+    expect(screen.queryByText(/Parse error on line 1/)).toBeNull();
   });
 });

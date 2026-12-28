@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
@@ -36,7 +36,12 @@ export function InvoiceTemplates(): React.JSX.Element {
   const [archived, setArchived] = useTab('', 'archived');
   const includeArchived = archived === '1';
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...INVOICE_TEMPLATES_KEY, { includeArchived }],
     queryFn: () =>
       api.get<InvoiceTemplateSummary[]>(
@@ -52,12 +57,13 @@ export function InvoiceTemplates(): React.JSX.Element {
       title={t('invoiceTemplates.title')}
       actions={
         canWrite ? (
-          <Link to="/settings/invoice-templates/new" tabIndex={-1}>
-            <CreateButton
-              label={t('invoiceTemplates.newTemplate')}
-              access="settings.invoiceTemplates:write"
-            />
-          </Link>
+          <CreateButton
+            label={t('invoiceTemplates.newTemplate')}
+            access="settings.invoiceTemplates:write"
+            onClick={() => {
+              void navigate('/settings/invoice-templates/new');
+            }}
+          />
         ) : null
       }
     >

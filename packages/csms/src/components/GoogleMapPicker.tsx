@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { setOptions, importLibrary } from '@googlemaps/js-api-loader';
 import { MapPin } from 'lucide-react';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
@@ -22,7 +23,8 @@ export function GoogleMapPicker({
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<google.maps.Map | null>(null);
   const markerRef = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
-  const [mapError, setMapError] = useState<string | null>(null);
+  const [mapFailed, setMapFailed] = useState(false);
+  const { t } = useTranslation();
 
   // Latch the latest callback so the map/marker listeners (registered once on
   // mount) always invoke the current onLocationChange without re-running the
@@ -99,8 +101,8 @@ export function GoogleMapPicker({
           }
         });
       } catch (err) {
-        console.error('Google Maps load error:', err);
-        setMapError(err instanceof Error ? err.message : 'Failed to load Google Maps');
+        console.warn('Google Maps did not load', err);
+        setMapFailed(true);
       }
     })();
 
@@ -140,16 +142,16 @@ export function GoogleMapPicker({
     return (
       <div className="flex items-center gap-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
         <MapPin className="h-4 w-4" />
-        Configure Google Maps API key in Settings to enable the map picker.
+        {t('settings.googleMapsPickerNeedsKey')}
       </div>
     );
   }
 
-  if (mapError != null) {
+  if (mapFailed) {
     return (
       <div className="flex items-center gap-2 rounded-md border border-dashed p-4 text-sm text-destructive">
         <MapPin className="h-4 w-4" />
-        {mapError}
+        {t('settings.googleMapsLoadFailed')}
       </div>
     );
   }

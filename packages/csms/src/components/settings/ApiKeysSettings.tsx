@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { mergeOntoStored, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { useAuth, useIsFleetUser } from '@/lib/auth';
@@ -123,7 +124,6 @@ export function ApiKeysSettings(): React.JSX.Element {
 
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [editKey, setEditKey] = useState<ApiKey | null>(null);
-  const [editPerms, setEditPerms] = useState<string[]>([]);
   const [editSubmitted, setEditSubmitted] = useState(false);
   const [codeTab, setCodeTab] = useState<CodeTab>('cURL');
 
@@ -149,6 +149,15 @@ export function ApiKeysSettings(): React.JSX.Element {
     queryKey: ['api-keys'],
     queryFn: () => api.get<ApiKey[]>('/v1/api-keys'),
   });
+
+  // The permissions as the list holds them now, else as they were opened.
+  const liveKey = editKey == null ? null : (keys.find((k) => k.id === editKey.id) ?? editKey);
+  const permissionsOf = (key: ApiKey | null): string[] => key?.permissions ?? userPermissions;
+  const [editPerms, setEditPerms, , editBase] = useLoadedValues<string[]>(
+    permissionsOf(liveKey),
+    undefined,
+    { recordId: editKey?.id ?? 'closed' },
+  );
 
   const createMutation = useMutation({
     mutationFn: (body: {
@@ -182,7 +191,7 @@ export function ApiKeysSettings(): React.JSX.Element {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       id,
       permissions,
       proof: keyProof,
@@ -190,11 +199,15 @@ export function ApiKeysSettings(): React.JSX.Element {
       id: string;
       permissions: string[];
       proof?: FactorProof;
-    }) =>
-      api.patch<{ success: boolean }>(`/v1/api-keys/${id}`, {
-        permissions,
+    }) => {
+      // The list is saved as a whole: a permission another user gave or took
+      // meanwhile stays as it is stored now.
+      const now = (await api.get<ApiKey[]>('/v1/api-keys')).find((k) => k.id === id) ?? null;
+      return api.patch<{ success: boolean }>(`/v1/api-keys/${id}`, {
+        permissions: mergeOntoStored(permissions, editBase, permissionsOf(now ?? liveKey)),
         ...(keyProof != null ? { proof: keyProof } : {}),
-      }),
+      });
+    },
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
       setDialogError(getErrorMessage(err, t));
@@ -382,11 +395,6 @@ print(data)`;
                             resetProof();
                             setEditSubmitted(false);
                             setEditKey(key);
-                            setEditPerms(
-                              Array.isArray(key.permissions)
-                                ? [...key.permissions]
-                                : [...userPermissions],
-                            );
                           }}
                         />
                         <RemoveIconButton

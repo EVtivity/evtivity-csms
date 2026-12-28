@@ -17,10 +17,9 @@ import {
   unitChargingKind,
 } from '@evtivity/database';
 import { buildUnitStatusSubquery } from '@evtivity/services/station-derived-status';
-import type { UnitLoadBudgetInput } from '@evtivity/database';
 import { hasAtMostDecimals } from '@evtivity/lib';
 import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/load-rules/load-allocation';
-import { zodSchema } from '../lib/zod-schema.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getUserSiteIds } from '../lib/site-access.js';
@@ -35,6 +34,7 @@ import {
   continuousLoadItem,
   continuousLoadPercentField,
   continuousLoadPercentItem,
+  continuousLoadPercentText,
 } from '../lib/continuous-load-schema.js';
 
 // Station Unit budgets: the most one physical charger box of a station takes,
@@ -52,8 +52,9 @@ const unitParams = stationParams.extend({
 const putBudgetBody = z.object({
   kind: z
     .enum(['ac', 'dc'])
+    .optional()
     .describe(
-      'ac: a fuse rating per phase (maxCurrentA, phases); dc: a power rating (maxPowerKw). Load management holds the unit to its Continuous Load (%) of the rating (continuousLoadPercent, else the site country default)',
+      'Needed for the first budget of a unit and to change the kind, else left out. ac: a fuse rating per phase (maxCurrentA, phases); dc: a power rating (maxPowerKw). Load management holds the unit to its Continuous Load (%) of the rating (continuousLoadPercent, else the site country default)',
     ),
   maxCurrentA: z
     .number()
@@ -61,13 +62,13 @@ const putBudgetBody = z.object({
     .max(1000)
     .optional()
     .describe(
-      'AC only: the fuse or breaker rating of the unit, A per phase (7.5 to 1000, 0.1 A steps); the unit draws at most its Continuous Load (%) of it, which must reach the 6 A an AC session needs',
+      'AC only: the fuse or breaker rating of the unit, A per phase (7.5 to 1000, 0.1 A steps); the unit draws at most its Continuous Load (%) of it, which must reach the 6 A an AC session needs. Left out keeps the stored rating',
     ),
   phases: z
-    .union([z.literal(1), z.literal(3)])
+    .union([z.literal(1).nullable(), z.literal(3)])
     .optional()
     .describe(
-      'AC only: the phases the unit is wired to (1 or 3); left out takes the circuit phases',
+      'AC only: the phases the unit is wired to (1 or 3); null takes the circuit phases. Left out keeps the stored phases, and takes the circuit phases for the first budget',
     ),
   maxPowerKw: z
     .number()
@@ -75,9 +76,11 @@ const putBudgetBody = z.object({
     .max(5000)
     .optional()
     .describe(
-      'DC only: the power rating of the unit in kW (0.01 to 5000, 0.01 kW steps); the unit draws at most its Continuous Load (%) of it',
+      'DC only: the power rating of the unit in kW (0.01 to 5000, 0.01 kW steps); the unit draws at most its Continuous Load (%) of it. Left out keeps the stored rating',
     ),
-  continuousLoadPercent: continuousLoadPercentField,
+  continuousLoadPercent: continuousLoadPercentField.describe(
+    `${continuousLoadPercentText}. Left out keeps the stored value`,
+  ),
 });
 
 const budgetItem = z
@@ -187,42 +190,17 @@ async function sendRefusal(reply: FastifyReply, reason: string): Promise<void> {
   }
 }
 
-/** The budget the body describes, or the field that is wrong. */
-function budgetFromBody(
+/** The rating with more decimals than its column holds; the writer checks the rest. */
+function finerThanStored(
   body: z.infer<typeof putBudgetBody>,
-): { budget: UnitLoadBudgetInput } | { field: string; error: string } {
-  if (body.kind === 'ac') {
-    if (body.maxCurrentA == null)
-      return { field: 'maxCurrentA', error: 'An AC budget needs maxCurrentA' };
-    if (!hasAtMostDecimals(body.maxCurrentA, 1)) {
-      return { field: 'maxCurrentA', error: 'maxCurrentA takes at most one decimal' };
-    }
-    if (body.maxPowerKw != null)
-      return { field: 'maxPowerKw', error: 'An AC budget takes no maxPowerKw' };
-    return {
-      budget: {
-        kind: 'ac',
-        maxCurrentA: body.maxCurrentA,
-        ...(body.phases != null ? { phases: body.phases } : {}),
-        continuousLoadPercent: body.continuousLoadPercent ?? null,
-      },
-    };
+): { field: string; error: string } | null {
+  if (body.maxCurrentA != null && !hasAtMostDecimals(body.maxCurrentA, 1)) {
+    return { field: 'maxCurrentA', error: 'maxCurrentA takes at most one decimal' };
   }
-  if (body.maxPowerKw == null)
-    return { field: 'maxPowerKw', error: 'A DC budget needs maxPowerKw' };
-  if (!hasAtMostDecimals(body.maxPowerKw, 2)) {
+  if (body.maxPowerKw != null && !hasAtMostDecimals(body.maxPowerKw, 2)) {
     return { field: 'maxPowerKw', error: 'maxPowerKw takes at most two decimals' };
   }
-  if (body.maxCurrentA != null)
-    return { field: 'maxCurrentA', error: 'A DC budget takes no maxCurrentA' };
-  if (body.phases != null) return { field: 'phases', error: 'A DC budget takes no phases' };
-  return {
-    budget: {
-      kind: 'dc',
-      maxPowerKw: body.maxPowerKw,
-      continuousLoadPercent: body.continuousLoadPercent ?? null,
-    },
-  };
+  return null;
 }
 
 export function unitLoadBudgetRoutes(app: FastifyInstance): void {
@@ -302,11 +280,12 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
       onRequest: [authorize('loadManagement:write')],
       onResponse: [replanSiteAfterWrite('unit_budget_changed', 'id')],
       config: writeConfig,
+      preValidation: [refuseUnmeantFields(putBudgetBody)],
       schema: {
         tags: ['Load Management'],
         summary: 'Set the budget of a Station Unit',
         description:
-          'An AC unit takes a current per phase, a DC unit a power. A unit whose EVSEs mix AC and DC takes no budget (400 UNIT_LOAD_BUDGET_MIXED_UNIT), and a budget of the other kind answers 400 UNIT_LOAD_BUDGET_KIND_MISMATCH. An AC budget without phases takes the phases of the station circuit. The first budget of a station balanced per EVSE on the Whole-Station Limit (station_max or no pick) sets its limit method to evse_defaults_l1 in the same commit; that write is refused while the station charges (409 STATION_HAS_ACTIVE_SESSION).',
+          'An AC unit takes a current per phase, a DC unit a power. A field left out keeps its stored value, and the rules check the whole budget that results; the first budget of a unit needs its kind and its rating (400 VALIDATION_ERROR naming the field). A unit whose EVSEs mix AC and DC takes no budget (400 UNIT_LOAD_BUDGET_MIXED_UNIT), and a budget of the other kind answers 400 UNIT_LOAD_BUDGET_KIND_MISMATCH. The first AC budget without phases takes the phases of the station circuit. The first budget of a station balanced per EVSE on the Whole-Station Limit (station_max or no pick) sets its limit method to evse_defaults_l1 in the same commit; that write is refused while the station charges (409 STATION_HAS_ACTIVE_SESSION).',
         operationId: 'setStationUnitLoadBudget',
         security: [{ bearerAuth: [] }],
         params: zodSchema(unitParams),
@@ -319,8 +298,18 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
               ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.UNIT_LOAD_BUDGET_KIND_MISMATCH,
               ERROR_CODES.UNIT_LOAD_BUDGET_MIXED_UNIT,
+              ERROR_CODES.UNIT_LOAD_BUDGET_TOO_LOW,
             ],
-            { field: z.string().optional().describe('The input to fix') },
+            {
+              field: z.string().optional().describe('The input to fix'),
+              // Open: a refused field is named here too, whatever it is called.
+              details: z
+                .record(z.string(), z.unknown())
+                .optional()
+                .describe(
+                  'UNIT_LOAD_BUDGET_TOO_LOW: minimumA, the lowest fuse rating in A per phase, and percent, the Continuous Load (%) of the unit. For an unknown field, its name',
+                ),
+            },
           ),
           404: notFound,
           409: errorWith('Active charging session', [ERROR_CODES.STATION_HAS_ACTIVE_SESSION]),
@@ -331,14 +320,14 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
       const { id, stationId, unitId } = request.params as z.infer<typeof unitParams>;
       const body = request.body as z.infer<typeof putBudgetBody>;
       if (!(await siteAllowed(request, reply, id))) return;
-      const parsed = budgetFromBody(body);
-      if ('field' in parsed) {
-        await sendFieldError(reply, parsed.field, parsed.error);
+      const finer = finerThanStored(body);
+      if (finer != null) {
+        await sendFieldError(reply, finer.field, finer.error);
         return;
       }
       const result = await withTreeValidation(reply, () =>
         setUnitLoadBudget(
-          { siteId: id, stationId, unitId, budget: parsed.budget },
+          { siteId: id, stationId, unitId, budget: body },
           loadTreeContext(request),
         ),
       );

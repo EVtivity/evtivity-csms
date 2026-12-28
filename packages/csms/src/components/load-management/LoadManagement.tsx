@@ -14,6 +14,7 @@ import {
 import { CodeBlock } from '@/components/ai/CodeBlock';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -192,6 +193,22 @@ export function finishBufferError(value: string): 'required' | 'range' | null {
   return null;
 }
 
+/** The settings form of the tab. */
+interface LoadManagementForm {
+  strategy: LoadAllocationStrategy;
+  isEnabled: boolean;
+  bufferMinutes: string;
+}
+
+/** The form as the fields of the route. */
+function configBody(form: LoadManagementForm) {
+  return {
+    strategy: form.strategy,
+    isEnabled: form.isEnabled,
+    departureBufferMinutes: Number(form.bufferMinutes),
+  };
+}
+
 interface LoadManagementData {
   config: LoadManagementConfig | null;
   hierarchy: PanelStatus[];
@@ -351,9 +368,6 @@ export function LoadManagement({
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [strategy, setStrategy] = useState<LoadAllocationStrategy>('equal_share');
-  const [isEnabled, setIsEnabled] = useState(false);
-  const [bufferMinutes, setBufferMinutes] = useState(String(DEFAULT_BUFFER_MINUTES));
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const {
     flags: { fleetChargingEnabled },
@@ -419,7 +433,12 @@ export function LoadManagement({
   const canWrite = useHasPermission('loadManagement:write');
   const canReadPricing = useHasPermission('pricing:read');
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['sites', siteId, 'load-management'],
     queryFn: () => api.get<LoadManagementData>(`/v1/sites/${siteId}/load-management`),
     refetchInterval: 5000,
@@ -452,7 +471,7 @@ export function LoadManagement({
   const {
     data: history,
     isLoading: historyLoading,
-    isError: historyError,
+    isLoadingError: historyError,
     refetch: refetchHistory,
   } = useQuery({
     queryKey: ['sites', siteId, 'load-management', 'history', historyPage, historyPageSize],
@@ -465,23 +484,22 @@ export function LoadManagement({
   const historyEntries = history?.data ?? [];
   const historyPages = historyPageCount(history?.total ?? 0);
 
-  // Sync the form only when the saved values change: the query refetches every
-  // 5 seconds with a new config object, which reset unsaved edits.
+  // The query reads again every 5 seconds: unsaved edits stay, also when
+  // another user saved these settings meanwhile.
   const savedStrategy = data?.config?.strategy;
-  const savedIsEnabled = data?.config?.isEnabled;
-  const savedBuffer = data?.config?.departureBufferMinutes;
-  useEffect(() => {
-    if (savedStrategy != null) setStrategy(savedStrategy);
-    if (savedIsEnabled != null) setIsEnabled(savedIsEnabled);
-    if (savedBuffer != null) setBufferMinutes(String(savedBuffer));
-  }, [savedStrategy, savedIsEnabled, savedBuffer]);
+  const [form, setForm, takeNextLoad, base] = useLoadedValues<LoadManagementForm>(
+    {
+      strategy: savedStrategy ?? 'equal_share',
+      isEnabled: data?.config?.isEnabled ?? false,
+      bufferMinutes: String(data?.config?.departureBufferMinutes ?? DEFAULT_BUFFER_MINUTES),
+    },
+    undefined,
+    { recordId: siteId },
+  );
+  const { strategy, isEnabled, bufferMinutes } = form;
 
   const saveMutation = useMutation({
-    mutationFn: async (body: {
-      strategy: string;
-      isEnabled: boolean;
-      departureBufferMinutes?: number;
-    }) => {
+    mutationFn: async (body: Partial<ReturnType<typeof configBody>>) => {
       const [result] = await Promise.all([
         api.put(`/v1/sites/${siteId}/load-management`, body),
         new Promise((r) => setTimeout(r, 500)),
@@ -497,11 +515,22 @@ export function LoadManagement({
     e.preventDefault();
     setHasSubmitted(true);
     if (strategy === 'departure_aware' && finishBufferError(bufferMinutes) != null) return;
-    saveMutation.mutate({
-      strategy,
-      isEnabled,
-      ...(strategy === 'departure_aware' ? { departureBufferMinutes: Number(bufferMinutes) } : {}),
-    });
+    // Only what was edited: a save never puts back the switch or the strategy
+    // another person changed. The buffer shows with Departure Aware only.
+    const { departureBufferMinutes, ...edited } = changedFields(configBody(form), configBody(base));
+    saveMutation.mutate(
+      {
+        ...edited,
+        ...(strategy === 'departure_aware' && departureBufferMinutes !== undefined
+          ? { departureBufferMinutes }
+          : {}),
+      },
+      {
+        onSuccess: () => {
+          takeNextLoad(form);
+        },
+      },
+    );
   }
 
   function handleRefresh(): void {
@@ -588,8 +617,10 @@ export function LoadManagement({
             <Select
               id="strategy"
               value={strategy}
+              disabled={!canWrite}
               onChange={(e) => {
-                setStrategy(e.target.value as LoadAllocationStrategy);
+                const picked = e.target.value as LoadAllocationStrategy;
+                setForm((prev) => ({ ...prev, strategy: picked }));
                 saveMutation.reset();
               }}
             >
@@ -624,8 +655,10 @@ export function LoadManagement({
                 type="number"
                 inputMode="numeric"
                 value={bufferMinutes}
+                disabled={!canWrite}
                 onChange={(e) => {
-                  setBufferMinutes(e.target.value);
+                  const minutes = e.target.value;
+                  setForm((prev) => ({ ...prev, bufferMinutes: minutes }));
                   saveMutation.reset();
                 }}
               />
@@ -635,8 +668,10 @@ export function LoadManagement({
             <Checkbox
               id="lm-enabled"
               checked={isEnabled}
+              disabled={!canWrite}
               onChange={(e) => {
-                setIsEnabled(e.target.checked);
+                const enabled = e.target.checked;
+                setForm((prev) => ({ ...prev, isEnabled: enabled }));
                 saveMutation.reset();
               }}
             />
@@ -738,7 +773,7 @@ export function LoadManagement({
             simulatedAllowed={data?.simulatedEnergyAssetsAllowed === true}
             canWrite={canWrite}
             isLoading={energyAssetsQuery.isLoading}
-            isError={energyAssetsQuery.isError}
+            isError={energyAssetsQuery.isLoadingError}
             onRetry={() => {
               void energyAssetsQuery.refetch();
             }}

@@ -10,6 +10,9 @@ import type { Point } from './geometry.js';
 import type { DesignElement } from './kinds.js';
 import type { Calibration } from './calibration.js';
 
+/** The most characters of a floor's name. */
+export const FLOOR_NAME_MAX = 80;
+
 export type EquipmentKind = 'station' | 'transformer' | 'battery' | 'solar_canopy' | 'panel';
 
 export interface PlacedEquipment {

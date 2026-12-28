@@ -48,8 +48,10 @@ describe('PrevNextButtons', () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole('button', { name: 'Prev' })).toHaveProperty('disabled', true);
-    const next = screen.getByRole('button', { name: 'Next' });
-    expect(next.closest('a')?.getAttribute('href')).toBe('/stations/sta_2');
+    // One stop for a keyboard: a link, with no button in it.
+    const next = screen.getByRole('link', { name: 'Next' });
+    expect(next.getAttribute('href')).toBe('/stations/sta_2');
+    expect(next.querySelector('button')).toBeNull();
     expect(next.className).toContain('h-11');
     expect(screen.getByText('Next').tagName).toBe('SPAN');
   });

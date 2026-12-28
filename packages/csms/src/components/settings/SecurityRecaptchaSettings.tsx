@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { api, getApiErrorCode, ApiError } from '@/lib/api';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { executeRecaptcha, RecaptchaError } from '@/lib/recaptcha';
@@ -28,6 +28,15 @@ import {
 } from './NumberSettingField';
 
 const THRESHOLD_KEY = 'security.recaptcha.threshold';
+
+/** The form as the fields of the route. */
+function recaptchaBody(form: { enabled: boolean; siteKey: string; threshold: string }) {
+  return {
+    enabled: form.enabled,
+    siteKey: form.siteKey.trim(),
+    threshold: parseNumberText(form.threshold),
+  };
+}
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -47,7 +56,7 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
     };
   }, [settings]);
   // A settings reload replaces the values only while they are unedited.
-  const [values, setValues, takeNextLoad] = useLoadedValues(loaded);
+  const [values, setValues, takeNextLoad, base] = useLoadedValues(loaded);
   const [baseline, setBaseline] = useSavedBaseline(loaded);
   const { enabled, siteKey, threshold } = values;
   const setSiteKey = (siteKey: string): void => {
@@ -82,18 +91,20 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
   const unsaved = JSON.stringify(values) !== JSON.stringify(baseline) || secretKey !== '';
 
   const mutation = useMutation({
-    mutationFn: async (vals: {
-      enabled: boolean;
-      siteKey: string;
-      secretKey?: string;
-      threshold: number;
+    mutationFn: async ({
+      form,
+      edited,
+    }: {
+      form: typeof values;
+      /** The edited fields: the API keeps the others. */
+      edited: Record<string, unknown>;
     }) => {
       // Wrong keys refuse every sign-in, so this browser proves them before they are saved.
-      const checkToken = vals.enabled
-        ? await executeRecaptcha(vals.siteKey, 'settings_check')
+      const checkToken = form.enabled
+        ? await executeRecaptcha(form.siteKey, 'settings_check')
         : undefined;
       return api.put<{ success: boolean }>('/v1/security/recaptcha', {
-        ...vals,
+        ...edited,
         ...(checkToken != null ? { checkToken } : {}),
       });
     },
@@ -116,10 +127,11 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
     setValues(sent);
     mutation.mutate(
       {
-        enabled,
-        siteKey: sent.siteKey,
-        ...(secretKey.trim() !== '' ? { secretKey: secretKey.trim() } : {}),
-        threshold: parseNumberText(threshold),
+        form: sent,
+        edited: {
+          ...changedFields(recaptchaBody(sent), recaptchaBody(base)),
+          ...(secretKey.trim() !== '' ? { secretKey: secretKey.trim() } : {}),
+        },
       },
       {
         onSuccess: () => {

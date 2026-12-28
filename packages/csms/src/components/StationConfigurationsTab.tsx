@@ -222,7 +222,12 @@ export function StationConfigurationsTab({
     setPushResult(null);
   }
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [
       'stations',
       stationId,
@@ -407,7 +412,11 @@ export function StationConfigurationsTab({
                       variant={pushResult.success ? 'success' : 'destructive'}
                       className="w-fit"
                     >
-                      {pushResult.success ? 'Accepted' : 'Rejected'}
+                      {t(
+                        pushResult.success
+                          ? 'configTemplates.accepted'
+                          : 'configTemplates.rejected',
+                      )}
                     </Badge>
                     {canReboot && pushResult.success && isOnline && (
                       <Button

@@ -1167,5 +1167,6 @@ export { isValidAbn, normalizeVatId, vatIdFormatProblem } from './vat-id-format.
 export {
   FIRMWARE_UPDATE_TIMEOUT_GRACE_MS,
   OCPP_COMMAND_TIMEOUT_MS,
+  OCPP_COMMAND_RESPONSE_TIMEOUT_MS,
 } from './ocpp-command-timeout.js';
 export { trimTrailingSlashes } from './trailing-slashes.js';

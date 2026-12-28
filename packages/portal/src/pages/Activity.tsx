@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { sessionListRefetch } from '@/lib/session-state';
 import { useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -177,7 +178,7 @@ export function Activity(): React.JSX.Element {
   const {
     data: sessionsData,
     isLoading: sessionsLoading,
-    isError: sessionsError,
+    isLoadingError: sessionsError,
     refetch: refetchSessions,
   } = useQuery({
     queryKey: ['portal-sessions-month', monthParam, sessionsPage, sessionsPageSize],
@@ -185,9 +186,7 @@ export function Activity(): React.JSX.Element {
       api.get<SessionsResponse>(
         `/v1/portal/sessions?month=${monthParam}&limit=${String(sessionsPageSize)}&page=${String(sessionsPage)}`,
       ),
-    // The energy and the cost of a running session move on.
-    refetchInterval: (q) =>
-      q.state.data?.data.some((s) => s.status === 'active') === true ? 30_000 : false,
+    refetchInterval: (q) => sessionListRefetch(q.state.data?.data),
   });
   const sessionsTotalPages = sessionsPageCount(sessionsData?.total ?? 0);
 

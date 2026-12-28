@@ -8,8 +8,6 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { type DraftStorage } from './draft-store';
-import { getApiErrorCode } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { checkFloorPlanUpload, floorPlanBlob, floorPlanBlobKey, planFileName } from './design-api';
 import { isServerPlanKey } from './design-open';
 import {
@@ -20,13 +18,15 @@ import {
 } from '@evtivity/lib/site-layout-design';
 import {
   MAX_PLAN_FILE_BYTES,
+  MAX_PLAN_PICTURE_BYTES,
   openPlanPdf,
   planFileKind,
   readPlanImage,
   type PlanImage,
   type PlanPdf,
 } from './plan-file';
-import { loadPlanImage, newPlanImageKey, savePlanImage } from './plan-store';
+import { pictureTooLargeText, planRefusalText } from './plan-errors';
+import { deletePlanImage, loadPlanImage, newPlanImageKey, savePlanImage } from './plan-store';
 import type { DesignerSceneApi } from './scene-api';
 
 /** A dropped plan's longer side before it is scaled: about a parking lot across (derived, a view default). */
@@ -39,7 +39,11 @@ interface FloorPlanOptions {
   storage: DraftStorage;
   api: DesignerSceneApi | null;
   floor: DesignFloor | null;
-  commitFloor: (next: DesignFloor) => void;
+  /**
+   * Changes a floor of the drawing as it is at the time of the call, as one undo
+   * step; false when the floor is gone.
+   */
+  changeFloor: (id: string, change: (floor: DesignFloor) => DesignFloor) => boolean;
   /** The middle of the canvas on the screen: where a picked file is placed. */
   canvasMiddle: () => { clientX: number; clientY: number } | null;
   notify: (text: string) => void;
@@ -50,13 +54,15 @@ export function useFloorPlan({
   storage,
   api,
   floor,
-  commitFloor,
+  changeFloor,
   canvasMiddle,
   notify,
 }: FloorPlanOptions) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [planPicture, setPlanPicture] = useState<{ key: string; image: ImageBitmap } | null>(null);
+  // The plan whose picture could not be had: its outline shows instead.
+  const [lostKey, setLostKey] = useState<string | null>(null);
   const [planPreview, setPlanPreview] = useState<Calibration | null>(null);
   const [pdfPick, setPdfPick] = useState<{ pdf: PlanPdf; at: Point | null } | null>(null);
 
@@ -85,22 +91,29 @@ export function useFloorPlan({
             });
           } catch (err) {
             console.warn('The floor plan picture could not be downloaded', err);
-            if (alive()) notify(t('layoutDesigner.notice.planDownloadFailed'));
+            if (!alive()) return;
+            setLostKey(planKey);
+            notify(t('layoutDesigner.notice.planDownloadFailed'));
             return;
           }
           if (!alive()) return;
         }
         if (blob == null) {
           setPlanPicture(null);
+          setLostKey(planKey);
           notify(t('layoutDesigner.notice.planMissing'));
           return;
         }
         image = await createImageBitmap(blob);
-        if (alive()) setPlanPicture({ key: planKey, image });
-        else image.close();
+        if (alive()) {
+          setLostKey(null);
+          setPlanPicture({ key: planKey, image });
+        } else image.close();
       } catch (err) {
         console.warn('The floor plan picture could not be read', err);
-        if (alive()) notify(t('layoutDesigner.notice.planReadFailed'));
+        if (!alive()) return;
+        setLostKey(planKey);
+        notify(t('layoutDesigner.notice.planReadFailed'));
       }
     })();
     return () => {
@@ -129,15 +142,15 @@ export function useFloorPlan({
 
   const placePlan = async (image: PlanImage, at: Point | null) => {
     if (floor == null) return;
+    if (image.blob.size > MAX_PLAN_PICTURE_BYTES) {
+      notify(pictureTooLargeText(t));
+      return;
+    }
     // Asked now, not at Save: a plan the server cannot keep is not placed at all.
     try {
       await checkFloorPlanUpload(siteId, image.blob, planFileName(image.blob));
     } catch (err) {
-      notify(
-        getApiErrorCode(err) === 'STORAGE_NOT_CONFIGURED'
-          ? t('layoutDesigner.notice.planNoStorage')
-          : getErrorMessage(err, t),
-      );
+      notify(planRefusalText(err, t));
       return;
     }
     const imageKey = newPlanImageKey();
@@ -145,8 +158,9 @@ export function useFloorPlan({
     const at2d = canvasMiddle();
     const middle = at2d == null ? null : (api?.groundAt(at2d) ?? null);
     const center = at ?? middle ?? { x: 0, z: 0 };
-    commitFloor({
-      ...floor,
+    // The user may have gone on drawing while the server checked the picture.
+    const placed = changeFloor(floor.id, (now) => ({
+      ...now,
       plan: {
         imageKey,
         widthPx: image.widthPx,
@@ -155,7 +169,11 @@ export function useFloorPlan({
         opacity: PLAN_START_OPACITY,
         locked: false,
       },
-    });
+    }));
+    if (!placed) {
+      await deletePlanImage(storage, imageKey);
+      return;
+    }
     notify(t('layoutDesigner.notice.planPlaced'));
   };
 
@@ -205,8 +223,10 @@ export function useFloorPlan({
   };
 
   const updatePlan = (change: Partial<NonNullable<DesignFloor['plan']>>) => {
-    if (floor?.plan == null) return;
-    commitFloor({ ...floor, plan: { ...floor.plan, ...change } });
+    if (floor == null) return;
+    changeFloor(floor.id, (now) =>
+      now.plan == null ? now : { ...now, plan: { ...now.plan, ...change } },
+    );
   };
 
   const closePdf = () => {
@@ -216,6 +236,8 @@ export function useFloorPlan({
 
   return {
     plan,
+    /** The picture of the plan cannot be had: its outline stands for it. */
+    planLost: plan != null && lostKey === plan.imageKey,
     /** The picture of the plan is on the ground, so its handles can show. */
     planShown: plan != null && planPicture?.key === plan.imageKey,
     pdfPick,

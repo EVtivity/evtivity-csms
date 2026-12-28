@@ -95,7 +95,7 @@ export function PricingAssignmentTab({
   const {
     data: pricingGroup,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: [plural, resourceId, 'pricing-group'],

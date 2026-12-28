@@ -70,6 +70,7 @@ function station(spec: StationSpec) {
 interface SceneOptions {
   lot?: Lot;
   stations?: StationSpec[];
+  doubleClickFocus?: boolean;
 }
 
 function scene(opts: SceneOptions = {}) {
@@ -164,6 +165,7 @@ function scene(opts: SceneOptions = {}) {
     },
     linkLabels: new Map([['flow_a', {}]]),
     objects,
+    options: { reducedMotion: false, doubleClickFocus: opts.doubleClickFocus },
     renderer: { domElement: canvas },
     site,
     solarObjects: new Map([['ena_sol', canopy]]),
@@ -180,6 +182,7 @@ function scene(opts: SceneOptions = {}) {
       buttons: number;
       shiftKey: boolean;
       timeStamp: number;
+      isPrimary: boolean;
     }> = {},
   ): void => {
     handlers[name]?.({
@@ -188,11 +191,12 @@ function scene(opts: SceneOptions = {}) {
       pointerType: 'mouse',
       shiftKey: false,
       timeStamp: 0,
+      isPrimary: true,
       ...extra,
     });
   };
-  const leave = (): void => {
-    handlers['onPointerLeave']?.({});
+  const leave = (pointerType = 'mouse'): void => {
+    handlers['onPointerLeave']?.({ pointerType });
   };
   return { scn, fire, leave, callbacks, canvas, objects, transformer, battery, canopy };
 }
@@ -311,10 +315,27 @@ describe('clicking and tapping', () => {
     expect(callbacks.onPick).not.toHaveBeenCalled();
   });
 
+  it('picks and names nothing with two fingers, also one that holds still on a station', () => {
+    const { fire, callbacks } = scene({ stations: [{ id: 'sta_a', at: { x: 0, z: 0 } }] });
+    const touch = { pointerType: 'touch' };
+    fire('onPointerDown', px(20, 20), touch);
+    fire('onPointerDown', px(0, 0), { ...touch, isPrimary: false });
+    fire('onPointerUp', px(0, 0), { ...touch, isPrimary: false });
+    fire('onPointerUp', px(20, 20), touch);
+    expect(callbacks.onPick).not.toHaveBeenCalled();
+    expect(callbacks.onEquipmentHover).not.toHaveBeenCalled();
+    // The next finger alone picks again.
+    fire('onPointerDown', px(0, 0), { ...touch, timeStamp: 1000 });
+    fire('onPointerUp', px(0, 0), { ...touch, timeStamp: 1000 });
+    expect(callbacks.onPick).toHaveBeenLastCalledWith('sta_a');
+  });
+
   it('shows the equipment label on a touch tap and hides it on a tap elsewhere', () => {
-    const { fire, callbacks } = scene();
+    const { fire, leave, callbacks } = scene();
     fire('onPointerDown', px(20, 20), { pointerType: 'touch' });
     fire('onPointerUp', px(20, 20), { pointerType: 'touch' });
+    // The browser says that a finger leaves with every lift: the label stays.
+    leave('touch');
     expect(callbacks.onEquipmentHover).toHaveBeenLastCalledWith('transformer:tfm_a');
     fire('onPointerDown', px(-35, 35), { pointerType: 'touch', timeStamp: 1000 });
     fire('onPointerUp', px(-35, 35), { pointerType: 'touch', timeStamp: 1000 });
@@ -407,6 +428,16 @@ describe('double click focus', () => {
     fire('onPointerDown', px(20, 20), { pointerType: 'touch', timeStamp: 400 });
     fire('onPointerUp', px(20, 20), { pointerType: 'touch', timeStamp: 400 });
     expect(scn.focusAt).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the double click and double tap to the designer that has its own', () => {
+    const { fire, scn } = scene({ doubleClickFocus: false });
+    fire('onDoubleClick', px(20, 20));
+    for (const timeStamp of [100, 250]) {
+      fire('onPointerDown', px(20, 20), { pointerType: 'touch', timeStamp });
+      fire('onPointerUp', px(20, 20), { pointerType: 'touch', timeStamp });
+    }
+    expect(scn.focusAt).not.toHaveBeenCalled();
   });
 
   it('ends a tap pair when the touch moved', () => {

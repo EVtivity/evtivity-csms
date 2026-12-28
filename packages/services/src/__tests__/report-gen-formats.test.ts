@@ -323,9 +323,15 @@ describe('sessions report', () => {
 // ---------------------------------------------------------------------------
 
 describe('utilization report', () => {
-  const site = { siteName: 'Depot', stationCount: 2, sessionHours: 48.04 };
-  const empty = { siteName: 'Empty', stationCount: 0, sessionHours: 0 };
-  const station = { stationName: 'CS-1', siteName: 'Depot', sessionHours: 5000, sessionCount: 4 };
+  const site = { siteName: 'Depot', stationCount: 2, portCount: 3, sessionHours: 48.04 };
+  const empty = { siteName: 'Empty', stationCount: 0, portCount: 0, sessionHours: 0 };
+  const station = {
+    stationName: 'CS-1',
+    siteName: 'Depot',
+    portCount: 2,
+    sessionHours: 5000,
+    sessionCount: 4,
+  };
 
   it('computes utilization over the date range and writes the CSV sections', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -344,7 +350,8 @@ describe('utilization report', () => {
       'Depot',
       '2',
       '48',
-      String(Math.round((48.04 / (2 * totalHours)) * 1000) / 10),
+      // Over the hours of its three ports, not of its two stations.
+      String(Math.round((48.04 / (3 * totalHours)) * 10_000) / 100),
     ]);
     expect(rows[2]).toEqual(['Empty', '0', '0', '0']);
     const rl = reportLocale('en', 'csv');
@@ -362,7 +369,9 @@ describe('utilization report', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-12T12:00:00Z'));
     h.tz = 'America/New_York';
-    h.fake.queue(selects('stationCount'), [{ siteName: 'A', stationCount: 1, sessionHours: 72 }]);
+    h.fake.queue(selects('stationCount'), [
+      { siteName: 'A', stationCount: 1, portCount: 1, sessionHours: 72 },
+    ]);
     const { data } = await generateUtilizationReport({}, 'csv', 'en', null);
     // 72 hours over 30 days on one station.
     expect(csv(data)[1]).toEqual(['A', '1', '72', '10']);
@@ -374,7 +383,9 @@ describe('utilization report', () => {
   it('ends a to-date period at now, so the hours still to come do not count', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-11T00:00:00Z'));
-    h.fake.queue(selects('stationCount'), [{ siteName: 'A', stationCount: 1, sessionHours: 48 }]);
+    h.fake.queue(selects('stationCount'), [
+      { siteName: 'A', stationCount: 1, portCount: 1, sessionHours: 48 },
+    ]);
     const { data } = await generateUtilizationReport(
       { dateFrom: '2026-11-01', dateTo: '2026-11-30' },
       'csv',
@@ -427,8 +438,8 @@ describe('utilization report', () => {
 
   it('builds the PDF with the average utilization, or 0 without sites', async () => {
     h.fake.queue(selects('stationCount'), [
-      { siteName: 'A', stationCount: 1, sessionHours: 0 },
-      { siteName: 'B', stationCount: 0, sessionHours: 0 },
+      { siteName: 'A', stationCount: 1, portCount: 1, sessionHours: 0 },
+      { siteName: 'B', stationCount: 0, portCount: 0, sessionHours: 0 },
     ]);
     h.fake.queue(selects('sessionCount', 'stationName'), [station, station]);
     await generateUtilizationReport(

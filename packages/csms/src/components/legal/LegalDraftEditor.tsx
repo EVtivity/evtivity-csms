@@ -69,7 +69,10 @@ export function LegalDraftEditor({
 
   const documentPath = `/v1/legal-documents/${encodeURIComponent(doc.key)}`;
   const loaded: DraftValues = { texts: editorStartTexts(doc), baseUpdatedAt: doc.draftUpdatedAt };
-  const [values, setValues, takeNextLoad, base] = useLoadedValues(loaded);
+  const [values, setValues, takeNextLoad, base] = useLoadedValues(loaded, undefined, {
+    recordId: doc.key,
+    whole: true,
+  });
   const dirty = !sameTexts(values.texts, base.texts);
 
   function invalidate(): void {

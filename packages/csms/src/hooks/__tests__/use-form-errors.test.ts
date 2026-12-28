@@ -8,7 +8,11 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
-      values == null || Object.keys(values).length === 0 ? key : `${key} ${JSON.stringify(values)}`,
+      key === 'errors.TRANSFORMER_FEEDS_PANEL'
+        ? `feeds ${(values?.replace as { panels: string } | undefined)?.panels ?? ''}`
+        : values == null || Object.keys(values).length === 0
+          ? key
+          : `${key} ${JSON.stringify(values)}`,
   }),
 }));
 
@@ -88,5 +92,20 @@ describe('useFormErrors', () => {
     const form = start({ error, submittedAt: 5, values: { name: 'A' } });
     form.rerender({ error, submittedAt: 5, values: { name: 'B' } });
     expect(form.result.current).toEqual({ errors: {}, saveError: error });
+  });
+
+  it('gives the text of a refusal with its own code at the field it names', () => {
+    const error = new ApiError(400, {
+      error: 'An unrated transformer cannot feed a panel (it feeds Main)',
+      code: 'TRANSFORMER_FEEDS_PANEL',
+      field: 'ratedKva',
+      details: { panels: 'Main' },
+    });
+    const form = start({ error, submittedAt: 5, values: { ratedKva: null, kind: 'service' } });
+    expect(form.result.current.errors).toEqual({
+      ratedKva: 'feeds Main',
+    });
+    form.rerender({ error, submittedAt: 5, values: { ratedKva: 75, kind: 'service' } });
+    expect(form.result.current).toEqual({ errors: {}, saveError: null });
   });
 });

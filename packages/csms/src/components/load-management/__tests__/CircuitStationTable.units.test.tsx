@@ -152,12 +152,21 @@ describe('CircuitStationTable unit budgets', () => {
   });
 
   it('shows only the budget on the unit pane, no limit profile tables', async () => {
-    apiMock.get.mockResolvedValue(REPLY);
+    const [box, ...rest] = REPLY.units;
+    const continuous = {
+      continuousLoadPercent: 50,
+      continuousLoad: { percent: 50, source: 'set' },
+    };
+    const budget = { ...box?.budget, ...continuous };
+    apiMock.get.mockResolvedValue({ ...REPLY, units: [{ ...box, budget }, ...rest] });
     renderUnit('unt_box1', STATION);
     await screen.findByText('Box 1');
     expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/sit_units/stations/sta_units/unit-budgets');
     expect(screen.getByTestId('unit-budget-value').textContent).toBe('32 A');
     expect(screen.getByTestId('unit-budget-phases').textContent).toBe('3');
+    expect(screen.getByTestId('unit-budget-continuous-load').textContent).toBe(
+      '50% (loadManagement.continuousLoadSourceSet)',
+    );
     expect(screen.getByText('loadManagement.unitLimitsOnStation')).toBeTruthy();
     expect(screen.queryByText('16 A')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'loadManagement.evseLimitProfiles' })).toBeNull();

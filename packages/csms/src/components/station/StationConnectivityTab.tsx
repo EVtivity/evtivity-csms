@@ -54,7 +54,13 @@ export function StationConnectivityTab({
   stationSignalEnabled,
 }: StationConnectivityTabProps): React.JSX.Element {
   const { t } = useTranslation();
-  const { data: sim, isLoading, isError, error, refetch } = useStationSim(stationId);
+  const {
+    data: sim,
+    isLoading,
+    isLoadingError: isError,
+    error,
+    refetch,
+  } = useStationSim(stationId);
 
   if (isLoading || isError || sim == null) {
     return (

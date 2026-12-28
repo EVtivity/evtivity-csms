@@ -16,7 +16,7 @@
  * holds every operation id (for the coverage test) and the exposed tools only.
  */
 import crypto from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format, resolveConfig } from 'prettier';
@@ -28,7 +28,11 @@ import type {
   JsonSchema,
 } from './services/ai/tools/catalog-types.js';
 import { AI_MCP_EXPOSURE, AI_TOOL_POLICY, toolPolicy } from './services/ai/tools/policy.js';
-import { exposedToolProblems, policyCoverageProblems } from './services/ai/tools/catalog-checks.js';
+import {
+  exposedToolProblems,
+  policyCoverageProblems,
+  strictNullProblems,
+} from './services/ai/tools/catalog-checks.js';
 import { mcpExposureProblems } from './services/ai/mcp/exposure.js';
 import {
   cleanSchema,
@@ -56,7 +60,13 @@ const HEADER = [
 ];
 
 // The app imports the engine, which imports the catalog: write an empty one
-// first so a missing or stale catalog cannot break the import below.
+// first so a missing or stale catalog cannot break the import below. A run that
+// fails puts the old one back: an empty catalog takes every tool from the assistant.
+const previous = existsSync(catalogPath) ? readFileSync(catalogPath, 'utf8') : null;
+let written = false;
+process.on('exit', () => {
+  if (!written && previous != null) writeFileSync(catalogPath, previous);
+});
 writeFileSync(
   catalogPath,
   [
@@ -249,6 +259,7 @@ async function generate(): Promise<void> {
   tools.sort((a, b) => a.name.localeCompare(b.name));
   problems.push(...policyCoverageProblems(operations, AI_TOOL_POLICY));
   problems.push(...exposedToolProblems(tools, AI_TOOL_POLICY));
+  problems.push(...strictNullProblems(tools));
   problems.push(...mcpExposureProblems(operations, tools, AI_TOOL_POLICY, AI_MCP_EXPOSURE));
 
   await app.close();
@@ -282,6 +293,7 @@ async function generate(): Promise<void> {
 
   const prettierConfig = (await resolveConfig(catalogPath)) ?? {};
   writeFileSync(catalogPath, await format(source, { ...prettierConfig, filepath: catalogPath }));
+  written = true;
   console.log(
     `AI tool catalog: ${String(operations.length)} operations, ${String(tools.length)} tools -> ${catalogPath}`,
   );

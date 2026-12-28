@@ -59,6 +59,10 @@ const { legalVersions } = vi.hoisted(() => ({
   legalVersions: { get: vi.fn() },
 }));
 
+vi.mock('../lib/checked-settings.js', async () =>
+  (await import('./helpers/checked-settings-mock.js')).checkedSettingsMock(),
+);
+
 vi.mock('@evtivity/database', () => ({
   // OCPI tariff push after a pricing setting change: roaming off in these tests.
   isRoamingEnabled: vi.fn().mockResolvedValue(false),
@@ -1239,6 +1243,10 @@ describe('Settings routes - full coverage', () => {
     }
 
     function putS3(payload: Record<string, unknown>) {
+      // The transaction writes through db itself, so the inserts are visible.
+      vi.mocked(db.transaction).mockImplementationOnce(
+        async (fn: (tx: never) => Promise<unknown>) => fn(db as never),
+      );
       return app.inject({
         method: 'PUT',
         url: '/settings/s3',
@@ -1696,6 +1704,55 @@ describe('Settings routes - full coverage', () => {
       const res = await putSmtp({ proof: PROOF, host: 'smtp.new.example', password: 'pw2' });
       expect(res.statusCode).toBe(200);
       expect(smtpWritten()['smtp.passwordEnc']).toBe('encrypted-value');
+    });
+
+    describe('with a part of the settings', () => {
+      const putPart = (payload: Record<string, unknown>) => {
+        setupDbResults(STORED);
+        vi.mocked(db.transaction).mockImplementationOnce(
+          async (fn: (tx: never) => Promise<unknown>) => fn(db as never),
+        );
+        return app.inject({
+          method: 'PUT',
+          url: '/settings/smtp',
+          headers: { authorization: `Bearer ${operatorToken}` },
+          payload,
+        });
+      };
+
+      it('takes the proof for a new host alone and clears the stored password', async () => {
+        const refused = await putPart({ host: 'smtp.new.example' });
+        expect(refused.statusCode).toBe(400);
+        expect(refused.json().proofKinds).toEqual(['password']);
+        expect(db.insert).not.toHaveBeenCalled();
+        const res = await putPart({ host: 'smtp.new.example', proof: PROOF });
+        expect(res.statusCode).toBe(200);
+        expect(smtpWritten()).toEqual({
+          'smtp.host': 'smtp.new.example',
+          'smtp.passwordEnc': '',
+        });
+      });
+
+      it('refuses an API key that sends only a port', async () => {
+        proofState.apiKey = true;
+        const res = await putPart({ port: 25 });
+        expect(res.statusCode).toBe(403);
+        expect(res.json().code).toBe('SESSION_REQUIRED');
+        expect(db.insert).not.toHaveBeenCalled();
+      });
+
+      it('refuses a password without the server it is for', async () => {
+        for (const payload of [
+          { password: 'pw2' },
+          { password: 'pw2', host: 'smtp.example.com' },
+          { password: 'pw2', port: 587 },
+        ]) {
+          const res = await putPart(payload);
+          expect(res.statusCode).toBe(400);
+          expect(res.json().details).toHaveProperty('password');
+        }
+        expect(db.insert).not.toHaveBeenCalled();
+      });
     });
 
     it('refuses a host with a scheme', async () => {

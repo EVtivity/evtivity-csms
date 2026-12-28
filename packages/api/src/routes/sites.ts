@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { roundedUtilization } from '@evtivity/lib/utilization';
+import { DOWN_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import {
   endedSessionCountSql,
   roundDowntimeMinutes,
@@ -47,7 +49,6 @@ import {
   db,
   writeAudit,
   siteAuditLog,
-  clearElectricityRateCache,
   clearAiUsageCache,
   getCompanyCurrency,
   pgErrorCode,
@@ -55,6 +56,9 @@ import {
   PG_UNIQUE_VIOLATION,
   isOperatorStation,
   operatorStationSql,
+  isLocalControllerEnabled,
+  siteCapacityKwSql,
+  vehicles,
   siteLiveDrawKwSql,
   inOperatorStation,
   SITE_INSIGHT_SUPPRESSION_SOURCES,
@@ -132,12 +136,13 @@ import {
   ENERGY_ASSET_TYPES,
   TRANSFORMER_KINDS,
 } from '@evtivity/lib';
+import { SITE_IMPORT_REASONS } from '@evtivity/lib/site-import';
 import {
   changeSiteDataPlan,
   siteDataPlanImpact,
 } from '@evtivity/services/station-data-plan.service';
 import type { ElectricityRatePeriodRestrictions } from '@evtivity/lib';
-import { ValidationError } from '@evtivity/lib';
+import { AppError, ValidationError } from '@evtivity/lib';
 import { CHARGER_PLACEMENTS, SITE_TYPES, type SiteLayoutSettings } from '@evtivity/lib/site-layout';
 import { DESIGNER_SITE_TYPES, isDesignerSiteType } from '@evtivity/lib/site-layout-design';
 import { VEHICLE_BODY_TYPES, VEHICLE_COLORS } from '@evtivity/lib/vehicle-appearance';
@@ -146,7 +151,6 @@ import { readLayoutEvseSessions, readLayoutStationSessions } from '../lib/site-l
 import {
   connectorPluggedIn,
   downConnectorKey,
-  isDownConnectorStatus,
   readStatusesBeforeDown,
 } from '../lib/site-layout-plugged.js';
 import type { LayoutEvseSession, LayoutStationSession } from '../lib/site-layout-sessions.js';
@@ -170,9 +174,22 @@ import {
   replayDayBounds,
 } from '../lib/site-layout-replay.js';
 import { freePlacementSchema, siteLayoutSettingsSchema } from '@evtivity/lib/site-layout-schema';
+import { assertWholePosition, coordinateField } from '../lib/coordinate-field.js';
 import { parseZodRequest, rejectUnknownBodyKeys, zodSchema } from '../lib/zod-schema.js';
 import { sessionListSort } from '../lib/sorts/session-list-sort.js';
-import { connectorCurrentAmpsSchema } from '../lib/connector-rating-schema.js';
+import {
+  sessionBillingColumns,
+  sessionBillingShape,
+  sessionVehicleColumns,
+  sessionVehicleShape,
+  withVehicleCapture,
+} from '../lib/session-list-columns.js';
+import {
+  stationBadgeSelect,
+  stationListShape,
+  stationUnitSummarySelect,
+  withoutStationReadFields,
+} from '../lib/station-list-columns.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
@@ -182,7 +199,6 @@ import {
   itemResponse,
   arrayResponse,
   errorWith,
-  errorResponse,
 } from '../lib/response-schemas.js';
 import {
   buildDerivedStatusSubquery,
@@ -238,30 +254,28 @@ import type { DeletedSiteLocation } from '../lib/ocpi-location-push.js';
 import { meterMinuteSeries } from '../lib/meter-minute-series.js';
 import { siteStationWindows } from '@evtivity/services/station-site-windows';
 
+/**
+ * One row of the file. The limits stand in `SITE_IMPORT_COLUMNS`: the import checks every row by
+ * itself, so the schema takes any text and a wrong row never refuses the others.
+ * onboardingStatus is left out: it has approve and reject endpoints of its own, which the import
+ * would bypass. The export holds it so operators can see it.
+ */
+const importCell = (description: string): z.ZodType => z.string().nullish().describe(description);
 const importSiteRow = z.object({
-  siteName: z.string().min(1).max(255),
-  stationId: z.string().max(255).optional(),
-  stationModel: z.string().max(100).optional(),
-  stationSerialNumber: z.string().max(100).optional(),
-  stationStatus: z.enum(['available', 'unavailable', 'faulted']).optional(),
-  // onboardingStatus is intentionally omitted from import: it has dedicated
-  // approve/reject endpoints with state-machine guards (e.g. "not pending"
-  // 409s) that the CSV path would otherwise bypass. The column stays in
-  // export so operators can audit current state.
-  evseId: z.number().int().min(1).optional(),
-  connectorId: z.number().int().min(1).optional(),
-  connectorType: z.string().max(50).optional(),
-  maxPowerKw: z.number().min(0).max(10000).optional(),
-  // Decimal amps with at most 1 decimal (31.5), as on the station EVSE routes.
-  maxCurrentAmps: connectorCurrentAmpsSchema(0).max(1000).optional(),
-  stationVendor: z.string().max(100).optional(),
-  stationUsesUnits: z
-    .string()
-    .max(20)
-    .optional()
-    .describe(
-      'Uses Station Units as the cell holds it: true or false (any case). Empty is off for a new station and unchanged for an existing one. True is refused for the row while the Enable Station Units setting is off, false while the station has units, any other value always',
-    ),
+  siteName: importCell('Name of the site, 1 to 255 characters. Required'),
+  stationId: importCell('OCPP station ID, 1 to 128 letters, digits and * - _ = : + | @ .'),
+  stationModel: importCell('Model, at most 100 characters'),
+  stationSerialNumber: importCell('Serial number, at most 100 characters'),
+  stationStatus: importCell('available, unavailable or faulted'),
+  evseId: importCell('EVSE number, a whole number from 1. Needs stationId'),
+  connectorId: importCell('Connector number, a whole number from 1. Needs evseId'),
+  connectorType: importCell('Connector type, such as CCS2 or Type2'),
+  maxPowerKw: importCell('Maximum power in kW, 0 to 10000'),
+  maxCurrentAmps: importCell('Maximum current in amps, 0 to 1000, at most 1 decimal'),
+  stationVendor: importCell('Name of a vendor, any case'),
+  stationUsesUnits: importCell(
+    'Uses Station Units: true or false (any case). Empty is off for a new station and unchanged for an existing one. True is refused for the row while the Enable Station Units setting is off, false while the station has units',
+  ),
 });
 
 const importSiteBody = z.object({
@@ -295,30 +309,6 @@ const sitePricingGroupRecordItem = z
 const addSitePricingGroupBody = z.object({
   pricingGroupId: ID_PARAMS.pricingGroupId.describe('Pricing group ID to assign to the site'),
 });
-
-// Stored as a string for fixed-precision preservation, but the value still
-// has to parse as a number in the WGS-84 range so the map and OCPI publish
-// pipeline don't choke on 'abc' or 999.
-const latitudeField = z
-  .string()
-  .max(20)
-  .refine(
-    (s) => {
-      const n = Number(s);
-      return Number.isFinite(n) && n >= -90 && n <= 90;
-    },
-    { error: 'Latitude must be a number in [-90, 90]' },
-  );
-const longitudeField = z
-  .string()
-  .max(20)
-  .refine(
-    (s) => {
-      const n = Number(s);
-      return Number.isFinite(n) && n >= -180 && n <= 180;
-    },
-    { error: 'Longitude must be a number in [-180, 180]' },
-  );
 
 const sitePricingGroupParams = z.object({
   id: ID_PARAMS.siteId.describe('Site ID'),
@@ -377,8 +367,12 @@ const createSiteBody = z.object({
     .refine(emptyOrCountry, { error: COUNTRY_MESSAGE })
     .optional()
     .describe('Country: ISO 3166-1 alpha-2 or alpha-3 code, or English name'),
-  latitude: latitudeField.optional(),
-  longitude: longitudeField.optional(),
+  latitude: coordinateField('latitude')
+    .optional()
+    .transform((text) => (text === '' ? undefined : text)),
+  longitude: coordinateField('longitude')
+    .optional()
+    .transform((text) => (text === '' ? undefined : text)),
   timezone: z
     .string()
     .max(100)
@@ -408,14 +402,6 @@ function clearable(field: z.ZodType<string, string>, description: string) {
 const emptyOr = (check: (value: string) => boolean) => (value: string) =>
   value === '' || check(value);
 const isEmail = (value: string): boolean => z.email().safeParse(value).success;
-const isLatitude = (value: string): boolean => {
-  const n = Number(value);
-  return Number.isFinite(n) && n >= -90 && n <= 90;
-};
-const isLongitude = (value: string): boolean => {
-  const n = Number(value);
-  return Number.isFinite(n) && n >= -180 && n <= 180;
-};
 
 const updateSiteBody = z.object({
   name: z
@@ -433,20 +419,8 @@ const updateSiteBody = z.object({
     z.string().max(100).refine(emptyOrCountry, { error: COUNTRY_MESSAGE }),
     'Country: ISO 3166-1 alpha-2 or alpha-3 code, or English name',
   ),
-  latitude: clearable(
-    z
-      .string()
-      .max(20)
-      .refine(emptyOr(isLatitude), { error: 'Latitude must be a number in [-90, 90]' }),
-    'Latitude in decimal degrees',
-  ),
-  longitude: clearable(
-    z
-      .string()
-      .max(20)
-      .refine(emptyOr(isLongitude), { error: 'Longitude must be a number in [-180, 180]' }),
-    'Longitude in decimal degrees',
-  ),
+  latitude: clearable(coordinateField('latitude'), 'Latitude in decimal degrees'),
+  longitude: clearable(coordinateField('longitude'), 'Longitude in decimal degrees'),
   timezone: z
     .string()
     .max(100)
@@ -574,8 +548,14 @@ const siteSelect = {
     SiteInsightSuppressionSource[]
   >`${sql.raw(siteInsightSuppressionSourcesSql('sites'))}`,
   // The operator suppression, null once its end date passed.
-  aiInsightsSuppressedAt: sql<Date | null>`CASE WHEN ${sql.raw(siteInsightsOperatorSuppressedSql('sites'))} THEN ${sites.aiInsightsSuppressedAt} END`,
-  aiInsightsSuppressedUntil: sql<Date | null>`CASE WHEN ${sql.raw(siteInsightsOperatorSuppressedSql('sites'))} THEN ${sites.aiInsightsSuppressedUntil} END`,
+  aiInsightsSuppressedAt:
+    sql<Date | null>`CASE WHEN ${sql.raw(siteInsightsOperatorSuppressedSql('sites'))} THEN ${sites.aiInsightsSuppressedAt} END`.mapWith(
+      sites.aiInsightsSuppressedAt,
+    ),
+  aiInsightsSuppressedUntil:
+    sql<Date | null>`CASE WHEN ${sql.raw(siteInsightsOperatorSuppressedSql('sites'))} THEN ${sites.aiInsightsSuppressedUntil} END`.mapWith(
+      sites.aiInsightsSuppressedUntil,
+    ),
   aiInsightsSuppressedBy: sql<
     string | null
   >`CASE WHEN ${sql.raw(siteInsightsOperatorSuppressedSql('sites'))} THEN ${sites.aiInsightsSuppressedBy} END`,
@@ -591,7 +571,7 @@ const siteSelect = {
     WHERE me.site_id = ${sites.id}
       AND me.status = 'active'
   )`,
-  maxPowerKw: sql<number | null>`null::numeric`,
+  maxPowerKw: sql<number | null>`${sql.raw(siteCapacityKwSql('sites.id'))}`,
   totalDrawKw: sql<number>`${sql.raw(siteLiveDrawKwSql('sites.id'))}`,
 };
 
@@ -628,7 +608,12 @@ const siteItem = z
     underMaintenance: z
       .boolean()
       .describe('True when the site currently has an active maintenance event'),
-    maxPowerKw: z.number().nullable().describe('Maximum power available at the site in kilowatts'),
+    maxPowerKw: z
+      .number()
+      .nullable()
+      .describe(
+        'What the service transformers and top-level panels of the site can carry in kilowatts, less their safety margins; null without a panel, and without loadManagement:read',
+      ),
     totalDrawKw: z.number().describe('Current total power draw across all stations in kilowatts'),
     stationMessageLanguage: z
       .string()
@@ -864,7 +849,24 @@ const importResultResponse = z
     connectorsUpdated: z.number().describe('Number of existing connectors updated'),
     errors: z
       .array(z.string())
-      .describe('List of error messages encountered during import, one per failing row'),
+      .describe('What was not imported, in English, one line per row or record'),
+    problems: z
+      .array(
+        z
+          .object({
+            row: z
+              .number()
+              .int()
+              .nullable()
+              .describe('Row of the file, 1 for the first one after the header'),
+            reason: z.enum(SITE_IMPORT_REASONS).describe('Why it was not imported'),
+            column: z.string().optional().describe('The column it is about'),
+            value: z.string().optional().describe('The value of the file or the record'),
+            limit: z.number().optional().describe('The limit the value breaks'),
+          })
+          .loose(),
+      )
+      .describe('The same as errors, in parts, to show them in any language'),
   })
   .loose();
 
@@ -1049,6 +1051,8 @@ const siteStationItem = z
     underMaintenance: z
       .boolean()
       .describe('Whether an active maintenance event currently covers this station'),
+    // All but siteFreeVendEnabled only with stations:read.
+    ...z.object(stationListShape).partial().shape,
   })
   .loose();
 
@@ -1141,6 +1145,8 @@ const siteSessionItem = z
     isGuestSession: z
       .boolean()
       .describe('Whether this session was started by an unauthenticated guest with a card payment'),
+    ...sessionVehicleShape,
+    ...sessionBillingShape,
   })
   .loose();
 
@@ -1659,6 +1665,18 @@ const filterOptionsResponse = z
   })
   .loose();
 
+/** The name is taken. `field`: the form shows it at the name until the name changes. */
+const DUPLICATE_SITE_NAME = {
+  error: 'A site with this name already exists',
+  code: 'DUPLICATE_SITE_NAME',
+  field: 'name',
+} as const;
+const duplicateSiteName = errorWith(
+  'A site with this name already exists',
+  [ERROR_CODES.DUPLICATE_SITE_NAME],
+  { field: z.string().optional().describe('The input to fix') },
+);
+
 export function siteRoutes(app: FastifyInstance): void {
   app.get(
     '/sites',
@@ -1716,6 +1734,29 @@ export function siteRoutes(app: FastifyInstance): void {
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;
 
+      // The page is chosen first: LIMIT and OFFSET on the full query would compute the live draw,
+      // the capacity and the maintenance of every site before the page too. The stations are
+      // joined for their count only.
+      const pageOfSites = db
+        .select({ id: sites.id })
+        .from(sites)
+        .leftJoin(siteLoadManagement, eq(siteLoadManagement.siteId, sites.id))
+        .$dynamic();
+      const pageIds = (
+        query.sort === 'stationCount'
+          ? pageOfSites
+              .leftJoin(
+                chargingStations,
+                and(eq(chargingStations.siteId, sites.id), isOperatorStation()),
+              )
+              .groupBy(sites.id, siteLoadManagement.isEnabled)
+          : pageOfSites
+      )
+        .where(where)
+        .orderBy(...siteListSort.orderBy(query))
+        .limit(limit)
+        .offset(offset);
+
       const [data, countRows] = await Promise.all([
         db
           .select(siteSelect)
@@ -1726,11 +1767,9 @@ export function siteRoutes(app: FastifyInstance): void {
             and(eq(chargingStations.siteId, sites.id), isOperatorStation()),
           )
           .leftJoin(siteLoadManagement, eq(siteLoadManagement.siteId, sites.id))
-          .where(where)
+          .where(inArray(sites.id, pageIds))
           .groupBy(sites.id, siteLoadManagement.isEnabled)
-          .orderBy(...siteListSort.orderBy(query))
-          .limit(limit)
-          .offset(offset),
+          .orderBy(...siteListSort.orderBy(query)),
         db
           .select({ count: sql<number>`count(*)::int` })
           .from(sites)
@@ -1738,8 +1777,11 @@ export function siteRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
-      return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
-        (typeof data)[number]
+      // The ratings of the equipment need the equipment routes' permission.
+      const canReadEquipment = await requestHasPermission(request, 'loadManagement:read');
+      const shown = canReadEquipment ? data : data.map((row) => ({ ...row, maxPowerKw: null }));
+      return { data: shown, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
+        (typeof shown)[number]
       >;
     },
   );
@@ -1845,7 +1887,7 @@ export function siteRoutes(app: FastifyInstance): void {
         operationId: 'importSites',
         security: [{ bearerAuth: [] }],
         description:
-          'Creates sites by name and, from rows with a stationId, stations with their EVSEs and connectors. Rows with a stationId also need stations:write (403 INSUFFICIENT_PERMISSIONS).',
+          'Creates sites by name and, from rows with a stationId, stations with their EVSEs and connectors. Every row is checked by itself: a refused row changes nothing and is named in errors and problems, the others are imported. Rows with a stationId also need stations:write (403 INSUFFICIENT_PERMISSIONS).',
         body: zodSchema(importSiteBody),
         response: {
           200: zodSchema(importResultResponse),
@@ -1854,6 +1896,8 @@ export function siteRoutes(app: FastifyInstance): void {
           ]),
         },
       },
+      // Station rows create, move and disable stations, which the station lists show.
+      config: { invalidatesCacheTags: ['stations'] },
     },
     async (request, reply) => {
       const { rows, updateExisting } = parseZodRequest(importSiteBody, request.body);
@@ -1932,6 +1976,7 @@ export function siteRoutes(app: FastifyInstance): void {
             : isDesignerSiteType(design.siteType)
               ? design.siteType
               : row.siteType,
+        maxPowerKw: canReadEquipment ? row.maxPowerKw : null,
         layoutSettings: canReadEquipment ? settings : withoutEquipmentPlaces(settings),
         aiInsightsScope: await siteAiInsightsScopeStatus(row.id),
         ...(canReadEquipment ? { powerEquipment: await readLayoutPowerEquipment(row.id) } : {}),
@@ -2149,7 +2194,7 @@ export function siteRoutes(app: FastifyInstance): void {
         response: {
           201: itemResponse(siteBase),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
-          409: errorResponse,
+          409: duplicateSiteName,
         },
       },
     },
@@ -2164,6 +2209,7 @@ export function siteRoutes(app: FastifyInstance): void {
         return;
       }
       const { siteType, chargerPlacement, ...body } = parseZodRequest(createSiteBody, request.body);
+      assertWholePosition(body);
       // A charger placement belongs to a parking lot only (400 VALIDATION_ERROR).
       if (chargerPlacement !== undefined && (siteType ?? 'parking_lot') !== 'parking_lot') {
         throw new ValidationError('Charger placement is a parking lot setting');
@@ -2177,9 +2223,7 @@ export function siteRoutes(app: FastifyInstance): void {
         .where(siteNameEq(body.name))
         .limit(1);
       if (existing != null) {
-        await reply
-          .status(409)
-          .send({ error: 'A site with this name already exists', code: 'DUPLICATE_SITE_NAME' });
+        await reply.status(409).send(DUPLICATE_SITE_NAME);
         return;
       }
 
@@ -2211,9 +2255,7 @@ export function siteRoutes(app: FastifyInstance): void {
       } catch (err) {
         // A concurrent create took the name after the check above.
         if (!isSiteNameUniqueViolation(err)) throw err;
-        await reply
-          .status(409)
-          .send({ error: 'A site with this name already exists', code: 'DUPLICATE_SITE_NAME' });
+        await reply.status(409).send(DUPLICATE_SITE_NAME);
         return;
       }
       if (site != null) {
@@ -2261,7 +2303,7 @@ export function siteRoutes(app: FastifyInstance): void {
           200: itemResponse(siteBase),
           403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
-          409: errorResponse,
+          409: duplicateSiteName,
         },
       },
     },
@@ -2294,17 +2336,23 @@ export function siteRoutes(app: FastifyInstance): void {
         return;
       }
       const [before] = await db.select().from(sites).where(eq(sites.id, id));
+      assertWholePosition(body, before);
 
       // A country change that moves the Continuous Load (%) default raises or
       // lowers the capacity of the site's load management equipment, so it
       // needs loadManagement:write too.
+      const lacksEquipmentWrite = async (
+        countryBefore: string | null,
+        executor?: Parameters<typeof siteHasLoadManagementTree>[1],
+      ): Promise<boolean> =>
+        countryContinuousLoadPercent(body.country) !==
+          countryContinuousLoadPercent(countryBefore) &&
+        (await siteHasLoadManagementTree(id, executor)) &&
+        !(await requestHasPermission(request, 'loadManagement:write'));
       if (
         body.country !== undefined &&
         before != null &&
-        countryContinuousLoadPercent(body.country) !==
-          countryContinuousLoadPercent(before.country) &&
-        (await siteHasLoadManagementTree(id)) &&
-        !(await requestHasPermission(request, 'loadManagement:write'))
+        (await lacksEquipmentWrite(before.country))
       ) {
         await reply
           .status(403)
@@ -2322,9 +2370,7 @@ export function siteRoutes(app: FastifyInstance): void {
           .where(and(siteNameEq(body.name), sql`${sites.id} <> ${id}`))
           .limit(1);
         if (existing != null) {
-          await reply
-            .status(409)
-            .send({ error: 'A site with this name already exists', code: 'DUPLICATE_SITE_NAME' });
+          await reply.status(409).send(DUPLICATE_SITE_NAME);
           return;
         }
       }
@@ -2361,15 +2407,32 @@ export function siteRoutes(app: FastifyInstance): void {
         } else {
           // The site type goes through its one writer, in the transaction of the update.
           site = await db.transaction(async (tx) => {
+            // The country this write replaces, under the site row lock: another change may
+            // have stored one since `before` was read, with the capacities of its default.
+            const [locked] = countryChange
+              ? await tx
+                  .select({ country: sites.country })
+                  .from(sites)
+                  .where(eq(sites.id, id))
+                  .for('update')
+              : [];
+            const countryBefore = locked?.country ?? null;
+            if (
+              locked != null &&
+              countryBefore !== (before?.country ?? null) &&
+              (await lacksEquipmentWrite(countryBefore, tx))
+            ) {
+              throw new AppError('Insufficient permissions', 403, 'INSUFFICIENT_PERMISSIONS');
+            }
             const [updated] = await tx
               .update(sites)
               .set({ ...body, updatedAt: new Date() })
               .where(eq(sites.id, id))
               .returning();
             if (updated == null) return updated;
-            if (countryChange && updated.country !== (before?.country ?? null)) {
+            if (countryChange && updated.country !== countryBefore) {
               await recomputeSiteContinuousCapacity(tx, id, loadTreeContext(request), {
-                countryBefore: before?.country ?? null,
+                countryBefore,
               });
             }
             if (!layoutChange) return updated;
@@ -2383,9 +2446,7 @@ export function siteRoutes(app: FastifyInstance): void {
         if (err instanceof ChargerPlacementSiteTypeError) throw new ValidationError(err.message);
         // A concurrent write took the name after the check above.
         if (!isSiteNameUniqueViolation(err)) throw err;
-        await reply
-          .status(409)
-          .send({ error: 'A site with this name already exists', code: 'DUPLICATE_SITE_NAME' });
+        await reply.status(409).send(DUPLICATE_SITE_NAME);
         return;
       }
       if (site == null) {
@@ -2672,10 +2733,7 @@ export function siteRoutes(app: FastifyInstance): void {
         .where(siteSessionsSince);
 
       const totalPortHours = (utilizationStats?.portCount ?? 1) * (periodMinutes / 60);
-      const utilization =
-        totalPortHours > 0
-          ? Math.round(((utilizationStats?.sessionHours ?? 0) / totalPortHours) * 100)
-          : 0;
+      const utilization = roundedUtilization(utilizationStats?.sessionHours ?? 0, totalPortHours);
 
       const currency = await getCompanyCurrency();
       // Revenue (session-revenue.ts): ended sessions and reservation fees, minus refunds,
@@ -2806,6 +2864,7 @@ export function siteRoutes(app: FastifyInstance): void {
       }
 
       const where = and(eq(chargingStations.siteId, id), isOperatorStation());
+      const localControllersOn = await isLocalControllerEnabled();
       const [data, countRows] = await Promise.all([
         db
           .select({
@@ -2836,12 +2895,15 @@ export function siteRoutes(app: FastifyInstance): void {
               chargingStations.id,
               chargingStations.siteId,
             ),
+            ...stationUnitSummarySelect,
+            ...stationBadgeSelect(localControllersOn),
           })
           .from(chargingStations)
+          .innerJoin(sites, eq(sites.id, chargingStations.siteId))
           .leftJoin(evses, eq(evses.stationId, chargingStations.id))
           .leftJoin(connectors, eq(connectors.evseId, evses.id))
           .where(where)
-          .groupBy(chargingStations.id)
+          .groupBy(chargingStations.id, sites.id)
           // Newest first by default, then id, so paging is stable.
           .orderBy(...siteStationListSort.orderBy(stationsParams))
           .limit(limit)
@@ -2852,7 +2914,11 @@ export function siteRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
-      return { data, total: countRows[0]?.count ?? 0 };
+      const readsStations = await requestHasPermission(request, 'stations:read');
+      return {
+        data: readsStations ? data : data.map(withoutStationReadFields),
+        total: countRows[0]?.count ?? 0,
+      };
     },
   );
 
@@ -2886,7 +2952,7 @@ export function siteRoutes(app: FastifyInstance): void {
         .from(sites)
         .where(eq(sites.id, id));
       const tz = siteRow?.timezone ?? 'America/New_York';
-      const { since, until } = resolveCalendarRange(
+      const { since, until, dates } = resolveCalendarRange(
         request.query as { days?: string; from?: string; to?: string },
         tz,
       );
@@ -2894,7 +2960,10 @@ export function siteRoutes(app: FastifyInstance): void {
       const rows = await db
         .select({
           date: sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${tz})::date::text`,
-          energyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
+          energyWh:
+            sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`.mapWith(
+              Number,
+            ),
         })
         .from(chargingSessions)
         .where(
@@ -2908,7 +2977,7 @@ export function siteRoutes(app: FastifyInstance): void {
         .groupBy(sql`1`)
         .orderBy(sql`1`);
 
-      return rows.map((r) => ({ date: r.date, energyWh: r.energyWh }));
+      return fillDates(dates, rows, (date) => ({ date, energyWh: 0 }));
     },
   );
 
@@ -3231,11 +3300,14 @@ export function siteRoutes(app: FastifyInstance): void {
             endedAt: chargingSessions.endedAt,
             freeVend: chargingSessions.freeVend,
             guestSessionToken: guestSessions.sessionToken,
+            ...sessionVehicleColumns,
+            ...sessionBillingColumns,
           })
           .from(chargingSessions)
           .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
           .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+          .leftJoin(vehicles, eq(chargingSessions.vehicleId, vehicles.id))
           .leftJoin(guestSessions, eq(guestSessions.chargingSessionId, chargingSessions.id))
           .leftJoin(sessionEvse, sessionEvseJoin)
           .leftJoin(sessionUnit, sessionUnitJoin)
@@ -3250,8 +3322,8 @@ export function siteRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
-      const data = rows.map(({ guestSessionToken, ...rest }) => ({
-        ...rest,
+      const data = rows.map(({ guestSessionToken, ...row }) => ({
+        ...withVehicleCapture(row),
         isGuestSession: guestSessionToken != null,
       }));
 
@@ -3386,7 +3458,9 @@ export function siteRoutes(app: FastifyInstance): void {
             retiredAt: evses.retiredAt,
           })
           .from(evses)
-          .where(inArray(evses.stationId, stationUuids)),
+          .where(inArray(evses.stationId, stationUuids))
+          // The drawing and the details show EVSEs and connectors in this order.
+          .orderBy(evses.evseId),
         db
           .select({
             id: connectors.id,
@@ -3399,7 +3473,8 @@ export function siteRoutes(app: FastifyInstance): void {
           })
           .from(connectors)
           .innerJoin(evses, eq(connectors.evseId, evses.id))
-          .where(inArray(evses.stationId, stationUuids)),
+          .where(inArray(evses.stationId, stationUuids))
+          .orderBy(connectors.connectorId),
         db
           .select({
             stationId: chargingSessions.stationId,
@@ -3463,7 +3538,7 @@ export function siteRoutes(app: FastifyInstance): void {
       const evseById = new Map(evseRows.map((e) => [e.id, e]));
       const downConnectors = connectorRows.flatMap((conn) => {
         const evse = evseById.get(conn.evseId);
-        if (evse == null || !isDownConnectorStatus(conn.status)) return [];
+        if (evse == null || !isStatusIn(DOWN_STATUSES, conn.status)) return [];
         if (activeSessionsByConnector.has(conn.id)) return [];
         return [
           { stationUuid: evse.stationId, evseId: evse.evseId, connectorId: conn.connectorId },
@@ -4133,6 +4208,15 @@ export function siteRoutes(app: FastifyInstance): void {
       .describe('When the period applies, or null/omitted for the default flat rate'),
   });
 
+  // A field left out keeps its stored value, so a client sends only what its user
+  // edited and never puts back a price another user changed meanwhile.
+  const updateElectricityRateBody = electricityRateBody.partial().extend({
+    restrictions: electricityRateRestrictionsSchema
+      .nullable()
+      .optional()
+      .describe('When the period applies; null for the default flat rate, left out: unchanged'),
+  });
+
   // Rate periods by priority (the order the cost rule tries them in).
   const electricityRateListQuery = paginationQuery.pick({ page: true, limit: true });
   const electricityRateListResponse = itemResponse(
@@ -4268,7 +4352,6 @@ export function siteRoutes(app: FastifyInstance): void {
       if (created == null) {
         throw new Error('Electricity rate insert returned no row');
       }
-      clearElectricityRateCache(id);
       await writeAudit(
         { table: siteAuditLog, idColumn: 'site_id' },
         {
@@ -4303,10 +4386,11 @@ export function siteRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Sites'],
         summary: 'Update an electricity rate period',
+        description: 'Changes the fields sent; a field left out keeps its value.',
         operationId: 'updateSiteElectricityRate',
         security: [{ bearerAuth: [] }],
         params: zodSchema(electricityRateParams),
-        body: zodSchema(electricityRateBody),
+        body: zodSchema(updateElectricityRateBody),
         response: {
           200: itemResponse(electricityRateItem),
           400: errorWith('Invalid rate restrictions', [ERROR_CODES.VALIDATION_ERROR]),
@@ -4316,7 +4400,7 @@ export function siteRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id, periodId } = request.params as z.infer<typeof electricityRateParams>;
-      const body = request.body as z.infer<typeof electricityRateBody>;
+      const body = request.body as z.infer<typeof updateElectricityRateBody>;
       const { userId } = request.user as JwtPayload;
       const userSiteIds = await getUserSiteIds(userId);
       if (!siteInScope(userSiteIds, id)) {
@@ -4335,40 +4419,44 @@ export function siteRoutes(app: FastifyInstance): void {
           .send({ error: 'Invalid rate restrictions', code: 'VALIDATION_ERROR' });
         return;
       }
-      const [previous] = await db
-        .select()
-        .from(siteElectricityRatePeriods)
-        .where(
-          and(
-            eq(siteElectricityRatePeriods.id, periodId),
-            eq(siteElectricityRatePeriods.siteId, id),
-          ),
-        );
-      const [updated] = await db
-        .update(siteElectricityRatePeriods)
-        .set({
-          name: body.name,
-          ratePerKwh: String(body.ratePerKwh),
-          restrictions,
-          priority: deriveElectricityRatePriority(restrictions),
-          isDefault: restrictions == null,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(siteElectricityRatePeriods.id, periodId),
-            eq(siteElectricityRatePeriods.siteId, id),
-          ),
-        )
-        .returning();
-      if (updated == null) {
+      const ofSite = and(
+        eq(siteElectricityRatePeriods.id, periodId),
+        eq(siteElectricityRatePeriods.siteId, id),
+      );
+      // Read under the lock of the write: the audit row never names a change of somebody else.
+      const saved = await db.transaction(async (tx) => {
+        const [previous] = await tx
+          .select()
+          .from(siteElectricityRatePeriods)
+          .where(ofSite)
+          .for('update');
+        if (previous == null) return null;
+        const [updated] = await tx
+          .update(siteElectricityRatePeriods)
+          .set({
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.ratePerKwh !== undefined ? { ratePerKwh: String(body.ratePerKwh) } : {}),
+            ...(body.restrictions !== undefined
+              ? {
+                  restrictions,
+                  priority: deriveElectricityRatePriority(restrictions),
+                  isDefault: restrictions == null,
+                }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(ofSite)
+          .returning();
+        return updated == null ? null : { previous, updated };
+      });
+      if (saved == null) {
         await reply
           .status(404)
           .send({ error: 'Electricity rate not found', code: 'ELECTRICITY_RATE_NOT_FOUND' });
         return;
       }
-      clearElectricityRateCache(id);
-      const rateChange = changedFields(previous ?? {}, updated);
+      const { previous, updated } = saved;
+      const rateChange = changedFields(previous, updated);
       await writeAudit(
         { table: siteAuditLog, idColumn: 'site_id' },
         {
@@ -4437,7 +4525,6 @@ export function siteRoutes(app: FastifyInstance): void {
           .send({ error: 'Electricity rate not found', code: 'ELECTRICITY_RATE_NOT_FOUND' });
         return;
       }
-      clearElectricityRateCache(id);
       await writeAudit(
         { table: siteAuditLog, idColumn: 'site_id' },
         {
@@ -4554,7 +4641,7 @@ export function siteRoutes(app: FastifyInstance): void {
 
   const replaceStoredCostsBody = z.object({
     ...storedCostDays,
-    after: z.string().max(64).optional().describe('The next value of the reply before'),
+    after: ID_PARAMS.sessionId.optional().describe('The next value of the reply before'),
   });
 
   app.post(
@@ -4626,7 +4713,7 @@ export function siteRoutes(app: FastifyInstance): void {
 
   const recalculateCostsBody = z
     .object({
-      after: z.string().max(64).optional().describe('The next value of the reply before'),
+      after: ID_PARAMS.sessionId.optional().describe('The next value of the reply before'),
     })
     .nullish();
 

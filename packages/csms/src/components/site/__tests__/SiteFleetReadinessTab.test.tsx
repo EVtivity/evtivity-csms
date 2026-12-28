@@ -52,6 +52,7 @@ vi.mock('../ChargingPlanChart', () => ({
   ChargingPlanChart: () => <div data-testid="charging-plan-chart" />,
 }));
 
+import en from '@/i18n/locales/en.json';
 import { SiteFleetReadinessTab, type SiteChargingPlan } from '../SiteFleetReadinessTab';
 
 const departure = {
@@ -106,6 +107,7 @@ function plan(overrides: Partial<SiteChargingPlan> = {}): SiteChargingPlan {
         evseId: 1,
         driverId: 'drv_9',
         startedAt: '2026-11-03T09:00:00.000Z',
+        assignableVehicleIds: ['veh_1'],
       },
     ],
     ...overrides,
@@ -163,6 +165,8 @@ describe('SiteFleetReadinessTab', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(toggle);
     const row = await screen.findByTestId('readiness-row-vdp_x');
+    // The sessions without a vehicle belong to the scheduled view, with their note.
+    expect(screen.queryByTestId('unidentified-row-ses_9')).toBeNull();
     expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_1/charging-plan?departureStatus=cancelled');
     expect(
       screen
@@ -213,7 +217,17 @@ describe('SiteFleetReadinessTab', () => {
     );
     expect(within(row).getByTestId('depot-system-badge')).toBeTruthy();
     // 14:00 UTC is 6:00 in Los Angeles.
-    expect(within(row).getByText(/predictedMaxReady:time=6:00/)).toBeTruthy();
+    expect(within(row).getByText(/predictedMaxReady:max=95%,time=6:00/)).toBeTruthy();
+  });
+
+  it('tells to assign a vehicle only a person who can', async () => {
+    wrap(plan());
+    expect(await screen.findByText(/fleetReadiness\.unidentifiedAssign/)).toBeTruthy();
+    cleanup();
+    perms.delete('sessions:write');
+    wrap(plan());
+    expect(await screen.findByText(/fleetReadiness\.unidentifiedHint/)).toBeTruthy();
+    expect(screen.queryByText(/fleetReadiness\.unidentifiedAssign/)).toBeNull();
   });
 
   it('shows the summary, the readiness, the chart and Recalculate while planning is on', async () => {
@@ -304,6 +318,19 @@ describe('SiteFleetReadinessTab', () => {
     });
   });
 
+  it('offers no vehicle of the departures that the API would refuse', async () => {
+    const view = plan();
+    const [session] = view.unidentifiedSessions;
+    wrap({ ...view, unidentifiedSessions: [{ ...session, assignableVehicleIds: [] }] as never });
+    const row = await screen.findByTestId('unidentified-row-ses_9');
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'sites.fleetReadiness.assignVehicle' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Ford E-Transit (VAN-9)')).toBeTruthy();
+    expect(within(dialog).queryByText('BYD K9 (BUS-12)')).toBeNull();
+  });
+
   it('says so when no vehicle can be listed', async () => {
     perms.delete('drivers:read');
     const view = plan();
@@ -315,6 +342,8 @@ describe('SiteFleetReadinessTab', () => {
     );
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('sites.fleetReadiness.noVehicleToAssign')).toBeTruthy();
+    // A vehicle with a departure that may not be assigned is not listed, so the text says so.
+    expect(en.sites.fleetReadiness.noVehicleToAssign).toContain('no vehicle that may be assigned');
   });
 
   it('asks for a vehicle before sending the assignment', async () => {
@@ -364,6 +393,6 @@ describe('SiteFleetReadinessTab', () => {
     expect(row.textContent).toContain('fleets.departures.deliveredAsOf');
     expect(screen.getByRole('columnheader', { name: 'fleets.departures.priority' })).toBeDefined();
     expect(row.textContent).toContain('9');
-    expect(screen.getByText('sites.fleetReadiness.unidentifiedHint:count=1')).toBeDefined();
+    expect(screen.getByText(/fleetReadiness\.unidentifiedHint:count=1/)).toBeDefined();
   });
 });

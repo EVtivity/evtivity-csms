@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isTokenBlocked, isTokenExpired } from '@evtivity/lib/token-usable';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -221,15 +222,13 @@ export function localAuthStatusOf(
   now: Date,
 ): LocalAuthStatus {
   if (
-    !token.isActive ||
-    token.revokedAt != null ||
-    token.driverIsActive === false ||
+    isTokenBlocked(token) ||
     token.unbillableFleetCard === true ||
     token.outsideChargeScope === true
   ) {
     return 'Blocked';
   }
-  if (token.expiresAt != null && token.expiresAt.getTime() <= now.getTime()) return 'Expired';
+  if (isTokenExpired(token, now)) return 'Expired';
   return 'Accepted';
 }
 

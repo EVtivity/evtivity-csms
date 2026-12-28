@@ -218,10 +218,6 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'station',
     service: 'services/src/station-limit-check.service.ts',
   },
-  'POST /stations/:id/limit-checks/:checkId/apply': {
-    audited: 'station',
-    service: 'services/src/station-limit-check.service.ts',
-  },
   'POST /stations/:id/limit-checks/:checkId/cancel': {
     audited: 'station',
     service: 'services/src/station-limit-check.service.ts',

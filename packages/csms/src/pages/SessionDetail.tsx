@@ -1,6 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorSessionTone } from '@evtivity/lib/record-status';
+import { operatorSessionLabel } from '@/lib/session-status-label';
+import { canRefundPayment } from '@evtivity/lib/payment-refundable';
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
@@ -36,7 +39,6 @@ import { SiteTimeZone } from '@/lib/site-timezone';
 import { api } from '@/lib/api';
 import { formatCents, formatDuration, formatEnergy } from '@/lib/formatting';
 import { useUserTimezone } from '@/lib/timezone';
-import { sessionStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
@@ -162,7 +164,8 @@ export function SessionDetail(): React.JSX.Element {
   const {
     data: session,
     isLoading,
-    isError,
+    isLoadingError: isError,
+    error,
   } = useQuery<SessionDetailData>({
     queryKey: ['sessions', id],
     queryFn: () => api.get<SessionDetailData>(`/v1/sessions/${id ?? ''}`),
@@ -238,7 +241,11 @@ export function SessionDetail(): React.JSX.Element {
   }
 
   if (isError) {
-    return <ErrorState />;
+    return (
+      <DetailPage backTo="/sessions" title={t('nav.sessions')}>
+        <ErrorState error={error} />
+      </DetailPage>
+    );
   }
 
   if (session == null) {
@@ -251,12 +258,7 @@ export function SessionDetail(): React.JSX.Element {
 
   const currency = session.currency;
   const payment = session.paymentRecord;
-  // A capture the provider has not confirmed cannot be refunded yet (409 PAYMENT_OPERATION_PENDING).
-  const canRefund =
-    canRefundPayments &&
-    payment != null &&
-    (payment.status === 'captured' || payment.status === 'partially_refunded') &&
-    payment.pendingOperation !== 'capture';
+  const canRefund = canRefundPayments && payment != null && canRefundPayment(payment);
   const tokenMismatch =
     session.metadata != null &&
     typeof session.metadata === 'object' &&
@@ -285,16 +287,7 @@ export function SessionDetail(): React.JSX.Element {
         subtitle={<CopyableId id={id ?? ''} />}
         badges={
           <>
-            <Badge
-              variant={sessionStatusVariant(
-                session.status,
-                session.status === 'active' && session.idleStartedAt != null,
-              )}
-            >
-              {session.status === 'active' && session.idleStartedAt != null
-                ? t('status.idle')
-                : t(`status.${session.status}`, { defaultValue: session.status })}
-            </Badge>
+            <Badge variant={operatorSessionTone(session)}>{operatorSessionLabel(t, session)}</Badge>
             {session.rebillStatus === 'manual' && session.invoiceId == null && (
               <Badge variant="warning">{t('sessions.manualBilling')}</Badge>
             )}
@@ -304,7 +297,7 @@ export function SessionDetail(): React.JSX.Element {
             {isBilledOnAccount(session) && (
               <Badge
                 variant="info"
-                className="max-w-full whitespace-normal normal-case"
+                className="max-w-full whitespace-normal"
                 data-testid="session-billing-badge"
               >
                 {t(

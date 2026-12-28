@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,12 +15,12 @@ import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { useFormErrors } from '@/hooks/use-form-errors';
+import { optionalEmailError } from '@/lib/field-checks';
+import { positionErrors } from '@/lib/position-errors';
 import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
-import { TIMEZONE_OPTIONS } from '@/lib/timezone';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -69,8 +70,10 @@ export function SiteCreate(): React.JSX.Element {
   });
 
   function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
+    const errors: Record<string, string> = { ...positionErrors(t, latitude, longitude) };
     if (!name.trim()) errors.name = t('validation.required');
+    const emailError = optionalEmailError(t, contactEmail);
+    if (emailError != null) errors.contactEmail = emailError;
     return errors;
   }
 
@@ -113,7 +116,7 @@ export function SiteCreate(): React.JSX.Element {
     body['siteType'] = siteType;
     if (siteType === 'parking_lot') body['chargerPlacement'] = placement;
     if (contactName.trim() !== '') body['contactName'] = contactName;
-    if (contactEmail.trim() !== '') body['contactEmail'] = contactEmail;
+    if (contactEmail.trim() !== '') body['contactEmail'] = contactEmail.trim();
     if (contactPhone.trim() !== '') body['contactPhone'] = contactPhone;
     (body as Record<string, unknown>)['contactIsPublic'] = contactIsPublic;
     if (hoursOfOperation.trim() !== '') body['hoursOfOperation'] = hoursOfOperation.trim();
@@ -208,7 +211,7 @@ export function SiteCreate(): React.JSX.Element {
                 <DecimalInput
                   id="site-latitude"
                   grouping={false}
-                  placeholder="e.g. 40.7128"
+                  placeholder="40.7128"
                   value={latitude}
                   onChange={setLatitude}
                   allowNegative
@@ -222,7 +225,7 @@ export function SiteCreate(): React.JSX.Element {
                 <DecimalInput
                   id="site-longitude"
                   grouping={false}
-                  placeholder="e.g. -74.0060"
+                  placeholder="-74.0060"
                   value={longitude}
                   onChange={setLongitude}
                   allowNegative
@@ -242,24 +245,13 @@ export function SiteCreate(): React.JSX.Element {
               label={t('sites.timezone')}
               error={hasSubmitted && errors.timezone}
             >
-              <Select
-                id="site-timezone"
-                value={timezone}
-                onChange={(e) => {
-                  setTimezone(e.target.value);
-                }}
-              >
-                {TIMEZONE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label} ({opt.value})
-                  </option>
-                ))}
-              </Select>
+              <TimezoneSelect id="site-timezone" value={timezone} onChange={setTimezone} />
             </FormField>
             <HoursOfOperationField
               id="site-hours"
               value={hoursOfOperation}
               onChange={setHoursOfOperation}
+              error={hasSubmitted && errors.hoursOfOperation}
             />
             <SiteTypeField
               id="site-type"

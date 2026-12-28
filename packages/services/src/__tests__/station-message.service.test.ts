@@ -64,7 +64,9 @@ const {
   mockSubscribe,
   mockIsOperatorStation,
   mockDisplayPricing,
+  mockStationsDisplayPricing,
 } = vi.hoisted(() => ({
+  mockStationsDisplayPricing: vi.fn(),
   mockDisplayPricing: vi.fn(),
   mockIsOperatorStation: vi.fn(() => 'OPERATOR_STATION'),
   mockGetStationMessageBrandLine: vi.fn(),
@@ -160,6 +162,7 @@ vi.mock('@evtivity/database', () => ({
   getStationMessagePricingFormat: mockGetStationMessagePricingFormat,
   resolveStationTariff: mockResolveTariff,
   resolveStationDisplayPricing: mockDisplayPricing,
+  resolveStationsDisplayPricing: mockStationsDisplayPricing,
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -233,6 +236,7 @@ import {
   deliverStationMessageSlot,
   deliverStationMessageClear,
   STATION_MESSAGE_DELIVERY_TIMEOUT_MS,
+  STATION_MESSAGE_REPUSH_CHUNK,
   STATION_MESSAGE_REPUSH_CONCURRENCY,
   STATION_MESSAGE_RETRY_DELAYS_MS,
   STATION_MESSAGE_SLOT_IDLE,
@@ -291,6 +295,9 @@ describe('station-message.service', () => {
       tariff: await mockResolveTariff({ stationUuid, driverUuid: null, chargingKind: null }, sql),
       byKind: null,
     }));
+    mockStationsDisplayPricing.mockImplementation((_sql: unknown, ids: string[]) =>
+      Promise.resolve(new Map(ids.map((id) => [id, { tariff: TARIFF, byKind: null }]))),
+    );
     mockGetStationMessageLanguage.mockResolvedValue('en');
     mockGetStationMessageBrandLine.mockResolvedValue('');
     mockGetCompanyPriceDisplay.mockResolvedValue('net');
@@ -330,6 +337,23 @@ describe('station-message.service', () => {
       expect(published.payload.vendorId).toBe('com.evtivity');
       expect(published.payload.messageId).toBe('PricingDisplay');
       expect(JSON.parse(published.payload.data)).toEqual({ pricing: 'rendered:available' });
+    });
+
+    it.each([
+      ['its only connector charges', ['charging'], 0],
+      ['another connector is free', ['charging', 'available'], 1],
+    ])('sends an OCPP 1.6 station with a session where %s', async (_name, statuses, screens) => {
+      setupDbResults(
+        [STATION_ROW],
+        statuses.map((status) => ({ status })),
+        [{ id: 'ses_1' }],
+        [],
+        [],
+      );
+
+      await pushAllStationMessages(STATION_OCPP_ID, INTERNAL_STATION_ID, 'ocpp1.6', mockLogger);
+
+      expect(mockPublish).toHaveBeenCalledTimes(screens);
     });
 
     it('sends no screen to a Local Controller, which has no display', async () => {
@@ -1678,7 +1702,9 @@ describe('station-message.service', () => {
 
     it('continues and warns when one station push throws', async () => {
       mockIsStationMessageEnabled.mockReset();
-      // First station: enabled check throws -> caught in the per-station try/catch.
+      // The comparison of the chunk fails (every station is visited), then the enabled check of
+      // the first station: caught in the per-station try/catch.
+      mockIsStationMessageEnabled.mockRejectedValueOnce(new Error('settings down'));
       mockIsStationMessageEnabled.mockRejectedValueOnce(new Error('settings down'));
       mockIsStationMessageEnabled.mockResolvedValue(true);
 
@@ -1696,6 +1722,95 @@ describe('station-message.service', () => {
         expect.objectContaining({ stationId: 'CS-A' }),
         'Failed to push station messages to station',
       );
+    });
+
+    describe('visits only the stations whose screens changed', () => {
+      const hash = (content: string) =>
+        nodeCryptoModule.createHash('sha256').update(content).digest('hex');
+      const station = (id: string, ocppProtocol = 'ocpp2.1') => ({
+        id,
+        stationOcppId: `CS-${id}`,
+        ocppProtocol,
+      });
+      const facts = (id: string, over: object = {}) => ({
+        id,
+        kind: 'station',
+        siteLanguage: null,
+        ...over,
+      });
+      const held = (stationId: string, idle = 'available') => [
+        { stationId, slot: STATION_MESSAGE_SLOT_IDLE, contentHash: hash(`rendered:${idle}`) },
+        { stationId, slot: STATION_MESSAGE_SLOT_FAULTED, contentHash: hash('rendered:faulted') },
+        {
+          stationId,
+          slot: STATION_MESSAGE_SLOT_UNAVAILABLE,
+          contentHash: hash('rendered:unavailable'),
+        },
+      ];
+      /** The ids of the visited stations, for these answers of the comparison. */
+      async function visited(
+        stations: ReturnType<typeof station>[],
+        rows: { facts: object[]; connectors?: object[]; sessions?: object[]; pushes?: object[] },
+      ): Promise<string[]> {
+        setupDbResults(
+          stations,
+          rows.facts,
+          rows.connectors ?? [],
+          rows.sessions ?? [],
+          rows.pushes ?? [],
+        );
+        const render = vi.fn(() => Promise.resolve());
+        await pushAllMessagesToAllStations(mockLogger, {}, render);
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+        return render.mock.calls.map((c) => (c as unknown[])[0] as string);
+      }
+
+      it('skips a station that holds all its screens and visits one that lacks one', async () => {
+        expect(
+          await visited([station('a'), station('b'), station('c')], {
+            facts: [facts('a'), facts('b'), facts('c')],
+            pushes: [...held('a'), ...held('b').slice(0, 2), ...held('c', 'occupied')],
+          }),
+        ).toEqual(['b', 'c']);
+      });
+
+      it('compares the screen of the state the connectors and the session give', async () => {
+        const preparing = (stationId: string) => ({ stationId, status: 'preparing' });
+        expect(
+          await visited([station('a'), station('b'), station('c', 'ocpp1.6')], {
+            facts: [facts('a'), facts('b'), facts('c')],
+            connectors: [preparing('a'), preparing('b'), preparing('c')],
+            // b and c charge: the Idle screen of b reads available, c (OCPP 1.6) gets none.
+            sessions: [{ stationId: 'b' }, { stationId: 'c' }],
+            pushes: [...held('a', 'occupied'), ...held('b')],
+          }),
+        ).toEqual([]);
+      });
+
+      it('visits a reserved station and leaves a Local Controller out', async () => {
+        expect(
+          await visited([station('a'), station('b')], {
+            facts: [facts('a'), facts('b', { kind: 'local_controller' })],
+            connectors: [{ stationId: 'a', status: 'reserved' }],
+            pushes: held('a', 'reserved'),
+          }),
+        ).toEqual(['a']);
+      });
+
+      it('asks the same number of queries for many stations as for two', async () => {
+        const count = async (n: number) => {
+          const stations = Array.from({ length: n }, (_, i) => station(String(i)));
+          vi.mocked(db.select).mockClear();
+          expect(
+            await visited(stations, {
+              facts: stations.map((s) => facts(s.id)),
+              pushes: stations.flatMap((s) => held(s.id)),
+            }),
+          ).toEqual([]);
+          return vi.mocked(db.select).mock.calls.length;
+        };
+        expect(await count(STATION_MESSAGE_REPUSH_CHUNK)).toBe(await count(2));
+      });
     });
 
     it('does not log when there are no online stations', async () => {

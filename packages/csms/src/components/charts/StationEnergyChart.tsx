@@ -4,7 +4,6 @@
 import { useMemo } from 'react';
 import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
@@ -14,14 +13,21 @@ import {
   categoryChartResponsive,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
-import { EmptyState } from '@/components/ui/content-state';
+import { ChartCard } from '@/components/charts/ChartCard';
+import { CHART_HEIGHT, ChartBody, type QueryState } from '@/components/charts/ChartBody';
 
 interface StationEnergyChartProps {
   data: { date: string; energyWh: number }[];
   actions?: React.ReactNode;
+  /** The state of the query behind the chart; omitted, the chart shows as given. */
+  state?: QueryState;
 }
 
-export function StationEnergyChart({ data, actions }: StationEnergyChartProps): React.JSX.Element {
+export function StationEnergyChart({
+  data,
+  actions,
+  state,
+}: StationEnergyChartProps): React.JSX.Element {
   const { t } = useTranslation();
   const isDark = useAuth((s) => s.theme) === 'dark';
 
@@ -71,27 +77,16 @@ export function StationEnergyChart({ data, actions }: StationEnergyChartProps): 
   );
 
   return (
-    <Card>
-      <CardHeader
-        variant="actions"
-        actionsPosition="wrap"
-        title={t('charts.energyKwhPerDay')}
-        titleClassName="text-base"
-        actions={actions}
-      />
-      <CardContent>
-        {data.length === 0 ? (
-          <EmptyState>{t('charts.noEnergyData')}</EmptyState>
-        ) : (
-          <ApexChart
-            label={t('charts.energyKwhPerDay')}
-            options={options}
-            series={series}
-            type="bar"
-            height={300}
-          />
-        )}
-      </CardContent>
-    </Card>
+    <ChartCard title={t('charts.energyKwhPerDay')} actions={actions}>
+      <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('charts.noEnergyData')}>
+        <ApexChart
+          label={t('charts.energyKwhPerDay')}
+          options={options}
+          series={series}
+          type="bar"
+          height={CHART_HEIGHT}
+        />
+      </ChartBody>
+    </ChartCard>
   );
 }

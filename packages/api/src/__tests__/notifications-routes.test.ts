@@ -105,6 +105,7 @@ vi.mock('@evtivity/database', () => ({
         insert: vi.fn(() => makeChain()),
         update: vi.fn(() => makeChain()),
         delete: vi.fn(() => makeChain()),
+        execute: vi.fn(() => Promise.resolve([])),
       };
       return fn(tx);
     }),
@@ -852,6 +853,59 @@ describe('Notification routes', () => {
       after: { channel: 'email', language: 'en', bodyHtml: '<p>New Body</p>' },
     });
     expect(auditArgs()?.['after']).not.toHaveProperty('subject');
+  });
+
+  it('PUT /v1/notification-templates keeps the subject somebody else saved', async () => {
+    const stored = { subject: 'Theirs', bodyHtml: '<p>Old Body</p>' };
+    setupDbResults(
+      [stored],
+      [
+        {
+          ...stored,
+          bodyHtml: '<p>Mine</p>',
+          id: 1,
+          eventType: 'station.Connected',
+          channel: 'email',
+          language: 'en',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-01T00:00:00.000Z',
+        },
+      ],
+    );
+    const { db } = await import('@evtivity/database');
+    const values: unknown[] = [];
+    vi.mocked(db.transaction).mockImplementationOnce((async (
+      work: (tx: unknown) => Promise<unknown>,
+    ) =>
+      work({
+        select: vi.fn(() => makeChain()),
+        execute: vi.fn(() => Promise.resolve([])),
+        insert: vi.fn(() => {
+          const chain = makeChain();
+          chain['values'] = vi.fn((row: unknown) => {
+            values.push(row);
+            return chain;
+          });
+          return chain;
+        }),
+      })) as never);
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/notification-templates',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        eventType: 'station.Connected',
+        channel: 'email',
+        language: 'en',
+        // The subject is left out: unchanged, never cleared.
+        bodyHtml: '<p>Mine</p>',
+        base: { subject: 'Loaded', bodyHtml: '<p>Old Body</p>' },
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(values).toEqual([
+      expect.objectContaining({ subject: 'Theirs', bodyHtml: '<p>Mine</p>' }),
+    ]);
   });
 
   it('DELETE /v1/notification-templates deletes a template', async () => {

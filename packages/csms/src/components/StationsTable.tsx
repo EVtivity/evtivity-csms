@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ocppVersionLabel } from '@/lib/ocpp-version';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useCanOpenPath } from '@/navigation/route-access';
@@ -273,9 +274,10 @@ export function StationsTable({
               </SortableTableHead>
             )}
             {isVisible('evseStatus') && (
-              <SortableTableHead sortKey="status" sort={sort}>
-                <span className="inline-flex items-center gap-1">
-                  {t('stations.evseStatus')}
+              <SortableTableHead
+                sortKey="status"
+                sort={sort}
+                help={
                   <HelpTip
                     label={t('stations.evseStatus')}
                     content={
@@ -285,7 +287,9 @@ export function StationsTable({
                       </div>
                     }
                   />
-                </span>
+                }
+              >
+                {t('stations.evseStatus')}
               </SortableTableHead>
             )}
             {isVisible('online') && (
@@ -299,9 +303,10 @@ export function StationsTable({
               </SortableTableHead>
             )}
             {isVisible('connectors') && (
-              <SortableTableHead sortKey="connectors" sort={sort}>
-                <span className="inline-flex items-center gap-1">
-                  {t('stations.connectors')}
+              <SortableTableHead
+                sortKey="connectors"
+                sort={sort}
+                help={
                   <HelpTip
                     label={t('stations.connectors')}
                     content={
@@ -336,7 +341,9 @@ export function StationsTable({
                       </div>
                     }
                   />
-                </span>
+                }
+              >
+                {t('stations.connectors')}
               </SortableTableHead>
             )}
             {isVisible('model') && (
@@ -547,7 +554,9 @@ export function StationsTable({
                   )}
                 </TableCell>
               )}
-              {isVisible('ocppProtocol') && <TableCell>{station.ocppProtocol ?? '-'}</TableCell>}
+              {isVisible('ocppProtocol') && (
+                <TableCell>{ocppVersionLabel(station.ocppProtocol) ?? '-'}</TableCell>
+              )}
               {hasActions && (
                 <TableCell className="text-right">
                   <RemoveIconButton

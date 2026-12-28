@@ -182,6 +182,20 @@ describe('EnergyAssetsCard', () => {
     expect(within(screen.getByTestId('energy-asset-ena_spare')).queryByText(note)).toBeNull();
   });
 
+  it('wraps the long notes, so Edit and Delete stay in view', () => {
+    renderCard({
+      assets: [
+        { ...BATTERY, supply: { ...BATTERY.supply, creditKw: 150, creditApplied: false } },
+        SOLAR_STALE,
+      ],
+    });
+    for (const note of ['loadManagement.creditCountsNowhere', 'loadManagement.supplyStaleBody']) {
+      const box = screen.getByText(note).closest('td')?.firstElementChild;
+      expect(box?.className).toContain('whitespace-normal');
+      expect(box?.className).toContain('max-w-56');
+    }
+  });
+
   it('shows the empty state without assets', () => {
     renderCard({ assets: [] });
     expect(screen.getByText('loadManagement.noEnergyAssets')).toBeTruthy();
@@ -269,15 +283,7 @@ describe('EnergyAssetsCard', () => {
     });
     const [url, body] = apiMock.patch.mock.calls[0] as [string, Record<string, unknown>];
     expect(url).toBe('/v1/sites/site1/energy-assets/ena_solar');
-    expect(body).toMatchObject({
-      peakKwp: 120,
-      connectionTransformerId: 'tfm_service',
-      connectionPanelId: null,
-      telemetry: 'simulated',
-    });
-    expect(body).not.toHaveProperty('type');
-    expect(body).not.toHaveProperty('capacityKwh');
-    expect(body).not.toHaveProperty('gridCharging');
+    expect(body).toEqual({ telemetry: 'simulated' });
   });
 
   it('deletes an asset only after the confirmation', async () => {

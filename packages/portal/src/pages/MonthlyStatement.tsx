@@ -95,7 +95,12 @@ export function MonthlyStatement(): React.JSX.Element {
     searchParams.get('month') ??
     `${String(now.getFullYear())}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-monthly-statement', month],
     queryFn: () =>
       api.get<StatementResponse>(`/v1/portal/sessions/monthly-statement?month=${month}`),
@@ -149,7 +154,7 @@ export function MonthlyStatement(): React.JSX.Element {
                       {t('statement.duration')}
                     </TableHead>
                     <TableHead className="hidden md:table-cell text-right">
-                      {t('statement.miles')}
+                      {t('statement.distance')}
                     </TableHead>
                     <TableHead className="text-right">
                       {costsIncludeTax ? t('statement.costInclTax') : t('statement.cost')}

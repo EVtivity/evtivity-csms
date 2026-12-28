@@ -78,6 +78,8 @@ interface CommandPayload {
   notifySent?: boolean;
   /** A queued CALL with this key is replaced by this one (publishOcppCommand `replaceKey`). */
   replaceKey?: string;
+  /** From the offline command queue (publishOcppCommand `fromQueue`). */
+  fromQueue?: boolean;
 }
 
 export interface CommandListenerOptions {
@@ -404,6 +406,28 @@ export class CommandListener {
       const errorMessage = err instanceof Error ? err.message : String(err);
       const notConnected = err instanceof StationNotConnectedError;
 
+      // A station that reconnected and stayed silent gets its queue before its late
+      // BootNotification, and answers SecurityError until that is accepted: the
+      // command did not run, so it waits in the queue again.
+      if (
+        command.fromQueue === true &&
+        commandId != null &&
+        err instanceof StationCallError &&
+        err.errorCode === 'SecurityError'
+      ) {
+        this.logger.warn(
+          { stationId, commandId, action },
+          'Queued command refused before the boot of the station, queued again',
+        );
+        void this.eventBus.publish({
+          eventType: 'command.Queued',
+          aggregateType: 'ChargingStation',
+          aggregateId: stationId,
+          payload: { commandId, stationId, action, payload, version, refused: true },
+        });
+        return;
+      }
+
       // Queue command for later delivery if station is offline
       // A station credential change is never queued: the queue row and its
       // domain event would hold the password, and a late delivery would set a
@@ -644,6 +668,7 @@ export class CommandListener {
         // timedOut tells the caller the station did not answer (504), as
         // opposed to a send error or CALLERROR (502). replyLost tells it the
         // CALL went out and its reply was lost: the station may have acted on it.
+        // callError tells it the station refused the command.
         await this.pubsub.publish(
           RESULTS_CHANNEL,
           JSON.stringify(
@@ -653,7 +678,9 @@ export class CommandListener {
                 ? { commandId, error: errorMessage, code: OCPP_VERSION_MISMATCH }
                 : err instanceof CommandReplyLostError
                   ? { commandId, error: errorMessage, replyLost: true }
-                  : { commandId, error: errorMessage },
+                  : err instanceof StationCallError
+                    ? { commandId, error: errorMessage, callError: true }
+                    : { commandId, error: errorMessage },
           ),
         );
       }

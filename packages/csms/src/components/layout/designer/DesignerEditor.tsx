@@ -11,7 +11,7 @@
 // The design loads from and saves to the API; until Save, the changes are kept
 // in this browser so a reload keeps them.
 
-import { defaultSignText } from '../regions/road-signs';
+import { defaultSignText, type RoadSignFace } from '../regions/road-signs';
 import { signTexts } from '../regions/us/site-layout-sign-faces';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,7 +36,11 @@ import { useMediaQuery } from '@/hooks/use-media-query';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { ErrorState } from '@/components/ui/content-state';
-import { chargerMountingOf, snapTransformerToGrass } from '@evtivity/lib/site-layout';
+import {
+  chargerMountingOf,
+  chargerPlacementOf,
+  snapTransformerToGrass,
+} from '@evtivity/lib/site-layout';
 import { wallBoxOffset } from '../site-layout-grid';
 import { useStageFullScreen } from '../use-stage-full-screen';
 import SiteLayout3D from '../SiteLayout3D';
@@ -52,16 +56,26 @@ import {
 } from '@evtivity/lib/site-layout-design';
 import { nextSnapMode, type SnapMode } from './snap';
 import { useHiddenLayers } from './use-hidden-layers';
-import { useCanvasEditing, type EditNotice, type Refusal } from './use-canvas-editing';
+import {
+  THIN_REACH_TOUCH_PX,
+  useCanvasEditing,
+  type EditNotice,
+  type Refusal,
+} from './use-canvas-editing';
+import { useTwoFingers } from '../use-two-fingers';
+import { useDoublePress } from './use-double-press';
 import { CanvasOverlay } from './CanvasOverlay';
-import { PlanOverlay } from './PlanOverlay';
+import { PlanOutline, PlanOverlay } from './PlanOverlay';
 import { PdfPagePicker } from './PdfPagePicker';
 import { PlanScaleBar } from './PlanScaleBar';
 import { PivotMarker } from './PivotMarker';
 import { PlanStationLabels } from './PlanStationLabels';
 import { SelectionOverlay } from './SelectionOverlay';
 import { DesignerHelp } from './DesignerHelp';
+import { drawingNotes } from './drawing-notes';
+import { elementName } from './save-refusal';
 import { CHARGER_SPACE_M, missingAccessibleSpace, type ChargerBoxes } from './selection-ops';
+import { acceptDrag } from './accept-drag';
 import { PALETTE_DRAG, PaletteStrip } from './PaletteStrip';
 import { paletteElement, type PaletteTile } from './palette-defaults';
 import type { DesignerSceneApi } from './scene-api';
@@ -75,8 +89,8 @@ import { useChargerPlateColors } from '../use-station-thumbnail';
 import { useBarHeight } from './use-bar-height';
 import { DesignerNavBar } from './DesignerNavBar';
 import { DesignerTimeline } from './DesignerTimeline';
-import { layoutViewStations } from '../site-layout-free';
-import { holdsOf } from './floor-contents';
+import { layoutViewStations, stationLayoutKindOf } from '../site-layout-free';
+import { holdsOf, homeFloorOf } from './floor-contents';
 import { NewStationMarks } from './NewStationMarks';
 import { ViewCube } from './ViewCube';
 import { stepSummary } from './timeline-steps';
@@ -87,7 +101,7 @@ import { SiteLayoutBar, hasLayoutValues } from './SiteLayoutBar';
 import { isDesignerSiteType } from '@evtivity/lib/site-layout-design';
 import type { DesignerSite } from './designer-site';
 import { useDesignDraft, type Redraw } from './use-design-draft';
-import { useFreeArea } from './use-free-area';
+import { freeMiddle, useFreeArea } from './use-free-area';
 import { losesAnything } from './keep-drawn';
 import { useDesignerKeys } from './use-designer-keys';
 import { useFloorPanels, useLivePreview } from './use-floor-panels';
@@ -117,8 +131,12 @@ export interface DesignerLive {
   /** Absent while replaying: no live commands then. */
   liveOcppSiteId?: string | undefined;
   loadStations?: readonly LoadManagementStation[] | undefined;
+  /** The load management stations, for the most a charger can draw; not the window with their bars. */
+  powerStations?: readonly LoadManagementStation[] | undefined;
   /** A replayed day shows: View mode only. */
   replaying: boolean;
+  /** The replayed moment (ISO 8601); absent live. */
+  replayedAt?: string | undefined;
   /** Shown at the bottom of the stage while it is full screen (the replay bar). */
   fullScreenFooter?: React.ReactNode;
   onFullScreenChange?: ((fullScreen: boolean) => void) | undefined;
@@ -195,6 +213,8 @@ export function DesignerEditor({
   const [chosenMode, setMode] = useState<DesignerMode>(
     canEdit && (live == null || startInEdit) ? 'edit' : 'view',
   );
+  // What a change of the floor selects there (a refused item on another floor).
+  const selectOnFloor = useRef<string | null>(null);
   const design = useDesignDraft({
     siteId,
     site,
@@ -206,6 +226,15 @@ export function DesignerEditor({
     },
     onStale: () => {
       setConfirm({ kind: 'stale' });
+    },
+    onRefused: (floorId, elementId) => {
+      const on = draft?.floors.findIndex((f) => f.id === floorId) ?? -1;
+      setMode('edit');
+      if (on === floorIndex) editing.selectIds([`el:${elementId}`]);
+      else if (on >= 0) {
+        selectOnFloor.current = `el:${elementId}`;
+        setFloorIndex(on);
+      }
     },
   });
   const {
@@ -315,12 +344,13 @@ export function DesignerEditor({
   );
 
   const canvasMiddle = () => {
-    const r = stageRef.current?.getBoundingClientRect();
-    return r == null ? null : { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    const stage = stageRef.current;
+    return stage == null ? null : freeMiddle(stage);
   };
   const {
     plan,
     planShown,
+    planLost,
     pdfPick,
     setPlanPreview,
     importPlan,
@@ -332,7 +362,7 @@ export function DesignerEditor({
     storage,
     api,
     floor,
-    commitFloor,
+    changeFloor: design.changeFloor,
     canvasMiddle,
     notify: setNotice,
   });
@@ -355,14 +385,20 @@ export function DesignerEditor({
     );
   }, [layout]);
 
+  const signSet = site.roadSigns ?? site.region;
+  const standardSign = useCallback(
+    (face: RoadSignFace) => defaultSignText(face, signSet, signTexts(t)),
+    [signSet, t],
+  );
   const editing = useCanvasEditing({
+    siteType,
     chargers: chargerBoxes,
     api,
     floor: editFloor,
     snapMode,
     labelText: t('layoutDesigner.kinds.label'),
     wallSignText: t('layoutDesigner.wallSignText'),
-    standardSign: (face) => defaultSignText(face, site.roadSigns ?? site.region, signTexts(t)),
+    standardSign,
     dims: siteDims,
     boxSelect: camera === 'plan',
     boxTool,
@@ -379,12 +415,21 @@ export function DesignerEditor({
     canvasMiddle,
   });
   const { select } = editing;
+  // A double click or double tap on an item frames it.
+  // Two fingers on the drawing move the view, whatever the first one began.
+  const fingers = useTwoFingers();
+  const doublePress = useDoublePress((at, touch) => {
+    const id = editing.itemAt(at, touch ? THIN_REACH_TOUCH_PX : undefined);
+    const frame = id == null ? null : editing.frameOf(id);
+    if (frame != null) api?.focusOn(frame.at, Math.max(frame.sizeM, ITEM_VIEW_M));
+  });
   const refusedText = (refused: Refusal | null) =>
     refused == null ? null : t(`layoutDesigner.notice.${refused}`);
 
   const { shownFloor, scenePanelPoints } = useLivePreview(floor, editing.preview, panelPoints);
   useEffect(() => {
-    select(null);
+    select(selectOnFloor.current);
+    selectOnFloor.current = null;
   }, [floorIndex, siteType, select]);
 
   /** Asks before a redraw: a new site type and Regenerate always, a layout value when something goes. */
@@ -517,7 +562,12 @@ export function DesignerEditor({
     [measureFree],
   );
 
-  const report = [...layout.report.map((r) => r.detail), ...skipped.map((s) => s.detail)];
+  const report = [
+    ...drawingNotes(layout.report, site.stations, t),
+    ...(skipped.length > 0
+      ? [t('layoutDesigner.notice.itemsUnreadable', { count: skipped.length })]
+      : []),
+  ];
 
   // The element palette in the Create menu: a tile placed or dragged out closes the menu.
   const palette = (close: () => void): React.JSX.Element => (
@@ -566,11 +616,7 @@ export function DesignerEditor({
   /** The name of an item in the Browser. */
   const nameOf = (id: string, item: FloorItem): string => {
     if (item.type === 'element') {
-      const e = item.element;
-      if (e.label != null) return e.label;
-      if (e.kind === 'label') return e.text;
-      const kind = t(`layoutDesigner.kinds.${e.kind}`);
-      return 'spaceNumber' in e && e.spaceNumber != null ? `${kind} ${e.spaceNumber}` : kind;
+      return elementName(item.element, t);
     }
     const q = item.equipment;
     switch (q.kind) {
@@ -600,6 +646,9 @@ export function DesignerEditor({
     q.kind === 'station' && newStations.has(stationIdOfViewId(q.refId)) ? [q.refId] : [],
   );
 
+  // What each station takes of the spots, for the counts of the site type.
+  const stationKinds = useMemo(() => site.stations.map(stationLayoutKindOf), [site.stations]);
+
   // The site's chargers on every floor, for the Browser's station list.
   const listed = useMemo(
     () => layoutViewStations(layout.stations, layout.settings),
@@ -626,6 +675,16 @@ export function DesignerEditor({
     if (at == null) return;
     api?.focusOn(at.at, STATION_VIEW_M);
     if (on === floorIndex) editing.selectIds([`eq:${at.id}`]);
+  };
+
+  /** A Local Controller picked in the Browser: it stands on the floor of the power equipment. */
+  const showController = (id: string) => {
+    if (draft == null) return;
+    const home = homeFloorOf(draft.floors);
+    const on = home == null ? -1 : draft.floors.indexOf(home);
+    if (on >= 0 && on !== floorIndex) setFloorIndex(on);
+    if (compact) setBrowserOpen(false);
+    setFocusRequest((prev) => ({ id, n: (prev?.n ?? 0) + 1, sizeM: STATION_VIEW_M }));
   };
 
   const status = (
@@ -681,7 +740,8 @@ export function DesignerEditor({
       aria-label={title}
       data-designer-stage
       className={cn(
-        'relative overflow-hidden rounded-lg border bg-muted',
+        // Its own layers: the labels and windows of the stage stay under the dialogs of the page.
+        'relative isolate overflow-hidden rounded-lg border bg-muted',
         stageClassName,
         // A landscape phone is about 375 px high: the phone layout fits from 320 px.
         compact ? 'min-h-[320px]' : 'min-h-[480px]',
@@ -689,16 +749,13 @@ export function DesignerEditor({
           'fixed inset-0 z-[1000] h-dvh w-screen rounded-none border-0',
         fullScreen.mode === 'native' && 'h-dvh rounded-none border-0',
       )}
-      onDoubleClick={(e) => {
-        // A double click on an item frames it. While a press holds the pointer, the
-        // stage itself is the target instead of the canvas.
-        if ((e.target as HTMLElement).closest('[data-designer-ui]') != null) return;
-        const id = editing.itemAt(e);
-        if (id == null) return;
-        const frame = editing.frameOf(id);
-        if (frame != null) api?.focusOn(frame.at, Math.max(frame.sizeM, ITEM_VIEW_M));
-      }}
+      onDoubleClick={doublePress.onDoubleClick}
       {...(editMode ? editing.containerHandlers : {})}
+      {...fingers.follow}
+      onPointerUp={(e) => {
+        if (editMode) editing.containerHandlers.onPointerUp(e);
+        doublePress.onPointerUp(e);
+      }}
       onPointerDownCapture={(e) => {
         // While Set Pivot is on, a press on the scene (not on the bars and panels over it) sets the pivot.
         if (pivotPicking && (e.target as HTMLElement).closest('[data-designer-ui]') == null) {
@@ -709,24 +766,18 @@ export function DesignerEditor({
           if (p != null) sceneRef.current?.setPivot(p);
           return;
         }
+        doublePress.onPointerDown(e);
+        if (fingers.onPointerDown(e)) return;
         if (editMode) editing.containerHandlers.onPointerDownCapture(e);
       }}
+      // The browser asks again at each element the pointer enters (a label, a handle, a panel):
+      // without an answer there, a drop right after it does nothing.
+      onDragEnter={acceptDrag}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'copy';
-          return;
-        }
-        if (e.dataTransfer.types.includes(PALETTE_DRAG)) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'copy';
-          editing.ghostAt(dragTile.current, e);
-          return;
-        }
-        if (!e.dataTransfer.types.includes(SITE_TYPE_DRAG)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-        setDropping(true);
+        acceptDrag(e);
+        if (e.dataTransfer.types.includes('Files')) return;
+        if (e.dataTransfer.types.includes(PALETTE_DRAG)) editing.ghostAt(dragTile.current, e);
+        else if (e.dataTransfer.types.includes(SITE_TYPE_DRAG)) setDropping(true);
       }}
       onDragLeave={(e) => {
         if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
@@ -757,7 +808,7 @@ export function DesignerEditor({
       }}
     >
       {draft == null || floor == null ? (
-        designQuery.isError ? (
+        designQuery.isLoadingError ? (
           <ErrorState
             onRetry={() => {
               void designQuery.refetch();
@@ -780,6 +831,7 @@ export function DesignerEditor({
             fitKey={fitKey}
             stageClassName="h-full"
             viewOnly
+            doubleClickFocus={false}
             {...(shownLive != null
               ? {
                   terminals: shownLive.terminals,
@@ -790,7 +842,9 @@ export function DesignerEditor({
                   allocatedLimitKw: shownLive.allocatedLimitKw,
                   liveOcppSiteId: shownLive.liveOcppSiteId,
                   loadStations: shownLive.loadStations,
+                  powerStations: shownLive.powerStations,
                   replaying: shownLive.replaying,
+                  replayedAt: shownLive.replayedAt,
                 }
               : {
                   terminals: NO_TERMINALS,
@@ -866,6 +920,9 @@ export function DesignerEditor({
             }
             onScene={onScene}
           />
+          {planLost && api != null && plan?.calibration != null && (
+            <PlanOutline api={api} plan={plan} calibration={plan.calibration} />
+          )}
           {editMode && plan?.calibration != null && !plan.locked && planShown && (
             <PlanOverlay
               api={api}
@@ -885,6 +942,7 @@ export function DesignerEditor({
               onHandleDown={editing.onHandleDown}
               onMeasure={editing.onMeasure}
               onText={editing.onText}
+              onTextDown={editing.onTextDown}
             />
           )}
           {/* The orbit center: Edit mode has the tools that move it. */}
@@ -897,7 +955,6 @@ export function DesignerEditor({
             <SelectionOverlay
               api={api}
               own={editing.overlay}
-              topClearPx={compact ? undefined : toolbarHeight + UNDER_TOOLBAR_PX}
               view={editing.view}
               box={editing.box}
               count={editing.selection.length}
@@ -1049,6 +1106,7 @@ export function DesignerEditor({
                   pinned: editing.pinnedAll,
                   copyRefused: refusedText(editing.refusals.copy),
                   removeRefused: refusedText(editing.refusals.remove),
+                  turnRefused: refusedText(editing.refusals.turn),
                 }}
                 onTurn={() => {
                   editing.turnSelected(90);
@@ -1099,7 +1157,7 @@ export function DesignerEditor({
           </div>
           <div
             className={cn(
-              'pointer-events-none absolute flex flex-col items-end gap-2',
+              'pointer-events-none absolute flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-2',
               compact
                 ? cn(
                     COMPACT_UNDER_TOP,
@@ -1125,7 +1183,7 @@ export function DesignerEditor({
               }}
             />
             {helpOpen && (
-              <div className="pointer-events-auto min-h-0 overflow-y-auto">
+              <div className="pointer-events-auto min-h-0 max-w-full overflow-y-auto">
                 <DesignerHelp
                   compact={compact}
                   onClose={() => {
@@ -1206,6 +1264,7 @@ export function DesignerEditor({
                 onStation={showStation}
                 newStations={newStations}
                 controllers={styles.controllers}
+                onController={showController}
                 styling={styling?.id ?? null}
                 readOnly={!editMode}
                 onStyle={(kind, id) => {
@@ -1257,7 +1316,13 @@ export function DesignerEditor({
               notice={notice}
               older={
                 older != null && editable
-                  ? { onOpen: design.openOlder, onDelete: design.deleteOlder }
+                  ? {
+                      onOpen: () => {
+                        if (dirty) setConfirm({ kind: 'older' });
+                        else design.openOlder();
+                      },
+                      onDelete: design.deleteOlder,
+                    }
                   : null
               }
             />
@@ -1289,7 +1354,7 @@ export function DesignerEditor({
                 <SiteLayoutBar
                   siteType={siteType}
                   settings={layout.ground ?? layout.settings}
-                  stations={site.stations.length}
+                  stations={stationKinds}
                   onChange={(change) => {
                     askRedraw({ kind: 'value', change });
                   }}
@@ -1418,6 +1483,7 @@ export function DesignerEditor({
       <DesignerConfirm
         confirm={confirm}
         site={site}
+        placement={chargerPlacementOf(layout.settings)}
         onClose={() => {
           setConfirm(null);
         }}
@@ -1429,6 +1495,8 @@ export function DesignerEditor({
             void reopenFromServer(false);
           } else if (c.kind === 'stale') {
             void design.saveOverTheirs(styles.forSave);
+          } else if (c.kind === 'older') {
+            design.openOlder();
           } else if (c.kind === 'redraw') {
             design.applyRedraw(c.redraw);
           } else if (draft != null) {

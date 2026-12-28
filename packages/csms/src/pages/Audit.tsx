@@ -133,7 +133,7 @@ export function Audit(): React.JSX.Element {
     listSort.params,
   ]);
 
-  const { data, isLoading, error, refetch } = useQuery<AuditPage>({
+  const { data, isLoading, isLoadingError, refetch } = useQuery<AuditPage>({
     queryKey: ['audit-global', queryString],
     queryFn: () => api.get<AuditPage>(`/v1/audit?${queryString}`),
   });
@@ -291,7 +291,7 @@ export function Audit(): React.JSX.Element {
         <CardContent className="p-0">
           {isLoading ? (
             <LoadingLogo size="inline" />
-          ) : error != null ? (
+          ) : isLoadingError ? (
             <ErrorState
               message={t('audit.loadFailed')}
               onRetry={() => {
@@ -343,9 +343,7 @@ export function Audit(): React.JSX.Element {
                           <Badge variant="secondary">{auditEntityLabel(t, row.entityType)}</Badge>
                         </Tooltip>
                       </TableCell>
-                      <TableCell data-testid="audit-entity-name">
-                        {row.entityName ?? '--'}
-                      </TableCell>
+                      <TableCell data-testid="audit-entity-name">{row.entityName ?? '-'}</TableCell>
                       <TableCell>
                         <Tooltip content={row.action}>
                           <Badge variant="outline">{auditActionLabel(t, row.action)}</Badge>
@@ -356,7 +354,7 @@ export function Audit(): React.JSX.Element {
                       </TableCell>
                       <TableCell className="text-sm">{actorDisplay(t, row)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {row.notes != null ? auditNote(t, row.notes) : '--'}
+                        {row.notes != null ? auditNote(t, row.notes) : '-'}
                       </TableCell>
                     </TableRow>
                   ))}

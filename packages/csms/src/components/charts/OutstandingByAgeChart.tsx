@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { AGE_BUCKETS, type AgeBucket } from '@evtivity/lib/finance-lists';
 import { useMemo } from 'react';
 import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
@@ -14,9 +15,7 @@ import { formatCents } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
 
-/** The buckets of `GET /v1/finance/outstanding-by-age`, in order. */
-export const AGE_BUCKETS = ['notDue', 'days1To30', 'days31To60', 'days61To90', 'over90'] as const;
-export type AgeBucket = (typeof AGE_BUCKETS)[number];
+export { AGE_BUCKETS, type AgeBucket };
 
 export interface OutstandingByAgeData {
   currency: string;

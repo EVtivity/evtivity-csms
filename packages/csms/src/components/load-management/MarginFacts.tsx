@@ -8,7 +8,7 @@ import { FactRow } from './FactRow';
 import { limitAfterMargin } from './safety-margin';
 import type { DetailNode } from './infrastructure-detail-tree';
 
-/** The safety margin of a panel or transformer, the limit it leaves, and the load against it. */
+/** The safety margin of a panel or transformer, the limit it leaves, and the one bar of the load against it, with the credit. */
 export function MarginFacts({ node }: { node: DetailNode }): React.JSX.Element {
   const { t } = useTranslation();
   const limitKw = limitAfterMargin(node);
@@ -24,7 +24,12 @@ export function MarginFacts({ node }: { node: DetailNode }): React.JSX.Element {
           </FactRow>
         </>
       )}
-      <AllocationBar value={node.currentDrawKw} limit={limitKw} max={node.maxContinuousKw} />
+      <AllocationBar
+        value={node.currentDrawKw}
+        limit={limitKw}
+        max={node.maxContinuousKw}
+        creditKw={node.supplyCreditKw ?? 0}
+      />
     </>
   );
 }

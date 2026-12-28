@@ -463,6 +463,39 @@ export async function resolveStationTariff(
 }
 
 /**
+ * `resolveStationTariff` of many stations, each for its own charging kinds, with one query of
+ * the pricing chain: the tariff by station, then by kind (null: no tariff applies).
+ */
+export async function resolveTariffsOfStations(
+  q: {
+    kindsByStation: ReadonlyMap<string, readonly (ChargingKind | null)[]>;
+    at?: Date;
+  } & PricedParty,
+  sql: postgres.Sql,
+): Promise<Map<string, Map<ChargingKind | null, StationTariff | null>>> {
+  const chains = await loadStationPricingChains(
+    { ...q, stationUuids: [...q.kindsByStation.keys()] },
+    sql,
+  );
+  const holidays = chains.size > 0 ? await getPricingHolidays(sql) : [];
+  const at = q.at ?? new Date();
+  const out = new Map<string, Map<ChargingKind | null, StationTariff | null>>();
+  for (const [stationUuid, kinds] of q.kindsByStation) {
+    const chain = chains.get(stationUuid) ?? [];
+    const byKind = new Map<ChargingKind | null, StationTariff | null>();
+    for (const chargingKind of kinds) {
+      const resolved = pickFromChain(chain, { at, chargingKind }, holidays);
+      byKind.set(
+        chargingKind,
+        resolved == null ? null : toStationTariff(resolved.pricing, resolved.tariff),
+      );
+    }
+    out.set(stationUuid, byKind);
+  }
+  return out;
+}
+
+/**
  * resolveStationTariff with the active tariffs of the group it resolved in
  * that apply to the query's kind and the station's site (the portal pricing
  * page tells the driver whether the price can change during the session).

@@ -21,7 +21,7 @@ import {
   LEGAL_DOCUMENT_KEY_MAX_LENGTH,
   legalNamesProblems,
 } from '@evtivity/lib/legal-documents';
-import { zodSchema } from '../lib/zod-schema.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { badRequestWith, errorWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -53,7 +53,19 @@ const orderBody = z.object({
     .array(z.string().min(1).max(LEGAL_DOCUMENT_KEY_MAX_LENGTH))
     .min(1)
     .max(LEGAL_DOCUMENT_ACTIVE_LIMIT)
-    .describe('Every active document key once, in the order drivers see them'),
+    .optional()
+    .describe('Every active document key once, in the order drivers see them. Send this or `move`'),
+  move: z
+    .object({
+      key: z.string().min(1).max(LEGAL_DOCUMENT_KEY_MAX_LENGTH).describe('The document to move'),
+      by: z
+        .union([z.literal(-1), z.literal(1)])
+        .describe('-1: one place up, 1: one place down; at the end already it stays'),
+    })
+    .optional()
+    .describe(
+      'Moves one document from the order stored now, so a document somebody else moved meanwhile keeps its place',
+    ),
 });
 
 const createdItem = z
@@ -175,34 +187,38 @@ export function legalDocumentSetRoutes(app: FastifyInstance): void {
     '/legal-documents/order',
     {
       onRequest: [authorize('legalDocuments:write')],
+      preValidation: [refuseUnmeantFields(orderBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Reorder the legal documents',
         description:
-          'Sets the order drivers see the active documents in (the acceptance step, registration, Legal Information). keys lists every active document once; anything else answers 400 VALIDATION_ERROR. Needs access to every site.',
+          'Sets the order drivers see the active documents in (the acceptance step, registration, Legal Information). keys lists every active document once, or move names one active document; anything else answers 400 VALIDATION_ERROR. Needs access to every site.',
         operationId: 'reorderLegalDocuments',
         security: [{ bearerAuth: [] }],
         body: zodSchema(orderBody),
         response: {
           200: itemResponse(changedItem),
-          400: errorWith('keys does not list every active document once', [
-            ERROR_CODES.VALIDATION_ERROR,
-          ]),
+          400: errorWith(
+            'Neither or both of keys and move, keys that do not list every active document once, or an unknown document',
+            [ERROR_CODES.VALIDATION_ERROR],
+          ),
           404: notFound,
         },
       },
     },
     async (request, reply) => {
       if (!(await allSites(request, reply))) return;
-      const { keys } = request.body as z.infer<typeof orderBody>;
+      const { keys, move } = request.body as z.infer<typeof orderBody>;
       try {
-        const result = await reorderLegalDocuments(keys, getAuditActor(request));
+        if ((keys == null) === (move == null)) throw new LegalDocumentOrderError();
+        const order = move != null ? { move } : (keys ?? []);
+        const result = await reorderLegalDocuments(order, getAuditActor(request));
         if (result.changed) announceLegalDocumentsChange(request.log);
         return result;
       } catch (err) {
         if (!(err instanceof LegalDocumentOrderError)) throw err;
         await reply.status(400).send({
-          error: 'List every active legal document once',
+          error: 'List every active legal document once, or move one of them',
           code: 'VALIDATION_ERROR',
         });
         return;

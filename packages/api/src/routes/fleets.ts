@@ -29,10 +29,10 @@ import { userLanguage } from '../lib/user-language.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { logTimeRangeQuery, parseLogTimeRange } from '../lib/date-range.js';
+import { parseStartDays, sessionExportRange, startDaysQuery } from '../lib/session-start-days.js';
 import {
   FLEET_SESSION_EXPORT_MAX_DAYS,
   SESSION_EXPORT_MAX_ROWS,
-  fleetSessionExportRange,
   fleetSessionsCsv,
 } from '../lib/fleet-session-export.js';
 import { endDeletedFleetUserSessions, fleetUserAssignmentsOf } from '../lib/fleet-user-sessions.js';
@@ -802,6 +802,7 @@ const fleetSessionFilterQuery = {
   to: logTimeRangeQuery.to.describe(
     'ISO datetime, sessions started at or before it; must not be before `from`',
   ),
+  ...startDaysQuery,
   driverId: ID_PARAMS.driverId
     .optional()
     .describe('Sessions of this fleet member only; a driver who is not a member lists nothing'),
@@ -1943,7 +1944,7 @@ export function fleetRoutes(app: FastifyInstance): void {
         limit,
         reader,
         { sort, order },
-        { ...parseLogTimeRange(range), driverId, tokenId },
+        { ...parseLogTimeRange(range), days: parseStartDays(range), driverId, tokenId },
       );
     },
   );
@@ -1987,8 +1988,8 @@ export function fleetRoutes(app: FastifyInstance): void {
       const { rows, limited } = await fleetService.listFleetSessionsForExport(
         id,
         reader,
-        fleetSessionExportRange(parseLogTimeRange(range)),
-        { driverId, tokenId },
+        sessionExportRange(range),
+        { days: parseStartDays(range), driverId, tokenId },
       );
       if (limited != null) reply.header(EXPORT_LIMITED_HEADER, limited);
       const operator =

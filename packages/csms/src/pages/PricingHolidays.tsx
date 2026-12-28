@@ -32,10 +32,12 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { SaveError } from '@/components/ui/field-error';
 import { api } from '@/lib/api';
+import { formatCalendarDate } from '@/lib/formatting';
+import { parseHolidayLines } from '@/lib/holiday-lines';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
 import { RemoveIconButton } from '@/components/remove-icon-button';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
 
@@ -49,6 +51,10 @@ interface Holiday {
 interface BulkCreateResult {
   created: Holiday[];
   skipped: { date: string; reason: 'duplicate' }[];
+}
+
+function longDate(date: string): string {
+  return formatCalendarDate(date, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 export function PricingHolidays(): React.JSX.Element {
@@ -65,6 +71,7 @@ export function PricingHolidays(): React.JSX.Element {
   const [name, setName] = useState('');
   const [date, setDate] = useState('');
   const [bulkText, setBulkText] = useState('');
+  const [bulkSubmitted, setBulkSubmitted] = useState(false);
 
   // The server pages the holidays by date, earliest first.
   const {
@@ -73,6 +80,8 @@ export function PricingHolidays(): React.JSX.Element {
     totalPages,
     setPage,
     isLoading,
+    isError,
+    refetch,
   } = usePaginatedQuery<Holiday>('pricing-holidays', '/v1/pricing-holidays');
 
   // A delete that empties the last page steps back to the page before it.
@@ -97,6 +106,7 @@ export function PricingHolidays(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['pricing-holidays'] });
       setBulkOpen(false);
       setBulkText('');
+      setBulkSubmitted(false);
       const createdCount = data.created.length;
       const skippedCount = data.skipped.length;
       if (skippedCount > 0) {
@@ -130,21 +140,11 @@ export function PricingHolidays(): React.JSX.Element {
     createMutation.mutate({ name: name.trim(), date: date.trim() });
   }
 
+  const { holidays: parsed, wrongLine } = parseHolidayLines(bulkText);
+
   function handleBulkAdd(): void {
-    const lines = bulkText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-
-    const parsed: { name: string; date: string }[] = [];
-    for (const line of lines) {
-      const match = /^(\d{4}-\d{2}-\d{2})\s+(.+)$/.exec(line);
-      if (match != null && match[1] != null && match[2] != null) {
-        parsed.push({ date: match[1], name: match[2].trim() });
-      }
-    }
-
-    if (parsed.length === 0) return;
+    setBulkSubmitted(true);
+    if (wrongLine != null || parsed.length === 0) return;
     bulkMutation.mutate({ holidays: parsed });
   }
 
@@ -181,7 +181,11 @@ export function PricingHolidays(): React.JSX.Element {
     >
       {isLoading && <LoadingLogo size="inline" />}
 
-      {sorted.length === 0 && !isLoading && <EmptyState>{t('pricing.noHolidays')}</EmptyState>}
+      {isError && <ErrorState onRetry={refetch} />}
+
+      {sorted.length === 0 && !isLoading && !isError && (
+        <EmptyState>{t('pricing.noHolidays')}</EmptyState>
+      )}
 
       {sorted.length > 0 && (
         <Card>
@@ -197,7 +201,7 @@ export function PricingHolidays(): React.JSX.Element {
               <TableBody>
                 {sorted.map((holiday) => (
                   <TableRow key={holiday.id}>
-                    <TableCell>{holiday.date}</TableCell>
+                    <TableCell>{longDate(holiday.date)}</TableCell>
                     <TableCell>{holiday.name}</TableCell>
                     {canWrite && (
                       <TableCell className="text-right">
@@ -290,7 +294,18 @@ export function PricingHolidays(): React.JSX.Element {
             className="grid gap-4"
             data-testid="holiday-bulk-form"
           >
-            <FormField id="holiday-bulk" label={t('pricing.holidays')}>
+            <FormField
+              id="holiday-bulk"
+              label={t('pricing.holidays')}
+              error={
+                bulkSubmitted &&
+                wrongLine != null &&
+                t('pricing.bulkHolidayWrongLine', {
+                  number: wrongLine.number,
+                  line: wrongLine.text,
+                })
+              }
+            >
               <Textarea
                 id="holiday-bulk"
                 className="min-h-40"
@@ -325,7 +340,9 @@ export function PricingHolidays(): React.JSX.Element {
           if (!open) setDeleteTarget(null);
         }}
         title={t('pricing.deleteHoliday')}
-        description={deleteTarget != null ? `${deleteTarget.name} (${deleteTarget.date})` : ''}
+        description={
+          deleteTarget != null ? `${deleteTarget.name} (${longDate(deleteTarget.date)})` : ''
+        }
         confirmLabel={t('common.delete')}
         onConfirm={() => {
           if (deleteTarget != null) {

@@ -219,6 +219,7 @@ const {
 });
 
 vi.mock('@evtivity/payments', async () => ({
+  companyPreAuthAmountCents: () => Promise.resolve(15000),
   // Pure URL matching: the real implementation.
   partitionWebhookEndpoints: (await import('../../../payments/src/webhook-endpoint-url.js'))
     .partitionWebhookEndpoints,
@@ -704,13 +705,13 @@ describe('Payment routes - handler logic', () => {
       expect(response.statusCode).toBe(200);
       expect(response.json().id).toBe('pc-new');
       expect(mockClearPaymentCaches).toHaveBeenCalledTimes(1);
-      // A new config without a hold amount gets the 5000 default.
+      // A new config without a hold amount starts with the hold of the company.
       const insertChain = vi.mocked(db.insert).mock.results.at(-1)?.value as {
         values: ReturnType<typeof vi.fn>;
       };
       expect(insertChain.values).toHaveBeenCalledWith(
         expect.objectContaining({
-          preAuthAmountCents: 5000,
+          preAuthAmountCents: 15000,
           platformFeePercent: null,
           isEnabled: true,
         }),

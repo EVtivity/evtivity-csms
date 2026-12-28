@@ -1,6 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { ReservationCancelReason } from '@evtivity/lib/reservation-cancel-cause';
+import { isLateCancel } from '@evtivity/lib/reservation-window';
+import { OPEN_RESERVATION_STATUSES, statusGroupSql } from '@evtivity/lib/record-status';
 import { priceFee } from '@evtivity/lib';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { and, eq, sql } from 'drizzle-orm';
@@ -35,19 +38,7 @@ type OpenRow = {
 /** Who triggered the cancellation. */
 export type ReservationCancelledBy = 'driver' | 'operator' | 'system';
 
-/** Stable enum of cancel reasons. */
-export type ReservationCancelReason =
-  | 'driver_initiated'
-  | 'operator_manual'
-  | 'expired_no_show'
-  | 'station_rejected_occupied'
-  | 'station_rejected_other'
-  | 'station_offline_at_activation'
-  | 'evse_in_use_at_activation'
-  | 'station_faulted_at_activation'
-  | 'system_cleanup'
-  | 'station_no_response'
-  | 'station_unavailable_during_hold';
+export type { ReservationCancelReason };
 
 /**
  * The audit action of a cancellation: a plain `cancelled`, a hold the station
@@ -176,8 +167,7 @@ export function cancellationFeeApplies(
   windowMinutes: number,
   now: Date = new Date(),
 ): boolean {
-  if (windowMinutes <= 0) return false;
-  return Math.floor((startsAt.getTime() - now.getTime()) / 60_000) < windowMinutes;
+  return isLateCancel(startsAt, windowMinutes, now);
 }
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -202,7 +192,7 @@ async function cancelLockedReservation(
            fee_tax_basis, fee_tax_rate, fee_per_minute, fee_cancellation_cents,
            fleet_reservation_id
     FROM ${reservations}
-    WHERE id = ${input.reservationDbId} AND status IN ('active', 'scheduled')
+    WHERE id = ${input.reservationDbId} AND status IN (${sql.raw(statusGroupSql(OPEN_RESERVATION_STATUSES))})
     FOR UPDATE
   `);
   const row = (rows as unknown as OpenRow[])[0];

@@ -23,6 +23,8 @@ export function TransformerFacts({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const capacityTip = transformerCapacityFormula(t, transformer);
+  // A rated transformer has a capacity also while it feeds no panel (no node in the tree).
+  const capacityKw = node?.maxContinuousKw ?? transformer.maxContinuousKw;
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -47,14 +49,16 @@ export function TransformerFacts({
         </FactPair>
         <FactPair label={t('loadManagement.phases')}>{transformer.phases}</FactPair>
         {transformer.secondaryVoltageV != null && (
-          <FactPair label={t('loadManagement.voltage')}>{transformer.secondaryVoltageV}V</FactPair>
+          <FactPair label={t('loadManagement.voltage')}>{transformer.secondaryVoltageV} V</FactPair>
         )}
       </div>
+      {capacityKw != null && (
+        <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
+          <span className="tabular-nums">{`${formatNumber(capacityKw, 1)} kW`}</span>
+        </FactRow>
+      )}
       {node != null && (
         <>
-          <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
-            <span className="tabular-nums">{`${formatNumber(node.maxContinuousKw, 1)} kW`}</span>
-          </FactRow>
           <MarginFacts node={node} />
           <NodeLoadBars node={node} />
           <NodeAssets assets={node.energyAssets ?? []} />

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { formatCardBrand } from '@evtivity/lib/card-brand';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -57,7 +58,7 @@ export function DriverPaymentMethodsTab({
   const {
     data: paymentMethods,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['drivers', driverId, 'payment-methods'],
@@ -153,7 +154,7 @@ export function DriverPaymentMethodsTab({
                         '-'
                       )}
                     </TableCell>
-                    <TableCell className="capitalize">{pm.cardBrand ?? '-'}</TableCell>
+                    <TableCell>{formatCardBrand(pm.cardBrand) || '-'}</TableCell>
                     <TableCell>{pm.cardLast4 != null ? `****${pm.cardLast4}` : '-'}</TableCell>
                     <TableCell>
                       {pm.isDefault ? (
@@ -202,8 +203,9 @@ export function DriverPaymentMethodsTab({
           }}
           title={t('common.delete')}
           description={t('payments.confirmDeletePaymentMethod', {
-            brand:
-              paymentMethods?.find((pm) => pm.id === deletePaymentMethodId)?.cardBrand ?? 'Card',
+            brand: formatCardBrand(
+              paymentMethods?.find((pm) => pm.id === deletePaymentMethodId)?.cardBrand,
+            ),
             last4:
               paymentMethods?.find((pm) => pm.id === deletePaymentMethodId)?.cardLast4 ?? '****',
           })}

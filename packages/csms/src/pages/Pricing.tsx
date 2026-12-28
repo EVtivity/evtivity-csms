@@ -98,7 +98,7 @@ export function Pricing(): React.JSX.Element {
           {isError && <ErrorState onRetry={refetch} />}
 
           {filtered != null && filtered.length === 0 && (
-            <EmptyState>{t('pricing.noTariffsFound')}</EmptyState>
+            <EmptyState>{t('pricing.noGroupsFound')}</EmptyState>
           )}
 
           {filtered != null && filtered.length > 0 && (

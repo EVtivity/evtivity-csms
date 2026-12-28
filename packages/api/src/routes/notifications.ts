@@ -1,6 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OPERATOR_EVENT_TYPES } from '@evtivity/lib/operator-event-groups';
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
+import { hasEmailShape } from '@evtivity/lib/email-address';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { eq, count, and, or, ilike, like, sql } from 'drizzle-orm';
@@ -58,7 +62,6 @@ import {
   isSecurityTemplateEventType,
   OCPP_NOTIFICATION_EVENT_TYPES,
   REQUIRED_DRIVER_EVENT_TYPES,
-  SECURITY_NOTICE_EVENT_TYPES,
 } from '@evtivity/lib/notification-events';
 
 const OCPP_CACHE_INVALIDATE_CHANNEL = 'cache_invalidate';
@@ -107,7 +110,9 @@ function templateError(
     assertTemplateAllowed(source, options);
     return null;
   } catch (err: unknown) {
-    return err instanceof Error ? err.message : String(err);
+    // The reason and the line it is in, without the parser's list of what it expected.
+    const reason = err instanceof Error ? err.message : String(err);
+    return reason.split(/\n-+\^/)[0]?.replaceAll('\n', ' ') ?? reason;
   }
 }
 
@@ -356,50 +361,8 @@ const ocppEventTemplateResponse = z
 // The account variables every security notice has; `isDriver` picks the advice line.
 const SECURITY_NOTICE_VARIABLES = ['firstName', 'lastName', 'email', 'isDriver'];
 
-// Notifications sent to operators and site hosts. Matches the CSMS System Events tab.
-export const SYSTEM_EVENT_TYPES = [
-  'operator.UserCreated',
-  'operator.FleetManagerInvite',
-  'operator.ForgotPassword',
-  'operator.PasswordChanged',
-  'supportCase.NewCaseFromDriver',
-  'supportCase.DriverReply',
-  'supportCase.DriverClosed',
-  'session.EndRequestFailed',
-  'paymentTerminal.Offline',
-  'operator.PaymentsNeedAttention',
-  'loadManagement.StationHeldCharging',
-  'localController.CertificateExpiring',
-  'localController.Unregistered',
-  'localController.Offline',
-  'localController.Online',
-  'site.PayoutOnboarding',
-  'fleet.CreditLimitWarning',
-  'fleet.CreditLimitReached',
-  'fleet.ManagerCreditLimitWarning',
-  'fleet.ManagerCreditLimitReached',
-  'fleet.ManagerInvoiceIssued',
-  'fleet.UsageLimitWarning',
-  'fleet.UsageLimitReached',
-  'fleet.LimitTooLittleLeft',
-  'fleet.InvitationNewDriver',
-  'fleet.InvitationAccepted',
-  'fleet.InvitationDeclined',
-  'fleet.InvitationExpired',
-  'fleet.InvoiceRunFailed',
-  'fleet.BillingTaxIdChanged',
-  'fleet.DepartureAtRisk',
-  'fleet.DepartureMissed',
-  'fleet.DepotRequestsRefused',
-  'invoice.FleetInvoice',
-  'invoice.FleetCreditNote',
-  'invoice.FleetOverdue',
-  'ai.ProposalDigest',
-  'ai.ProviderQuotaExceeded',
-  'ai.BudgetWarning',
-  'ai.BudgetExhausted',
-  ...SECURITY_NOTICE_EVENT_TYPES,
-];
+// Notifications sent to operators and site hosts: the System Events tab of the CSMS.
+export const SYSTEM_EVENT_TYPES: string[] = [...OPERATOR_EVENT_TYPES];
 
 const OCPP_EVENT_TYPE_SET = new Set<string>(OCPP_NOTIFICATION_EVENT_TYPES);
 
@@ -409,7 +372,7 @@ const ALL_EVENT_TYPES = [
   ...SYSTEM_EVENT_TYPES,
 ];
 
-const TEMPLATE_LANGUAGES = new Set(['en', 'de', 'es', 'zh', 'zh-TW']);
+const TEMPLATE_LANGUAGES: ReadonlySet<string> = new Set(UI_LANGUAGES);
 const TEMPLATE_CHANNELS = new Set(['email', 'sms', 'webhook', 'log']);
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
 
@@ -489,6 +452,18 @@ async function mayChangeTemplate(
   return false;
 }
 
+/** What the save rules of a security template compare a draft with, or null for another event. */
+async function securityTemplateRules(
+  draft: { eventType: string; channel: string; language: string },
+  log: FastifyBaseLogger,
+): Promise<{ shippedBody: string | null; trustedUrls: string[] } | null> {
+  if (!isSecurityTemplateEventType(draft.eventType)) return null;
+  return {
+    shippedBody: await loadShippedTemplate(draft.eventType, draft.channel, draft.language, log),
+    trustedUrls: [apiConfig.CSMS_URL, ...(await portalUrls())],
+  };
+}
+
 /** The save rules of a security template, or null for another event or a valid draft. */
 async function securityTemplateProblems(
   draft: {
@@ -500,15 +475,16 @@ async function securityTemplateProblems(
   },
   log: FastifyBaseLogger,
 ): Promise<Record<string, string> | null> {
-  if (!isSecurityTemplateEventType(draft.eventType)) return null;
-  return securityTemplateSaveProblems({
-    eventType: draft.eventType,
-    channel: draft.channel,
-    subject: draft.subject,
-    bodyHtml: draft.bodyHtml,
-    shippedBody: await loadShippedTemplate(draft.eventType, draft.channel, draft.language, log),
-    trustedUrls: [apiConfig.CSMS_URL, ...(await portalUrls())],
-  });
+  const rules = await securityTemplateRules(draft, log);
+  return rules == null
+    ? null
+    : securityTemplateSaveProblems({
+        eventType: draft.eventType,
+        channel: draft.channel,
+        subject: draft.subject,
+        bodyHtml: draft.bodyHtml,
+        ...rules,
+      });
 }
 
 const REQUIRED_DRIVER_EVENT_LIST = REQUIRED_DRIVER_EVENT_TYPES.join(', ');
@@ -573,17 +549,6 @@ const testBody = z.object({
 // VALIDATION_ERROR with a useful message.
 const PHONE_RE = /^[+]?[0-9\s().-]{7,}$/;
 
-function isValidEmail(value: string): boolean {
-  // Linear, backtracking-free shape check for local@domain.tld with no
-  // whitespace. Avoids the polynomial backtracking of an `[^\s@]+@[^\s@]+\.`
-  // style regex on adversarial input.
-  if (value.length === 0 || value.length > 254) return false;
-  if (/\s/.test(value)) return false;
-  const at = value.indexOf('@');
-  if (at <= 0 || at !== value.lastIndexOf('@') || at === value.length - 1) return false;
-  const dot = value.indexOf('.', at + 1);
-  return dot > at + 1 && dot < value.length - 1;
-}
 function isValidPhone(value: string): boolean {
   return PHONE_RE.test(value);
 }
@@ -615,6 +580,15 @@ const templateUpsertBody = z.object({
   language: z.string().describe('ISO language code'),
   subject: z.string().nullable().optional(),
   bodyHtml: z.string().nullable().optional(),
+  base: z
+    .object({
+      subject: z.string().nullable().describe('The subject the caller loaded'),
+      bodyHtml: z.string().nullable().describe('The body the caller loaded'),
+    })
+    .optional()
+    .describe(
+      'What the caller loaded. With it a subject or body that equals it or is left out is not changed, so one somebody else saved meanwhile stays, and the reply holds the template now stored. Left out, both replace the stored template',
+    ),
 });
 
 // The longest subject and body a stored template returns: a preview, open to
@@ -1469,7 +1443,7 @@ export function notificationRoutes(app: FastifyInstance): void {
       // settings fail at save time with a clear error, not silently at
       // dispatch time with an SMTP/webhook rejection deep in the worker log.
       if (body.recipient != null && body.recipient !== '') {
-        if (channel === 'email' && !isValidEmail(body.recipient)) {
+        if (channel === 'email' && !hasEmailShape(body.recipient)) {
           await reply.status(400).send({
             error: 'recipient must be a valid email address for email channel',
             code: 'VALIDATION_ERROR',
@@ -1704,7 +1678,7 @@ export function notificationRoutes(app: FastifyInstance): void {
 
       // Fail fast on bad recipients so operators don't see a vague SMTP/Twilio
       // failure when the real issue is a typo in the test form.
-      if (channel === 'email' && !isValidEmail(recipient)) {
+      if (channel === 'email' && !hasEmailShape(recipient)) {
         await reply.status(400).send({
           error: 'recipient must be a valid email address',
           code: 'VALIDATION_ERROR',
@@ -2116,67 +2090,83 @@ export function notificationRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_TEMPLATE_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof templateUpsertBody>;
-      const details: Record<string, string> = {};
-      const subjectError = templateError(body.subject);
-      const bodyError = templateError(body.bodyHtml, bodyTemplateOptions(body.channel));
-      if (subjectError != null) details['subject'] = subjectError;
-      if (bodyError != null) details['bodyHtml'] = bodyError;
-      if (Object.keys(details).length > 0) {
-        await reply
-          .status(400)
-          .send({ error: 'Template is invalid', code: 'VALIDATION_ERROR', details });
-        return;
-      }
-      if (!(await mayChangeTemplate(request, reply, body.eventType))) return;
-      const securityProblems = await securityTemplateProblems(body, request.log);
-      if (securityProblems != null) {
+      const { base, ...sent } = request.body as z.infer<typeof templateUpsertBody>;
+      if (!(await mayChangeTemplate(request, reply, sent.eventType))) return;
+      const key = and(
+        eq(notificationTemplates.eventType, sent.eventType),
+        eq(notificationTemplates.channel, sent.channel),
+        eq(notificationTemplates.language, sent.language),
+      );
+      const rules = await securityTemplateRules(sent, request.log);
+      // One save of a template at a time, also of one that has no row yet: the
+      // checks and the write see the subject and body that are stored now.
+      const outcome = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`evtivity:notification-template:${sent.eventType}:${sent.channel}:${sent.language}`}))`,
+        );
+        const [existing] = await tx
+          .select({
+            subject: notificationTemplates.subject,
+            bodyHtml: notificationTemplates.bodyHtml,
+          })
+          .from(notificationTemplates)
+          .where(key);
+        // Left out beside `base` is unchanged.
+        const edited = {
+          subject: sent.subject === undefined ? (base?.subject ?? null) : sent.subject,
+          bodyHtml: sent.bodyHtml === undefined ? (base?.bodyHtml ?? null) : sent.bodyHtml,
+        };
+        const template =
+          base == null || existing == null ? edited : mergeEdits(edited, base, existing);
+        const details: Record<string, string> = {};
+        const subjectError = templateError(template.subject);
+        const bodyError = templateError(template.bodyHtml, bodyTemplateOptions(sent.channel));
+        if (subjectError != null) details['subject'] = subjectError;
+        if (bodyError != null) details['bodyHtml'] = bodyError;
+        if (Object.keys(details).length > 0) return { problems: details };
+        const problems =
+          rules == null
+            ? null
+            : securityTemplateSaveProblems({
+                eventType: sent.eventType,
+                channel: sent.channel,
+                ...template,
+                ...rules,
+              });
+        if (problems != null) return { problems };
+        const [saved] = await tx
+          .insert(notificationTemplates)
+          .values({
+            eventType: sent.eventType,
+            channel: sent.channel,
+            language: sent.language,
+            ...template,
+          })
+          .onConflictDoUpdate({
+            target: [
+              notificationTemplates.eventType,
+              notificationTemplates.channel,
+              notificationTemplates.language,
+            ],
+            set: { ...template, updatedAt: new Date() },
+          })
+          .returning();
+        return { existing, saved };
+      });
+      if (outcome.problems != null) {
         await reply.status(400).send({
           error: 'Template is invalid',
           code: 'VALIDATION_ERROR',
-          details: securityProblems,
+          details: outcome.problems,
         });
         return;
       }
-      const templateMatch = and(
-        eq(notificationTemplates.eventType, body.eventType),
-        eq(notificationTemplates.channel, body.channel),
-        eq(notificationTemplates.language, body.language),
-      );
-      const [existing] = await db
-        .select({
-          subject: notificationTemplates.subject,
-          bodyHtml: notificationTemplates.bodyHtml,
-        })
-        .from(notificationTemplates)
-        .where(templateMatch);
-      const [saved] = await db
-        .insert(notificationTemplates)
-        .values({
-          eventType: body.eventType,
-          channel: body.channel,
-          language: body.language,
-          subject: body.subject ?? null,
-          bodyHtml: body.bodyHtml ?? null,
-        })
-        .onConflictDoUpdate({
-          target: [
-            notificationTemplates.eventType,
-            notificationTemplates.channel,
-            notificationTemplates.language,
-          ],
-          set: {
-            subject: body.subject ?? null,
-            bodyHtml: body.bodyHtml ?? null,
-            updatedAt: new Date(),
-          },
-        })
-        .returning();
+      const { existing, saved } = outcome;
       if (saved != null) {
         await auditNotificationTemplate(request, {
-          eventType: body.eventType,
+          eventType: sent.eventType,
           action: 'updated',
-          key: { channel: body.channel, language: body.language },
+          key: { channel: sent.channel, language: sent.language },
           // No stored row: the default file template applied before.
           before: existing ?? { subject: null, bodyHtml: null },
           after: { subject: saved.subject, bodyHtml: saved.bodyHtml },

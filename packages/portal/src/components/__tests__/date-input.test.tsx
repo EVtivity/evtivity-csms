@@ -84,6 +84,16 @@ describe('DateInput', () => {
     expect(onValue).not.toHaveBeenCalled();
   });
 
+  it('shows the day in use again when the caller does not take the typed day', () => {
+    const onChange = vi.fn();
+    render(<DateInput aria-label="Day" value="2026-11-22" onChange={onChange} />);
+    const field = screen.getByLabelText<HTMLInputElement>('Day');
+    fireEvent.change(field, { target: { value: '2020-01-01' } });
+    expect(onChange).toHaveBeenCalledWith('2020-01-01');
+    fireEvent.blur(field);
+    expect(field.value).toBe('2026-11-22');
+  });
+
   it('picks a day in the calendar and closes it', () => {
     const onValue = vi.fn();
     render(<Harness initial="2026-11-22" onValue={onValue} />);

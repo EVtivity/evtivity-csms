@@ -25,7 +25,12 @@ export function FleetInvitations(): React.JSX.Element {
   const queryClient = useQueryClient();
   const [answer, setAnswer] = useState<Answer | null>(null);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: FLEET_INVITATIONS_QUERY_KEY,
     queryFn: () => api.get<FleetInvitationView[]>('/v1/portal/fleet-invitations'),
     staleTime: 30_000,

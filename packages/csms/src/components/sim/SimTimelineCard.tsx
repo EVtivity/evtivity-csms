@@ -231,7 +231,7 @@ export function SimTimelineCard({
 
       {timeline.isLoading ? (
         <LoadingState />
-      ) : timeline.isError ? (
+      ) : timeline.isLoadingError ? (
         <ErrorState
           message={getErrorMessage(timeline.error, t, 'common.loadError')}
           onRetry={() => {

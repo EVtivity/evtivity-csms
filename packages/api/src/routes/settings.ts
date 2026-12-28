@@ -22,6 +22,7 @@ import {
   normalizeCompanyImage,
   normalizeQrCodeIcon,
 } from '@evtivity/lib/company-image';
+import { BOOLEAN_SETTING_KEYS } from '@evtivity/lib/setting-value-types';
 import { checkedTextSetting } from '@evtivity/lib/text-settings';
 import { isListPageSizeSettingKey } from '@evtivity/lib/list-page-size';
 import { isWebPaymentSettingKey } from '@evtivity/lib/web-payment-settings';
@@ -356,7 +357,8 @@ async function invalidateNotificationSettings(): Promise<void> {
     );
   }
 }
-import { zodSchema } from '../lib/zod-schema.js';
+import { saveCheckedSettings, type SettingWrite } from '../lib/checked-settings.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { DEPOT_SYSTEM_CHANGED_CHANNEL } from '../lib/depot-system-channel.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -596,7 +598,10 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     return trimmed != null && text.valid(trimmed) ? { value: trimmed } : null;
   }
   // The readers accept the setting's own type only: "true" for a switch is stored as true.
-  if (key !== COMPANY_CURRENCY_KEY) return { value: typedSettingValue(key, value) };
+  if (key !== COMPANY_CURRENCY_KEY) {
+    const typed = typedSettingValue(key, value);
+    return BOOLEAN_SETTING_KEYS.has(key) && typeof typed !== 'boolean' ? null : { value: typed };
+  }
   const code = typeof value === 'string' ? value.trim().toUpperCase() : value;
   return isSupportedCurrency(code) ? { value: code } : null;
 }
@@ -983,6 +988,9 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (rule != null) return { error: numberSettingError(key, rule), code: 'VALIDATION_ERROR' };
   const text = checkedTextSetting(key);
   if (text != null) return { error: `${key} must be ${text.form}`, code: 'VALIDATION_ERROR' };
+  if (BOOLEAN_SETTING_KEYS.has(key)) {
+    return { error: `${key} must be true or false`, code: 'VALIDATION_ERROR' };
+  }
   if (key === MOBILE_APP_URL_SCHEMES_KEY) return invalidMobileAppSchemesError;
   if (key === MOBILE_APP_ANDROID_PACKAGES_KEY) return invalidMobileAppPackagesError;
   if (key === MOBILE_APP_IOS_APP_IDS_KEY) return invalidMobileAppIosAppIdsError;
@@ -1641,7 +1649,7 @@ export function settingsRoutes(app: FastifyInstance): void {
                   .number()
                   .min(0)
                   .describe(
-                    'A reservation that starts within this many hours needs a port that is available now (409 EVSE_IN_USE); a later one only has to be free of other reservations. 0: no such check',
+                    'A reservation that starts within this many hours needs a port that is available now, or held only by reservations that end before it (else 409 EVSE_IN_USE, EVSE_ALREADY_RESERVED, EVSE_OUT_OF_SERVICE or STATION_NO_FREE_CONNECTOR); a later one only has to be free of other reservations. 0: no such check',
                   ),
                 currency: z
                   .string()
@@ -2505,16 +2513,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         allowedPrivateHosts = hosts;
       }
 
-      const upsert = (key: string, value: unknown) =>
-        db
-          .insert(settings)
-          .values({ key, value })
-          .onConflictDoUpdate({
-            target: settings.key,
-            set: { value, updatedAt: new Date() },
-          });
-
-      const written: Array<{ key: string; value: unknown }> = [
+      const written: SettingWrite[] = [
         { key: 's3.provider', value: provider },
         { key: 's3.endpoint', value: endpoint },
         {
@@ -2542,46 +2541,47 @@ export function settingsRoutes(app: FastifyInstance): void {
         }
       }
 
-      const keysToRead = [...written.map((w) => w.key), ...credentials.map((c) => c.key)];
-      const beforeRows = await db
-        .select()
-        .from(settings)
-        .where(inArray(settings.key, [...new Set(keysToRead)]));
-      const beforeMap = new Map<string, unknown>();
-      for (const row of beforeRows) beforeMap.set(row.key, row.value);
-      const storedValue = (key: string): unknown =>
-        beforeMap.get(key) ?? STORAGE_ENDPOINT_SETTING_DEFAULTS[key];
+      const storedValue = (stored: Map<string, unknown>, key: string): unknown =>
+        stored.get(key) ?? STORAGE_ENDPOINT_SETTING_DEFAULTS[key];
 
-      // The provider and the endpoint decide where the stored credentials are
-      // sent, so changing them takes a fresh proof from a session (a stolen
-      // session alone must not point storage at another host), and an API key
-      // cannot change them.
-      const destinationChanged =
-        storedValue('s3.provider') !== provider || storedValue('s3.endpoint') !== endpoint;
-      if (destinationChanged && isApiKeyRequest(request)) {
-        await reply.status(403).send({
-          error: 'The storage provider and endpoint change only from a signed-in session',
-          code: 'SESSION_REQUIRED',
-        });
-        return;
-      }
-      // A stored credential never follows a new destination, and a missing
-      // one cannot be kept.
-      for (const credential of credentials) {
-        if (credential.value !== undefined) continue;
-        const stored = beforeMap.get(credential.key);
-        if (destinationChanged || typeof stored !== 'string' || stored === '') {
-          await reply.status(400).send({
-            error: `${credential.field} is required when none is stored or the provider or endpoint changes`,
-            code: 'VALIDATION_ERROR',
-            field: credential.field,
+      let proven = false;
+      const saved = await saveCheckedSettings('s3.', async (stored) => {
+        // The provider and the endpoint decide where the stored credentials are
+        // sent, so changing them takes a fresh proof from a session (a stolen
+        // session alone must not point storage at another host), and an API key
+        // cannot change them.
+        const destinationChanged =
+          storedValue(stored, 's3.provider') !== provider ||
+          storedValue(stored, 's3.endpoint') !== endpoint;
+        if (destinationChanged && isApiKeyRequest(request)) {
+          await reply.status(403).send({
+            error: 'The storage provider and endpoint change only from a signed-in session',
+            code: 'SESSION_REQUIRED',
           });
-          return;
+          return null;
         }
-      }
-      if (destinationChanged && !(await requireSessionProof(request, reply, body.proof))) return;
-
-      await Promise.all(written.map((w) => upsert(w.key, w.value)));
+        // A stored credential never follows a new destination, and a missing
+        // one cannot be kept.
+        for (const credential of credentials) {
+          if (credential.value !== undefined) continue;
+          const kept = stored.get(credential.key);
+          if (destinationChanged || typeof kept !== 'string' || kept === '') {
+            await reply.status(400).send({
+              error: `${credential.field} is required when none is stored or the provider or endpoint changes`,
+              code: 'VALIDATION_ERROR',
+              field: credential.field,
+            });
+            return null;
+          }
+        }
+        if (destinationChanged && !proven) {
+          if (!(await requireSessionProof(request, reply, body.proof))) return null;
+          proven = true;
+        }
+        return { written };
+      });
+      if (saved == null) return;
+      const { before: beforeMap } = saved;
       clearObjectStorageCache();
 
       // A storage endpoint setting without a row reads as its default, so
@@ -2589,7 +2589,10 @@ export function settingsRoutes(app: FastifyInstance): void {
       const actor = getAuditActor(request);
       await Promise.allSettled(
         written
-          .filter(({ key, value }) => JSON.stringify(storedValue(key)) !== JSON.stringify(value))
+          .filter(
+            ({ key, value }) =>
+              JSON.stringify(storedValue(beforeMap, key)) !== JSON.stringify(value),
+          )
           .map(({ key, value }) =>
             writeAudit(
               { table: settingAuditLog, idColumn: 'setting_key' },
@@ -2665,24 +2668,37 @@ export function settingsRoutes(app: FastifyInstance): void {
         /^[A-Za-z0-9.:[\]-]*$/,
         'host must be a host name or IP address without scheme or port',
       )
+      .optional()
       .describe(
-        'Mail server host name or IP address, without scheme or port. Empty turns email off. A change of the host or the port needs a fresh proof from a signed-in session and clears the stored password unless a new one is sent',
+        'Left out keeps the stored one. Mail server host name or IP address, without scheme or port. Empty turns email off. A change of the host or the port needs a fresh proof from a signed-in session and clears the stored password unless a new one is sent',
       ),
     port: z
       .number()
       .int()
       .min(1)
       .max(65535)
-      .describe('Mail server port: 465 connects with TLS, any other port offers STARTTLS'),
-    username: z.string().max(320).describe('User name for SMTP authentication, empty for none'),
+      .optional()
+      .describe(
+        'Mail server port: 465 connects with TLS, any other port offers STARTTLS. Left out keeps the stored one',
+      ),
+    username: z
+      .string()
+      .max(320)
+      .optional()
+      .describe('User name for SMTP authentication, empty for none. Left out keeps the stored one'),
     password: z
       .string()
       .max(1024)
       .optional()
       .describe(
-        'Password for SMTP authentication, stored encrypted. Left out keeps the stored one while the host and port stay; with a new host or port, a password left out is cleared. Empty clears it',
+        'Password for SMTP authentication, stored encrypted. Left out keeps the stored one while the host and port stay; with a new host or port, a password left out is cleared. Empty clears it. A new password needs the host and the port it is for in the same request',
       ),
-    from: z.string().trim().max(320).describe('Sender address of every email'),
+    from: z
+      .string()
+      .trim()
+      .max(320)
+      .optional()
+      .describe('Sender address of every email. Left out keeps the stored one'),
     proof: factorProof
       .optional()
       .describe(
@@ -2695,12 +2711,13 @@ export function settingsRoutes(app: FastifyInstance): void {
     '/settings/smtp',
     {
       onRequest: [authorize('settings.system:write')],
+      preValidation: [refuseUnmeantFields(smtpSettingsBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Save mail server settings',
         operationId: 'updateSmtpSettings',
         description:
-          'Saves the SMTP host, port, user name, password and sender address. The host and port decide where the password and every email (password resets, sign-in codes, verification links) are sent, so changing either needs a fresh proof from a signed-in session (an API key gets 403 SESSION_REQUIRED), and the stored password does not follow a new host or port: it is cleared unless a new one is sent with the change. A password left out otherwise keeps the stored one.',
+          'Saves the SMTP host, port, user name, password and sender address. A field left out keeps its stored value. The host and port decide where the password and every email (password resets, sign-in codes, verification links) are sent, so changing either needs a fresh proof from a signed-in session (an API key gets 403 SESSION_REQUIRED), and the stored password does not follow a new host or port: it is cleared unless a new one is sent with the change. A password left out otherwise keeps the stored one.',
         security: [{ bearerAuth: [] }],
         body: zodSchema(smtpSettingsBody),
         response: {
@@ -2728,59 +2745,73 @@ export function settingsRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const beforeRows = await db.select().from(settings).where(like(settings.key, 'smtp.%'));
-      const beforeMap = new Map<string, unknown>();
-      for (const row of beforeRows) beforeMap.set(row.key, row.value);
-      const storedHost = beforeMap.get('smtp.host');
-      const storedPort = beforeMap.get('smtp.port');
-      const storedPassword = beforeMap.get('smtp.passwordEnc');
-
-      // The host and port decide where the stored password and every email go,
-      // so changing them takes a fresh proof from a session (a stolen session
-      // alone must not point mail at another server), and an API key cannot
-      // change them.
-      const destinationChanged =
-        (typeof storedHost === 'string' ? storedHost.trim().toLowerCase() : '') !==
-          body.host.toLowerCase() || Number(storedPort || DEFAULT_SMTP_PORT) !== body.port;
-      if (destinationChanged && isApiKeyRequest(request)) {
-        await reply.status(403).send({
-          error: 'The mail server host and port change only from a signed-in session',
-          code: 'SESSION_REQUIRED',
+      // A password goes to the host and port it was typed for, never to ones
+      // somebody else stored meanwhile.
+      if (
+        body.password !== undefined &&
+        body.password !== '' &&
+        (body.host === undefined || body.port === undefined)
+      ) {
+        await reply.status(400).send({
+          error: 'A new password needs the host and the port it is for',
+          code: 'VALIDATION_ERROR',
+          details: { password: 'Send host and port with it' },
         });
         return;
       }
-      if (destinationChanged && !(await requireSessionProof(request, reply, body.proof))) return;
 
-      const written: Array<{ key: string; value: unknown }> = [
-        { key: 'smtp.host', value: body.host },
-        { key: 'smtp.port', value: body.port },
-        { key: 'smtp.username', value: body.username },
-        { key: 'smtp.from', value: body.from },
-      ];
-      // The password is written first, in one transaction with the host, so a
-      // new host never meets the old password.
-      if (body.password !== undefined) {
-        written.unshift({
-          key: 'smtp.passwordEnc',
-          value: body.password === '' ? '' : encryptString(body.password, encryptionKey),
-        });
-      } else if (
-        destinationChanged &&
-        typeof storedPassword === 'string' &&
-        storedPassword !== ''
-      ) {
-        // A stored password never follows a new host or port.
-        written.unshift({ key: 'smtp.passwordEnc', value: '' });
-      }
+      let proven = false;
+      const saved = await saveCheckedSettings('smtp.', async (stored) => {
+        const storedHost = stored.get('smtp.host');
+        const storedPort = stored.get('smtp.port');
+        const storedPassword = stored.get('smtp.passwordEnc');
 
-      await db.transaction(async (tx) => {
-        for (const { key, value } of written) {
-          await tx
-            .insert(settings)
-            .values({ key, value })
-            .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+        // The host and port decide where the stored password and every email go,
+        // so changing them takes a fresh proof from a session (a stolen session
+        // alone must not point mail at another server), and an API key cannot
+        // change them.
+        const destinationChanged =
+          (body.host !== undefined &&
+            (typeof storedHost === 'string' ? storedHost.trim().toLowerCase() : '') !==
+              body.host.toLowerCase()) ||
+          (body.port !== undefined && Number(storedPort || DEFAULT_SMTP_PORT) !== body.port);
+        if (destinationChanged && isApiKeyRequest(request)) {
+          await reply.status(403).send({
+            error: 'The mail server host and port change only from a signed-in session',
+            code: 'SESSION_REQUIRED',
+          });
+          return null;
         }
+        if (destinationChanged && !proven) {
+          if (!(await requireSessionProof(request, reply, body.proof))) return null;
+          proven = true;
+        }
+
+        const written: SettingWrite[] = [
+          { key: 'smtp.host', value: body.host },
+          { key: 'smtp.port', value: body.port },
+          { key: 'smtp.username', value: body.username },
+          { key: 'smtp.from', value: body.from },
+        ].filter(({ value }) => value !== undefined);
+        // The password is written first, in one transaction with the host, so a
+        // new host never meets the old password.
+        if (body.password !== undefined) {
+          written.unshift({
+            key: 'smtp.passwordEnc',
+            value: body.password === '' ? '' : encryptString(body.password, encryptionKey),
+          });
+        } else if (
+          destinationChanged &&
+          typeof storedPassword === 'string' &&
+          storedPassword !== ''
+        ) {
+          // A stored password never follows a new host or port.
+          written.unshift({ key: 'smtp.passwordEnc', value: '' });
+        }
+        return { written };
       });
+      if (saved == null) return;
+      const { before: beforeMap, written } = saved;
       await invalidateNotificationSettings();
 
       // The audit redacts the encrypted password (an `*Enc` key).

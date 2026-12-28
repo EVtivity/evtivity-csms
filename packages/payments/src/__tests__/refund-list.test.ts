@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { refundableCents } from '@evtivity/lib/payment-refundable';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,7 +10,6 @@ import {
   mergeRefunds,
   openAfterRefunds,
   refundList,
-  refundRoom,
   refundTotals,
   succeededCents,
   toldRefunds,
@@ -270,9 +270,9 @@ describe('openAfterRefunds', () => {
       providerRefunds: [entry('r1', 1000), entry('r2', 300, 'pending'), entry('r3', 900, 'failed')],
       openCall: open,
     });
-    expect(refundRoom(row)).toBe(2000);
-    expect(refundRoom({ ...row, openCall: null })).toBe(2700);
-    expect(refundRoom({ ...row, openCall: { ...open, stoppedAt: AT } })).toBe(2700);
+    expect(refundableCents(row)).toBe(2000);
+    expect(refundableCents({ ...row, openCall: null })).toBe(2700);
+    expect(refundableCents({ ...row, openCall: { ...open, stoppedAt: AT } })).toBe(2700);
     expect(succeededCents(row)).toBe(1000);
   });
 });

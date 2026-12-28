@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
+import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { useMemo, useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
@@ -43,10 +45,14 @@ import {
 } from '@/components/site/site-type';
 import type { SiteAiInsightsState } from '@/components/site/SiteAiInsightsRow';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { optionalEmailError } from '@/lib/field-checks';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { positionErrors } from '@/lib/position-errors';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
-import { TIMEZONE_OPTIONS, formatDateTime } from '@/lib/timezone';
+import { formatDateTime } from '@/lib/timezone';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { SaveError } from '@/components/ui/field-error';
@@ -91,9 +97,56 @@ export interface SiteDetailsTabProps {
   siteId: string;
   googleMapsApiKey: string;
   onDelete: () => void;
+  /** The delete question opens: the refusal of an earlier try is forgotten. */
+  onDeleteOpen: () => void;
   deleteIsPending: boolean;
   /** The failed delete (409 when the site has stations or payments), shown in the dialog. */
   deleteError?: unknown;
+}
+
+function siteForm(site: Site, layout: SiteLayoutSettings) {
+  return {
+    name: site.name,
+    address: site.address ?? '',
+    city: site.city ?? '',
+    state: site.state ?? '',
+    postalCode: site.postalCode ?? '',
+    country: site.country ?? '',
+    latitude: site.latitude ?? '',
+    longitude: site.longitude ?? '',
+    editTimezone: site.timezone,
+    contactName: site.contactName ?? '',
+    contactEmail: site.contactEmail ?? '',
+    contactPhone: site.contactPhone ?? '',
+    contactIsPublic: site.contactIsPublic,
+    hoursOfOperation: site.hoursOfOperation ?? '',
+    siteType: siteTypeOf(layout),
+    placement: chargerPlacementOf(layout),
+  };
+}
+
+function siteBody(form: ReturnType<typeof siteForm>) {
+  // An emptied field is sent as null so the site forgets it (a removed
+  // contact email or phone must not stay public).
+  const orNull = (value: string): string | null => (value.trim() === '' ? null : value.trim());
+  return {
+    name: form.name,
+    address: orNull(form.address),
+    city: orNull(form.city),
+    state: orNull(form.state),
+    postalCode: orNull(form.postalCode),
+    country: orNull(form.country),
+    latitude: orNull(form.latitude),
+    longitude: orNull(form.longitude),
+    ...(form.editTimezone !== '' ? { timezone: form.editTimezone } : {}),
+    contactName: orNull(form.contactName),
+    contactEmail: orNull(form.contactEmail),
+    contactPhone: orNull(form.contactPhone),
+    contactIsPublic: form.contactIsPublic,
+    hoursOfOperation: orNull(form.hoursOfOperation),
+    siteType: form.siteType,
+    chargerPlacement: form.placement,
+  };
 }
 
 export function SiteDetailsTab({
@@ -101,6 +154,7 @@ export function SiteDetailsTab({
   siteId,
   googleMapsApiKey,
   onDelete,
+  onDeleteOpen,
   deleteIsPending,
   deleteError,
 }: SiteDetailsTabProps): React.JSX.Element {
@@ -110,23 +164,7 @@ export function SiteDetailsTab({
   const canWrite = useHasPermission('sites:write');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState('');
-  const [address, setAddress] = useState('');
-  const [city, setCity] = useState('');
-  const [state, setState] = useState('');
-  const [postalCode, setPostalCode] = useState('');
-  const [country, setCountry] = useState('');
-  const [latitude, setLatitude] = useState('');
-  const [longitude, setLongitude] = useState('');
-  const [editTimezone, setEditTimezone] = useState('');
-  const [contactName, setContactName] = useState('');
-  const [contactEmail, setContactEmail] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
-  const [contactIsPublic, setContactIsPublic] = useState(false);
-  const [hoursOfOperation, setHoursOfOperation] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [siteType, setSiteType] = useState<SiteType>('parking_lot');
-  const [placement, setPlacement] = useState<ChargerPlacement>('islands');
 
   // Without a saved layout the lot, the bays and the chargers follow the stations, so
   // the summary reads them (the Layout tab's query).
@@ -156,6 +194,45 @@ export function SiteDetailsTab({
     );
   }, [storedLayout, layoutStations, site.stationCount, site.powerEquipment, region]);
 
+  const [form, setForm, , base] = useLoadedValues(siteForm(site, layout), undefined, {
+    recordId: editing ? site.id : 'closed',
+  });
+  const {
+    name,
+    address,
+    city,
+    state,
+    postalCode,
+    country,
+    latitude,
+    longitude,
+    editTimezone,
+    contactName,
+    contactEmail,
+    contactPhone,
+    contactIsPublic,
+    hoursOfOperation,
+    siteType,
+    placement,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setName = setField('name');
+  const setAddress = setField('address');
+  const setCity = setField('city');
+  const setState = setField('state');
+  const setPostalCode = setField('postalCode');
+  const setCountry = setField('country');
+  const setLatitude = setField('latitude');
+  const setLongitude = setField('longitude');
+  const setEditTimezone = setField('editTimezone');
+  const setContactName = setField('contactName');
+  const setContactEmail = setField('contactEmail');
+  const setContactPhone = setField('contactPhone');
+  const setContactIsPublic = setField('contactIsPublic');
+  const setHoursOfOperation = setField('hoursOfOperation');
+  const setSiteType = setField('siteType');
+  const setPlacement = setField('placement');
+
   const stationMessageLanguageMutation = useMutation({
     mutationFn: (language: string | null) =>
       api.patch<Site>(`/v1/sites/${siteId}`, { stationMessageLanguage: language }),
@@ -175,70 +252,56 @@ export function SiteDetailsTab({
   });
 
   function startEdit(): void {
-    setName(site.name);
-    setAddress(site.address ?? '');
-    setCity(site.city ?? '');
-    setState(site.state ?? '');
-    setPostalCode(site.postalCode ?? '');
-    setCountry(site.country ?? '');
-    setLatitude(site.latitude ?? '');
-    setLongitude(site.longitude ?? '');
-    setEditTimezone(site.timezone);
-    setContactName(site.contactName ?? '');
-    setContactEmail(site.contactEmail ?? '');
-    setContactPhone(site.contactPhone ?? '');
-    setContactIsPublic(site.contactIsPublic);
-    setHoursOfOperation(site.hoursOfOperation ?? '');
-    setSiteType(siteTypeOf(layout));
-    setPlacement(chargerPlacementOf(layout));
     updateMutation.reset();
     setEditing(true);
   }
 
   function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
+    const errors: Record<string, string> = { ...positionErrors(t, latitude, longitude) };
     if (name.trim() === '') {
       errors.name = t('validation.required');
     }
+    const emailError = optionalEmailError(t, contactEmail);
+    if (emailError != null) errors.contactEmail = emailError;
     return errors;
   }
 
-  const validationErrors = getValidationErrors();
+  const clientErrors = getValidationErrors();
+  // A refusal of the server shows at its field, as in the form that creates a site.
+  const { errors, saveError } = useFormErrors(updateMutation, clientErrors, {
+    name,
+    address,
+    city,
+    state,
+    postalCode,
+    country,
+    latitude,
+    longitude,
+    timezone: editTimezone,
+    contactName,
+    contactEmail,
+    contactPhone,
+    hoursOfOperation,
+  });
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(validationErrors).length > 0) return;
-    // An emptied field is sent as null so the site forgets it (a removed
-    // contact email or phone must not stay public).
-    const orNull = (value: string): string | null => (value.trim() === '' ? null : value.trim());
-    const body: Record<string, unknown> = {
-      name,
-      address: orNull(address),
-      city: orNull(city),
-      state: orNull(state),
-      postalCode: orNull(postalCode),
-      country: orNull(country),
-      latitude: orNull(latitude),
-      longitude: orNull(longitude),
-      contactName: orNull(contactName),
-      contactEmail: orNull(contactEmail),
-      contactPhone: orNull(contactPhone),
-      contactIsPublic,
-      hoursOfOperation: orNull(hoursOfOperation),
-    };
-    if (editTimezone !== '') body['timezone'] = editTimezone;
-    // A saved layout sets the type: the form only shows it.
-    if (designType == null && siteType !== siteTypeOf(layout)) body['siteType'] = siteType;
-    // A parking lot also sends a changed charger placement.
-    if (
-      designType == null &&
-      siteType === 'parking_lot' &&
-      placement !== chargerPlacementOf(layout)
-    ) {
-      body['chargerPlacement'] = placement;
-    }
-    updateMutation.mutate(body);
+    if (Object.keys(clientErrors).length > 0) return;
+    const {
+      siteType: editedType,
+      chargerPlacement,
+      ...body
+    } = changedFields(siteBody(form), siteBody(base));
+    updateMutation.mutate({
+      ...body,
+      // A saved layout sets the type: the form only shows it.
+      ...(designType == null && editedType != null ? { siteType: editedType } : {}),
+      // A parking lot also sends a changed charger placement.
+      ...(designType == null && siteType === 'parking_lot' && chargerPlacement != null
+        ? { chargerPlacement }
+        : {}),
+    });
   }
 
   return (
@@ -251,26 +314,27 @@ export function SiteDetailsTab({
               <EditButton access="sites:write" label={t('common.edit')} onClick={startEdit} />
             )}
             {canWrite && (
-              <RemoveButton
-                access="sites:write"
-                label={t('common.delete')}
-                onClick={() => {
-                  setDeleteOpen(true);
-                }}
-                disabled={deleteIsPending || site.stationCount > 0}
-                title={site.stationCount > 0 ? t('sites.removeStationsFirst') : ''}
-              />
+              <DisabledWithReason
+                reason={t('sites.removeStationsFirst')}
+                active={site.stationCount > 0}
+              >
+                <RemoveButton
+                  access="sites:write"
+                  label={t('common.delete')}
+                  onClick={() => {
+                    onDeleteOpen();
+                    setDeleteOpen(true);
+                  }}
+                  disabled={deleteIsPending || site.stationCount > 0}
+                />
+              </DisabledWithReason>
             )}
           </div>
         }
       >
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <FormField
-              id="edit-name"
-              label={t('common.name')}
-              error={hasSubmitted && validationErrors.name}
-            >
+            <FormField id="edit-name" label={t('common.name')} error={hasSubmitted && errors.name}>
               <Input
                 id="edit-name"
                 value={name}
@@ -279,7 +343,11 @@ export function SiteDetailsTab({
                 }}
               />
             </FormField>
-            <FormField id="edit-address" label={t('sites.address')}>
+            <FormField
+              id="edit-address"
+              label={t('sites.address')}
+              error={hasSubmitted && errors.address}
+            >
               <Input
                 id="edit-address"
                 value={address}
@@ -289,7 +357,7 @@ export function SiteDetailsTab({
               />
             </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="edit-city" label={t('sites.city')}>
+              <FormField id="edit-city" label={t('sites.city')} error={hasSubmitted && errors.city}>
                 <Input
                   id="edit-city"
                   value={city}
@@ -298,7 +366,11 @@ export function SiteDetailsTab({
                   }}
                 />
               </FormField>
-              <FormField id="edit-state" label={t('sites.state')}>
+              <FormField
+                id="edit-state"
+                label={t('sites.state')}
+                error={hasSubmitted && errors.state}
+              >
                 <Input
                   id="edit-state"
                   value={state}
@@ -309,7 +381,11 @@ export function SiteDetailsTab({
               </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="edit-postal" label={t('sites.postalCode')}>
+              <FormField
+                id="edit-postal"
+                label={t('sites.postalCode')}
+                error={hasSubmitted && errors.postalCode}
+              >
                 <Input
                   id="edit-postal"
                   value={postalCode}
@@ -318,7 +394,11 @@ export function SiteDetailsTab({
                   }}
                 />
               </FormField>
-              <FormField id="edit-country" label={t('sites.country')}>
+              <FormField
+                id="edit-country"
+                label={t('sites.country')}
+                error={hasSubmitted && errors.country}
+              >
                 <Input
                   id="edit-country"
                   value={country}
@@ -329,21 +409,29 @@ export function SiteDetailsTab({
               </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="edit-latitude" label={t('sites.latitude')}>
+              <FormField
+                id="edit-latitude"
+                label={t('sites.latitude')}
+                error={hasSubmitted && errors.latitude}
+              >
                 <DecimalInput
                   id="edit-latitude"
                   grouping={false}
-                  placeholder="e.g. 40.7128"
+                  placeholder="40.7128"
                   value={latitude}
                   onChange={setLatitude}
                   allowNegative
                 />
               </FormField>
-              <FormField id="edit-longitude" label={t('sites.longitude')}>
+              <FormField
+                id="edit-longitude"
+                label={t('sites.longitude')}
+                error={hasSubmitted && errors.longitude}
+              >
                 <DecimalInput
                   id="edit-longitude"
                   grouping={false}
-                  placeholder="e.g. -74.0060"
+                  placeholder="-74.0060"
                   value={longitude}
                   onChange={setLongitude}
                   allowNegative
@@ -358,25 +446,18 @@ export function SiteDetailsTab({
                 setLongitude(lng);
               }}
             />
-            <FormField id="edit-timezone" label={t('sites.timezone')}>
-              <Select
-                id="edit-timezone"
-                value={editTimezone}
-                onChange={(e) => {
-                  setEditTimezone(e.target.value);
-                }}
-              >
-                {TIMEZONE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label} ({opt.value})
-                  </option>
-                ))}
-              </Select>
+            <FormField
+              id="edit-timezone"
+              label={t('sites.timezone')}
+              error={hasSubmitted && errors.timezone}
+            >
+              <TimezoneSelect id="edit-timezone" value={editTimezone} onChange={setEditTimezone} />
             </FormField>
             <HoursOfOperationField
               id="edit-hours"
               value={hoursOfOperation}
               onChange={setHoursOfOperation}
+              error={hasSubmitted && errors.hoursOfOperation}
             />
             {designType != null ? (
               <DescriptionList>
@@ -406,7 +487,11 @@ export function SiteDetailsTab({
                 <p className="text-sm font-medium">{t('sites.contact')}</p>
                 <p className="text-xs text-muted-foreground">{t('sites.contactPublicNote')}</p>
               </div>
-              <FormField id="edit-contact-name" label={t('sites.contactName')}>
+              <FormField
+                id="edit-contact-name"
+                label={t('sites.contactName')}
+                error={hasSubmitted && errors.contactName}
+              >
                 <Input
                   id="edit-contact-name"
                   value={contactName}
@@ -416,7 +501,11 @@ export function SiteDetailsTab({
                 />
               </FormField>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <FormField id="edit-contact-email" label={t('sites.contactEmail')}>
+                <FormField
+                  id="edit-contact-email"
+                  label={t('sites.contactEmail')}
+                  error={hasSubmitted && errors.contactEmail}
+                >
                   <Input
                     id="edit-contact-email"
                     type="email"
@@ -426,7 +515,11 @@ export function SiteDetailsTab({
                     }}
                   />
                 </FormField>
-                <FormField id="edit-contact-phone" label={t('sites.contactPhone')}>
+                <FormField
+                  id="edit-contact-phone"
+                  label={t('sites.contactPhone')}
+                  error={hasSubmitted && errors.contactPhone}
+                >
                   <Input
                     id="edit-contact-phone"
                     type="tel"
@@ -447,7 +540,7 @@ export function SiteDetailsTab({
                 }}
               />
             </div>
-            {updateMutation.isError && <SaveError error={updateMutation.error} />}
+            {updateMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

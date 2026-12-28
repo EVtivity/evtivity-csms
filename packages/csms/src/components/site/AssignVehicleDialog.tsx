@@ -40,6 +40,8 @@ export interface UnidentifiedSession {
   evseId: number | null;
   driverId?: string | null;
   startedAt: string | null;
+  /** The vehicles of the listed departures the API takes for this session. */
+  assignableVehicleIds?: string[];
 }
 
 interface AssignVehicleDialogProps {
@@ -115,7 +117,8 @@ function AssignForm({
   });
   const ownList = driverVehicles.data ?? [];
   const ownIds = new Set(ownList.map((v) => v.id));
-  const others = depotVehicles.filter((v) => !ownIds.has(v.id));
+  const assignable = new Set(session.assignableVehicleIds ?? []);
+  const others = depotVehicles.filter((v) => assignable.has(v.id) && !ownIds.has(v.id));
   // Nothing to pick once the driver's vehicles are read (or cannot be).
   const noneListed = ownList.length === 0 && others.length === 0 && !driverVehicles.isLoading;
 

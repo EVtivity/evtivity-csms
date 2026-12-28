@@ -178,7 +178,7 @@ export function StationSecurity({
   const {
     data: logsResponse,
     isLoading: logsLoading,
-    isError: logsError,
+    isLoadingError: logsError,
     refetch: refetchLogs,
   } = useQuery({
     queryKey: [
@@ -848,9 +848,7 @@ export function StationSecurity({
                         </TableCell>
                         <TableCell>
                           <Tooltip content={log.event}>
-                            <Badge variant="outline" className="normal-case">
-                              {securityEventLabel(t, log.event)}
-                            </Badge>
+                            <Badge variant="outline">{securityEventLabel(t, log.event)}</Badge>
                           </Tooltip>
                         </TableCell>
                         <TableCell>

@@ -5,7 +5,7 @@
 // route does: the Refund button is hidden without either.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
@@ -84,6 +84,7 @@ const PAYMENT = {
   status: 'captured',
   capturedAmountCents: 1000,
   refundedAmountCents: 0,
+  refundableCents: 1000,
   currency: 'USD',
 };
 
@@ -129,5 +130,29 @@ describe('SupportCaseDetail refund', () => {
     // The captured amount shows once the payment loaded; the refund would show with it.
     await screen.findByText(/USD/);
     expect(screen.queryByText(/supportCases\.refundSession/)).toBeNull();
+  });
+
+  // It offered captured minus refunded: too much while another refund was on its way.
+  it('offers what the server says is left, and nothing while a capture is pending', async () => {
+    perms.add('support:write');
+    perms.add('payments:write');
+    const reply = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    const pay = (over: object): void => {
+      getMock.mockImplementation((url: string) =>
+        url === '/v1/sessions/ses_1/payment'
+          ? Promise.resolve({ ...PAYMENT, ...over })
+          : reply(url),
+      );
+    };
+    pay({ refundableCents: 400 });
+    renderPage();
+    expect(await screen.findByRole('button', { name: /refundSession 4\.00 USD/ })).toBeTruthy();
+    cleanup();
+    pay({ pendingOperation: 'capture' });
+    renderPage();
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/sessions/ses_1/payment');
+    });
+    expect(screen.queryByRole('button', { name: /refundSession/ })).toBeNull();
   });
 });

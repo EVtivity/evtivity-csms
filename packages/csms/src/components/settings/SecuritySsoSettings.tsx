@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
-import { isEditedField, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import {
+  changedFields,
+  isEditedField,
+  useLoadedValues,
+  useSavedBaseline,
+} from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { roleLabel } from '@/lib/role-label';
@@ -316,7 +321,18 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
       setProofAsked(true);
       return;
     }
-    const payload: Record<string, unknown> = { ...current, provider };
+    // The edited fields only: the API keeps the others and checks the result.
+    // A default the form shows for a value that is not stored goes with them.
+    const payload: Record<string, unknown> = {
+      ...(stored?.['sso.issuer'] == null ? { issuer: current.issuer } : {}),
+      ...(stored?.['sso.attributeMapping'] == null
+        ? { attributeMapping: current.attributeMapping }
+        : {}),
+      ...changedFields(
+        { ...current, provider },
+        { ...protectedOf(taken), provider: taken.provider },
+      ),
+    };
     if (certEdited) {
       payload['cert'] = cert;
     }

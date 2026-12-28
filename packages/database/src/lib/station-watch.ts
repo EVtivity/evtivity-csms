@@ -4,7 +4,7 @@
 import type postgres from 'postgres';
 import { jobQueue } from '@evtivity/lib/job-queues';
 import { STATION_WATCH_JOB_OPTIONS, STATION_WATCH_QUEUE } from '@evtivity/lib/worker-queues';
-import { availableEvseCountSql } from './driver-availability.js';
+import { availableEvseCountSql } from '@evtivity/lib/charger-status/sql';
 
 // Station watch alerts ("notify me when free"). A station becomes free for a
 // driver through many inputs (a connector status, an operator enable, a

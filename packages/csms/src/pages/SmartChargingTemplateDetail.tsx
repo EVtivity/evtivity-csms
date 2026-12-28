@@ -48,6 +48,7 @@ import {
 } from '@/components/smart-charging/TimeSlotEditor';
 import { LoadManagedStationsNote } from '@/components/smart-charging/LoadManagedStationsNote';
 import { StopChargingConfirm } from '@/components/smart-charging/StopChargingConfirm';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
@@ -57,7 +58,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { useSavedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { HelpTip } from '@/components/ui/help-tip';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
@@ -174,6 +175,29 @@ function buildSetChargingProfilePayload(template: TemplateDetail): Record<string
   };
 }
 
+function templateForm(template: TemplateDetail | undefined, timezone: string) {
+  return {
+    editName: template?.name ?? '',
+    editDescription: template?.description ?? '',
+    editOcppVersion: (template?.ocppVersion ?? '2.1') as OcppVersion,
+    editPurpose: template?.profilePurpose ?? '',
+    editKind: template?.profileKind ?? '',
+    editRecurrency: template?.recurrencyKind ?? 'Daily',
+    editProfileId: template != null ? String(template.profileId) : '',
+    editStackLevel: template?.stackLevel ?? 0,
+    editEvseId: template?.evseId ?? 0,
+    editRateUnit: (template?.chargingRateUnit ?? 'W') as 'W' | 'A',
+    editPeriods: template?.schedulePeriods ?? [],
+    editStartSchedule: toZonedInput(template?.startSchedule, timezone),
+    editDuration: template?.duration != null ? String(template.duration) : '',
+    editValidFrom: toZonedInput(template?.validFrom, timezone),
+    editValidTo: toZonedInput(template?.validTo, timezone),
+    editFilterSiteId: template?.targetFilter?.siteId ?? '',
+    editFilterVendorId: template?.targetFilter?.vendorId ?? '',
+    editFilterModel: template?.targetFilter?.model ?? '',
+  };
+}
+
 export function SmartChargingTemplateDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
@@ -184,24 +208,6 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   const queryClient = useQueryClient();
 
   const [editing, setEditing] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [editOcppVersion, setEditOcppVersion] = useState<OcppVersion>('2.1');
-  const [editPurpose, setEditPurpose] = useState('');
-  const [editKind, setEditKind] = useState('');
-  const [editRecurrency, setEditRecurrency] = useState('');
-  const [editProfileId, setEditProfileId] = useState('');
-  const [editStackLevel, setEditStackLevel] = useState(0);
-  const [editEvseId, setEditEvseId] = useState(0);
-  const [editRateUnit, setEditRateUnit] = useState<'W' | 'A'>('W');
-  const [editPeriods, setEditPeriods] = useState<SchedulePeriod[]>([]);
-  const [editStartSchedule, setEditStartSchedule] = useState('');
-  const [editDuration, setEditDuration] = useState('');
-  const [editValidFrom, setEditValidFrom] = useState('');
-  const [editValidTo, setEditValidTo] = useState('');
-  const [editFilterSiteId, setEditFilterSiteId] = useState('');
-  const [editFilterVendorId, setEditFilterVendorId] = useState('');
-  const [editFilterModel, setEditFilterModel] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
 
@@ -232,12 +238,60 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     enabled: id != null,
   });
 
+  const [form, setForm, , base] = useLoadedValues(templateForm(template, timezone), undefined, {
+    recordId: editing ? (id ?? '') : 'closed',
+  });
+  const {
+    editName,
+    editDescription,
+    editOcppVersion,
+    editPurpose,
+    editKind,
+    editRecurrency,
+    editProfileId,
+    editStackLevel,
+    editEvseId,
+    editRateUnit,
+    editPeriods,
+    editStartSchedule,
+    editDuration,
+    editValidFrom,
+    editValidTo,
+    editFilterSiteId,
+    editFilterVendorId,
+    editFilterModel,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setEditName = setField('editName');
+  const setEditDescription = setField('editDescription');
+  const setEditOcppVersion = setField('editOcppVersion');
+  const setEditPurpose = setField('editPurpose');
+  const setEditKind = setField('editKind');
+  const setEditRecurrency = setField('editRecurrency');
+  const setEditProfileId = setField('editProfileId');
+  const setEditStackLevel = setField('editStackLevel');
+  const setEditEvseId = setField('editEvseId');
+  const setEditRateUnit = setField('editRateUnit');
+  const setEditPeriods = setField('editPeriods');
+  const setEditStartSchedule = setField('editStartSchedule');
+  const setEditDuration = setField('editDuration');
+  const setEditValidFrom = setField('editValidFrom');
+  const setEditValidTo = setField('editValidTo');
+  const setEditFilterSiteId = setField('editFilterSiteId');
+  const setEditFilterVendorId = setField('editFilterVendorId');
+  const setEditFilterModel = setField('editFilterModel');
+
   const { data: filterOptions } = useQuery({
     queryKey: ['smart-charging-filter-options'],
     queryFn: () => api.get<FilterOptions>('/v1/smart-charging/filter-options'),
   });
 
-  const { data: pushes } = useQuery({
+  const {
+    data: pushes,
+    isLoading: pushesLoading,
+    isLoadingError: pushesFailed,
+    refetch: refetchPushes,
+  } = useQuery({
     queryKey: ['smart-charging-templates', id, 'pushes', pushesPage, pushesLimit, listSort.params],
     queryFn: () =>
       api.get<{ data: PushRecord[]; total: number }>(
@@ -333,61 +387,41 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
 
   const validationErrors = getValidationErrors();
 
-  function save(): void {
-    if (template == null) return;
-    const current = template;
-    const body: Record<string, unknown> = {
-      name: editName,
-      ocppVersion: editOcppVersion,
-      profilePurpose: editPurpose,
-      profileKind: editKind,
-      profileId: Number(editProfileId),
-      stackLevel: editStackLevel,
-      evseId: editEvseId,
-      chargingRateUnit: editRateUnit,
-      schedulePeriods: editPeriods,
+  function templateBody(values: typeof form) {
+    const orNull = (value: string): string | null => (value !== '' ? value : null);
+    const isoOrNull = (value: string, stored: string | null | undefined): string | null =>
+      value !== '' ? zonedInputToIso(value, timezone, stored) : null;
+    const filter = {
+      ...(values.editFilterSiteId !== '' ? { siteId: values.editFilterSiteId } : {}),
+      ...(values.editFilterVendorId !== '' ? { vendorId: values.editFilterVendorId } : {}),
+      ...(values.editFilterModel !== '' ? { model: values.editFilterModel } : {}),
     };
-    if (editDescription !== '') body.description = editDescription;
-    else body.description = null;
-    if (editKind === 'Recurring') body.recurrencyKind = editRecurrency;
-    else body.recurrencyKind = null;
-    if (editStartSchedule)
-      body.startSchedule = zonedInputToIso(editStartSchedule, timezone, current.startSchedule);
-    else body.startSchedule = null;
-    if (editDuration) body.duration = parseInt(editDuration, 10);
-    else body.duration = null;
-    if (editValidFrom) body.validFrom = zonedInputToIso(editValidFrom, timezone, current.validFrom);
-    else body.validFrom = null;
-    if (editValidTo) body.validTo = zonedInputToIso(editValidTo, timezone, current.validTo);
-    else body.validTo = null;
-    const filter: Record<string, string> = {};
-    if (editFilterSiteId) filter.siteId = editFilterSiteId;
-    if (editFilterVendorId) filter.vendorId = editFilterVendorId;
-    if (editFilterModel) filter.model = editFilterModel;
-    body.targetFilter = Object.keys(filter).length > 0 ? filter : null;
-    updateMutation.mutate(body);
+    return {
+      name: values.editName,
+      description: orNull(values.editDescription),
+      ocppVersion: values.editOcppVersion,
+      profilePurpose: values.editPurpose,
+      profileKind: values.editKind,
+      recurrencyKind: values.editKind === 'Recurring' ? values.editRecurrency : null,
+      profileId: Number(values.editProfileId),
+      stackLevel: values.editStackLevel,
+      evseId: values.editEvseId,
+      chargingRateUnit: values.editRateUnit,
+      schedulePeriods: values.editPeriods,
+      startSchedule: isoOrNull(values.editStartSchedule, template?.startSchedule),
+      duration: values.editDuration !== '' ? parseInt(values.editDuration, 10) : null,
+      validFrom: isoOrNull(values.editValidFrom, template?.validFrom),
+      validTo: isoOrNull(values.editValidTo, template?.validTo),
+      targetFilter: Object.keys(filter).length > 0 ? filter : null,
+    };
+  }
+
+  function save(): void {
+    updateMutation.mutate(changedFields(templateBody(form), templateBody(base)));
   }
 
   function startEdit(): void {
     if (template == null) return;
-    setEditName(template.name);
-    setEditDescription(template.description ?? '');
-    setEditOcppVersion(template.ocppVersion as OcppVersion);
-    setEditPurpose(template.profilePurpose);
-    setEditKind(template.profileKind);
-    setEditRecurrency(template.recurrencyKind ?? 'Daily');
-    setEditProfileId(String(template.profileId));
-    setEditStackLevel(template.stackLevel);
-    setEditEvseId(template.evseId);
-    setEditRateUnit(template.chargingRateUnit as 'W' | 'A');
-    setEditPeriods([...template.schedulePeriods]);
-    setEditStartSchedule(toZonedInput(template.startSchedule, timezone));
-    setEditDuration(template.duration != null ? String(template.duration) : '');
-    setEditValidFrom(toZonedInput(template.validFrom, timezone));
-    setEditValidTo(toZonedInput(template.validTo, timezone));
-    setEditFilterSiteId(template.targetFilter?.siteId ?? '');
-    setEditFilterVendorId(template.targetFilter?.vendorId ?? '');
-    setEditFilterModel(template.targetFilter?.model ?? '');
     setHasSubmitted(false);
     setEditing(true);
   }
@@ -629,7 +663,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     min={0}
                     value={editStackLevel}
                     onChange={(e) => {
-                      setEditStackLevel(parseInt(e.target.value, 10) || 0);
+                      setEditStackLevel(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                     }}
                   />
                 </div>
@@ -644,7 +678,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     min={0}
                     value={editEvseId}
                     onChange={(e) => {
-                      setEditEvseId(parseInt(e.target.value, 10) || 0);
+                      setEditEvseId(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                     }}
                   />
                 </div>
@@ -943,7 +977,15 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
           <CardTitle>{t('smartCharging.pushes')}</CardTitle>
         </CardHeader>
         <CardContent>
-          {(pushes?.total ?? 0) === 0 ? (
+          {pushesLoading ? (
+            <LoadingState />
+          ) : pushesFailed ? (
+            <ErrorState
+              onRetry={() => {
+                void refetchPushes();
+              }}
+            />
+          ) : (pushes?.total ?? 0) === 0 ? (
             <EmptyState>{t('smartCharging.noPushes')}</EmptyState>
           ) : (
             <>

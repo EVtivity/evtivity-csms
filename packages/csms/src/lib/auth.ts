@@ -129,6 +129,8 @@ interface AuthState {
   signedOut: boolean;
   isHydrating: boolean;
   apiDown: boolean;
+  /** The last sign-out got no answer: the session of this browser may still be open. */
+  signOutNotConfirmed: boolean;
   mfaPending: MfaPendingState | null;
   /** The MFA setup a sign-in requires before its session (the /mfa-setup page). Memory only. */
   mfaEnrollment: MfaEnrollmentState | null;
@@ -273,6 +275,7 @@ export const useAuth = create<AuthState>((set, get) => ({
   signedOut: false,
   isHydrating: true,
   apiDown: false,
+  signOutNotConfirmed: false,
   mfaPending: null,
   mfaEnrollment: null,
 
@@ -319,6 +322,8 @@ export const useAuth = create<AuthState>((set, get) => ({
       theme: loginData.user.themePreference,
       uiTheme,
       isAuthenticated: true,
+      apiDown: false,
+      signOutNotConfirmed: false,
       signedOut: false,
       mfaPending: null,
     });
@@ -347,6 +352,8 @@ export const useAuth = create<AuthState>((set, get) => ({
       theme: user.themePreference,
       uiTheme,
       isAuthenticated: true,
+      apiDown: false,
+      signOutNotConfirmed: false,
       signedOut: false,
       mfaPending: null,
       mfaEnrollment: null,
@@ -372,6 +379,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
   logout: async () => {
     api.post('/v1/access-logs/me', { action: 'logout' }).catch(() => {});
+    let confirmed = true;
     try {
       // Wait for the server-side refresh-token revocation to land before
       // clearing local state. Fire-and-forget would race the unload event:
@@ -381,13 +389,15 @@ export const useAuth = create<AuthState>((set, get) => ({
       await api.post('/v1/auth/logout', {});
     } catch (err) {
       // Clear state even if the server call fails.
+      // A 401 says that the session was over already.
+      confirmed = err instanceof ApiError && err.status === 401;
       console.warn('Logout request failed, clearing the local session anyway', err);
     }
     localStorage.removeItem('role');
     sessionStorage.setItem('noAutoLogin', 'true');
     // The next user to sign in on this tab must not see this user's data.
     clearClientData();
-    set(SIGNED_OUT_STATE);
+    set({ ...SIGNED_OUT_STATE, signOutNotConfirmed: !confirmed });
     broadcastAuth({ type: 'signed-out' });
   },
 
@@ -426,7 +436,11 @@ export const useAuth = create<AuthState>((set, get) => ({
       })
       .catch((err: unknown) => {
         // Network error or gateway error (API unreachable)
-        if (err instanceof TypeError || (err instanceof ApiError && err.isServerDown)) {
+        if (
+          err instanceof TypeError ||
+          // Too many requests from this network: the session may still be good.
+          (err instanceof ApiError && (err.isServerDown || err.status === 429))
+        ) {
           set({ apiDown: true, isHydrating: false });
           return;
         }

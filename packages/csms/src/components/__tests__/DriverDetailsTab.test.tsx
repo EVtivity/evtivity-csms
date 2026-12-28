@@ -9,7 +9,7 @@ const { patchMock } = vi.hoisted(() => ({ patchMock: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
 vi.mock('@/lib/api', () => ({ api: { patch: patchMock } }));

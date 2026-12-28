@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { Shuffle } from 'lucide-react';
@@ -94,7 +94,7 @@ export function AvatarEditor({
   const uploadEnabled = live && features?.avatarUploadEnabled === true;
 
   const [tab, setTab] = useState<'create' | 'upload'>('create');
-  const [draft, setDraft] = useState<Generated | null>(null);
+  const [edited, setEdited] = useState<Generated | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -106,11 +106,16 @@ export function AvatarEditor({
   const waiting = live && current === undefined;
   const saved = useDriverAvatar(waiting);
 
-  // Start from the saved generated avatar, else a random one (also for one off the allow-list).
-  useEffect(() => {
-    if (draft != null || lib == null || waiting) return;
-    setDraft({ kind: 'generated', updatedAt: null, ...lib.editableGeneratedAvatar(current) });
-  }, [lib, current, draft, waiting]);
+  // Before the first edit the saved generated avatar as it is now, else a random one (also for
+  // one off the allow-list).
+  const start = useMemo(
+    (): Generated | null =>
+      lib == null || waiting
+        ? null
+        : { kind: 'generated', updatedAt: null, ...lib.editableGeneratedAvatar(current) },
+    [lib, current, waiting],
+  );
+  const draft = edited ?? start;
 
   function stored(avatar: Avatar | null): void {
     queryClient.setQueryData(AVATAR_QUERY_KEY, avatar);
@@ -138,15 +143,21 @@ export function AvatarEditor({
   }
 
   function setOption(key: string, value: string | number): void {
-    setDraft((d) => (d == null ? d : { ...d, options: { ...d.options, [key]: value } }));
+    setEdited((e) => {
+      const d = e ?? start;
+      return d == null ? d : { ...d, options: { ...d.options, [key]: value } };
+    });
   }
 
   /** A dropdown pick: None stores the component's probability 0, a variant stores 100. */
   function selectVariant(key: string, value: string): void {
     if (lib == null) return;
-    setDraft((d) =>
-      d == null ? d : { ...d, options: lib.withAvatarVariantSelection(d.options, key, value) },
-    );
+    setEdited((e) => {
+      const d = e ?? start;
+      return d == null
+        ? d
+        : { ...d, options: lib.withAvatarVariantSelection(d.options, key, value) };
+    });
   }
 
   function save(): void {
@@ -215,7 +226,7 @@ export function AvatarEditor({
       </div>
 
       {tab === 'create' &&
-        (waiting && saved.isError ? (
+        (waiting && saved.isLoadingError ? (
           <ErrorState
             onRetry={() => {
               void saved.refetch();
@@ -332,7 +343,7 @@ export function AvatarEditor({
               className="sm:order-1"
               disabled={busy}
               onClick={() => {
-                setDraft({ kind: 'generated', updatedAt: null, ...lib.randomGeneratedAvatar() });
+                setEdited({ kind: 'generated', updatedAt: null, ...lib.randomGeneratedAvatar() });
               }}
             >
               <Shuffle className="mr-2 h-4 w-4" />

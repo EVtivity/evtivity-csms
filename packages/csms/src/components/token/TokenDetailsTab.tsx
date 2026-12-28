@@ -20,6 +20,7 @@ import { TokenStatusBadge } from '@/components/token/TokenStatusBadge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DriverCombobox } from '@/components/driver-combobox';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
@@ -74,6 +75,29 @@ interface TokenDetailsTabProps {
   timezone: string;
 }
 
+function tokenForm(token: TokenData, timezone: string, unnamedDriver: string) {
+  return {
+    idToken: token.idToken,
+    tokenType: token.tokenType,
+    label: token.label ?? '',
+    isActive: token.isActive,
+    reason: token.revokedReason ?? '',
+    fleetId: token.fleetId ?? '',
+    expiresAt: toZonedInput(token.expiresAt, timezone),
+    sessionsAtOnce:
+      token.concurrentSessionLimit != null ? String(token.concurrentSessionLimit) : '',
+    selectedDriver: token.driverId
+      ? {
+          id: token.driverId,
+          name:
+            token.driverFirstName != null
+              ? `${token.driverFirstName} ${token.driverLastName ?? ''}`.trim()
+              : unnamedDriver,
+        }
+      : null,
+  };
+}
+
 export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
@@ -92,21 +116,40 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     canWriteTokens && (token.fleetId == null || (canWriteFleetCards && allSites));
 
   const [editing, setEditing] = useState(false);
-  const [idToken, setIdToken] = useState('');
-  const [tokenType, setTokenType] = useState('');
-  const [label, setLabel] = useState('');
-  const [isActive, setIsActive] = useState(true);
-  const [reason, setReason] = useState('');
-  const [fleetId, setFleetId] = useState('');
-  const [expiresAt, setExpiresAt] = useState('');
+  const [form, setForm, , base] = useLoadedValues(
+    tokenForm(token, timezone, t('common.unnamedDriver')),
+    undefined,
+    {
+      recordId: editing ? token.id : 'closed',
+    },
+  );
+  const {
+    idToken,
+    tokenType,
+    label,
+    isActive,
+    reason,
+    fleetId,
+    expiresAt,
+    sessionsAtOnce,
+    selectedDriver,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setIdToken = setField('idToken');
+  const setTokenType = setField('tokenType');
+  const setLabel = setField('label');
+  const setIsActive = setField('isActive');
+  const setReason = setField('reason');
+  const setFleetId = setField('fleetId');
+  const setExpiresAt = setField('expiresAt');
+  const setSessionsAtOnce = setField('sessionsAtOnce');
+  const setSelectedDriver = setField('selectedDriver');
   const [isPrepaid, setIsPrepaid] = useState(false);
   const [prepaidBalance, setPrepaidBalance] = useState('');
-  const [sessionsAtOnce, setSessionsAtOnce] = useState('');
   // The balance the form was opened with: a save sends a balance only when
   // the operator changed it, with this value as the expected one, so a debit
   // in between is never overwritten (409 PREPAID_BALANCE_CONFLICT).
   const [loadedBalanceCents, setLoadedBalanceCents] = useState<number | null>(null);
-  const [selectedDriver, setSelectedDriver] = useState<{ id: string; name: string } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [addMoneyOpen, setAddMoneyOpen] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -147,16 +190,6 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
   });
 
   function startEdit(): void {
-    setIdToken(token.idToken);
-    setTokenType(token.tokenType);
-    setLabel(token.label ?? '');
-    setIsActive(token.isActive);
-    setReason(token.revokedReason ?? '');
-    setFleetId(token.fleetId ?? '');
-    setExpiresAt(toZonedInput(token.expiresAt, timezone));
-    setSessionsAtOnce(
-      token.concurrentSessionLimit != null ? String(token.concurrentSessionLimit) : '',
-    );
     setIsPrepaid(token.prepaidBalanceCents != null);
     setLoadedBalanceCents(token.prepaidBalanceCents ?? null);
     setPrepaidBalance(
@@ -164,19 +197,23 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     );
     // Without drivers:read the API sends no driver name: keep the driver by id,
     // so saving the form never unassigns it.
-    setSelectedDriver(
-      token.driverId
-        ? {
-            id: token.driverId,
-            name:
-              token.driverFirstName != null
-                ? `${token.driverFirstName} ${token.driverLastName ?? ''}`.trim()
-                : t('common.unnamedDriver'),
-          }
-        : null,
-    );
     setEditing(true);
   }
+
+  const tokenBody = (values: typeof form) => ({
+    idToken: values.idToken,
+    tokenType: values.tokenType,
+    label: values.label.trim() !== '' ? values.label.trim() : null,
+    driverId: values.selectedDriver?.id ?? null,
+    fleetId: values.fleetId === '' ? null : values.fleetId,
+    isActive: values.isActive,
+    revokedReason: values.reason.trim() === '' ? null : values.reason.trim(),
+    expiresAt:
+      values.expiresAt.trim() !== ''
+        ? zonedInputToIso(values.expiresAt, timezone, token.expiresAt)
+        : null,
+    concurrentSessionLimit: parseSessionsAtOnceInput(values.sessionsAtOnce) ?? null,
+  });
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
@@ -206,24 +243,12 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
     const balanceCents = isPrepaid ? parseMajorInputToCents(prepaidBalance) : null;
-    const sessionsValue = parseSessionsAtOnceInput(sessionsAtOnce) ?? null;
+    const { revokedReason, ...edited } = changedFields(tokenBody(form), tokenBody(base));
     updateMutation.mutate({
-      idToken,
-      tokenType,
-      label: label.trim() !== '' ? label.trim() : null,
-      driverId: selectedDriver?.id ?? null,
-      ...((token.fleetId ?? '') !== fleetId ? { fleetId: fleetId === '' ? null : fleetId } : {}),
-      isActive,
-      ...(!isActive && reason.trim() !== (token.revokedReason ?? '')
-        ? { revokedReason: reason.trim() === '' ? null : reason.trim() }
-        : {}),
-      expiresAt:
-        expiresAt.trim() !== '' ? zonedInputToIso(expiresAt, timezone, token.expiresAt) : null,
+      ...edited,
+      ...(!isActive && revokedReason !== undefined ? { revokedReason } : {}),
       ...(balanceCents !== loadedBalanceCents
         ? { prepaidBalanceCents: balanceCents, expectedPrepaidBalanceCents: loadedBalanceCents }
-        : {}),
-      ...(sessionsValue !== (token.concurrentSessionLimit ?? null)
-        ? { concurrentSessionLimit: sessionsValue }
         : {}),
     });
   }

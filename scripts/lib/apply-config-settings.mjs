@@ -140,6 +140,13 @@ export async function applyConfigSettings(
     if (apply.some(([key]) => key.startsWith('security.recaptcha.'))) {
       await tx`SELECT pg_advisory_xact_lock(hashtext('security.recaptcha'))`;
     }
+    // The saves of the mail server and the file storage check the stored credentials with the
+    // address they are sent to (checked-settings.ts of the API). No other group of that kind has
+    // deployment values. Always in this order.
+    for (const group of ['s3.', 'smtp.']) {
+      if (!apply.some(([key]) => key.startsWith(group))) continue;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`evtivity:settings:${group}`}))`;
+    }
     for (const [key, value] of apply) {
       let stored = typedValue(key, value);
       if (key.endsWith('Enc')) {

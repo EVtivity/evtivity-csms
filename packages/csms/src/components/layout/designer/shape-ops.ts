@@ -10,12 +10,14 @@ import {
   normalizeDeg,
   rectCorners,
   KINDS,
+  LABEL_TEXT_MAX,
+  SIGN_TEXT_MAX,
+  SPACE_NUMBER_MAX,
   type Point,
   type RectGeometry,
   type DesignElement,
 } from '@evtivity/lib/site-layout-design';
 import { numberFits, type NumberRange } from './number-range';
-import { SIGN_TEXT_MAX } from './sign-text';
 import type { RoadSignFace } from '../regions/road-signs';
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000 + 0;
@@ -190,11 +192,27 @@ function turnLabelAt(e: DesignElement): Point {
   return pt(c.x + (h.x - c.x) * k, c.z + (h.z - c.z) * k);
 }
 
+/**
+ * Where the handle that adds a point to the edge from `a` to `b` stands: in its
+ * middle, or a quarter along it where the middle is the `move` handle's (the
+ * only edge of a straight entrance or street).
+ */
+function midpointAt(a: Point, b: Point, move: Point | null): Point {
+  const along = (t: number): Point => pt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+  const far = (p: Point): number =>
+    move == null ? Infinity : Math.hypot(p.x - move.x, p.z - move.z);
+  const middle = along(0.5);
+  if (far(middle) >= Math.hypot(b.x - a.x, b.z - a.z) / 4) return middle;
+  const [first, second] = [along(0.25), along(0.75)];
+  return far(first) >= far(second) ? first : second;
+}
+
 /** The handles of a selected element. */
 export function handlesOf(e: DesignElement): Handle[] {
   const g = e.geometry;
+  const move = movesByHandle(e) ? middleOf(e) : null;
   const out: Handle[] = [{ id: 'turn', kind: 'turn', at: turnHandleAt(e) }];
-  if (movesByHandle(e)) out.push({ id: 'move', kind: 'move', at: middleOf(e) });
+  if (move != null) out.push({ id: 'move', kind: 'move', at: move });
   if (!resizable(e)) return out;
   if (g.type === 'rect') {
     if (e.kind === 'parking_row') {
@@ -217,7 +235,7 @@ export function handlesOf(e: DesignElement): Handle[] {
         out.push({
           id: `midpoint:${String(i)}`,
           kind: 'midpoint',
-          at: pt((p.x + n.x) / 2, (p.z + n.z) / 2),
+          at: midpointAt(p, n, move),
         });
       }
     });
@@ -471,6 +489,8 @@ export interface TextField {
   id: 'text' | 'spaceNumber' | 'signText';
   at: Point;
   value: string;
+  /** The most characters it takes. */
+  max: number;
 }
 
 /** `standardSign`: the standard legend of a road sign face in the site's country. */
@@ -478,18 +498,28 @@ export function textsOf(
   e: DesignElement,
   standardSign: (face: RoadSignFace) => string,
 ): TextField[] {
-  if (e.kind === 'label') return [{ id: 'text', at: middleOf(e), value: e.text }];
-  if (e.kind === 'wall_sign') return [{ id: 'signText', at: middleOf(e), value: e.text }];
+  if (e.kind === 'label')
+    return [{ id: 'text', at: middleOf(e), value: e.text, max: LABEL_TEXT_MAX }];
+  if (e.kind === 'wall_sign') {
+    return [{ id: 'signText', at: middleOf(e), value: e.text, max: SIGN_TEXT_MAX }];
+  }
   if (e.kind === 'road_sign') {
-    return [{ id: 'signText', at: middleOf(e), value: e.text ?? standardSign(e.face) }];
+    const value = e.text ?? standardSign(e.face);
+    return [{ id: 'signText', at: middleOf(e), value, max: SIGN_TEXT_MAX }];
   }
   if (e.kind === 'parking_space' || e.kind === 'accessible_space') {
-    return [{ id: 'spaceNumber', at: middleOf(e), value: e.spaceNumber ?? '' }];
+    const value = e.spaceNumber ?? '';
+    return [{ id: 'spaceNumber', at: middleOf(e), value, max: SPACE_NUMBER_MAX }];
   }
   return [];
 }
 
-/** The element with its text set (a space number may be cleared), or null when refused. */
+/** Whether a text fits `max` characters, as it is kept: without the spaces round it. */
+export function textFits(text: string, max: number): boolean {
+  return text.trim().length <= max;
+}
+
+/** The element with its text set (a space number may be cleared), or null when refused: a text too long is never cut. */
 export function withText(
   e: DesignElement,
   id: TextField['id'],
@@ -497,11 +527,13 @@ export function withText(
   standardSign: (face: RoadSignFace) => string,
 ): DesignElement | null {
   const v = value.trim();
+  const field = textsOf(e, standardSign).find((f) => f.id === id);
+  if (field == null || !textFits(v, field.max)) return null;
   if (id === 'text' && e.kind === 'label') {
-    return v === '' ? null : { ...e, text: v.slice(0, 80) };
+    return v === '' ? null : { ...e, text: v };
   }
   if (id === 'signText' && e.kind === 'wall_sign') {
-    return v === '' ? null : { ...e, text: v.slice(0, SIGN_TEXT_MAX) };
+    return v === '' ? null : { ...e, text: v };
   }
   if (id === 'signText' && e.kind === 'road_sign') {
     // Empty, or the standard legend again, goes back to the standard legend.
@@ -510,7 +542,7 @@ export function withText(
       delete rest.text;
       return rest;
     }
-    return { ...e, text: v.slice(0, SIGN_TEXT_MAX) };
+    return { ...e, text: v };
   }
   if (id === 'spaceNumber' && (e.kind === 'parking_space' || e.kind === 'accessible_space')) {
     if (v === '') {
@@ -518,7 +550,7 @@ export function withText(
       delete rest.spaceNumber;
       return rest;
     }
-    return { ...e, spaceNumber: v.slice(0, 12) };
+    return { ...e, spaceNumber: v };
   }
   return null;
 }

@@ -127,7 +127,7 @@ export function JoinFleet(): React.JSX.Element {
       );
     }
     if (invitation.isLoading) return <LoadingState />;
-    if (invitation.isError || view == null) {
+    if (invitation.isLoadingError || view == null) {
       return (
         <div className="space-y-4">
           <SaveError>

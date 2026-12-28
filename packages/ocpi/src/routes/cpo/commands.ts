@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/lib';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { eq, and, lte, gte, asc, desc, isNull, isNotNull, sql } from 'drizzle-orm';
@@ -36,7 +37,8 @@ import type {
 } from '../../types/ocpi.js';
 
 const logger = createLogger('ocpi-cpo-commands');
-const COMMAND_TIMEOUT = 30;
+/** Seconds until the partner has the result, as `command-callback.service.ts` waits. */
+const COMMAND_TIMEOUT = OCPP_COMMAND_RESPONSE_TIMEOUT_MS / 1000;
 
 /**
  * Reject response_url values that point at our own internal network. A

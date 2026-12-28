@@ -64,7 +64,12 @@ export function DriverLegalTab({
   timezone: string;
 }): React.JSX.Element {
   const { t, i18n } = useTranslation();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['drivers', driverId, 'legal-acceptances'],
     queryFn: () => api.get<DriverLegalAcceptances>(`/v1/drivers/${driverId}/legal-acceptances`),
   });

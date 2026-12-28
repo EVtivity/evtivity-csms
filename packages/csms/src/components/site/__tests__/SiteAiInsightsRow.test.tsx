@@ -132,6 +132,27 @@ describe('SiteAiInsightsRow', () => {
     });
   });
 
+  it('refuses an end date in the past at its field and sends nothing', async () => {
+    perms.add('sites:write');
+    apiMock.post.mockClear();
+    renderRow({ aiInsightsSuppressed: false, aiInsightsSuppressedAt: null });
+    fireEvent.click(screen.getByRole('button', { name: 'sites.aiInsights.suppress' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('stations.aiInsights.reason'), {
+      target: { value: 'Rebuild' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('stations.aiInsights.endDate'), {
+      target: { value: '2020-01-02' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sites.aiInsights.suppress' }));
+    expect(within(dialog).getByText('validation.timeInFuture')).toBeDefined();
+    expect(apiMock.post).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('stations.aiInsights.endDate'), {
+      target: { value: '2030-01-02' },
+    });
+    expect(within(dialog).queryByText('validation.timeInFuture')).toBeNull();
+  });
+
   it('shows who suppressed, until when and why, and resumes', async () => {
     perms.add('sites:write');
     apiMock.post.mockResolvedValue({});

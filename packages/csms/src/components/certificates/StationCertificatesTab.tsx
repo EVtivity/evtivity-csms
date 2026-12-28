@@ -26,7 +26,7 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
 import type { ColumnMeta } from '@/lib/column-visibility';
 import { certificateStatusVariant } from '@/lib/status-variants';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/pnc/station-certificates` (the API list sort definition in `lib/sorts/`). */
 const STATION_CERTIFICATE_SORT_KEYS = [
@@ -125,6 +125,9 @@ export function StationCertificatesTab(): React.JSX.Element {
 
   const {
     data: stationCerts,
+    isLoading,
+    isError,
+    refetch,
     page: stationCertPage,
     totalPages: stationCertTotalPages,
     setPage: setStationCertPage,
@@ -171,7 +174,11 @@ export function StationCertificatesTab(): React.JSX.Element {
           }
         />
         <CardContent>
-          {stationCerts == null || stationCerts.length === 0 ? (
+          {isLoading ? (
+            <LoadingState />
+          ) : isError ? (
+            <ErrorState onRetry={refetch} />
+          ) : stationCerts == null || stationCerts.length === 0 ? (
             <EmptyState>{t('pnc.noStationCertificates')}</EmptyState>
           ) : (
             <>

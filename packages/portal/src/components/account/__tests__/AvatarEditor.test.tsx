@@ -135,6 +135,31 @@ describe('AvatarEditor, live', () => {
     expect(queryClient.getQueryData(AVATAR_QUERY_KEY)).toEqual(GENERATED);
   });
 
+  it('follows an avatar changed in the app until the first edit', async () => {
+    mockFeatures(false);
+    const editor = (topVariant: string): React.JSX.Element => (
+      <QueryClientProvider client={queryClient}>
+        <AvatarEditor
+          current={{ ...GENERATED, options: { ...GENERATED.options, topVariant } }}
+          firstName="Ana"
+          lastName="Lee"
+          mode="live"
+          onDone={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(editor('bob'));
+    const select = await screen.findByLabelText<HTMLSelectElement>(
+      'account.avatarOptions.topVariant',
+    );
+    expect(select.value).toBe('bob');
+    rerender(editor('frizzle'));
+    expect(select.value).toBe('frizzle');
+    fireEvent.change(select, { target: { value: 'bun' } });
+    rerender(editor('bob'));
+    expect(select.value).toBe('bun');
+  });
+
   it('shows a probability of 0 as None and stores None and a picked variant', async () => {
     mockFeatures(false);
     renderEditor();

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
@@ -135,8 +135,8 @@ describe('station header actions (ISSUES items 10 and 17)', () => {
     expect(row.className).toContain('items-start');
     const explain = within(row).getByTestId('ai-explain');
     const disable = within(row).getByRole('button', { name: 'stations.disableStation' });
-    const prev = within(row).getByRole('button', { name: 'common.prev' });
-    const next = within(row).getByRole('button', { name: 'common.next' });
+    const prev = within(row).getByRole('link', { name: 'common.prev' });
+    const next = within(row).getByRole('link', { name: 'common.next' });
     const expected = ['h-11', 'sm:h-10'];
     for (const button of [explain, disable, prev, next]) {
       expect(heights(button).sort()).toEqual(expected);
@@ -152,6 +152,23 @@ describe('station header actions (ISSUES items 10 and 17)', () => {
     expect(disable.querySelector('svg')).not.toBeNull();
     const explain = within(row).getByTestId('ai-explain');
     expect(explain.querySelector('svg')?.getAttribute('class')).toContain('text-link');
+  });
+});
+
+describe('Enable Station', () => {
+  it.each([
+    [false, 'stations.enableStationDescription'],
+    [true, 'stations.enableStationInMaintenance'],
+  ])('in a maintenance window %s: the question says when it holds', async (inWindow, text) => {
+    renderPage({
+      ...STATION,
+      disabledReason: 'operator',
+      status: 'unavailable',
+      underMaintenance: inWindow,
+    });
+    const row = await screen.findByTestId('detail-page-actions');
+    fireEvent.click(within(row).getByRole('button', { name: 'stations.enableStation' }));
+    expect(await screen.findByText(text)).toBeDefined();
   });
 });
 

@@ -8,7 +8,7 @@ import {
   STATION_STATE_TEXT_MIX,
   stationStateColor,
   stationStateTextColor,
-} from '../station-display-state';
+} from '@evtivity/lib/charger-status';
 
 /**
  * The state word in the 3D layout labels (`stationStateTextColor`: the state

@@ -19,7 +19,7 @@ import {
   unitChargerSpans,
   usesFreePositions,
 } from '../site-layout.js';
-import { connectorSummaryStatus } from '../evse-status.js';
+import { connectorSummaryStatus } from '../charger-status/index.js';
 
 const UNIT_ID_SEPARATOR = '#u';
 
@@ -34,7 +34,6 @@ export function layoutStationIdOf(viewId: string): string {
   return at < 0 ? viewId : viewId.slice(0, at);
 }
 
-/** The unit chargers of a layout station (null without units, `stationUnitChargers`). */
 /**
  * The EVSEs the server's placement counts (`readStationLayoutKinds`): in
  * service, each with only its in-service connectors, and at least one.
@@ -47,6 +46,15 @@ export function inServiceLayoutEvses(evses: LayoutStation['evses']): LayoutStati
   });
 }
 
+/** The station without its retired EVSEs and connectors; the same object when it has none. */
+export function withoutRetired(station: LayoutStation): LayoutStation {
+  const retired = station.evses.some(
+    (e) => e.retired === true || e.connectors.some((c) => c.retired === true),
+  );
+  return retired ? { ...station, evses: inServiceLayoutEvses(station.evses) } : station;
+}
+
+/** The unit chargers of a layout station (null without units, `stationUnitChargers`). */
 export function layoutUnitChargers(
   station: Pick<LayoutStation, 'units' | 'evses'>,
 ): UnitCharger[] | null {

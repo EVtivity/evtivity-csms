@@ -5,6 +5,15 @@ export const UI_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
 
 export type UiLanguage = (typeof UI_LANGUAGES)[number];
 
+/** Each language by its own name, as every language choice lists it. */
+export const LANGUAGE_NAMES: Readonly<Record<UiLanguage, string>> = {
+  en: 'English',
+  de: 'Deutsch',
+  es: 'Español',
+  zh: '简体中文',
+  'zh-TW': '繁體中文',
+};
+
 export function isUiLanguage(value: unknown): value is UiLanguage {
   return typeof value === 'string' && (UI_LANGUAGES as readonly string[]).includes(value);
 }

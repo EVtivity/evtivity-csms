@@ -52,6 +52,8 @@ export interface CommandResult {
    * Unlike `timedOut` the wait did not run out.
    */
   replyLost?: boolean;
+  /** True when the station answered the command with a CALLERROR: it refused it. */
+  callError?: boolean;
 }
 
 /**

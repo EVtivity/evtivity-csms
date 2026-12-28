@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { addDays } from '@evtivity/lib/calendar-date';
+import { yearlyOccurrences } from '@evtivity/lib/tariff-dates';
 import { netUnitPrice, vatPercentFromFraction } from '@evtivity/lib/price-display';
 import type { TaxBasis } from '@evtivity/lib/price-display';
 import { compareTariffs, tariffSpecificity } from '@evtivity/lib';
@@ -135,19 +137,6 @@ function component(
   return result;
 }
 
-function addDays(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
-/** MM-DD in a year, with the day clamped to the month (02-29 in a common year is 02-28). */
-function dateInYear(year: number, monthDay: string): string {
-  const [m, d] = monthDay.split('-').map(Number) as [number, number];
-  const lastDay = new Date(Date.UTC(year, m, 0)).getUTCDate();
-  const day = Math.min(d, lastDay);
-  return `${String(year)}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
 /**
  * Internal restrictions as OCPI element restrictions. Several entries mean the
  * tariff applies under any of them (one element each); none means the tariff
@@ -174,16 +163,10 @@ export function toOcpiRestrictions(
       .map((day) => ({ start_date: day, end_date: addDays(day, 1) }));
   }
   if (restrictions.dateRange != null) {
-    const { startDate, endDate } = restrictions.dateRange;
-    const year = Number(today.slice(0, 4));
-    const result: OcpiTariffRestrictions[] = [];
-    for (const y of [year - 1, year, year + 1]) {
-      const start = dateInYear(y, startDate);
-      const endYear = startDate <= endDate ? y : y + 1;
-      const end = addDays(dateInYear(endYear, endDate), 1);
-      if (end > today) result.push({ start_date: start, end_date: end });
-    }
-    return result;
+    return yearlyOccurrences(restrictions.dateRange, today).map((o) => ({
+      start_date: o.start,
+      end_date: o.end,
+    }));
   }
   const result: OcpiTariffRestrictions = {};
   if (restrictions.timeRange != null) {

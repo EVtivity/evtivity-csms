@@ -5,7 +5,7 @@
 // layout (site-layout-model-evse-plate.ts), and the plate's hover label.
 
 import type { TFunction } from 'i18next';
-import { evseDisplayState, type StationDisplayState } from '@/lib/station-display-state';
+import { evseDisplayState, type StationDisplayState } from '@evtivity/lib/charger-status';
 import { connectorFlows } from './site-layout-cable';
 import { connectorTypeLabel } from '@evtivity/lib/connector-type-label';
 

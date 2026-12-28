@@ -397,7 +397,9 @@ export function payoutAccountRoutes(app: FastifyInstance): void {
         body: zodSchema(payoutInviteBody),
         response: {
           200: itemResponse(payoutInviteResponse),
-          400: errorWith('The site has no contact email', [ERROR_CODES.EMAIL_REQUIRED]),
+          400: errorWith('The site has no contact email', [
+            ERROR_CODES.SITE_CONTACT_EMAIL_REQUIRED,
+          ]),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
           409: errorWith('The site has no payout account', [ERROR_CODES.PAYOUT_ACCOUNT_NOT_READY]),
         },

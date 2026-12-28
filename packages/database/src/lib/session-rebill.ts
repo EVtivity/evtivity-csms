@@ -10,8 +10,8 @@
 // override, audited by the caller).
 
 import type postgres from 'postgres';
-import type { SessionCostBreakdown } from '@evtivity/lib';
-import { getElectricityRatePeriodsForSite, sessionElectricityCost } from './electricity-rate.js';
+import { createLogger, type SessionCostBreakdown } from '@evtivity/lib';
+import { loadElectricityRatePeriodsForSite, sessionElectricityCost } from './electricity-rate.js';
 import {
   closeSegmentsAt,
   loadSessionPricing,
@@ -23,6 +23,8 @@ import { toDateOrNull } from './raw-timestamp.js';
 import { readBillableCents } from './running-session-limits.js';
 import type { RawTimestamp } from './raw-timestamp.js';
 import type { SessionPricingRow } from './session-pricing.js';
+
+const logger = createLogger('session-rebill');
 
 /** How long a re-bill claim holds before another request may take it over (a request that died). */
 export const SESSION_REBILL_LEASE_SECONDS = 300;
@@ -145,8 +147,8 @@ export async function previewRebill(
  * The electricity cost of a re-billed session, as the session end projection
  * computes it (sessionElectricityCost), until the billed end, with the rates and
  * the timezone of the session's own site (charging_sessions.site_id, where it
- * happened). Null without a site, a matching period or energy. The cached period reader fails open to no
- * periods, so a rate lookup failure never blocks the re-bill.
+ * happened). Null without a site, a matching period or energy, and when the
+ * rates cannot be read: that never blocks the re-bill.
  */
 export async function rebillElectricityCostCents(
   sql: postgres.Sql,
@@ -172,7 +174,10 @@ export async function rebillElectricityCostCents(
       energyWh,
       timezone: row?.['timezone'] as string | null | undefined,
     },
-    await getElectricityRatePeriodsForSite(siteId),
+    await loadElectricityRatePeriodsForSite(siteId).catch((err: unknown) => {
+      logger.warn({ err, siteId, sessionId }, 'Electricity rates not read for a re-bill');
+      return [];
+    }),
   );
   return cost.costCents;
 }

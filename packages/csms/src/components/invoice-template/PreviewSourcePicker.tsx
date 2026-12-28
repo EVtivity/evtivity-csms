@@ -55,7 +55,7 @@ export function usePreviewSource(): PreviewSourceState {
     number,
     setNumber,
     source,
-    notFound: kind === 'invoice' && debounced !== '' && lookup.isSuccess && match == null,
+    notFound: kind === 'invoice' && debounced !== '' && lookup.data != null && match == null,
   };
 }
 

@@ -103,6 +103,62 @@ describe('Dialog', () => {
     expect(backdrop.className).not.toMatch(/bg-(foreground|background|white)/);
   });
 
+  it('closes on a click beside it, not on a text marked inside and let go outside', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogTitle>Beside</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    );
+    const dialog = screen.getByRole('dialog');
+    // What lies under a pointer beside the dialog: the layer that scrolls it.
+    const beside = dialog.parentElement as HTMLElement;
+    fireEvent.pointerDown(screen.getByText('Beside'));
+    fireEvent.click(beside);
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    fireEvent.pointerDown(beside);
+    fireEvent.click(beside);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps a dialog with fields open on a click beside it', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogTitle>Rate</DialogTitle>
+          <input aria-label="Name" />
+        </DialogContent>
+      </Dialog>,
+    );
+    const beside = screen.getByRole('dialog').parentElement as HTMLElement;
+    fireEvent.pointerDown(beside);
+    fireEvent.click(beside);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('takes presses beside a sheet opened from a layer that lets them through', () => {
+    const at = (modal: boolean) => {
+      cleanup();
+      render(
+        <div className="pointer-events-none">
+          <Dialog open onOpenChange={() => {}} variant="sheet" modal={modal}>
+            <DialogContent>
+              <DialogTitle>Tools</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </div>,
+      );
+      return screen.getByRole('dialog').parentElement?.className;
+    };
+    expect(at(true)).toContain('pointer-events-auto');
+    expect(at(false)).toContain('pointer-events-none');
+  });
+
   it('renders nothing while closed', () => {
     render(
       <Dialog open={false} onOpenChange={() => {}}>
@@ -529,5 +585,23 @@ describe('Dialog focus', () => {
     open();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open' }));
+  });
+});
+
+describe('a dialog taller than the window', () => {
+  // Update Firmware on a 700 px window: Send lay below the edge and nothing scrolled.
+  it('scrolls as a whole, from its top', () => {
+    render(
+      <Dialog open onOpenChange={() => {}}>
+        <DialogContent>
+          <DialogTitle>Tall</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    );
+    const center = screen.getByRole('dialog').parentElement;
+    // min-h-full, not a fixed height: a centered box would grow past the top, out of reach.
+    expect(center?.className).toContain('min-h-full');
+    expect(center?.parentElement?.className).toContain('overflow-y-auto');
+    expect(center?.parentElement?.className).toContain('inset-0');
   });
 });

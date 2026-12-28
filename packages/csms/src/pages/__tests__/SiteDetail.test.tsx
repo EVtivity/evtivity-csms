@@ -68,7 +68,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
         return path === '/v1/sites/s1'
           ? Promise.resolve(SITE)
           : path === '/v1/portal/features'
-            ? Promise.resolve({ aiInsightsEnabled: true })
+            ? Promise.resolve({ aiInsightsEnabled: true, reservationEnabled: true })
             : new Promise(() => {});
       },
     },
@@ -239,5 +239,47 @@ describe('Site detail stations tab sort', () => {
       expect(requested).toContain('/v1/sites/s1/stations?page=1&limit=10&sort=stationId&order=asc');
     });
     expect(requested.filter((path) => path.startsWith('/v1/sites/s1/sessions'))).toEqual([]);
+  });
+});
+
+describe('Site detail Reservations tab', () => {
+  it('shows to a user who may read reservations or set the switch of the site', async () => {
+    const open = (permissions: string[]): void => {
+      requested.length = 0;
+      renderSite(['sites:read', 'sessions:read', ...permissions], true, '?tab=reservations');
+    };
+    const asked = (): boolean => requested.some((path) => path.startsWith('/v1/reservations'));
+    open(['reservations:read']);
+    expect(await screen.findByRole('tab', { name: 'reservations.title' })).toBeTruthy();
+    expect(asked()).toBe(true);
+    cleanup();
+    open(['sites:write']);
+    expect(await screen.findByRole('switch', { name: 'sites.reservationsEnabled' })).toBeTruthy();
+    expect(asked()).toBe(false);
+    cleanup();
+    open([]);
+    expect(await screen.findByRole('tab', { name: 'sessions.title' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'reservations.title' })).toBeNull();
+    expect(asked()).toBe(false);
+  });
+});
+
+describe('a link to a tab of the site without its permission', () => {
+  it.each([
+    ['sessions', '/sessions'],
+    ['history', '/audit'],
+    ['maintenance', '/maintenance/events'],
+  ])('shows Details and asks for nothing of ?tab=%s', async (tab, path) => {
+    requested.length = 0;
+    renderSite(['sites:read'], true, `?tab=${tab}`);
+    expect(await screen.findByTestId('site-details')).toBeTruthy();
+    expect(requested.filter((url) => url.includes(path))).toEqual([]);
+  });
+
+  it('asks for the sessions with the permission', async () => {
+    requested.length = 0;
+    renderSite(['sites:read', 'sessions:read'], true, '?tab=sessions');
+    await screen.findByRole('tab', { name: 'sessions.title' });
+    expect(requested.some((url) => url.startsWith('/v1/sites/s1/sessions?'))).toBe(true);
   });
 });

@@ -156,6 +156,20 @@ function simulatedSettings(byKey: Map<string, unknown>): SimulatedSettings {
   };
 }
 
+function companyHoldCents(value: unknown): number {
+  const cents = Number(value);
+  return Number.isInteger(cents) && cents > 0 ? cents : DEFAULT_PRE_AUTH_AMOUNT_CENTS;
+}
+
+/** The hold amount of the company as stored now: what a site's own settings start with. */
+export async function companyPreAuthAmountCents(): Promise<number> {
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, 'payments.preAuthAmountCents'));
+  return companyHoldCents(row?.value);
+}
+
 /**
  * The payment settings, with `*Enc` values decrypted with the caller's
  * SETTINGS_ENCRYPTION_KEY. Cached for 60 seconds. A read failure returns the
@@ -178,11 +192,9 @@ export async function getPaymentSettings(encryptionKey: string): Promise<Payment
   }
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
 
-  const preAuth = Number(byKey.get('payments.preAuthAmountCents'));
   const value: PaymentSettings = {
     provider: nonEmptyString(byKey.get('payments.provider')) ?? NO_PAYMENT_PROVIDER,
-    preAuthAmountCents:
-      Number.isInteger(preAuth) && preAuth > 0 ? preAuth : DEFAULT_PRE_AUTH_AMOUNT_CENTS,
+    preAuthAmountCents: companyHoldCents(byKey.get('payments.preAuthAmountCents')),
     stripe: {
       secretKey: decryptSettingOrNull(byKey.get('stripe.secretKeyEnc'), encryptionKey),
       publishableKey: nonEmptyString(byKey.get('stripe.publishableKey')),

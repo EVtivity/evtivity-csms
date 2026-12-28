@@ -22,6 +22,7 @@ import {
 import { EditButton } from '@/components/edit-button';
 import { SaveButton } from '@/components/save-button';
 import { useSavedToast } from '@/components/saved-message';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { formatCents, formatNumber, formatNumberUpTo } from '@/lib/formatting';
@@ -129,7 +130,12 @@ export function FleetUsageLimitsCard({ fleetId }: { fleetId: string }): React.JS
   const queryClient = useQueryClient();
 
   const queryKey = ['fleets', fleetId, 'usage-limits'];
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey,
     queryFn: () => api.get<FleetUsageLimits>(`/v1/fleets/${fleetId}/usage-limits`),
     staleTime: 30_000,
@@ -224,6 +230,28 @@ export function FleetUsageLimitsCard({ fleetId }: { fleetId: string }): React.JS
   );
 }
 
+/** The limits as typed, empty for no limit. */
+function limitsForm(limits: FleetUsageLimits): {
+  counts: Record<CountField, string>;
+  spends: Record<SpendField, string>;
+  percent: string;
+} {
+  const count = (value: number | null): string => (value == null ? '' : String(value));
+  const money = (value: number | null): string => (value == null ? '' : centsToMajorInput(value));
+  return {
+    counts: {
+      dailySessionLimit: count(limits.dailySessionLimit),
+      concurrentSessionLimit: count(limits.concurrentSessionLimit),
+      monthlyEnergyLimitKwh: count(limits.monthlyEnergyLimitKwh),
+    },
+    spends: {
+      monthlySpendLimitCents: money(limits.monthlySpendLimitCents),
+      memberMonthlySpendLimitCents: money(limits.memberMonthlySpendLimitCents),
+    },
+    percent: String(limits.usageAlertPercent),
+  };
+}
+
 function FleetUsageLimitsDialog({
   fleetId,
   limits,
@@ -243,22 +271,17 @@ function FleetUsageLimitsDialog({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
-  const [counts, setCounts] = useState<Record<CountField, string>>({
-    dailySessionLimit: limits.dailySessionLimit == null ? '' : String(limits.dailySessionLimit),
-    concurrentSessionLimit:
-      limits.concurrentSessionLimit == null ? '' : String(limits.concurrentSessionLimit),
-    monthlyEnergyLimitKwh:
-      limits.monthlyEnergyLimitKwh == null ? '' : String(limits.monthlyEnergyLimitKwh),
+  const [form, setForm, , base] = useLoadedValues(limitsForm(limits), undefined, {
+    recordId: fleetId,
   });
-  const [spends, setSpends] = useState<Record<SpendField, string>>({
-    monthlySpendLimitCents:
-      limits.monthlySpendLimitCents == null ? '' : centsToMajorInput(limits.monthlySpendLimitCents),
-    memberMonthlySpendLimitCents:
-      limits.memberMonthlySpendLimitCents == null
-        ? ''
-        : centsToMajorInput(limits.memberMonthlySpendLimitCents),
-  });
-  const [percent, setPercent] = useState(String(limits.usageAlertPercent));
+  const { counts, spends, percent } = form;
+  const setCounts = (update: (prev: typeof counts) => typeof counts): void => {
+    setForm((prev) => ({ ...prev, counts: update(prev.counts) }));
+  };
+  const setSpends = (update: (prev: typeof spends) => typeof spends): void => {
+    setForm((prev) => ({ ...prev, spends: update(prev.spends) }));
+  };
+  const setPercent = fieldSetter(setForm)('percent');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const mutation = useMutation({
@@ -289,11 +312,15 @@ function FleetUsageLimitsDialog({
     e.preventDefault();
     setHasSubmitted(true);
     if (hasErrors) return;
+    const edited = {
+      ...changedFields(counts, base.counts),
+      ...changedFields(spends, base.spends),
+    };
     const body: Record<string, number | null> = {};
     for (const f of [...parsedCounts, ...parsedSpends]) {
-      if (f.value !== 'invalid' && f.value !== limits[f.field]) body[f.field] = f.value;
+      if (f.value !== 'invalid' && f.field in edited) body[f.field] = f.value;
     }
-    if (typeof percentValue === 'number' && percentValue !== limits.usageAlertPercent) {
+    if (typeof percentValue === 'number' && percent !== base.percent) {
       body['usageAlertPercent'] = percentValue;
     }
     if (Object.keys(body).length === 0) {

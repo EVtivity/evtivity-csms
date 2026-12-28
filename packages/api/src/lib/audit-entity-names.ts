@@ -76,6 +76,13 @@ const NAME_QUERIES: Partial<Record<AuditEntityType, (ids: SQL) => SQL>> = {
     SELECT s.id::text AS id, cs.station_id || ' #' || s.transaction_id AS name
     FROM charging_sessions s JOIN charging_stations cs ON cs.id = s.station_id
     WHERE s.id::text IN (${ids})`,
+  // The site and the planned times on its clock, as the site page lists the window.
+  maintenance_event: (ids) => sql`
+    SELECT m.id::text AS id, ms.name || ', ' ||
+      to_char(m.planned_start_at AT TIME ZONE ms.timezone, 'YYYY-MM-DD HH24:MI') || ' - ' ||
+      to_char(m.planned_end_at AT TIME ZONE ms.timezone, 'YYYY-MM-DD HH24:MI') AS name
+    FROM maintenance_events m JOIN sites ms ON ms.id = m.site_id
+    WHERE m.id::text IN (${ids})`,
   event_alert_rule: (ids) => sql`
     SELECT id::text AS id, component || '.' || variable AS name
     FROM event_alert_rules WHERE id::text IN (${ids})`,
@@ -97,6 +104,7 @@ const SCOPE_CONDITIONS: Partial<
 > = {
   site: (siteList) => sql`sites.id::text IN (${siteList})`,
   station: (siteList) => sql`charging_stations.site_id IN (${siteList})`,
+  maintenance_event: (siteList) => sql`m.site_id IN (${siteList})`,
   local_auth_list: (siteList) => sql`charging_stations.site_id IN (${siteList})`,
   session: (siteList) => sql`s.site_id IN (${siteList}) AND cs.site_id IN (${siteList})`,
   reservation: (siteList) =>

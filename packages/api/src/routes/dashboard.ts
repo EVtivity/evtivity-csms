@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { utilizationPercent } from '@evtivity/lib/utilization';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { siteStationWindows } from '@evtivity/services/station-site-windows';
 import { z } from 'zod';
@@ -782,36 +783,53 @@ export function dashboardRoutes(app: FastifyInstance): void {
         .where(and(eq(chargingSessions.status, 'active'), sessionScope));
 
       // Faulted stations use the station list's display status, so a station
-      // charging on one plug while another plug is faulted is not counted.
+      // charging on one plug while another plug is faulted is not counted. That
+      // status reads faulted only for a station with a failed firmware update, a
+      // reported fault or a faulted connector, so it is computed for those alone.
       const faultedStationsQuery = db
         .select({
           faulted: sql<number>`count(*) filter (where ${buildDerivedStatusSubquery(chargingStations.id)} = 'faulted')`,
         })
         .from(chargingStations)
-        .where(and(eq(chargingStations.onboardingStatus, 'accepted'), ...stationConditions));
+        .where(
+          and(
+            eq(chargingStations.onboardingStatus, 'accepted'),
+            ...stationConditions,
+            sql`(charging_stations.firmware_state = 'failed'
+              or charging_stations.reported_status = 'faulted'
+              or charging_stations.id in (
+                select e.station_id from connectors c join evses e on e.id = c.evse_id
+                where c.status = 'faulted' and c.retired_at is null and e.retired_at is null))`,
+          ),
+        );
 
       // Physical chargers: a station without units is one charger; a station
       // with units is one charger per unit that holds an EVSE in service, and
       // one more for its EVSEs in service without a unit (the driver view of
-      // `features/station-units.md`). The subqueries name the outer row as
-      // charging_stations.id: drizzle renders a column bare inside sql``, which
-      // would resolve to the inner table's own id.
+      // `features/station-units.md`). The stations with units are counted once for
+      // the whole query, never one subquery per station.
       const chargingUnitsQuery = db
         .select({
           chargingUnits: sql<number>`coalesce(sum(case
-            when exists (select 1 from station_units su where su.station_id = charging_stations.id)
-            then (select count(distinct e.unit_id) from evses e
-                  where e.station_id = charging_stations.id and e.retired_at is null and e.unit_id is not null)
-               + (case when exists (select 1 from evses e
-                  where e.station_id = charging_stations.id and e.retired_at is null and e.unit_id is null)
-                  then 1 else 0 end)
-            else 1 end), 0)::int`.mapWith(Number),
-          hasStationUnits: sql<boolean>`coalesce(bool_or(exists (
-            select 1 from station_units su where su.station_id = charging_stations.id)), false)`.mapWith(
-            Boolean,
-          ),
+            when with_units.station_id is null then 1
+            else with_units.chargers end), 0)::int`.mapWith(Number),
+          hasStationUnits:
+            sql<boolean>`coalesce(bool_or(with_units.station_id is not null), false)`.mapWith(
+              Boolean,
+            ),
         })
         .from(chargingStations)
+        .leftJoin(
+          sql`(
+            select u.station_id,
+              count(distinct e.unit_id)
+                + (case when bool_or(e.id is not null and e.unit_id is null) then 1 else 0 end) as chargers
+            from (select distinct station_id from station_units) u
+            left join evses e on e.station_id = u.station_id and e.retired_at is null
+            group by u.station_id
+          ) with_units`,
+          sql`with_units.station_id = charging_stations.id`,
+        )
         .where(and(eq(chargingStations.onboardingStatus, 'accepted'), ...stationConditions));
 
       const [stationRows, earlier, [todayTotals], [active], [faulted], [units]] = await Promise.all(
@@ -1052,55 +1070,64 @@ export function dashboardRoutes(app: FastifyInstance): void {
       // started in the period, earlier by up to the lookback or still active,
       // each clipped to the period, over the port-hours of the site: its EVSEs
       // in service now (not retired) times the hours of the period so far.
-      const siteFilter =
+      // Both are summed for every site at once, never one subquery per site.
+      const atSites = (siteIdColumn: SQL): SQL =>
         siteIds != null
-          ? sql`WHERE s.id IN (${sql.join(
+          ? sql`${siteIdColumn} IN (${sql.join(
               siteIds.map((id) => sql`${id}`),
               sql`, `,
             )})`
-          : sql``;
+          : sql`true`;
       const rows = await db.execute<{
         site_name: string | null;
         ports: number | string;
         session_hours: number | string;
       }>(sql`
-        SELECT s.name AS site_name, p.ports, h.session_hours
+        SELECT s.name AS site_name, coalesce(p.ports, 0) AS ports,
+          coalesce(h.session_hours, 0) AS session_hours
         FROM sites s
-        CROSS JOIN LATERAL (
-          SELECT count(*) AS ports
+        LEFT JOIN (
+          SELECT st.site_id, count(*) AS ports
           FROM evses e
           INNER JOIN charging_stations st ON st.id = e.station_id
-          WHERE st.site_id = s.id AND e.retired_at IS NULL
+          WHERE e.retired_at IS NULL
             AND ${sql.raw(operatorStationSql('st'))}
-        ) p
-        CROSS JOIN LATERAL (
-          SELECT coalesce(sum(extract(epoch from (
+            AND ${atSites(sql`st.site_id`)}
+          GROUP BY st.site_id
+        ) p ON p.site_id = s.id
+        LEFT JOIN (
+          SELECT cs.site_id, coalesce(sum(extract(epoch from (
             least(coalesce(cs.ended_at, now()), ${endIso}::timestamptz)
             - greatest(cs.started_at, ${sinceIso}::timestamptz)
           )) / 3600), 0) AS session_hours
           FROM charging_sessions cs
-          WHERE cs.site_id = s.id
-            AND cs.started_at < ${endIso}::timestamptz
+          WHERE cs.started_at < ${endIso}::timestamptz
             AND (cs.started_at >= ${sinceIso}::timestamptz - interval '${sql.raw(String(UTILIZATION_LOOKBACK_DAYS))} days'
                  OR cs.status = 'active')
             AND coalesce(cs.ended_at, now()) > ${sinceIso}::timestamptz
             AND ${sql.raw(operatorStationIdSql('cs.station_id'))}
-        ) h
-        ${siteFilter}
+            AND ${atSites(sql`cs.site_id`)}
+          GROUP BY cs.site_id
+        ) h ON h.site_id = s.id
+        WHERE ${atSites(sql`s.id`)}
       `);
 
       return (
         rows
           .map((r) => {
-            const capacity = Number(r.ports) * periodHours;
-            const ratio = capacity > 0 ? Number(r.session_hours) / capacity : 0;
-            return { site: r.site_name, ratio };
+            const portHours = Number(r.ports) * periodHours;
+            const ratio = portHours > 0 ? Number(r.session_hours) / portHours : 0;
+            return {
+              site: r.site_name,
+              ratio,
+              utilization: utilizationPercent(Number(r.session_hours), portHours),
+            };
           })
           .sort((a, b) => b.ratio - a.ratio || (a.site ?? '').localeCompare(b.site ?? ''))
           .slice(0, 10)
           // Not rounded: a large, lightly used network sits well under 1%, and the
           // chart bars must stay proportional however small; the labels round.
-          .map((r) => ({ site: r.site, utilization: Math.min(r.ratio * 100, 100) }))
+          .map(({ site, utilization }) => ({ site, utilization }))
       );
     },
   );

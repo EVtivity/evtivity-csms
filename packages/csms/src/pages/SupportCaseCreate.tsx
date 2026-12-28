@@ -1,6 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  SUPPORT_CASE_CATEGORIES,
+  SUPPORT_CASE_PRIORITIES,
+} from '@evtivity/lib/support-case-options';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -35,18 +39,6 @@ interface SessionResult {
   startedAt: string | null;
   siteTimezone?: string | null;
 }
-
-const CATEGORY_OPTIONS = [
-  'billing_dispute',
-  'charging_failure',
-  'connector_damage',
-  'account_issue',
-  'payment_problem',
-  'reservation_issue',
-  'general_inquiry',
-] as const;
-
-const PRIORITY_OPTIONS = ['low', 'medium', 'high', 'urgent'] as const;
 
 export function SupportCaseCreate(): React.JSX.Element {
   const timezone = useUserTimezone();
@@ -165,7 +157,7 @@ export function SupportCaseCreate(): React.JSX.Element {
                     setCategory(e.target.value);
                   }}
                 >
-                  {CATEGORY_OPTIONS.map((c) => (
+                  {SUPPORT_CASE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
                       {t(`supportCases.categories.${c}`)}
                     </option>
@@ -184,7 +176,7 @@ export function SupportCaseCreate(): React.JSX.Element {
                     setPriority(e.target.value);
                   }}
                 >
-                  {PRIORITY_OPTIONS.map((p) => (
+                  {SUPPORT_CASE_PRIORITIES.map((p) => (
                     <option key={p} value={p}>
                       {t(`supportCases.priorities.${p}`)}
                     </option>
@@ -238,6 +230,7 @@ export function SupportCaseCreate(): React.JSX.Element {
                 id="case-session-search"
                 query={sessionSearchText}
                 onQueryChange={setSessionSearchText}
+                searched={sessionResults != null && sessionSearchText.length >= 2}
                 items={
                   sessionSearchText.length >= 2
                     ? (sessionResults?.data ?? []).filter(

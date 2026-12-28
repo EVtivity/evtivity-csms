@@ -55,7 +55,7 @@ describe('DC minimum power', () => {
   });
 
   it('refuses a DC minimum on an AC-only station or above a node, spread over its phases', () => {
-    const dc = { id: 'sta_a', hasDcEvse: true, unitBudgets: [] };
+    const dc = { id: 'sta_a', hasDcEvse: true, unitBudgets: [], maxPowerKw: 0 };
     expect(dcMinimumSaveProblem(site(), { ...dc, hasDcEvse: false }, 5)).toEqual({ kind: 'no_dc' });
     // 17.664 kW on three phases: 15 kW fits (5 kW a phase), 18 kW does not.
     expect(dcMinimumSaveProblem(site(), dc, 15)).toBeNull();
@@ -83,7 +83,7 @@ describe('DC minimum power', () => {
     });
   });
   it('sums the DC minimums of every station under a node at save (review L5)', () => {
-    const dc = { id: 'sta_a', hasDcEvse: true, unitBudgets: [] };
+    const dc = { id: 'sta_a', hasDcEvse: true, unitBudgets: [], maxPowerKw: 0 };
     const other = (configuredMinPowerKw: number, hasDcEvse = true) =>
       ({ id: 'sta_b', hasDcEvse, configuredMinPowerKw }) as StationPowerInfo;
     const shared = (b: StationPowerInfo): HierarchyNode[] => [
@@ -101,5 +101,26 @@ describe('DC minimum power', () => {
     });
     // An AC-only station's stored value applies nowhere.
     expect(dcMinimumSaveProblem(shared(other(10, false)), dc, 10)).toBeNull();
+  });
+
+  it('refuses a minimum above the known maximum of the station, before its nodes', () => {
+    const dc = { id: 'sta_a', hasDcEvse: true, unitBudgets: [], maxPowerKw: 12 };
+    expect(dcMinimumSaveProblem(site(), dc, 12)).toBeNull();
+    expect(dcMinimumSaveProblem(site(), dc, 12.1)).toEqual({ kind: 'station_max', maxKw: 12 });
+    expect(dcMinimumSaveProblem(site(), dc, 500)).toEqual({ kind: 'station_max', maxKw: 12 });
+    // Without a rating the maximum is not known: only the nodes bound it.
+    expect(dcMinimumSaveProblem(site(), { ...dc, maxPowerKw: 0 }, 12.1)).toBeNull();
+  });
+
+  it('counts a stored minimum of another station at most at its maximum', () => {
+    const other = { id: 'sta_b', hasDcEvse: true, configuredMinPowerKw: 500, maxPowerKw: 5 };
+    const circuit = node({
+      type: 'circuit',
+      maxContinuousKw: 17.664,
+      stations: [station, other as StationPowerInfo],
+    });
+    const dc = { id: 'sta_a', hasDcEvse: true, unitBudgets: [], maxPowerKw: 50 };
+    expect(dcMinimumSaveProblem([circuit], dc, 12)).toBeNull();
+    expect(dcMinimumSaveProblem([circuit], dc, 13)).toMatchObject({ kind: 'capacity' });
   });
 });

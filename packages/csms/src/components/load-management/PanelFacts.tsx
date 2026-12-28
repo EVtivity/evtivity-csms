@@ -20,8 +20,8 @@ export function PanelFacts({ node }: { node: DetailNode }): React.JSX.Element {
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FactPair label={t('loadManagement.kind')}>{t('loadManagement.kindPanel')}</FactPair>
-        <FactPair label={t('loadManagement.breakerRating')}>{node.breakerRatingAmps}A</FactPair>
-        <FactPair label={t('loadManagement.voltage')}>{node.voltageV}V</FactPair>
+        <FactPair label={t('loadManagement.breakerRating')}>{node.breakerRatingAmps} A</FactPair>
+        <FactPair label={t('loadManagement.voltage')}>{node.voltageV} V</FactPair>
         <FactPair label={t('loadManagement.phases')}>{node.phases}</FactPair>
       </div>
       {node.localController != null && (

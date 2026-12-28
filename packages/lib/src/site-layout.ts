@@ -771,6 +771,40 @@ export function layoutCapacity(settings: LayoutShape): number {
 }
 
 /**
+ * How many spots each of these stations takes on this site type, one entry per
+ * station that takes one (`heldSpotCount`): an AC station stands off a depot,
+ * and a station whose connectors are not known yet counts as one spot.
+ */
+export function stationSpotsNeeded(
+  kinds: ReadonlyArray<LayoutStationKind | undefined>,
+  settings: LayoutShape,
+): number[] {
+  return kinds
+    .filter((k) => !usesDepotSpots(settings) || k == null || k.depot != null)
+    .map((k) => heldSpotCount(k, settings));
+}
+
+/**
+ * Whether the rows of the layout hold stations that take `needed` spots each
+ * (`stationSpotsNeeded`): a station keeps its spots side by side in one row,
+ * so two rows of one spot do not hold a charger for two.
+ */
+export function layoutHolds(settings: LayoutShape, needed: readonly number[]): boolean {
+  if (usesFreePositions(settings)) return true;
+  const free = layoutRowLengths(settings);
+  // The widest first, each in the fullest row that still holds it.
+  for (const spots of [...needed].sort((a, b) => b - a)) {
+    let row = -1;
+    free.forEach((n, i) => {
+      if (n >= spots && (row < 0 || n < (free[row] ?? 0))) row = i;
+    });
+    if (row < 0) return false;
+    free[row] = (free[row] ?? 0) - spots;
+  }
+  return true;
+}
+
+/**
  * The paved ground equipment keeps clear of, in meters: the parking lot from
  * its front left corner, or the paved yard of a depot (`depotLayout`).
  */
@@ -1340,20 +1374,22 @@ function withTypeDefaults(
       };
     case 'curbside': {
       const side = LAYOUT_GRID_LIMITS.chargersPerSide.max;
+      const spots = Math.round(counts.curbSpots ?? counts.total);
+      const widest = counts.widestCurbRun ?? 1;
+      // The curb without a stored count takes what the other one leaves, and
+      // the longest run of one station when the other curb is too short for it.
+      const beside = (other: number): number =>
+        Math.min(side, Math.max(other < widest ? widest : 0, spots - other));
       let left = settings.chargersLeft;
       let right = settings.chargersRight;
       if (left == null && right == null) {
         // A station with units: its run along one curb, the left one (`curbSpots`).
-        const total =
-          counts.curbSpots != null
-            ? Math.max(1, Math.min(2 * side, Math.round(counts.curbSpots)))
-            : n;
-        left = Math.min(side, Math.max(Math.ceil(total / 2), counts.widestCurbRun ?? 1));
+        const total = Math.max(1, Math.min(2 * side, spots));
+        left = Math.min(side, Math.max(Math.ceil(total / 2), widest));
         right = Math.min(side, Math.max(0, total - left));
-      } else if (left == null) {
-        left = Math.min(side, Math.max(right === 0 ? 1 : 0, n - (right ?? 0)));
-      } else if (right == null) {
-        right = Math.min(side, Math.max(left === 0 ? 1 : 0, n - left));
+      } else {
+        left ??= beside(right ?? 0);
+        right ??= beside(left);
       }
       return { ...settings, chargersLeft: left, chargersRight: right };
     }

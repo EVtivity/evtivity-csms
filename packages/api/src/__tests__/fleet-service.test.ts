@@ -1450,17 +1450,19 @@ describe('getFleetMetrics', () => {
 });
 
 describe('getFleetEnergyHistory', () => {
-  it('returns date and energy rows', async () => {
-    const rows = [
-      { date: '2024-01-01', energyWh: 10000 },
-      { date: '2024-01-02', energyWh: 15000 },
-    ];
-    setupDbResults(rows);
+  it('returns every day of the range, 0 for a day without charging', async () => {
+    const [first] = await emptyHistory();
+    setupDbResults([{ date: first?.date, energyWh: 10000 }]);
 
-    const result = await getFleetEnergyHistory('f1', 30, { kind: 'sites', siteIds: null });
+    const result = await getFleetEnergyHistory('f1', 3, { kind: 'sites', siteIds: null });
 
-    expect(result).toEqual(rows);
+    expect(result.map((day) => day.energyWh)).toEqual([10000, 0, 0, 0]);
   });
+
+  async function emptyHistory() {
+    setupDbResults([]);
+    return getFleetEnergyHistory('f1', 3, { kind: 'sites', siteIds: null });
+  }
 });
 
 describe('getFleetPricingGroup', () => {

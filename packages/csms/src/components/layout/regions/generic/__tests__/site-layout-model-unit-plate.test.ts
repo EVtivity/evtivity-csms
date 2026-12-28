@@ -16,7 +16,7 @@ import {
 } from '../site-layout-model-unit-plate';
 import type { DigitContext } from '../site-layout-model-evse-plate';
 import { AC_PEDESTAL } from '../site-layout-model-ac-pedestal';
-import { DC_DISPENSER } from '../site-layout-model-dc-dispenser';
+import { DC_DISPENSER, dcRfidPad } from '../site-layout-model-dc-dispenser';
 import { AC_WALL_BOX } from '../site-layout-model-wall-box';
 import { parseUnitPlateHoverKey, unitPlateHoverKey } from '../../../site-layout-scene-unit-plates';
 import en from '@/i18n/locales/en.json';
@@ -52,6 +52,8 @@ describe('box number plate model', () => {
     const d = DC_DISPENSER;
     expect(dc[1] - UNIT_PLATE.heightM / 2).toBeGreaterThan(d.screen.y + d.screen.heightM / 2);
     expect(dc[1] + UNIT_PLATE.heightM / 2).toBeLessThan(d.heightM);
+    // On the fascia, not inside it: the RFID pad lies on the same face.
+    expect(dc[2]).toBeGreaterThanOrEqual(dcRfidPad({ min: 0, max: 2 })[2]);
     const wall = wallBoxUnitPlate(0.68, 0.2).at;
     expect(wall[1] - UNIT_PLATE.heightM / 2).toBeGreaterThan(0.68 + AC_WALL_BOX.heightM);
     expect(wall[2]).toBe(0.2);

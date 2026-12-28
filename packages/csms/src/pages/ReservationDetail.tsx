@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { reservationStatusLabel } from '@/lib/reservation-status-label';
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -29,7 +31,6 @@ import { api } from '@/lib/api';
 import type { ReservationCancellationFee } from '@/lib/reservation-fee';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
-import { reservationStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { FieldError } from '@/components/ui/field-error';
 
@@ -69,25 +70,6 @@ interface ReservationDetail {
   sessionCostCents: number | null;
   sessionStartedAt: string | null;
   sessionEndedAt: string | null;
-}
-
-function getStatusLabel(status: string, t: (key: string) => string): string {
-  switch (status) {
-    case 'active':
-      return t('reservations.active');
-    case 'scheduled':
-      return t('reservations.scheduled');
-    case 'in_use':
-      return t('reservations.in_use');
-    case 'used':
-      return t('reservations.used');
-    case 'cancelled':
-      return t('reservations.cancelled');
-    case 'expired':
-      return t('reservations.expired');
-    default:
-      return status;
-  }
 }
 
 export function ReservationDetail(): React.JSX.Element {
@@ -142,8 +124,8 @@ export function ReservationDetail(): React.JSX.Element {
         subtitle={<CopyableId id={reservation.id} />}
         badges={
           <>
-            <Badge variant={reservationStatusVariant(reservation.status)}>
-              {getStatusLabel(reservation.status, t as (key: string) => string)}
+            <Badge variant={operatorTone('reservation', reservation.status)}>
+              {reservationStatusLabel(reservation.status, t)}
             </Badge>
             {aiOn && reservationExplainable(reservation, feePayments, insights) && (
               <ExplainButton context={explainContext} />

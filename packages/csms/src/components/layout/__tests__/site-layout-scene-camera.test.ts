@@ -91,4 +91,18 @@ describe('framing in the free area', () => {
     expect(p.y).toBeCloseTo(middle.y, 0);
     expect(scn.camera.position.distanceTo(scn.controls.target)).toBeLessThan(far / 1.5);
   });
+
+  it('puts a Local Controller picked in the list in the middle of it', () => {
+    const { scn, screen } = scene();
+    const controller = new THREE.Group();
+    controller.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.2)));
+    controller.position.set(5, 1, 12);
+    controller.userData['controllerId'] = 'lcl_1';
+    scn.site.add(controller);
+    scn.fit();
+    scn.focusStation('lcl_1', 14);
+    const p = screen(5, 12, 1);
+    expect(p.x).toBeCloseTo(middle.x, 0);
+    expect(p.y).toBeCloseTo(middle.y, 0);
+  });
 });

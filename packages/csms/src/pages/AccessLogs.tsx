@@ -34,7 +34,7 @@ import { DateRangeControl } from '@/components/DateRangeControl';
 import { httpMethodVariant, httpStatusVariant, workerStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
 
 interface AccessLog {
   id: number;
@@ -241,6 +241,8 @@ function BrowserLogTab(): React.JSX.Element {
     data: logs,
     total,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -291,6 +293,11 @@ function BrowserLogTab(): React.JSX.Element {
                     <LoadingLogo size="inline" />
                   </TableCell>
                 </TableRow>
+              )}
+              {isError && (
+                <TableStateRow colSpan={4}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
               )}
               {logs?.map((log) => (
                 <Fragment key={log.id}>
@@ -345,6 +352,8 @@ function PortalLogTab(): React.JSX.Element {
     data: logs,
     total,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -395,6 +404,11 @@ function PortalLogTab(): React.JSX.Element {
                     <LoadingLogo size="inline" />
                   </TableCell>
                 </TableRow>
+              )}
+              {isError && (
+                <TableStateRow colSpan={4}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
               )}
               {logs?.map((log) => (
                 <Fragment key={log.id}>
@@ -457,6 +471,8 @@ function ApiLogTab(): React.JSX.Element {
     total,
     data: logs,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -562,6 +578,11 @@ function ApiLogTab(): React.JSX.Element {
                   </TableCell>
                 </TableRow>
               )}
+              {isError && (
+                <TableStateRow colSpan={7}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
+              )}
               {logs?.map((log) => (
                 <Fragment key={log.id}>
                   <TableRow
@@ -643,6 +664,8 @@ function WorkerLogTab(): React.JSX.Element {
     total,
     data: logs,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -741,6 +764,11 @@ function WorkerLogTab(): React.JSX.Element {
                     <LoadingLogo size="inline" />
                   </TableCell>
                 </TableRow>
+              )}
+              {isError && (
+                <TableStateRow colSpan={5}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
               )}
               {logs?.map((log) => (
                 <Fragment key={log.id}>

@@ -9,7 +9,7 @@ import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
 import { EmptyDonut } from './EmptyDonut';
 import { formatNumber } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { STATUS_SLICE_COLORS } from '@/lib/chart-theme';
+import { STATUS_SLICE_COLORS } from '@evtivity/lib/charger-status';
 import { ChartCard } from '@/components/charts/ChartCard';
 
 interface StationStatusChartProps {

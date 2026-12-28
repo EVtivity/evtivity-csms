@@ -142,6 +142,7 @@ vi.mock('drizzle-orm', () => ({
   lte: vi.fn(),
   between: vi.fn(),
   isNotNull: vi.fn(),
+  isNull: vi.fn(),
 }));
 
 vi.mock('../lib/site-access.js', () => ({

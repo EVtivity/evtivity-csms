@@ -28,6 +28,7 @@ import {
   type DesignElement,
   type ElementKind,
   type DesignFloor,
+  type DesignerSiteType,
 } from '@evtivity/lib/site-layout-design';
 import {
   applyCommit,
@@ -56,7 +57,7 @@ import {
   type TextField,
 } from './shape-ops';
 import { distanceToSegment } from '../site-layout-scene-interaction';
-import { isSpaceKind } from './footprints';
+import { inside, isSpaceKind } from './footprints';
 import {
   EQUIPMENT_BOX_M,
   boundsMiddle,
@@ -113,7 +114,7 @@ type Gesture =
       copy: boolean;
     }
   | { kind: 'handle'; itemId: string; handle: Handle; original: FloorItem }
-  | { kind: 'box'; from: { x: number; y: number }; to: { x: number; y: number }; add: boolean }
+  | { kind: 'box'; from: { x: number; y: number }; to: { x: number; y: number } }
   | {
       kind: 'turn';
       ids: string[];
@@ -128,12 +129,18 @@ const degOf = (from: FloorPoint, to: FloorPoint): number =>
 
 /** How far beside a thin thing a click still means it, in px (a mouse, a finger). */
 const THIN_REACH_PX = 8;
-const THIN_REACH_TOUCH_PX = 18;
+export const THIN_REACH_TOUCH_PX = 18;
 
-export type EditNotice = 'spaceHoldsEvse' | 'pinned' | 'managedStations' | 'managedPower';
+export interface Refusals {
+  copy: Refusal | null;
+  remove: Refusal | null;
+  turn: Refusal | null;
+}
 
-/** Why the selection cannot be duplicated or deleted here: locked, or managed on another tab. */
-export type Refusal = 'pinned' | 'managedStations' | 'managedPower';
+export type EditNotice = 'spaceHoldsEvse' | Refusal;
+
+/** Why the selection cannot be changed so: locked, managed on another tab, always the same way round, or a canopy over its parking lot row. */
+export type Refusal = 'pinned' | 'managedStations' | 'managedPower' | 'noTurn' | 'rowCanopy';
 
 /** A rectangle being dragged out, in px of the canvas. */
 export interface SelectBox {
@@ -223,12 +230,12 @@ export interface CanvasEditing {
     onPointerMove: (e: React.PointerEvent<HTMLElement>) => void;
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => void;
     onPointerCancel: () => void;
-    onPointerUpCapture: (e: React.PointerEvent<HTMLElement>) => void;
-    onPointerCancelCapture: (e: React.PointerEvent<HTMLElement>) => void;
   };
   onHandleDown: (handle: Handle, e: React.PointerEvent) => void;
   onMeasure: (id: string, value: number) => void;
   onText: (id: TextField['id'], value: string) => void;
+  /** A press on a text of the one selected item: it covers a small item, so a drag from there moves the item. */
+  onTextDown: (e: React.PointerEvent) => void;
   /** Moves the selection so the gap on that side is `valueM`. */
   onGap: (gap: Gap, valueM: number) => void;
   /** A palette tile dragged over the canvas (null tile or point: no ghost). */
@@ -237,8 +244,8 @@ export interface CanvasEditing {
   place: (tile: PaletteTile, at: ClientPoint | null) => void;
   deleteSelected: () => void;
   duplicateSelected: () => void;
-  /** Why the selection cannot be duplicated (`copy`) or deleted (`remove`), or null. */
-  refusals: { copy: Refusal | null; remove: Refusal | null };
+  /** Why the selection cannot be duplicated (`copy`), deleted (`remove`), turned or mirrored (`turn`), or null. */
+  refusals: Refusals;
   turnSelected: (deg: number) => void;
   mirrorSelected: () => void;
   /** Whether the selection holds a wall, floor or structure whose look can change. */
@@ -246,6 +253,7 @@ export interface CanvasEditing {
   /** The look of the first selected surface. */
   surfaceLook: Appearance | undefined;
   setSurfaceLook: (look: Appearance | undefined) => void;
+  /** Moves the selection by keys; a wall sign that comes near a wall goes onto it, as in a drag. */
   nudgeSelected: (dx: number, dz: number) => void;
   /** The middle and size of an item, to frame it (null: nothing there). */
   frameOf: (id: string) => { at: FloorPoint; sizeM: number } | null;
@@ -289,6 +297,8 @@ export function useCanvasEditing(options: {
    * on the Layout tab); the items moving with it keep their place beside it.
    */
   placeTransformer?: ((p: FloorPoint) => FloorPoint) | undefined;
+  /** The site type drawn: on a parking lot a solar canopy stays over its row. */
+  siteType: DesignerSiteType;
   /** What each charger takes on the ground, by station view id. */
   chargers: ChargerBoxes;
   /** Shift+drag on the ground draws a selection box (the 2D plan view). */
@@ -308,6 +318,7 @@ export function useCanvasEditing(options: {
     standardSign,
     dims,
     placeTransformer,
+    siteType,
     chargers,
     boxSelect,
     boxTool,
@@ -326,9 +337,11 @@ export function useCanvasEditing(options: {
     id: string | null;
     shift: boolean;
     slop: number;
+    /** The selection before the press, for a press that is cancelled. */
+    before: string[];
   } | null>(null);
-  // The fingers down on the stage, to tell a second finger from a new press.
-  const touches = useRef(new Set<number>());
+  // A press on the text over the selected item that has not travelled yet.
+  const textPress = useRef<(ClientPoint & { slop: number }) | null>(null);
   // The pending long press of a finger held on an item.
   const longPress = useRef<number | null>(null);
   const stopLongPress = () => {
@@ -338,15 +351,27 @@ export function useCanvasEditing(options: {
   const items = useMemo(() => (floor == null ? {} : itemsOf(floor)), [floor]);
   const outlineOfItem = useCallback((item: FloorItem) => itemOutline(item, chargers), [chargers]);
   const pinned = useMemo(() => new Set(floor?.pinned ?? []), [floor]);
-  // Items that stay where they are: locked ones. A charger moves on every site type, always
-  // with the spaces of its EVSEs.
+  // The scene draws a parking lot's canopy over its row, whatever place the design holds.
+  const rowCanopies = useMemo(
+    () =>
+      new Set(
+        siteType === 'parking_lot'
+          ? (floor?.equipment ?? [])
+              .filter((q) => q.kind === 'solar_canopy')
+              .map((q) => `eq:${q.id}`)
+          : [],
+      ),
+    [floor, siteType],
+  );
+  // Items that stay where they are: locked ones and canopies over a row. A charger moves on
+  // every site type, always with the spaces of its EVSEs.
   const locked = useMemo(() => {
-    const out = new Set(pinned);
+    const out = new Set([...pinned, ...rowCanopies]);
     for (const q of floor?.equipment ?? []) {
       if (q.readOnly && q.kind !== 'station') out.add(`eq:${q.id}`);
     }
     return out;
-  }, [floor, pinned]);
+  }, [floor, pinned, rowCanopies]);
   // The items that select and move with an item: its group, and a charger with
   // the spaces of its EVSEs (one physical piece).
   const linked = useMemo(() => {
@@ -379,7 +404,16 @@ export function useCanvasEditing(options: {
     ),
   ];
   /** Equipment managed in its own tab that never moves here: no selection, no cursor. */
-  const fixedEquipment = (id: string): boolean => locked.has(id) && !pinned.has(id);
+  const fixedEquipment = (id: string): boolean =>
+    locked.has(id) && !pinned.has(id) && !rowCanopies.has(id);
+  /** Left out when many items are selected at once: one that never moves would hold the rest. */
+  const singleOnly = (id: string): boolean => fixedEquipment(id) || rowCanopies.has(id);
+  /** Says why a selection stays where it is; false when all of it can move. */
+  const heldInPlace = (ids: readonly string[]): boolean => {
+    if (!ids.some((id) => locked.has(id))) return false;
+    notify(ids.some((id) => rowCanopies.has(id)) ? 'rowCanopy' : 'pinned');
+    return true;
+  };
 
   const snapPoint = useCallback(
     (p: FloorPoint): FloorPoint => (snapMode === 'grid' ? snapToGrid(p) : p),
@@ -429,12 +463,17 @@ export function useCanvasEditing(options: {
     else setCursor('move');
   };
 
+  /** The nearest wall face a wall sign goes onto; null without one near. */
+  const wallNear = (e: DesignElement, skip: ReadonlySet<string>) => {
+    if (e.kind !== 'wall_sign' || floor == null) return null;
+    const walls = floor.elements.filter((o) => !skip.has(`el:${o.id}`));
+    return wallSnap(walls, e.geometry.at, WALL_SNAP_M);
+  };
+
   /** A wall sign set on the nearest wall face (unchanged without a wall near). */
   const onWall = (e: DesignElement, skip: ReadonlySet<string>): DesignElement => {
-    if (e.kind !== 'wall_sign' || floor == null) return e;
-    const walls = floor.elements.filter((o) => !skip.has(`el:${o.id}`));
-    const snap = wallSnap(walls, e.geometry.at, WALL_SNAP_M);
-    if (snap == null) return e;
+    const snap = wallNear(e, skip);
+    if (e.kind !== 'wall_sign' || snap == null) return e;
     // At 7 ft, or lower so the whole plate stays on a shorter wall.
     const mountM =
       snap.wallHeightM == null
@@ -588,9 +627,37 @@ export function useCanvasEditing(options: {
     return best?.id ?? null;
   };
 
+  /**
+   * The selected point item (a sign, a post) whose drawn outline holds the pointer: the outline is
+   * larger than the item, and a drag from anywhere in it moves the item.
+   */
+  const selectedPointAt = (at: ClientPoint): string | null => {
+    if (api == null) return null;
+    const p = canvasPoint(at);
+    const held = chosen.find((id) => {
+      const item = items[id];
+      if (item?.type !== 'element' || item.element.geometry.type !== 'point') return false;
+      const outline = outlineOf(item.element).map((q) => api.toScreen(q));
+      return (
+        outline.every((q) => q != null) &&
+        inside(
+          { x: p.x, z: p.y },
+          outline.map((q) => ({ x: q.x, z: q.y })),
+        )
+      );
+    });
+    return held ?? null;
+  };
+
   const itemAt = (at: ClientPoint, reachPx = THIN_REACH_PX): string | null => {
     const direct = directItemAt(at);
     const item = direct == null ? undefined : items[direct];
+    // Another sign, post or piece of equipment inside the outline is what was meant.
+    const small =
+      item?.type === 'equipment' ||
+      (item?.type === 'element' && item.element.geometry.type === 'point');
+    const held = small ? null : selectedPointAt(at);
+    if (held != null) return held;
     // Over the ground or an area a thin thing beside the pointer is what was meant.
     const ground = direct == null || (item?.type === 'element' && movesByHandle(item.element));
     return ground ? (thinAt(at, reachPx) ?? direct) : direct;
@@ -611,31 +678,32 @@ export function useCanvasEditing(options: {
       ? prev.filter((x) => !unit.includes(x))
       : [...prev.filter((x) => !unit.includes(x)), ...unit];
 
-  /**
-   * A second finger: the press or drag of the first ends with no change and
-   * the scene's camera takes the fingers (pinch to zoom, drag to pan).
-   */
-  const onSecondFinger = () => {
-    stopLongPress();
-    downAt.current = null;
-    if (gesture.current != null) endGesture();
+  /** The items `ids` name, as they are now. */
+  const itemsWith = (ids: readonly string[]): Record<string, FloorItem> =>
+    Object.fromEntries(ids.flatMap((id) => (items[id] ? [[id, items[id]]] : [])));
+
+  /** Begins the move of `ids` from `start`; a press on a text ends here. */
+  const startMove = (ids: readonly string[], lead: string, start: FloorPoint, copy: boolean) => {
+    textPress.current = null;
+    gesture.current = { kind: 'move', ids: [...ids], lead, start, originals: itemsWith(ids), copy };
   };
 
   const onPointerDownCapture = (e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType === 'touch') {
-      // The first finger of a new touch starts the count again, so a lost release never sticks.
-      if (e.isPrimary) touches.current.clear();
-      touches.current.add(e.pointerId);
-      if (touches.current.size > 1) {
-        onSecondFinger();
-        return;
-      }
-    }
+    downAt.current = null;
+    // Before `onTextDown`: a press on a text that went away without a release is over.
+    textPress.current = null;
     if (e.button !== 0 || api == null || floor == null) return;
     const target = e.target as HTMLElement;
     if (target.closest('[data-designer-ui]') != null || target.tagName !== 'CANVAS') return;
     const known = itemAt(e, e.pointerType === 'touch' ? THIN_REACH_TOUCH_PX : THIN_REACH_PX);
-    downAt.current = { x: e.clientX, y: e.clientY, id: known, shift: e.shiftKey, slop: slopOf(e) };
+    downAt.current = {
+      x: e.clientX,
+      y: e.clientY,
+      id: known,
+      shift: e.shiftKey,
+      slop: slopOf(e),
+      before: selection,
+    };
     stopLongPress();
     if (e.pointerType === 'touch' && known != null && !fixedEquipment(known)) {
       // A finger held still on an item: what Shift+click does, from the selection before the press.
@@ -665,7 +733,7 @@ export function useCanvasEditing(options: {
     // Shift+drag on the ground or an area of the plan view draws a selection box.
     if ((boxTool || (boxSelect && e.shiftKey)) && onGround) {
       const at = canvasPoint(e);
-      gesture.current = { kind: 'box', from: at, to: at, add: true };
+      gesture.current = { kind: 'box', from: at, to: at };
       hold();
       return;
     }
@@ -685,16 +753,10 @@ export function useCanvasEditing(options: {
     if (!groupPress) setSelection(ids);
     // Locked items select but never move: the camera keeps the drag.
     if (ids.some((id) => locked.has(id))) return;
-    gesture.current = {
-      kind: 'move',
-      ids,
-      // A charger's space leads: it is what lines up with the grid and the other spaces.
-      lead:
-        original.type === 'equipment' ? (ids.find((id) => isSpaceItem(items[id])) ?? known) : known,
-      start,
-      originals: Object.fromEntries(ids.flatMap((id) => (items[id] ? [[id, items[id]]] : []))),
-      copy: e.altKey,
-    };
+    // A charger's space leads: it is what lines up with the grid and the other spaces.
+    const lead =
+      original.type === 'equipment' ? (ids.find((id) => isSpaceItem(items[id])) ?? known) : known;
+    startMove(ids, lead, start, e.altKey);
     hold();
   };
 
@@ -726,12 +788,8 @@ export function useCanvasEditing(options: {
     const start = api.groundAt(e);
     const b = boundsOf(chosen.flatMap((id) => (items[id] ? [outlineOfItem(items[id])] : [])));
     if (start == null || b == null) return;
-    const originals = Object.fromEntries(
-      chosen.flatMap((id) => (items[id] ? [[id, items[id]]] : [])),
-    );
-    const lead = chosen[0] ?? '';
     if (kind === 'move') {
-      gesture.current = { kind: 'move', ids: [...chosen], lead, start, originals, copy: false };
+      startMove(chosen, chosen[0] ?? '', start, false);
     } else {
       const pivot = boundsMiddle(b);
       gesture.current = {
@@ -739,7 +797,7 @@ export function useCanvasEditing(options: {
         ids: [...chosen],
         pivot,
         fromDeg: degOf(pivot, start),
-        originals,
+        originals: itemsWith(chosen),
       };
     }
     downAt.current = null;
@@ -760,7 +818,33 @@ export function useCanvasEditing(options: {
     stage?.setPointerCapture(e.pointerId);
   };
 
+  const onTextDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    textPress.current = { clientX: e.clientX, clientY: e.clientY, slop: slopOf(e) };
+  };
+
+  /** Starts the move of the selection pressed at its text, once the press travels. */
+  const dragFromText = (e: React.PointerEvent<HTMLElement>) => {
+    const press = textPress.current;
+    if (press == null) return;
+    if (e.buttons === 0) {
+      textPress.current = null;
+      return;
+    }
+    if (Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) <= press.slop) return;
+    textPress.current = null;
+    const start = api?.groundAt(press);
+    if (api == null || start == null || selected == null) return;
+    if (heldInPlace(chosen)) return;
+    startMove(chosen, selected, start, e.altKey);
+    setCursor('grabbing');
+    api.holdCamera(true);
+    // The stage keeps the pointer: the text goes away while the item moves.
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
   const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    dragFromText(e);
     const down = downAt.current;
     if (
       longPress.current != null &&
@@ -807,7 +891,7 @@ export function useCanvasEditing(options: {
     const top = Math.min(b.y0, b.y1);
     const bottom = Math.max(b.y0, b.y1);
     return Object.entries(items)
-      .filter(([id]) => !fixedEquipment(id))
+      .filter(([id]) => !singleOnly(id))
       .filter(([, item]) => {
         const within = (p: FloorPoint) => {
           const s = api.toScreen(p);
@@ -821,13 +905,22 @@ export function useCanvasEditing(options: {
       .map(([id]) => id);
   };
 
-  /** A finger lifted or lost: it no longer counts toward a second finger. */
-  const onPointerEnd = (e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType === 'touch') touches.current.delete(e.pointerId);
+  /**
+   * The browser took the press, or a second finger made it a pinch of the view
+   * (`useTwoFingers`): the press and its drag are taken back, the selection too.
+   */
+  const onPointerCancel = () => {
     stopLongPress();
+    textPress.current = null;
+    const before = downAt.current?.before;
+    if (before != null) setSelection(before);
+    downAt.current = null;
+    if (gesture.current != null) endGesture();
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    stopLongPress();
+    textPress.current = null;
     const g = gesture.current;
     if (g != null) {
       if (g.kind === 'box') {
@@ -908,7 +1001,7 @@ export function useCanvasEditing(options: {
       outline: outlineOfItem(item),
       closed: true,
       handles:
-        moving != null || !turnable
+        moving != null || !turnable || locked.has(selected)
           ? []
           : [{ id: 'turn', kind: 'turn', at: { x: q.at.x, z: q.at.z - EQUIPMENT_BOX_M } }],
       measures: turnable
@@ -925,7 +1018,7 @@ export function useCanvasEditing(options: {
       texts: [],
       ghost: moving != null,
     };
-  }, [ghost, preview, current, chosen, selected, outlineOfItem]);
+  }, [ghost, preview, current, chosen, selected, outlineOfItem, locked, standardSign]);
 
   const view = useMemo((): SelectionView | null => {
     if (ghost != null || chosen.length === 0) return null;
@@ -987,10 +1080,7 @@ export function useCanvasEditing(options: {
   ) => {
     if (floor == null || chosen.length === 0) return;
     // A locked item keeps the whole selection where it is (a charger never leaves its spaces).
-    if (chosen.some((id) => locked.has(id))) {
-      notify('pinned');
-      return;
-    }
+    if (heldInPlace(chosen)) return;
     const ids = chosen;
     const next = change(items, ids);
     const changed = Object.fromEntries(
@@ -999,13 +1089,30 @@ export function useCanvasEditing(options: {
     if (Object.keys(changed).length > 0) putItems(changed);
   };
 
+  const moveSelected = (from: Record<string, FloorItem>, ids: string[], dx: number, dz: number) =>
+    applyCommit(from, { type: 'move', ids, ...onGrass(from, ids, { dx, dz }) }, locked);
+
   const nudgeSelected = (dx: number, dz: number) => {
-    changeSelection((from, ids) =>
-      applyCommit(from, { type: 'move', ids, ...onGrass(from, ids, { dx, dz }) }, locked),
-    );
+    changeSelection((from, ids) => {
+      const moved = moveSelected(from, ids, dx, dz);
+      const [id] = ids;
+      const was = id == null ? undefined : from[id];
+      const now = id == null ? undefined : moved[id];
+      if (ids.length !== 1 || id == null || was?.type !== 'element' || now?.type !== 'element') {
+        return moved;
+      }
+      // Only on the way in: on the wall the keys move it freely, also off the wall again.
+      const skip = new Set(ids);
+      if (wallNear(was.element, skip) != null) return moved;
+      return { ...moved, [id]: { type: 'element', element: onWall(now.element, skip) } };
+    });
   };
 
   const turnSelected = (deg: number) => {
+    if (refusals.turn != null) {
+      notify(refusals.turn);
+      return;
+    }
     changeSelection((from, ids) => {
       const b = boundsOf(ids.flatMap((id) => (from[id] ? [outlineOfItem(from[id])] : [])));
       if (b == null) return from;
@@ -1053,7 +1160,18 @@ export function useCanvasEditing(options: {
     ids.some((id) => pieces.has(id)) ? 'managedStations' : 'managedPower';
   /** What a person drew among the selection: it can be copied and deleted. */
   const drawnIds = chosen.filter((id) => items[id]?.type === 'element' && !pieces.has(id));
-  const refusals: { copy: Refusal | null; remove: Refusal | null } = {
+  const [only] = chosen;
+  const onlyItem = chosen.length === 1 && only != null ? items[only] : undefined;
+  const refusals: Refusals = {
+    // A battery cabinet and a panel have no turn (`keepBatteryAngles`).
+    turn:
+      onlyItem?.type !== 'equipment'
+        ? null
+        : onlyItem.equipment.kind === 'battery' || onlyItem.equipment.kind === 'panel'
+          ? 'noTurn'
+          : only != null && rowCanopies.has(only)
+            ? 'rowCanopy'
+            : null,
     copy: chosen.length === 0 || drawnIds.length > 0 ? null : managedIn(chosen),
     remove:
       chosen.length === 0 || drawnIds.some((id) => !locked.has(id))
@@ -1100,11 +1218,12 @@ export function useCanvasEditing(options: {
   const onGap = (gap: Gap, valueM: number) => {
     if (valueM < 0) return;
     const m = moveForGap(gap, valueM);
-    nudgeSelected(m.dx, m.dz);
+    changeSelection((from, ids) => moveSelected(from, ids, m.dx, m.dz));
   };
 
   const onMeasure = (id: string, value: number) => {
     if (selected == null || current == null) return;
+    if (heldInPlace([selected])) return;
     if (current.type === 'equipment') {
       if (id === 'angle') {
         putItems({
@@ -1242,17 +1361,12 @@ export function useCanvasEditing(options: {
       onPointerDownCapture,
       onPointerMove,
       onPointerUp,
-      onPointerCancel: () => {
-        stopLongPress();
-        downAt.current = null;
-        if (gesture.current != null) endGesture();
-      },
-      onPointerUpCapture: onPointerEnd,
-      onPointerCancelCapture: onPointerEnd,
+      onPointerCancel,
     },
     onHandleDown,
     onMeasure,
     onText,
+    onTextDown,
     onGap,
     ghostAt,
     place,
@@ -1271,7 +1385,7 @@ export function useCanvasEditing(options: {
       setSelection(expand(ids));
     },
     selectAll: () => {
-      setSelection(Object.keys(items).filter((id) => !fixedEquipment(id)));
+      setSelection(Object.keys(items).filter((id) => !singleOnly(id)));
     },
     pinIds,
     frameOfSelection,

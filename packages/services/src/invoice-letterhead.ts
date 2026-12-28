@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LETTERHEAD_MAX_BYTES } from '@evtivity/lib/upload-limits';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream } from '@cantoo/pdf-lib';
 import type { PDFObject } from '@cantoo/pdf-lib';
 import type { PdfInspectOptions } from './pdf-inspect.js';
@@ -14,7 +15,7 @@ import { decodePdfNames, inflatePdfStream, inspectPdf } from './pdf-inspect.js';
  * else page 1, under every later page.
  */
 
-export const LETTERHEAD_MAX_BYTES = 2 * 1024 * 1024;
+export { LETTERHEAD_MAX_BYTES };
 export const LETTERHEAD_MAX_PAGES = 2;
 /** Bytes all Flate streams of a letterhead may inflate to, summed. */
 export const LETTERHEAD_INFLATE_BUDGET_BYTES = 32 * 1024 * 1024;

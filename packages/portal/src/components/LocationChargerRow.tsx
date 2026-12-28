@@ -6,8 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRight, Plug } from 'lucide-react';
 import { PortCard, PortGrid } from '@/components/PortCard';
 import { chargerUnitQuery } from '@/lib/station-units';
-import { portDisplayStatus } from '@/lib/connector-status';
-import { evseDisplayStatus } from '@evtivity/lib/evse-status';
+import { portDisplayStatus, evseDisplayStatus } from '@evtivity/lib/charger-status';
 
 // One charger of the location page, for every case: a station without units,
 // a unit (charger box) of a station with units, or the EVSEs without a unit of

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { INVOICE_DISCOUNT_MAX_FIXED_CENTS } from '@evtivity/lib/invoice-discount';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { applyInvoiceDiscount } from '@evtivity/lib/invoice-discount';
 
@@ -26,7 +27,6 @@ export interface StoredDiscount {
 }
 
 const PERCENT = /^\d{1,3}(\.\d{1,2})?$/;
-const MAX_FIXED_CENTS = 100_000_000;
 
 /** The form values of a stored rule. */
 export function discountFormFrom(stored: StoredDiscount): DiscountForm {
@@ -53,7 +53,7 @@ export function normalizeDiscountPercent(text: string): string | null {
 /** The amount of the form (`DecimalInput`, "." as decimal separator) as cents, or null when not above 0. */
 export function discountAmountCents(text: string): number | null {
   const cents = parseMajorInputToCents(text);
-  return cents != null && cents >= 1 && cents <= MAX_FIXED_CENTS ? cents : null;
+  return cents != null && cents >= 1 && cents <= INVOICE_DISCOUNT_MAX_FIXED_CENTS ? cents : null;
 }
 
 export type DiscountErrors = Partial<Record<'percent' | 'amount' | 'label', true>>;

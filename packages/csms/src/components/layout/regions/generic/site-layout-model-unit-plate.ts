@@ -96,11 +96,12 @@ export function acPedestalUnitPlate(): EvsePlateMount {
 
 /**
  * The plate on a DC dispenser: on the front 0.12 m above the screen's center
- * (its top at 1.514 m), center 1.59 m, under the dispenser's 2.08 m top.
+ * (its top at 1.514 m), center 1.59 m, under the dispenser's 2.08 m top,
+ * on the fascia, which is 10 mm proud of the front (as the RFID pad).
  */
 export function dcDispenserUnitPlate(): EvsePlateMount {
   const d = DC_DISPENSER;
-  return { at: [0, d.screen.y + d.screen.heightM / 2 + 0.076, d.frontZ + 0.002], turnY: 0 };
+  return { at: [0, d.screen.y + d.screen.heightM / 2 + 0.076, d.frontZ + 0.01], turnY: 0 };
 }
 
 /**

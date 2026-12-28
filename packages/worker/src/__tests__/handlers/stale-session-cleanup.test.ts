@@ -77,7 +77,7 @@ vi.mock('@evtivity/database', async () => ({
   recordSessionStopRequested: mockStopRequested,
   writeCsmsSessionAudit: mockSessionAudit,
   publishOcpiSessionPush: mockOcpiSessionPush,
-  STALE_CLEANUP_IN_TRANSACTION_STATUSES: ['charging'],
+  IN_TRANSACTION_STATUSES: ['charging'],
   sessionIdleMinutesAt: (
     await vi.importActual<typeof import('../../../../database/src/lib/session-pricing.js')>(
       '../../../../database/src/lib/session-pricing.js',
@@ -303,7 +303,7 @@ describe('staleSessionCleanupHandler', () => {
     expect(log.info).not.toHaveBeenCalledWith(expect.anything(), 'Stale session cleanup complete');
   });
 
-  it('skips a session whose online station still reports its transaction (owner decision B)', async () => {
+  it('skips a session whose online station still reports its transaction', async () => {
     setStaleSessions([baseSession({ stationIsOnline: true, stillReported: true })]);
     const log = makeLog();
 

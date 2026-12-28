@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // CSMS-initiated OCPP commands offered by the Advanced Command form of the
-// station Commands tab, per OCPP version.
+// station Commands tab, per OCPP version. Messages only a station sends (OpenPeriodicEventStream,
+// Get15118EVCertificate and the like) do not belong here.
 
 import { isOcpp21OnlyAction } from '@evtivity/lib/ocpp-version';
 
@@ -19,14 +20,11 @@ export const CSMS_ACTIONS = [
   'ClearDisplayMessage',
   'ClearTariffs',
   'ClearVariableMonitoring',
-  'ClosePeriodicEventStream',
   'CostUpdated',
   'CustomerInformation',
   'DataTransfer',
   'DeleteCertificate',
-  'Get15118EVCertificate',
   'GetBaseReport',
-  'GetCertificateChainStatus',
   'GetChargingProfiles',
   'GetCompositeSchedule',
   'GetDERControl',
@@ -40,7 +38,6 @@ export const CSMS_ACTIONS = [
   'GetTariffs',
   'GetVariables',
   'InstallCertificate',
-  'OpenPeriodicEventStream',
   'PublishFirmware',
   'RequestBatterySwap',
   'RequestStartTransaction',

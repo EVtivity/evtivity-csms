@@ -28,6 +28,7 @@ vi.mock('react-i18next', () => ({
 
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import { InfrastructureDetail } from '../InfrastructureDetail';
+import { hierarchyWithStation } from '@/__tests__/helpers/load-management-tree';
 
 const STATION: CircuitStationStatus = {
   id: 'sta_phase',
@@ -85,7 +86,7 @@ function renderTable(station: CircuitStationStatus): void {
         <InfrastructureDetail
           siteId="sit_phase"
           selection={{ kind: 'station', id: station.id }}
-          hierarchy={[]}
+          hierarchy={hierarchyWithStation(station)}
           stations={[station]}
           transformers={[]}
           canWrite={false}
@@ -295,7 +296,7 @@ describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
     });
     fireEvent.focus(maxPower);
     expect(screen.getByRole('tooltip').textContent).toContain(
-      'loadManagement.formula.evseCount:{"count":2} x 22.0 kW = 44.0 kW',
+      'loadManagement.formula.evseCount:{"count":2} × 22.0 kW = 44.0 kW',
     );
     fireEvent.blur(maxPower);
     // Allocated shows its value, its calculation beside its label, then the shared

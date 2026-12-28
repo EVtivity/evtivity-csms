@@ -100,14 +100,12 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
     const [previewOpen, setPreviewOpen] = useState(false);
     const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
+    const templatePath = `/v1/notification-templates?eventType=${encodeURIComponent(eventType)}&channel=${encodeURIComponent(channel)}&language=${encodeURIComponent(language)}`;
     const templateQueryKey = ['notification-template', eventType, channel, language];
 
     const { data: template, isLoading } = useQuery({
       queryKey: templateQueryKey,
-      queryFn: () =>
-        api.get<NotificationTemplate>(
-          `/v1/notification-templates?eventType=${encodeURIComponent(eventType)}&channel=${encodeURIComponent(channel)}&language=${encodeURIComponent(language)}`,
-        ),
+      queryFn: () => api.get<NotificationTemplate>(templatePath),
       enabled: eventType !== '',
     });
 
@@ -144,21 +142,48 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
         if (onSave != null) {
           await onSave();
         }
-        const saved = {
+        const sent = {
           subject: channel === 'email' ? subject : '',
           body: channel === 'email' ? bodyHtml : bodyText,
         };
-        await api.put('/v1/notification-templates', {
+        // The API keeps the subject or body this user did not change as it is
+        // stored now, and answers with the template it stored.
+        const stored = await api.put<NotificationTemplate>('/v1/notification-templates', {
           eventType,
           channel,
           language,
-          subject: channel === 'email' ? saved.subject : null,
-          bodyHtml: saved.body,
+          subject: channel === 'email' ? sent.subject : null,
+          bodyHtml: sent.body,
+          base: {
+            subject: channel === 'email' ? baseline.subject : null,
+            bodyHtml: baseline.body,
+          },
         });
-        return saved;
+        const saved = {
+          subject: channel === 'email' ? (stored.subject ?? '') : '',
+          body: stored.bodyHtml ?? '',
+        };
+        return { sent, saved };
       },
-      onSuccess: (saved) => {
+      onMutate: () => {
+        // The message of the last try goes when a new one starts.
+        onStatusChange?.({ success: '', error: '' });
+      },
+      onSuccess: ({ sent, saved }) => {
         setBaseline(saved);
+        // What another user saved shows, unless this user typed on meanwhile.
+        const show = (sent: string, stored: string) => (current: string) =>
+          current === sent ? stored : current;
+        if (channel === 'email') {
+          setSubject(show(sent.subject, saved.subject));
+          setBodyHtml(show(sent.body, saved.body));
+        } else {
+          setBodyText(show(sent.body, saved.body));
+        }
+        // A page with settings of its own around the template says itself what was saved.
+        if (onSave == null) {
+          onStatusChange?.({ success: t('notifications.templateSaved'), error: '' });
+        }
         void queryClient.invalidateQueries({ queryKey: templateQueryKey });
         void queryClient.invalidateQueries({
           queryKey: ['audit', 'notification_template'],
@@ -196,6 +221,9 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
           subject: channel === 'email' ? subject : null,
           bodyHtml: channel === 'email' ? bodyHtml : bodyText,
         }),
+      onMutate: () => {
+        onStatusChange?.({ success: '', error: '' });
+      },
       onSuccess: () => {
         setPreviewOpen(true);
       },

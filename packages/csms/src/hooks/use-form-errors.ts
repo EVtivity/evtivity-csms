@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { getApiErrorFieldDetails } from '@/lib/api';
-import { serverFieldMessage } from '@/lib/error-message';
+import { ApiError, getApiErrorFieldDetails } from '@/lib/api';
+import { getErrorMessage, serverFieldMessage } from '@/lib/error-message';
 
 /** The part of a mutation the hook reads (`useMutation`). */
 interface FormMutation {
@@ -21,6 +22,26 @@ export interface FormErrors {
    * was changed.
    */
   saveError: unknown;
+}
+
+/**
+ * The refused fields of a failed save with the reason in the language of the page. A
+ * refusal with a code of its own and the `field` it is about gives the text of that code;
+ * its `details` are the values of the text, not fields.
+ */
+function refusedFields(error: unknown, t: TFunction): Array<[string, string]> {
+  if (error == null) return [];
+  const body = error instanceof ApiError ? error.body : null;
+  if (body != null && typeof body === 'object') {
+    const { code, field } = body as { code?: unknown; field?: unknown };
+    if (typeof field === 'string' && typeof code === 'string' && code !== 'VALIDATION_ERROR') {
+      return [[field, getErrorMessage(error, t)]];
+    }
+  }
+  return Object.entries(getApiErrorFieldDetails(error)).map(([path, message]) => [
+    path,
+    serverFieldMessage(message, t),
+  ]);
 }
 
 /**
@@ -44,7 +65,7 @@ export function useFormErrors(
     setSubmitted({ at: mutation.submittedAt, values });
   }
 
-  const refused = Object.entries(getApiErrorFieldDetails(mutation.error));
+  const refused = refusedFields(mutation.error, t);
   const unchanged = (path: string): boolean => {
     // `schedulePeriods/0/limit` belongs to the field `schedulePeriods`.
     const [field = path] = path.split('/');
@@ -56,7 +77,7 @@ export function useFormErrors(
   const serverErrors: Record<string, string> = {};
   for (const [path, message] of current) {
     const [field = path] = path.split('/');
-    serverErrors[field] ??= serverFieldMessage(message, t);
+    serverErrors[field] ??= message;
   }
   return {
     errors: { ...serverErrors, ...clientErrors },

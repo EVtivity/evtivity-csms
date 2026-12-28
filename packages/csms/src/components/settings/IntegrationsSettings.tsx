@@ -36,7 +36,7 @@ import { OcppDataPlanSettings } from '@/components/settings/OcppDataPlanSettings
 import { StorageSettings, STORAGE_TAB_PARAM } from '@/components/settings/StorageSettings';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
-import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useSettingsSave } from '@/hooks/use-settings-save';
 import {
   NumberSettingField,
@@ -71,6 +71,34 @@ function field<T extends object, K extends keyof T>(
 
 interface IntegrationsSettingsProps {
   settings: Record<string, unknown> | undefined;
+}
+
+/** The Plug and Charge form as the fields of the route, without the secret. */
+function pncBody(form: {
+  provider: string;
+  hubjectBaseUrl: string;
+  hubjectClientId: string;
+  hubjectTokenUrl: string;
+  warningDays: string;
+  criticalDays: string;
+  ocspAllowedHosts: string;
+  emaidCountry: string;
+  emaidProviderId: string;
+}) {
+  return {
+    provider: form.provider,
+    hubjectBaseUrl: form.hubjectBaseUrl,
+    hubjectClientId: form.hubjectClientId,
+    hubjectTokenUrl: form.hubjectTokenUrl,
+    expirationWarningDays: Number(form.warningDays),
+    expirationCriticalDays: Number(form.criticalDays),
+    ocspAllowedPrivateHosts: form.ocspAllowedHosts
+      .split(/[\s,]+/)
+      .map((h) => h.trim())
+      .filter((h) => h !== ''),
+    localEmaidCountry: form.emaidCountry,
+    localEmaidProviderId: form.emaidProviderId,
+  };
 }
 
 export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): React.JSX.Element {
@@ -226,7 +254,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     const v = pncSettings?.[key];
     return typeof v === 'string' || typeof v === 'number' ? String(v) : '';
   };
-  const [pnc, setPnc, takePncLoad] = useLoadedValues({
+  const [pnc, setPnc, takePncLoad, pncBase] = useLoadedValues({
     provider: pncStr('pnc.provider') || 'manual',
     hubjectBaseUrl: pncStr('pnc.hubject.baseUrl'),
     hubjectClientId: pncStr('pnc.hubject.clientId'),
@@ -447,18 +475,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const pncSaveMutation = useMutation({
-    mutationFn: (vals: {
-      provider: string;
-      hubjectBaseUrl: string;
-      hubjectClientId: string;
-      hubjectClientSecret?: string;
-      hubjectTokenUrl: string;
-      expirationWarningDays: number;
-      expirationCriticalDays: number;
-      ocspAllowedPrivateHosts: string[];
-      localEmaidCountry?: string;
-      localEmaidProviderId?: string;
-    }) => api.put('/v1/pnc/settings', vals),
+    // The edited fields only: the API keeps the others.
+    mutationFn: (vals: Partial<ReturnType<typeof pncBody>> & { hubjectClientSecret?: string }) =>
+      api.put('/v1/pnc/settings', vals),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pnc-settings'] });
     },
@@ -740,27 +759,28 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                         pncSaveMutation.reset();
                         return;
                       }
+                      const { localEmaidCountry, localEmaidProviderId, ...edited } = changedFields(
+                        pncBody(pnc),
+                        pncBody(pncBase),
+                      );
                       pncSaveMutation.mutate(
                         {
-                          provider: pncProvider,
-                          hubjectBaseUrl: pncHubjectBaseUrl,
-                          hubjectClientId: pncHubjectClientId,
-                          // Sent only when typed: the GET never returns the
-                          // stored secret (case 759), and an empty field keeps it.
-                          ...(pncHubjectClientSecret.trim() !== ''
-                            ? { hubjectClientSecret: pncHubjectClientSecret.trim() }
-                            : {}),
-                          hubjectTokenUrl: pncHubjectTokenUrl,
-                          expirationWarningDays: Number(pncWarningDays),
-                          expirationCriticalDays: Number(pncCriticalDays),
-                          ocspAllowedPrivateHosts: pncOcspAllowedHosts
-                            .split(/[\s,]+/)
-                            .map((h) => h.trim())
-                            .filter((h) => h !== ''),
+                          ...edited,
+                          // Shown with the own certificate authority only.
                           ...(pncProvider === 'local'
                             ? {
-                                localEmaidCountry: pncEmaidCountry,
-                                localEmaidProviderId: pncEmaidProviderId,
+                                ...(localEmaidCountry != null ? { localEmaidCountry } : {}),
+                                ...(localEmaidProviderId != null ? { localEmaidProviderId } : {}),
+                              }
+                            : {}),
+                          // Sent only when typed: the GET never returns the
+                          // stored secret (case 759), and an empty field keeps
+                          // it. It goes with the addresses it was typed for.
+                          ...(pncHubjectClientSecret.trim() !== ''
+                            ? {
+                                hubjectClientSecret: pncHubjectClientSecret.trim(),
+                                hubjectBaseUrl: pncHubjectBaseUrl,
+                                hubjectTokenUrl: pncHubjectTokenUrl,
                               }
                             : {}),
                         },

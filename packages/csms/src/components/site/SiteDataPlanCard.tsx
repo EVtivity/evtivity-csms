@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DATA_PLANS, isDataPlan } from '@evtivity/lib/station-data-plan';
@@ -30,7 +31,9 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('sites:write');
   const current = dataPlan ?? '';
-  const [choice, setChoice] = useState<string>(current);
+  const [{ choice }, setForm, takeNextLoad] = useLoadedValues({ choice: current }, undefined, {
+    recordId: siteId,
+  });
   const [confirmOpen, setConfirmOpen] = useState(false);
   const nextPlan: DataPlan | null = isDataPlan(choice) ? choice : null;
 
@@ -47,6 +50,7 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
   const saveMutation = useMutation({
     mutationFn: (plan: DataPlan | null) => api.patch(`/v1/sites/${siteId}`, { dataPlan: plan }),
     onSuccess: () => {
+      takeNextLoad({ choice });
       savedToast();
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['sites'] });
@@ -65,7 +69,7 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
                 id="site-data-plan"
                 value={choice}
                 onChange={(e) => {
-                  setChoice(e.target.value);
+                  setForm({ choice: e.target.value });
                 }}
               >
                 <option value="">{t('dataPlan.notSet')}</option>
@@ -112,7 +116,7 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
           <p className="text-sm font-medium">
             {t('dataPlan.site.stationsChanging', { count: impact.data.stationsChanging })}
           </p>
-        ) : impact.isError ? (
+        ) : impact.isLoadingError ? (
           <SaveError error={impact.error} />
         ) : null}
         {saveMutation.isError && <SaveError error={saveMutation.error} />}

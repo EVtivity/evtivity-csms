@@ -269,7 +269,7 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
         >
           {site.siteName}
         </EntityLink>
-        <Badge variant={STATION_LIMIT_TONE_VARIANT[tone]} className="shrink-0 normal-case">
+        <Badge variant={STATION_LIMIT_TONE_VARIANT[tone]} className="shrink-0">
           {pill}
         </Badge>
       </div>
@@ -524,7 +524,7 @@ export function LoadManagementWidget(): React.JSX.Element {
   let body: React.JSX.Element;
   if (query.isLoading) {
     body = <LoadingLogo size="inline" />;
-  } else if (query.isError || query.data == null) {
+  } else if (query.isLoadingError || query.data == null) {
     body = <ErrorState onRetry={() => void query.refetch()} />;
   } else if (query.data.sites.length === 0) {
     body = (

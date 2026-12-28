@@ -234,9 +234,23 @@ export const energyAssetItem = z
   })
   .loose();
 
-export const assetValidationError = errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR], {
-  field: z.string().optional().describe('The input to fix'),
-});
+const FIELD_TO_FIX = { field: z.string().optional().describe('The input to fix') };
+
+export const assetValidationError = errorWith(
+  'Validation error',
+  [ERROR_CODES.VALIDATION_ERROR],
+  FIELD_TO_FIX,
+);
+
+const assetWriteError = errorWith(
+  'Validation error, or a rating or phase count the connection point does not allow',
+  [
+    ERROR_CODES.VALIDATION_ERROR,
+    ERROR_CODES.ENERGY_ASSET_CHARGE_POWER_REQUIRED,
+    ERROR_CODES.ENERGY_ASSET_NEEDS_THREE_PHASES,
+  ],
+  FIELD_TO_FIX,
+);
 
 // --- Helpers ---
 
@@ -438,7 +452,7 @@ export function energyAssetRoutes(app: FastifyInstance): void {
         body: zodSchema(createAssetBody),
         response: {
           201: itemResponse(energyAssetItem),
-          400: assetValidationError,
+          400: assetWriteError,
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
           500: errorWith('Create failed', [ERROR_CODES.CREATE_FAILED]),
         },
@@ -500,7 +514,7 @@ export function energyAssetRoutes(app: FastifyInstance): void {
         body: zodSchema(updateAssetBody),
         response: {
           200: itemResponse(energyAssetItem),
-          400: assetValidationError,
+          400: assetWriteError,
           404: errorWith('Battery or solar array not found', [ERROR_CODES.ENERGY_ASSET_NOT_FOUND]),
         },
       },
@@ -539,7 +553,7 @@ export function energyAssetRoutes(app: FastifyInstance): void {
       if (body.readingTtlSeconds != null) set.readingTtlSeconds = body.readingTtlSeconds;
 
       const result = await withTreeValidation(reply, () =>
-        updateEnergyAsset({ siteId, assetId, existing, set }, loadTreeContext(request), {
+        updateEnergyAsset({ siteId, assetId, set }, loadTreeContext(request), {
           allowSimulated: apiConfig.ENERGY_ASSETS_ALLOW_SIMULATED,
         }),
       );

@@ -645,7 +645,7 @@ describe('Driver routes (operator)', () => {
     it.each([
       [404, 'DRIVER_NOT_FOUND'],
       [409, 'DRIVER_INACTIVE'],
-      [400, 'EMAIL_REQUIRED'],
+      [400, 'DRIVER_EMAIL_REQUIRED'],
       [409, 'PORTAL_ALREADY_ACTIVE'],
     ])('returns %i %s from the service', async (status, code) => {
       inviteDriverToPortalMock.mockRejectedValueOnce(new AppError('rejected', status, code));

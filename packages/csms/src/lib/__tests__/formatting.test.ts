@@ -42,6 +42,7 @@ describe('formatRatePerKwh', () => {
   it('formats a per-kWh rate with four decimals in the given currency', () => {
     expect(formatRatePerKwh(0.1234, 'USD')).toBe('$0.1234');
     expect(formatRatePerKwh(0.2, 'EUR')).toBe('€0.2000');
+    expect(formatRatePerKwh(9999.999999, 'USD')).toBe('$9,999.999999');
   });
 
   it('falls back to "CODE 0.1234" instead of throwing for an invalid currency code', () => {

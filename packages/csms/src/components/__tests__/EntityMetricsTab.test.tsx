@@ -21,14 +21,27 @@ vi.mock('@/lib/auth', () => ({
   useAuth: <T,>(select: (s: { permissions: string[] }) => T): T =>
     select({ permissions: [...perms] }),
 }));
-vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, api: { get: getMock } };
+});
 vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 vi.mock('@/components/ui/tabs', () => ({
   TabsContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('@/components/charts/StationPowerChart', () => ({ StationPowerChart: () => null }));
 vi.mock('@/components/charts/StationEnergyChart', () => ({
-  StationEnergyChart: ({ actions }: { actions: React.ReactNode }) => <div>{actions}</div>,
+  StationEnergyChart: ({
+    actions,
+    state,
+  }: {
+    actions: React.ReactNode;
+    state: { isError: boolean };
+  }) => (
+    <div data-testid="energy-chart" data-error={state.isError}>
+      {actions}
+    </div>
+  ),
 }));
 vi.mock('@/components/charts/PopularTimesChart', () => ({ PopularTimesChart: () => null }));
 vi.mock('@/components/charts/StationUptimeChart', () => ({
@@ -38,6 +51,7 @@ vi.mock('@/components/charts/RevenueChart', () => ({
   RevenueChart: () => <div>revenue-chart</div>,
 }));
 
+import { ApiError } from '@/lib/api';
 import { EntityMetricsTab } from '../EntityMetricsTab';
 
 const METRICS = {
@@ -94,6 +108,43 @@ describe('EntityMetricsTab', () => {
     expect(label.closest('.bg-card')).not.toBeNull();
     expect(screen.getAllByText('100%')[0]?.className).toContain('text-success');
     expect(screen.getByText('3/3').className).toContain('text-xs');
+  });
+
+  it('says which months the tiles cover', async () => {
+    renderTab();
+    expect(await screen.findByText('metrics.periodNote')).toBeDefined();
+  });
+
+  it('gives a failed energy history to the chart as an error, not as no data', async () => {
+    getMock.mockImplementation((url: string) =>
+      url.includes('energy-history')
+        ? Promise.reject(new Error('down'))
+        : Promise.resolve(url.endsWith('/metrics') ? METRICS : []),
+    );
+    renderTab();
+    await waitFor(() => {
+      expect(screen.getByTestId('energy-chart').getAttribute('data-error')).toBe('true');
+    });
+  });
+
+  it('says that the site is gone, with no numbers and no charts', async () => {
+    getMock.mockRejectedValue(
+      new ApiError(404, { code: 'SITE_NOT_FOUND', error: 'Site not found' }),
+    );
+    renderTab();
+    expect((await screen.findByRole('alert')).textContent).toBe('Site not found');
+    expect(screen.queryByText('metrics.uptime')).toBeNull();
+    expect(screen.queryByTestId('energy-chart')).toBeNull();
+  });
+
+  it('shows the error at every card that could not be read', async () => {
+    getMock.mockRejectedValue(new Error('down'));
+    renderTab('station');
+    expect(await screen.findByText('charts.powerKw')).toBeDefined();
+    expect(screen.getByText('charts.uptimePerDay')).toBeDefined();
+    expect(screen.getByText('charts.popularTimes')).toBeDefined();
+    // The tiles, power, uptime and popular times; the energy chart is a stub here.
+    expect(screen.getAllByTestId('error-state')).toHaveLength(4);
   });
 
   it('shows no uptime for a station without a recorded status', async () => {

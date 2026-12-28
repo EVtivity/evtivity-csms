@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isOpenReservation } from '@evtivity/lib/record-status';
 import { z } from 'zod';
 import {
   getCompanyCurrency,
@@ -81,7 +82,7 @@ type FeeRow = ReservationFeeSnapshot & {
 };
 
 function isOpen(row: { status: string }): boolean {
-  return row.status === 'active' || row.status === 'scheduled';
+  return isOpenReservation(row.status);
 }
 
 /**

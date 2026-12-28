@@ -19,6 +19,7 @@ import {
   type StoredSiteLayoutDesign,
 } from '@evtivity/lib/site-layout-design';
 import { stationsOn } from './site-changes';
+import type { KeptDraft } from './draft-store';
 import type { History, Patch } from './history';
 
 export interface ServerDesign {
@@ -28,6 +29,8 @@ export interface ServerDesign {
 
 export interface OpenedDraft {
   draft: DesignDraft;
+  /** The design as the server holds it (without a saved one, the generated drawing): what `draft` counts as saved against. */
+  saved: DesignDraft;
   /** Elements kept in the opened design that this version cannot read. */
   skipped: SkippedElement[];
   /** True when the browser's unsaved changes opened. */
@@ -38,7 +41,7 @@ export interface OpenedDraft {
    * The changes of that draft when the layout was saved again after they were
    * made: they do not open by themselves, the user opens or deletes them.
    */
-  older: { draft: DesignDraft; skipped: SkippedElement[] } | null;
+  older: KeptDraft | null;
   /** The stations the saved design holds; null without a saved design. */
   savedStations: ReadonlySet<string> | null;
   /** Why the saved design could not be read, when the generated drawing opened instead. */
@@ -79,7 +82,7 @@ export function openingDraft(
   const savedAt = now.toISOString();
   let opened: Omit<
     OpenedDraft,
-    'dirty' | 'discardBrowser' | 'older' | 'savedStations' | 'unreadable'
+    'saved' | 'dirty' | 'discardBrowser' | 'older' | 'savedStations' | 'unreadable'
   >;
   if (server.document == null) {
     opened = {
@@ -115,6 +118,7 @@ export function openingDraft(
   }
   const clean = {
     ...opened,
+    saved: opened.draft,
     dirty: false,
     discardBrowser: false,
     older: null,
@@ -132,6 +136,7 @@ export function openingDraft(
   if (changed && local.draft.baseRevision === server.revision) {
     return {
       draft: { ...local.draft, baseRevision: server.revision },
+      saved: opened.draft,
       skipped: local.skipped,
       warning: null,
       dirty: true,
@@ -145,6 +150,26 @@ export function openingDraft(
   // On the revision they are saved over, once the user opens them.
   const older = { ...local.draft, baseRevision: server.revision };
   return { ...clean, older: { draft: older, skipped: local.skipped } };
+}
+
+/**
+ * The older changes `stored` holds that still differ from the saved design, on
+ * the server's revision like `OpenedDraft.older`.
+ */
+export function olderDrafts(
+  stored: unknown,
+  opened: Pick<OpenedDraft, 'saved'>,
+  siteKey: string,
+  revision: number,
+): KeptDraft[] {
+  if (!Array.isArray(stored)) return [];
+  const saved = documentForSave(opened.saved);
+  return stored.flatMap((raw: unknown) => {
+    const read = readDraft(raw);
+    if (!read.ok || read.draft.siteKey !== siteKey) return [];
+    if (sameDesign(documentForSave(read.draft, read.skipped), saved)) return [];
+    return [{ draft: { ...read.draft, baseRevision: revision }, skipped: read.skipped }];
+  });
 }
 
 const SERVER_PLAN_ID = /^sfp_[0-9a-z]{12}$/;

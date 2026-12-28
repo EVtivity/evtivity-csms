@@ -251,12 +251,6 @@ export function EventSettingsLayout({
                     <PlainName name={eventName(t, selectedEvent)} code={selectedEvent} />
                   </h3>
                   <div className="flex items-center gap-2">
-                    {statusMessage.success !== '' && (
-                      <StatusMessage tone="success">{statusMessage.success}</StatusMessage>
-                    )}
-                    {statusMessage.error !== '' && (
-                      <StatusMessage tone="error">{statusMessage.error}</StatusMessage>
-                    )}
                     <Button
                       variant="secondary"
                       onClick={() => {
@@ -289,6 +283,12 @@ export function EventSettingsLayout({
                     )}
                   </div>
                 </div>
+                {statusMessage.success !== '' && (
+                  <StatusMessage tone="success">{statusMessage.success}</StatusMessage>
+                )}
+                {statusMessage.error !== '' && (
+                  <StatusMessage tone="error">{statusMessage.error}</StatusMessage>
+                )}
                 <Card>
                   <CardContent className="p-6 space-y-4">
                     <div className="grid gap-4 sm:grid-cols-3 items-start">

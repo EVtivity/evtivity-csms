@@ -10,6 +10,7 @@
 // `invoicePaymentStateSql`), never from a second rule. A reversed payment counts nowhere:
 // a reversal records that the money never arrived.
 
+import { AGE_BUCKETS, type AgeBucket } from '@evtivity/lib/finance-lists';
 import { standingPaymentSql } from '@evtivity/database';
 import { and, count, eq, gt, gte, inArray, isNotNull, lt, sql, type SQL } from 'drizzle-orm';
 import {
@@ -23,6 +24,8 @@ import {
   operatorStationIdSql,
 } from '@evtivity/database';
 import { inCompanyCurrency } from './company-currency.js';
+
+export { AGE_BUCKETS, type AgeBucket };
 
 /** An instant range: `since` inclusive, `until` exclusive; a missing end is open. */
 export interface FinanceRange {
@@ -473,9 +476,6 @@ async function revenueByPeriod(input: RevenueInput): Promise<RevenueRow[]> {
 }
 
 // --- Outstanding by age (D14) ---
-
-export const AGE_BUCKETS = ['notDue', 'days1To30', 'days31To60', 'days61To90', 'over90'] as const;
-export type AgeBucket = (typeof AGE_BUCKETS)[number];
 
 const DAY_MS = 24 * 3600_000;
 

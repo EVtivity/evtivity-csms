@@ -409,7 +409,7 @@ describe('PATCH /sites/:siteId/panels/:panelId', () => {
     expect(args.clearSubPanelPhases).toBe(true);
   });
 
-  it('drops the phase connections of a panel turned three-phase', async () => {
+  it('leaves the phase connections of a panel turned three-phase to the writer', async () => {
     results([{ ...panelRow, voltageV: 120, phaseConnections: 'L1' }], []);
     h.updatePanel.mockResolvedValue({ ...panelRow, phases: 3 });
     const res = await send('PATCH', `/sites/${SITE}/panels/pnl_a`, { phases: 3 });
@@ -417,7 +417,8 @@ describe('PATCH /sites/:siteId/panels/:panelId', () => {
     // No count row: 0 circuits.
     expect(res.json<{ circuitCount: number }>().circuitCount).toBe(0);
     const args = h.updatePanel.mock.calls[0]?.[0] as { set: Record<string, unknown> };
-    expect(args.set['phaseConnections']).toBeNull();
+    expect(args.set).toMatchObject({ phases: 3 });
+    expect(args.set).not.toHaveProperty('phaseConnections');
   });
 
   it('keeps the capacity and phase connections on a rename', async () => {

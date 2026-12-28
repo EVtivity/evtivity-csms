@@ -13,7 +13,7 @@ import {
 } from '@evtivity/database';
 import { outagesRecordedFrom } from '@evtivity/services/port-outages';
 import { hideInvisibleUsers } from '../lib/user-management-scope.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { neviDowntimeListSort } from '../lib/sorts/nevi-downtime-list-sort.js';
@@ -103,31 +103,59 @@ const neviExcludedDowntimeItem = z
   })
   .loose();
 
+// A field left out keeps its stored value, null clears it.
 const upsertStationDataBody = z.object({
-  operatorName: z.string().max(255).optional(),
-  operatorAddress: z.string().max(500).optional(),
-  operatorPhone: z.string().max(50).optional(),
-  operatorEmail: z.string().max(255).optional(),
-  installationCost: z.string().optional().describe('Installation cost as a decimal string'),
-  gridConnectionCost: z.string().optional().describe('Grid connection cost as a decimal string'),
+  operatorName: z.string().max(255).nullable().optional(),
+  operatorAddress: z.string().max(500).nullable().optional(),
+  operatorPhone: z.string().max(50).nullable().optional(),
+  operatorEmail: z.string().max(255).nullable().optional(),
+  installationCost: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Installation cost as a decimal string'),
+  gridConnectionCost: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Grid connection cost as a decimal string'),
   maintenanceCostAnnual: z
     .string()
+    .nullable()
     .optional()
     .describe('Annual maintenance cost as a decimal string'),
-  maintenanceCostYear: z.number().int().optional().describe('Year the maintenance cost applies to'),
-  derCapacityKw: z.string().optional().describe('Distributed energy resource capacity in kW'),
-  derCapacityKwh: z.string().optional().describe('Distributed energy resource capacity in kWh'),
+  maintenanceCostYear: z
+    .number()
+    .int()
+    .nullable()
+    .optional()
+    .describe('Year the maintenance cost applies to'),
+  derCapacityKw: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Distributed energy resource capacity in kW'),
+  derCapacityKwh: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Distributed energy resource capacity in kWh'),
   derType: z
     .string()
     .max(100)
+    .nullable()
     .optional()
     .describe('Type of distributed energy resource (e.g. solar, battery)'),
   programParticipation: z
     .array(z.string().max(100))
     .max(50)
+    .nullable()
     .optional()
     .describe('List of NEVI program names the station participates in'),
 });
+const STATION_DATA_FIELDS = Object.keys(upsertStationDataBody.shape) as Array<
+  keyof z.infer<typeof upsertStationDataBody>
+>;
 
 const createExcludedDowntimeBody = z.object({
   stationId: ID_PARAMS.stationId.describe('Station ID'),
@@ -175,6 +203,10 @@ function downtimeAudit(row: DowntimeRow): Record<string, unknown> {
     notes: row.notes,
   };
 }
+
+const downtimeParams = z.object({
+  id: z.coerce.number().int().min(1).describe('Excluded downtime ID'),
+});
 
 export function neviRoutes(app: FastifyInstance): void {
   // List NEVI station data
@@ -238,9 +270,12 @@ export function neviRoutes(app: FastifyInstance): void {
     '/nevi/station-data/:stationId',
     {
       onRequest: [authorizeStationWrite('reports:write')],
+      preValidation: [refuseUnmeantFields(upsertStationDataBody)],
       schema: {
         tags: ['NEVI'],
         summary: 'Create or update NEVI data for a station',
+        description:
+          'Writes the fields it names. A field left out keeps its stored value, null clears it.',
         operationId: 'upsertNeviStationData',
         security: [{ bearerAuth: [] }],
         body: zodSchema(upsertStationDataBody),
@@ -270,42 +305,31 @@ export function neviRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const [previous] = await db
-        .select()
-        .from(neviStationData)
-        .where(eq(neviStationData.stationId, stationId));
+      // Only what was sent is written, and the audit compares it with the row as locked.
+      const sent = Object.fromEntries(
+        STATION_DATA_FIELDS.filter((key) => body[key] !== undefined).map((key) => [key, body[key]]),
+      ) as Partial<typeof neviStationData.$inferInsert>;
+      const { previous, row } = await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(neviStationData)
+          .values({ ...sent, stationId })
+          .onConflictDoNothing({ target: neviStationData.stationId })
+          .returning();
+        if (created != null) return { previous: null, row: created };
+        const ofStation = eq(neviStationData.stationId, stationId);
+        const [locked] = await tx.select().from(neviStationData).where(ofStation).for('update');
+        const [updated] = await tx
+          .update(neviStationData)
+          .set({ ...sent, updatedAt: sql`now()` })
+          .where(ofStation)
+          .returning();
+        return { previous: locked ?? null, row: updated };
+      });
 
-      const values = {
-        stationId,
-        operatorName: body.operatorName ?? null,
-        operatorAddress: body.operatorAddress ?? null,
-        operatorPhone: body.operatorPhone ?? null,
-        operatorEmail: body.operatorEmail ?? null,
-        installationCost: body.installationCost ?? null,
-        gridConnectionCost: body.gridConnectionCost ?? null,
-        maintenanceCostAnnual: body.maintenanceCostAnnual ?? null,
-        maintenanceCostYear: body.maintenanceCostYear ?? null,
-        derCapacityKw: body.derCapacityKw ?? null,
-        derCapacityKwh: body.derCapacityKwh ?? null,
-        derType: body.derType ?? null,
-        programParticipation: body.programParticipation ?? null,
-        updatedAt: sql`now()`,
-      };
-
-      const [row] = await db
-        .insert(neviStationData)
-        .values(values)
-        .onConflictDoUpdate({
-          target: neviStationData.stationId,
-          set: values,
-        })
-        .returning();
-
-      // Changed NEVI fields only (all of them on the first save).
+      // Changed NEVI fields only.
       const before: Record<string, unknown> = {};
       const after: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(values)) {
-        if (key === 'stationId' || key === 'updatedAt') continue;
+      for (const [key, value] of Object.entries(sent)) {
         const prev = previous == null ? null : (previous as Record<string, unknown>)[key];
         if (JSON.stringify(prev ?? null) !== JSON.stringify(value ?? null)) {
           before[key] = prev ?? null;
@@ -467,6 +491,7 @@ export function neviRoutes(app: FastifyInstance): void {
         summary: 'Update an excluded downtime record',
         operationId: 'updateNeviExcludedDowntime',
         security: [{ bearerAuth: [] }],
+        params: zodSchema(downtimeParams),
         body: zodSchema(updateExcludedDowntimeBody),
         response: {
           200: itemResponse(neviExcludedDowntimeItem),
@@ -569,6 +594,7 @@ export function neviRoutes(app: FastifyInstance): void {
         summary: 'Delete an excluded downtime record',
         operationId: 'deleteNeviExcludedDowntime',
         security: [{ bearerAuth: [] }],
+        params: zodSchema(downtimeParams),
         response: {
           200: successResponse,
           404: errorWith('Downtime not found', [ERROR_CODES.DOWNTIME_NOT_FOUND]),

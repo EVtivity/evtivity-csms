@@ -6,10 +6,11 @@ import { Badge } from '@/components/ui/badge';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { type UnitBudgetUnit } from './unit-budget-types';
 import { FactPair } from './FactPair';
+import { continuousLoadOrDefault, continuousLoadTerm } from './continuous-load';
 
 /**
  * The facts of one unit in two columns: its kind, its fuse rating and phases
- * (or its power). The limit profiles of its EVSEs show on the station pane.
+ * (or its power) and the share of it that load management uses. The limit profiles of its EVSEs show on the station pane.
  */
 export function UnitBody({ unit }: { unit: UnitBudgetUnit }): React.JSX.Element {
   const { t } = useTranslation();
@@ -48,6 +49,13 @@ export function UnitBody({ unit }: { unit: UnitBudgetUnit }): React.JSX.Element 
             {unit.budget == null
               ? t('common.na')
               : `${formatNumberUpTo(unit.budget.maxPowerKw ?? 0, 2)} kW`}
+          </FactPair>
+        )}
+        {unit.budget != null && (
+          <FactPair label={t('loadManagement.continuousLoad')}>
+            <span data-testid="unit-budget-continuous-load">
+              {continuousLoadTerm(t, continuousLoadOrDefault(unit.budget.continuousLoad))}
+            </span>
           </FactPair>
         )}
       </div>

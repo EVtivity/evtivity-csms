@@ -15,7 +15,8 @@ import { Label } from '@/components/ui/label';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useToast } from '@/components/ui/toast';
 import { RecalculateButton } from '@/components/recalculate-button';
-import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { toZonedInput } from '@evtivity/lib/timezone';
@@ -49,17 +50,21 @@ interface Totals {
 export function RecalculateElectricityCostAction({
   siteId,
   siteName,
+  timezone,
   size = 'sm',
 }: {
   siteId: string;
   siteName: string;
+  /** The time zone of the site, which its days are in; on a page of the site it is known. */
+  timezone?: string | null | undefined;
   size?: 'default' | 'sm';
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const canEditSites = useHasPermission('sites:write');
-  const today = toZonedInput(new Date(), useUserTimezone()).slice(0, 10);
+  const pageTimezone = useUserTimezone();
+  const today = toZonedInput(new Date(), timezone ?? pageTimezone).slice(0, 10);
   const [open, setOpen] = useState(false);
   const [replace, setReplace] = useState(false);
   const [from, setFrom] = useState('');
@@ -73,8 +78,17 @@ export function RecalculateElectricityCostAction({
     enabled: open && replace && daysValid,
     staleTime: 0,
   });
-  // The question names the number, so nothing is replaced before it is known.
-  const ready = !replace || (daysValid && stored.data != null && !stored.isFetching);
+  // The question names the number, so nothing is replaced before it is known, nor on an old one.
+  const countFailed = stored.isLoadingError || stored.isRefetchError;
+  const blockedReason = !replace
+    ? null
+    : !daysValid
+      ? t('sites.electricityCostReplaceDays')
+      : stored.isFetching
+        ? t('sites.electricityCostCounting')
+        : countFailed || stored.data == null
+          ? t('sites.electricityCostCountUnknown')
+          : null;
 
   const mutation = useMutation({
     mutationFn: async (): Promise<Totals> => {
@@ -118,14 +132,16 @@ export function RecalculateElectricityCostAction({
             ? t('sites.electricityCostRecalculated', { count: result.updated })
             : result.replaced > 0
               ? t('sites.electricityCostReplacedTitle')
-              : t('sites.electricityCostRecalculateNone'),
+              : result.kept > 0
+                ? t('sites.electricityCostKeptTitle')
+                : t('sites.electricityCostRecalculateNone'),
         ...(description !== '' ? { description } : {}),
         variant: result.updated + result.replaced > 0 ? 'success' : 'default',
       });
     },
     onError: (err: unknown) => {
       toast({
-        title: err instanceof ApiError ? err.message : t('common.error'),
+        title: getErrorMessage(err, t),
         variant: 'destructive',
       });
     },
@@ -165,8 +181,9 @@ export function RecalculateElectricityCostAction({
         }
         variant={replace ? 'destructive' : 'default'}
         isPending={mutation.isPending}
+        confirmDisabledReason={blockedReason}
         onConfirm={() => {
-          if (ready) mutation.mutate();
+          mutation.mutate();
           return false;
         }}
       >
@@ -193,8 +210,17 @@ export function RecalculateElectricityCostAction({
                 errors={{ to: daysValid ? undefined : t('sites.electricityCostReplaceDays') }}
               />
             </div>
-            {daysValid && stored.isError && <SaveError error={stored.error} />}
-            {daysValid && stored.data != null && (
+            {daysValid && stored.isFetching && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {blockedReason}
+              </p>
+            )}
+            {daysValid && !stored.isFetching && countFailed && (
+              <SaveError>
+                {getErrorMessage(stored.error, t)} {blockedReason}
+              </SaveError>
+            )}
+            {daysValid && !countFailed && stored.data != null && (
               <InfoNote tone="warning">
                 {t('sites.electricityCostReplaceQuestion', { count: stored.data.sessions })}
               </InfoNote>

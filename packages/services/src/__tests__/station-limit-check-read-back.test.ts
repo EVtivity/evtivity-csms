@@ -60,7 +60,9 @@ function makeRun(
     steps: LIMIT_CHECK_STEP_IDS.map((id) => emptyStep(id)),
     pendingClears: [],
     known: [],
-    persist: vi.fn(),
+    persist: vi.fn(() => Promise.resolve()),
+    lostSends: [],
+    renew: vi.fn(() => Promise.resolve({ cancelled: false })),
   };
 }
 

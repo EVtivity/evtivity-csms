@@ -11,3 +11,5 @@ packages/api/openapi.json
 docs-passages.json
 # Golden text of the invoice renderer, compared byte for byte.
 packages/services/src/__tests__/fixtures/invoice-golden/**/*.json
+# Files made for a test, wrong ones on purpose.
+**/flows/**/files/

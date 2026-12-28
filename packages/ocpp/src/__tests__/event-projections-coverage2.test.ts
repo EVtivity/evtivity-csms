@@ -130,6 +130,10 @@ const mockApplyReservationCancellation = vi.fn().mockResolvedValue({
 });
 const mockNotifyReservationDriver = vi.fn().mockResolvedValue(undefined);
 const mockMarkLimitChecksOutOfDate = vi.fn().mockResolvedValue(true);
+const mockPushFreeVendOnReady = vi.fn().mockResolvedValue(false);
+vi.mock('@evtivity/services/free-vend-push', () => ({
+  pushFreeVendOnReady: (...args: unknown[]) => mockPushFreeVendOnReady(...args) as unknown,
+}));
 vi.mock('@evtivity/services/station-limit-check-marks', () => ({
   markStationLimitChecksOutOfDate: (...args: unknown[]) =>
     mockMarkLimitChecksOutOfDate(...args) as unknown,
@@ -284,9 +288,7 @@ vi.mock('@evtivity/database', async () => ({
     '../../../database/src/lib/station-status.js',
   )),
   // The real driver availability rule (station-watch alert).
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/driver-availability.js',
-  )),
+  ...(await vi.importActual<Record<string, unknown>>('@evtivity/lib/charger-status/sql')),
   // The real station-watch check, running on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/station-watch.js')),
   // The real session pricing writes (tariff snapshot, segments, final cost),
@@ -1022,50 +1024,6 @@ describe('Event projections - coverage round 2', () => {
       expect(cmds.every((c) => (c[1] as string).includes('ChangeConfiguration'))).toBe(true);
     });
 
-    it('re-pushes free-vend variables on boot for 2.1', async () => {
-      mockIsSiteFreeVend.mockResolvedValue(true);
-      planProtocol = 'ocpp2.1';
-      await setup();
-      setupSqlResults(
-        STA,
-        [{ onboarding_status: 'accepted' }],
-        [],
-        [], // reset the status report timestamps (new ordering epoch)
-        [], // UPDATE firmware_state (a reboot ends an install)
-        [], // SELECT charging_stations FOR UPDATE (availability lock)
-        [], // availability recompute
-        [{ site_id: null }],
-        [{ ocpp_protocol: 'ocpp2.1' }],
-      );
-      await emit('ocpp.BootNotification', 'CS-1', {});
-      const cmds = (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
-        (c) => c[0] === 'ocpp_commands' && (c[1] as string).includes('SetVariables'),
-      );
-      expect(cmds.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('re-pushes free-vend keys on boot for 1.6', async () => {
-      mockIsSiteFreeVend.mockResolvedValue(true);
-      planProtocol = 'ocpp1.6';
-      await setup();
-      setupSqlResults(
-        STA,
-        [{ onboarding_status: 'accepted' }],
-        [],
-        [], // reset the status report timestamps (new ordering epoch)
-        [], // UPDATE firmware_state (a reboot ends an install)
-        [], // SELECT charging_stations FOR UPDATE (availability lock)
-        [], // availability recompute
-        [{ site_id: null }],
-        [{ ocpp_protocol: 'ocpp1.6' }],
-      );
-      await emit('ocpp.BootNotification', 'CS-1', {});
-      const cmds = (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
-        (c) => c[0] === 'ocpp_commands' && (c[1] as string).includes('ChangeConfiguration'),
-      );
-      expect(cmds.length).toBeGreaterThanOrEqual(1);
-    });
-
     it('config-push errors are swallowed (fail-open warn)', async () => {
       mockGetDataPlanValues.mockRejectedValueOnce(new Error('settings down'));
       await setup();
@@ -1305,6 +1263,56 @@ describe('Event projections - coverage round 2', () => {
       setupSqlResults(STA);
       await emit('station.Ready', 'CS-1', { stationDbId: 'sta_0001', afterBoot: true });
       expect(inventoryReports.request).toHaveBeenCalledWith('sta_0001', 'boot');
+    });
+  });
+
+  describe('Free Vend template of a connecting station', () => {
+    const connectedAt = '2026-12-27T12:00:00.000Z';
+    beforeEach(() => {
+      mockPushFreeVendOnReady.mockClear();
+    });
+
+    it('is handed over once per connection without a boot, and once per accepted boot', async () => {
+      await setup();
+      const at = new Date(connectedAt);
+      setupSqlResults(STA);
+      await emit('station.Ready', 'CS-1', {
+        stationDbId: 'sta_0001',
+        afterBoot: false,
+        connectedAt,
+      });
+      expect(mockPushFreeVendOnReady.mock.calls).toEqual([
+        ['sta_0001', { connectedAt: at, bootAt: null }, mockPubSub],
+      ]);
+      mockPushFreeVendOnReady.mockClear();
+      setupSqlResults(STA);
+      await emit('station.Ready', 'CS-1', {
+        stationDbId: 'sta_0001',
+        afterBoot: true,
+        connectedAt,
+      });
+      expect(mockPushFreeVendOnReady).not.toHaveBeenCalled();
+      setupSqlResults(STA);
+      await emit('station.BootAccepted', 'CS-1', { stationDbId: 'sta_0001', connectedAt });
+      expect(mockPushFreeVendOnReady.mock.calls).toEqual([
+        ['sta_0001', { connectedAt: at, bootAt: expect.any(Date) }, mockPubSub],
+      ]);
+    });
+
+    it('drains the queue at the accepted boot, for what the station refused before it', async () => {
+      await setup();
+      setupSqlResults(STA);
+      await emit('station.BootAccepted', 'CS-1', { stationDbId: 'sta_0001', connectedAt });
+      expect(sqlCalls.some((c) => c.strings.join('?').includes("SET status = 'sent'"))).toBe(true);
+    });
+
+    it('never holds or fails the projection', async () => {
+      await setup();
+      mockPushFreeVendOnReady.mockRejectedValueOnce(new Error('db down'));
+      setupSqlResults(STA);
+      await expect(
+        emit('station.Ready', 'CS-1', { stationDbId: 'sta_0001', afterBoot: false, connectedAt }),
+      ).resolves.not.toThrow();
     });
   });
 

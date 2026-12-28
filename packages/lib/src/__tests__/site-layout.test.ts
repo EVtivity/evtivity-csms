@@ -623,6 +623,18 @@ describe('site layout power equipment', () => {
 describe('site types', () => {
   const lot = effectiveLayoutSettings(null);
 
+  it('gives a street up to 100 chargers on each side, the stations it has', () => {
+    const at = (stations: number) => {
+      const s = effectiveLayoutSettings({ ...lot, siteType: 'curbside' }, [], stations);
+      return [s.chargersLeft, s.chargersRight];
+    };
+    expect(at(99)).toEqual([50, 49]);
+    expect(at(150)).toEqual([75, 75]);
+    expect(at(201)).toEqual([100, 100]);
+    const oneSide = { ...lot, siteType: 'curbside' as const, chargersLeft: 100 };
+    expect(effectiveLayoutSettings(oneSide, [], 150).chargersRight).toBe(50);
+  });
+
   it('lists the spots of each row per site type', () => {
     expect(layoutRowLengths(lot)).toEqual([10, 10]);
     expect(layoutRowLengths({ ...lot, siteType: 'office_retail', chargers: 12 })).toEqual([12]);

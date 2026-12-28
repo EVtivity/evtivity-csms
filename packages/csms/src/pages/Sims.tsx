@@ -40,9 +40,9 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { LoadingLogo } from '@/components/loading-logo';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
-import { api, ApiError } from '@/lib/api';
-import { API_BASE_URL } from '@/lib/config';
-import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
+import { api } from '@/lib/api';
+import { downloadApiFile } from '@/lib/csv-download';
+import { csvTableProblem, readCsvTable } from '@/lib/csv-parse';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
@@ -58,21 +58,6 @@ interface SimImportResult {
 
 /** The columns the import reads; the export-only columns are ignored. */
 const IMPORT_COLUMNS = ['iccid', 'imsi', 'label', 'notes', 'stationId'] as const;
-
-function download(url: string, filename: string): Promise<void> {
-  return fetch(url, { credentials: 'include' })
-    .then(async (res) => {
-      if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-      return res.blob();
-    })
-    .then((blob) => {
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(link.href);
-    });
-}
 
 /**
  * The SIM inventory. The page follows the SIM features (a SIM provider or
@@ -173,7 +158,7 @@ function SimsList(): React.JSX.Element {
   function handleExport(): void {
     // Export CSV exports the list with the search and the filters on screen.
     const query = simExportQuery(search, filters);
-    download(`${API_BASE_URL}/v1/sims/export${query ? `?${query}` : ''}`, 'sims.csv').catch(
+    downloadApiFile(`/v1/sims/export${query ? `?${query}` : ''}`, 'sims.csv').catch(
       (err: unknown) => {
         toast({ title: getErrorMessage(err, t), variant: 'destructive' });
       },
@@ -181,11 +166,9 @@ function SimsList(): React.JSX.Element {
   }
 
   function handleDownloadTemplate(): void {
-    download(`${API_BASE_URL}/v1/sims/export/template`, 'sims-template.csv').catch(
-      (err: unknown) => {
-        toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-      },
-    );
+    downloadApiFile('/v1/sims/export/template', 'sims-template.csv').catch((err: unknown) => {
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+    });
   }
 
   function handleImportFile(e: React.ChangeEvent<HTMLInputElement>): void {
@@ -193,20 +176,15 @@ function SimsList(): React.JSX.Element {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = readCsvText(event.target?.result as string);
-      const lines = text.trim().split('\n');
-      const header = lines[0];
-      if (!header) return;
-      const columns = parseCsvLine(header);
-      const rows = lines.slice(1).map((line) => {
-        const parts = parseCsvLine(line);
-        const row: Record<string, unknown> = {};
-        for (const column of IMPORT_COLUMNS) {
-          const index = columns.indexOf(column);
-          row[column] = (index >= 0 ? parts[index] : undefined) || undefined;
-        }
-        return row;
-      });
+      const table = readCsvTable(event.target?.result as string);
+      const problem = csvTableProblem(table);
+      if (problem != null) {
+        toast({ title: t(problem, { filename: file.name }), variant: 'destructive' });
+        return;
+      }
+      const rows = table.rows.map((row) =>
+        Object.fromEntries(IMPORT_COLUMNS.map((column) => [column, row[column] || undefined])),
+      );
       setImportRows(rows);
       setImportFilename(file.name);
       setUpdateExisting(false);

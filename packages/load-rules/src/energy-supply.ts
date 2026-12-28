@@ -34,7 +34,7 @@ export const ENERGY_ASSET_READING_TTL_RANGE = { min: 15, max: 600, default: 120 
 /**
  * A reading lifetime at or below this gives no credit, seconds: the credit
  * profile ends one station clock margin (60 s) before the reading, and a credit
- * shorter than one load management cycle (10 s) is not sent.
+ * of one load management cycle (10 s) or less is not sent.
  */
 export const ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS = 70;
 

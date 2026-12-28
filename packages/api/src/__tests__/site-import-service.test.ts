@@ -98,12 +98,20 @@ const mockUnits = vi.hoisted(() => ({
   featureOn: vi.fn(),
 }));
 
+const mockClearFreeVendCache = vi.hoisted(() => vi.fn());
+const mockClearAutochargeCache = vi.hoisted(() => vi.fn());
 const mockMarkStationMoved = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const mockHandOffSim = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
 
+// No maintenance window covers a station here (integration 287 has one).
+vi.mock('@evtivity/services/maintenance-finish', () => ({
+  loadCoveredStations: vi.fn(() => Promise.resolve(new Set())),
+}));
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   markStationMoved: mockMarkStationMoved,
+  clearFreeVendCache: mockClearFreeVendCache,
+  clearAutochargeCache: mockClearAutochargeCache,
   handOffStationSimAttachments: mockHandOffSim,
   setStationUsesUnits: mockUnits.setStationUsesUnits,
   stationUnitsFeatureOnInTx: mockUnits.featureOn,
@@ -344,23 +352,15 @@ describe('importSitesCsv', () => {
 
   it('creates site when updateExisting is false and site does not exist', async () => {
     // Transaction flow for a new site with a station, EVSE, and connector:
-    // 1. tx.select (site lookup) -> not found
-    // 2. tx.insert (site create) -> returns site
-    // 3. tx.select (station lookup) -> not found
-    // 4. tx.insert (station create) -> returns station
-    // 5. tx.select (EVSE lookup) -> not found
-    // 6. tx.insert (EVSE create) -> returns EVSE
-    // 7. tx.select (connector lookup) -> not found
-    // 8. tx.insert (connector create) -> returns connector
     setupDbResults(
-      [], // site lookup: not found
-      [{ id: 'site-1' }], // site insert
-      [], // station lookup: not found
-      [{ id: 'station-1' }], // station insert
-      [], // EVSE lookup: not found
-      [{ id: 'evse-1' }], // EVSE insert
-      [], // connector lookup: not found
-      [], // connector insert
+      [],
+      [],
+      [{ id: 'site-1' }],
+      [{ id: 'station-1' }],
+      [],
+      [{ id: 'evse-1' }],
+      [],
+      [],
     );
 
     const result = await importSitesCsv(
@@ -415,23 +415,15 @@ describe('importSitesCsv', () => {
   it('upserts site when updateExisting is true', async () => {
     const now = new Date();
     // Transaction flow with updateExisting=true (post case-insensitive fix):
-    // 1. tx.select (ilike duplicate-name pre-check) -> not found, so site is new
-    // 2. tx.insert (site insert) -> returns new site
-    // 3. tx.select (the station's previous site) -> not found
-    // 4. tx.insert (station upsert) -> returns station
-    // 4. tx.select (EVSE lookup) -> not found
-    // 5. tx.insert (EVSE create) -> returns EVSE
-    // 6. tx.select (connector lookup) -> not found
-    // 7. tx.insert (connector create) -> returns connector
     setupDbResults(
-      [], // ilike duplicate check: not found
-      [{ id: 'site-1', createdAt: now, updatedAt: now }], // site insert (created)
-      [], // the station's previous site: none (new station)
-      [{ id: 'station-1', createdAt: now, updatedAt: now }], // station upsert (created)
-      [], // EVSE lookup: not found
-      [{ id: 'evse-1' }], // EVSE insert
-      [], // connector lookup: not found
-      [], // connector insert
+      [],
+      [],
+      [{ id: 'site-1', createdAt: now, updatedAt: now }],
+      [{ id: 'station-1', createdAt: now, updatedAt: now }],
+      [],
+      [{ id: 'evse-1' }],
+      [],
+      [],
     );
 
     const result = await importSitesCsv(
@@ -455,16 +447,6 @@ describe('importSitesCsv', () => {
     expect(result.errors).toEqual([]);
   });
 
-  it('skips null rows in the input array', async () => {
-    // A site-only row plus a hole; the hole is skipped, the site is created.
-    setupDbResults([], [{ id: 'site-1' }]);
-
-    const result = await importSitesCsv([null as never, { siteName: 'Only Site' }], false);
-
-    expect(result.sitesCreated).toBe(1);
-    expect(result.errors).toEqual([]);
-  });
-
   it('writes a created audit row when an actor is provided and a new site is inserted', async () => {
     setupDbResults([], [{ id: 'site-1', name: 'Audited Site' }]);
 
@@ -483,8 +465,6 @@ describe('importSitesCsv', () => {
 
   it('updates an existing site and writes an updated audit row when updateExisting and actor given', async () => {
     const existing = { id: 'site-1', name: 'Existing' };
-    // 1. site lookup -> found
-    // 2. site update returning -> updated row
     setupDbResults([existing], [{ id: 'site-1', name: 'Existing', updatedAt: new Date() }]);
 
     const result = await importSitesCsv([{ siteName: 'Existing' }], true, {
@@ -565,20 +545,17 @@ describe('importSitesCsv', () => {
     );
 
     expect(result.evsesCreated).toBe(0);
-    expect(result.errors).toEqual([
-      'Site "Mine" already exists, skipped',
-      'Row 1: station "CS-U" cannot be imported',
-    ]);
+    expect(result.errors).toEqual(['Row 1: station "CS-U" cannot be imported']);
   });
 
   it('lets a restricted operator update its own station', async () => {
     const created = new Date('2026-01-01T00:00:00Z');
     const updated = new Date('2026-02-01T00:00:00Z');
     setupDbResults(
-      [{ id: 'sit_allowed', name: 'Mine' }], // site lookup
-      [{ id: 'sit_allowed', name: 'Mine' }], // site update
-      [{ id: 'station-a', siteId: 'sit_allowed' }], // station in the allowed site
-      [{ id: 'station-a', createdAt: created, updatedAt: updated }], // upsert
+      [{ id: 'sit_allowed', name: 'Mine' }],
+      [{ id: 'station-a', siteId: 'sit_allowed' }],
+      [{ id: 'sit_allowed', name: 'Mine' }],
+      [{ id: 'station-a', createdAt: created, updatedAt: updated }],
     );
 
     const result = await importSitesCsv(
@@ -593,20 +570,14 @@ describe('importSitesCsv', () => {
   });
 
   it('resolves a vendor by case-insensitive name and reuses the cache across stations', async () => {
-    // 1. site lookup -> not found
-    // 2. site insert -> site-1
-    // 3. vendor lookup -> found
-    // 4. station insert (CS-001) -> station-1
-    // 5. site lookup again? no. Two stations share the vendor name; second uses cache.
-    // 4. station CS-001 insert (updateExisting false path uses select-then-insert)
     setupDbResults(
-      [], // site lookup
-      [{ id: 'site-1' }], // site insert
-      [{ id: 'vnd_1' }], // vendor lookup -> found
-      [], // station CS-001 lookup: not found
-      [{ id: 'station-1' }], // station CS-001 insert
-      [], // station CS-002 lookup: not found (vendor from cache, no lookup)
-      [{ id: 'station-2' }], // station CS-002 insert
+      [],
+      [{ id: 'vnd_1' }],
+      [],
+      [{ id: 'site-1' }],
+      [{ id: 'station-1' }],
+      [],
+      [{ id: 'station-2' }],
     );
 
     const result = await importSitesCsv(
@@ -622,13 +593,7 @@ describe('importSitesCsv', () => {
   });
 
   it('records an error when a referenced vendor is not found', async () => {
-    setupDbResults(
-      [], // site lookup
-      [{ id: 'site-1' }], // site insert
-      [], // vendor lookup -> empty
-      [], // station lookup: not found
-      [{ id: 'station-1' }], // station insert
-    );
+    setupDbResults([], [], [{ id: 'site-1' }], [], [{ id: 'station-1' }]);
 
     const result = await importSitesCsv(
       [{ siteName: 'Site', stationId: 'CS-001', stationVendor: 'Ghost Vendor' }],
@@ -642,10 +607,10 @@ describe('importSitesCsv', () => {
     const created = new Date('2026-01-01T00:00:00Z');
     const updated = new Date('2026-02-01T00:00:00Z');
     setupDbResults(
-      [], // site ilike pre-check: not found
-      [{ id: 'site-1', createdAt: created, updatedAt: created }], // site insert (created)
-      [{ siteId: 'site-0' }], // the station's previous site
-      [{ id: 'station-1', createdAt: created, updatedAt: updated }], // station upsert -> UPDATED
+      [],
+      [{ siteId: 'site-0' }],
+      [{ id: 'site-1', createdAt: created, updatedAt: created }],
+      [{ id: 'station-1', createdAt: created, updatedAt: updated }],
     );
 
     await importSitesCsv([{ siteName: 'Moved', stationId: 'CS-001' }], true);
@@ -660,10 +625,10 @@ describe('importSitesCsv', () => {
     const previous = { id: 'station-1', stationId: 'CS-001', siteId: 'site-0' };
     const after = { ...previous, siteId: 'site-1', createdAt: created, updatedAt: updated };
     setupDbResults(
-      [], // site ilike pre-check: not found
-      [{ id: 'site-1', createdAt: created, updatedAt: created }], // site insert (created)
-      [previous], // the station before the import
-      [after], // station upsert
+      [],
+      [previous],
+      [{ id: 'site-1', createdAt: created, updatedAt: created }],
+      [after],
     );
     const actor = { actor: 'operator' as const, actorUserId: 'usr_1' };
     const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -676,6 +641,9 @@ describe('importSitesCsv', () => {
       log as never,
     );
 
+    // The next start follows Free Vend and Autocharge of the new site.
+    expect(mockClearFreeVendCache).toHaveBeenCalled();
+    expect(mockClearAutochargeCache).toHaveBeenCalled();
     // The SIM history so far stays with the old site.
     expect(mockHandOffSim).toHaveBeenCalledWith(
       'station-1',
@@ -700,12 +668,7 @@ describe('importSitesCsv', () => {
   it('audits a station the import creates', async () => {
     const now = new Date('2026-01-01T00:00:00Z');
     const station = { id: 'station-9', stationId: 'CS-009', siteId: 'site-1' };
-    setupDbResults(
-      [], // site ilike pre-check: not found
-      [{ id: 'site-1', createdAt: now, updatedAt: now }], // site insert
-      [], // no station with that id yet
-      [station], // station insert
-    );
+    setupDbResults([], [], [{ id: 'site-1', createdAt: now, updatedAt: now }], [station]);
 
     await importSitesCsv([{ siteName: 'New', stationId: 'CS-009' }], false, {
       actor: 'operator',
@@ -729,10 +692,10 @@ describe('importSitesCsv', () => {
     const created = new Date('2026-01-01T00:00:00Z');
     const updated = new Date('2026-02-01T00:00:00Z');
     setupDbResults(
-      [], // site ilike pre-check: not found
-      [{ id: 'site-1', createdAt: created, updatedAt: created }], // site insert (created)
-      [], // the station's previous site: none (new station)
-      [{ id: 'station-1', createdAt: created, updatedAt: updated }], // station upsert -> UPDATED
+      [],
+      [],
+      [{ id: 'site-1', createdAt: created, updatedAt: created }],
+      [{ id: 'station-1', createdAt: created, updatedAt: updated }],
     );
 
     const result = await importSitesCsv(
@@ -748,8 +711,8 @@ describe('importSitesCsv', () => {
     const now = new Date();
     return [
       [], // site ilike pre-check: not found
-      [{ id: 'site-1', createdAt: now, updatedAt: now }], // site insert
       [], // the station's previous site: none (new station)
+      [{ id: 'site-1', createdAt: now, updatedAt: now }], // site insert
       [{ id: 'station-1', createdAt: now, updatedAt: now }], // station upsert (created)
       [
         {
@@ -841,14 +804,14 @@ describe('importSitesCsv', () => {
   it('updates an existing EVSE and connector with maxCurrentAmps when updateExisting is true', async () => {
     const now = new Date();
     setupDbResults(
-      [], // site ilike pre-check: not found
-      [{ id: 'site-1', createdAt: now, updatedAt: now }], // site insert
-      [], // the station's previous site: none (new station)
-      [{ id: 'station-1', createdAt: now, updatedAt: now }], // station upsert (created)
-      [{ id: 'evse-1' }], // EVSE lookup -> found
-      [], // EVSE update (no returning needed)
-      [{ id: 'conn-1' }], // connector lookup -> found
-      [], // connector update
+      [],
+      [],
+      [{ id: 'site-1', createdAt: now, updatedAt: now }],
+      [{ id: 'station-1', createdAt: now, updatedAt: now }],
+      [{ id: 'evse-1' }],
+      [],
+      [{ id: 'conn-1' }],
+      [],
     );
 
     const result = await importSitesCsv(
@@ -911,9 +874,9 @@ describe('Uses Station Units column', () => {
 
   it('refuses a value other than true, false or empty and still imports the other rows', async () => {
     setupDbResults(
-      [], // site lookup
-      [{ id: 'site-1', createdAt: now, updatedAt: now }], // site insert
-      [], // CS-OK does not exist
+      [],
+      [],
+      [{ id: 'site-1', createdAt: now, updatedAt: now }],
       [{ id: 'station-ok', usesUnits: false, createdAt: now, updatedAt: now }],
     );
     const result = await importSitesCsv(
@@ -931,8 +894,8 @@ describe('Uses Station Units column', () => {
   it('turns the switch on for a new station while the setting is on', async () => {
     setupDbResults(
       [],
+      [],
       [{ id: 'site-1', createdAt: now, updatedAt: now }],
-      [], // new station
       [{ id: 'station-1', usesUnits: false, createdAt: now, updatedAt: now }],
     );
     const result = await importSitesCsv(
@@ -971,9 +934,9 @@ describe('Uses Station Units column', () => {
     const previous = { id: 'station-1', stationId: 'CS-1', siteId: 'site-1', usesUnits: true };
     setupDbResults(
       [{ id: 'site-1', name: 'Site A' }],
-      [{ id: 'site-1' }],
       [previous],
-      [{ n: 0 }], // no units
+      [{ id: 'site-1' }],
+      [{ n: 0 }],
       [{ ...previous, createdAt: now, updatedAt: later }],
     );
     const result = await importSitesCsv(
@@ -990,12 +953,7 @@ describe('Uses Station Units column', () => {
 
   it('refuses false for a station that has units, and the station keeps its switch', async () => {
     const previous = { id: 'station-1', stationId: 'CS-1', siteId: 'site-1', usesUnits: true };
-    setupDbResults(
-      [{ id: 'site-1', name: 'Site A' }],
-      [{ id: 'site-1' }],
-      [previous],
-      [{ n: 2 }], // two units
-    );
+    setupDbResults([{ id: 'site-1', name: 'Site A' }], [previous], [{ n: 2 }], [{ id: 'site-1' }]);
     const result = await importSitesCsv(
       [{ siteName: 'Site A', stationId: 'CS-1', stationModel: 'New', stationUsesUnits: 'false' }],
       true,
@@ -1034,11 +992,11 @@ describe('Uses Station Units column', () => {
     mockUnits.featureOn.mockResolvedValue(false);
     setupDbResults(
       [],
+      [],
+      [],
       [{ id: 'site-1', createdAt: now, updatedAt: now }],
-      [], // CS-ON is new: refused before any write
-      [], // CS-OFF is new
       [{ id: 'station-off', usesUnits: false, createdAt: now, updatedAt: now }],
-      [], // CS-EMPTY is new
+      [],
       [{ id: 'station-empty', usesUnits: false, createdAt: now, updatedAt: now }],
     );
     const result = await importSitesCsv(
@@ -1065,8 +1023,8 @@ describe('Uses Station Units column', () => {
     const previous = { id: 'station-1', stationId: 'CS-UNITS', siteId: 'site-1', usesUnits: true };
     setupDbResults(
       [{ id: 'site-1', name: 'Site A' }],
-      [{ id: 'site-1' }],
       [previous],
+      [{ id: 'site-1' }],
       [{ ...previous, createdAt: now, updatedAt: later }],
     );
     // A station that already uses units keeps true, also while the setting reads off.
@@ -1094,7 +1052,7 @@ describe('model and serial number a station reported', () => {
   };
 
   it('refuses a row that changes the reported model and writes nothing of the station', async () => {
-    setupDbResults([{ id: 'site-1', name: 'Site A' }], [{ id: 'site-1' }], [previous]);
+    setupDbResults([{ id: 'site-1', name: 'Site A' }], [previous], [{ id: 'site-1' }]);
     const result = await importSitesCsv(
       [{ siteName: 'Site A', stationId: 'CS-1', stationModel: 'Other' }],
       true,
@@ -1106,7 +1064,7 @@ describe('model and serial number a station reported', () => {
   });
 
   it('refuses a row that changes the reported serial number', async () => {
-    setupDbResults([{ id: 'site-1', name: 'Site A' }], [{ id: 'site-1' }], [previous]);
+    setupDbResults([{ id: 'site-1', name: 'Site A' }], [previous], [{ id: 'site-1' }]);
     const result = await importSitesCsv(
       [{ siteName: 'Site A', stationId: 'CS-1', stationSerialNumber: 'SN-X' }],
       true,

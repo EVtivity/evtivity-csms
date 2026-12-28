@@ -1,23 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PLUGGED_IN_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { centsFromMajorUnits } from '@evtivity/lib/pricing-engine';
 import { ApiError } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 
-export const CABLE_DETECTED_STATUSES = [
-  'preparing',
-  'ev_connected',
-  'occupied',
-  'charging',
-  'suspended_ev',
-  'suspended_evse',
-  // OCPP 1.6 post-stop state: cable still plugged in. Equivalent to 'occupied' on 2.1.
-  'finishing',
-];
-
 export function isCableDetected(status: string | null): boolean {
-  return status != null && CABLE_DETECTED_STATUSES.includes(status);
+  return isStatusIn(PLUGGED_IN_STATUSES, status);
 }
 
 export interface QrTransactionLimits {

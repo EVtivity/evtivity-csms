@@ -49,10 +49,10 @@ describe('formatDurationMinutes', () => {
   it.each([
     [0, '0m'],
     [59, '59m'],
-    [60, '1h'],
+    [60, '1h 0m'],
     [61, '1h 1m'],
     [150, '2h 30m'],
-    [180, '3h'],
+    [180, '3h 0m'],
   ])('%i -> %s', (minutes, expected) => {
     expect(formatDurationMinutes(minutes)).toBe(expected);
   });

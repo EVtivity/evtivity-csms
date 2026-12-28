@@ -270,7 +270,7 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
   const {
     data: credentials,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: PASSKEYS_KEY,

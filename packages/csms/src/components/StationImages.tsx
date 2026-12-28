@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_IMAGE_MAX_BYTES } from '@evtivity/lib/upload-limits';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +18,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { FileViewerDialog, type ViewerFile } from '@/components/FileViewerDialog';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
@@ -50,8 +52,6 @@ interface StationImagesProps {
 }
 
 /** Raster images only: the API refuses SVG and re-encodes every upload. */
-/** The station image limit of the API (10 MB). */
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const STATION_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp';
 
 export function StationImages({ stationId }: StationImagesProps): React.JSX.Element {
@@ -74,7 +74,6 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   );
   const [deleteTarget, setDeleteTarget] = useState<StationImage | null>(null);
   const [driverVisiblePending, setDriverVisiblePending] = useState<boolean | null>(null);
-  const [captionValue, setCaptionValue] = useState('');
   const [newTag, setNewTag] = useState('');
 
   const queryKey = ['stations', stationId, 'images'];
@@ -82,7 +81,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   const {
     data: images = [],
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey,
@@ -90,6 +89,13 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   });
 
   const selectedImage = images[selectedIndex] ?? null;
+
+  // A caption that is being typed stays when the pictures are read again.
+  const [{ caption: captionValue }, setCaption, takeNextCaption] = useLoadedValues(
+    { caption: selectedImage?.caption ?? '' },
+    undefined,
+    { recordId: String(selectedImage?.id ?? '') },
+  );
 
   // Fetch main image URL when selected index changes
   useEffect(() => {
@@ -113,11 +119,6 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
         setMainImageLoading(false);
       });
   }, [selectedImage?.id, stationId]);
-
-  // Sync caption value when selected image changes
-  useEffect(() => {
-    setCaptionValue(selectedImage?.caption ?? '');
-  }, [selectedImage?.id, selectedImage?.caption]);
 
   // Fetch thumbnail URLs lazily
   useEffect(() => {
@@ -180,7 +181,9 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
 
   // A first look before the upload; the API checks the content.
   function isStationImage(file: File): boolean {
-    return STATION_IMAGE_ACCEPT.split(',').includes(file.type) && file.size <= MAX_IMAGE_BYTES;
+    return (
+      STATION_IMAGE_ACCEPT.split(',').includes(file.type) && file.size <= STATION_IMAGE_MAX_BYTES
+    );
   }
 
   async function handleUpload(files: FileList): Promise<void> {
@@ -248,10 +251,16 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     const trimmed = captionValue.trim();
     const current = selectedImage.caption ?? '';
     if (trimmed === current) return;
+    takeNextCaption({ caption: captionValue });
     updateMutation.mutate({
       imageId: selectedImage.id,
       body: { caption: trimmed === '' ? null : trimmed },
     });
+  }
+
+  /** The API applies the difference from the shown tags: a tag another user added stays. */
+  function updateTags(image: StationImage, tags: string[]): void {
+    updateMutation.mutate({ imageId: image.id, body: { tags, base: { tags: image.tags } } });
   }
 
   function handleAddTag(): void {
@@ -261,15 +270,16 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
       setNewTag('');
       return;
     }
-    const updatedTags = [...selectedImage.tags, tag];
-    updateMutation.mutate({ imageId: selectedImage.id, body: { tags: updatedTags } });
+    updateTags(selectedImage, [...selectedImage.tags, tag]);
     setNewTag('');
   }
 
   function handleRemoveTag(tag: string): void {
     if (selectedImage == null) return;
-    const updatedTags = selectedImage.tags.filter((t) => t !== tag);
-    updateMutation.mutate({ imageId: selectedImage.id, body: { tags: updatedTags } });
+    updateTags(
+      selectedImage,
+      selectedImage.tags.filter((t) => t !== tag),
+    );
   }
 
   function handleToggleDriverVisible(checked: boolean): void {
@@ -479,7 +489,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
               id="img-caption"
               value={captionValue}
               onChange={(e) => {
-                setCaptionValue(e.target.value);
+                setCaption({ caption: e.target.value });
               }}
               onBlur={canWrite ? handleCaptionBlur : undefined}
               readOnly={!canWrite}

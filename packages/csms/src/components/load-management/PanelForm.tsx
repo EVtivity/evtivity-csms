@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { BREAKER_RATING_MAX_AMPS } from '@evtivity/lib/electrical-limits';
 import { useState, useEffect, useMemo } from 'react';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -17,8 +19,8 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
+import { requiredError, wholeNumberError } from '@/lib/field-checks';
 import { api } from '@/lib/api';
-import { FieldLabel } from './FieldHint';
 import {
   PANEL_VOLTAGES,
   SUB_PANEL_PHASE_CONNECTIONS,
@@ -28,12 +30,11 @@ import {
   type ContinuousLoad,
 } from '@evtivity/load-rules/load-allocation';
 import { formatNumber } from '@/lib/formatting';
-import { getErrorMessage } from '@/lib/error-message';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { useSavedToast } from '@/components/saved-message';
 import {
   flattenPanelNodes,
   parentPanelIds,
-  refusedField,
   type TransformerItem,
   type TreeNode,
 } from './load-management-types';
@@ -50,7 +51,7 @@ import {
   useSiteContinuousLoadDefault,
 } from './continuous-load';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface PanelStatus {
@@ -103,6 +104,19 @@ export function transformerOptionsFor(
   });
 }
 
+/** The fields as typed. */
+interface PanelValues {
+  name: string;
+  parentPanelId: string | null;
+  breakerRatingAmps: string;
+  voltageV: number;
+  phases: number;
+  safetyMarginKw: string;
+  oversubscriptionRatio: string;
+  phaseConnections: string | null;
+  continuousPercent: string;
+}
+
 export function PanelForm({
   siteId,
   panel,
@@ -117,49 +131,55 @@ export function PanelForm({
   const savedToast = useSavedToast();
   const isEdit = panel != null;
 
-  const [name, setName] = useState('');
-  const [parentPanelId, setParentPanelId] = useState<string | null>(null);
-  const [breakerRatingAmps, setBreakerRatingAmps] = useState(200);
-  const [voltageV, setVoltageV] = useState(240);
-  const [phases, setPhases] = useState(1);
-  const [safetyMarginKw, setSafetyMarginKw] = useState('0');
-  const [oversubscriptionRatio, setOversubscriptionRatio] = useState('1');
-  const [phaseConnections, setPhaseConnections] = useState<string | null>(null);
-  const [transformerId, setTransformerId] = useState<string | null>(null);
-  const [continuousPercent, setContinuousPercent] = useState('');
+  // The tab reads its records again every 5 seconds: an edited field stays.
+  const [form, setForm, , base] = useLoadedValues<PanelValues>(
+    {
+      name: panel?.name ?? '',
+      parentPanelId: panel == null ? (defaultParentPanelId ?? null) : null,
+      breakerRatingAmps: String(panel?.breakerRatingAmps ?? 200),
+      voltageV: panel?.voltageV ?? 240,
+      phases: panel?.phases ?? 1,
+      safetyMarginKw: String(panel?.safetyMarginKw ?? 0),
+      oversubscriptionRatio: String(panel?.oversubscriptionRatio ?? 1),
+      phaseConnections: panel?.phaseConnections ?? null,
+      continuousPercent: panel != null ? continuousLoadInput(panel) : '',
+    },
+    undefined,
+    { recordId: open ? (panel?.id ?? 'new') : 'closed' },
+  );
+  const {
+    name,
+    parentPanelId,
+    breakerRatingAmps,
+    voltageV,
+    phases,
+    safetyMarginKw,
+    oversubscriptionRatio,
+    phaseConnections,
+    continuousPercent,
+  } = form;
+  const set = fieldSetter(setForm);
+  const setName = set('name');
+  const setParentPanelId = set('parentPanelId');
+  const setBreakerRatingAmps = set('breakerRatingAmps');
+  const setVoltageV = set('voltageV');
+  const setPhases = set('phases');
+  const setSafetyMarginKw = set('safetyMarginKw');
+  const setOversubscriptionRatio = set('oversubscriptionRatio');
+  const setPhaseConnections = set('phaseConnections');
+  const setContinuousPercent = set('continuousPercent');
+  // Undefined until the user picks one: the stored link shows, also when the
+  // transformers load after the form opened.
+  const [pickedTransformerId, setPickedTransformerId] = useState<string | null | undefined>();
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const defaultPercent = useSiteContinuousLoadDefault(siteId);
 
   useEffect(() => {
-    if (open) {
-      if (panel != null) {
-        setName(panel.name);
-        setParentPanelId(null);
-        setBreakerRatingAmps(panel.breakerRatingAmps);
-        setVoltageV(panel.voltageV);
-        setPhases(panel.phases);
-        setSafetyMarginKw(String(panel.safetyMarginKw));
-        setOversubscriptionRatio(String(panel.oversubscriptionRatio));
-        setPhaseConnections(panel.phaseConnections ?? null);
-        setContinuousPercent(continuousLoadInput(panel));
-        setTransformerId(transformers.find((tx) => tx.panelIds.includes(panel.id))?.id ?? null);
-      } else {
-        setName('');
-        setParentPanelId(defaultParentPanelId ?? null);
-        setTransformerId(null);
-        setBreakerRatingAmps(200);
-        setVoltageV(240);
-        setPhases(1);
-        setSafetyMarginKw('0');
-        setOversubscriptionRatio('1');
-        setPhaseConnections(null);
-        setContinuousPercent('');
-      }
-      setHasSubmitted(false);
-    }
-    // The transformer list refetches with the tab; only opening the form
-    // (or another panel) resets the fields.
-  }, [open, panel, defaultParentPanelId]);
+    if (!open) return;
+    setPickedTransformerId(undefined);
+    setHasSubmitted(false);
+    mutation.reset();
+  }, [open, panel?.id]);
 
   // A new panel picks its parent; an existing one keeps it (the panel PATCH
   // does not move a panel), so its form shows no parent select.
@@ -183,6 +203,12 @@ export function PanelForm({
     () => transformerOptionsFor(transformers, effectiveParentId),
     [transformers, effectiveParentId],
   );
+  const transformerId =
+    pickedTransformerId !== undefined
+      ? pickedTransformerId
+      : isEdit
+        ? (transformers.find((tx) => tx.panelIds.includes(panel.id))?.id ?? null)
+        : null;
   // A link the options no longer offer (a new parent) is dropped.
   const selectedTransformerId =
     transformerId != null && transformerOptions.some((tx) => tx.id === transformerId)
@@ -191,39 +217,48 @@ export function PanelForm({
   const showPhaseConnections = isSubPanelPhaseConnectionAllowed(phases, parentPhases);
 
   const continuousLoad = continuousLoadOfInput(continuousPercent, defaultPercent);
+  // A text that is no number counts as empty here, so the capacity below never shows NaN.
+  const breakerAmps = Number(breakerRatingAmps) || 0;
   const maxContinuousKw = computeMaxContinuousKw(
-    breakerRatingAmps,
+    breakerAmps,
     voltageV,
     phases,
     continuousLoad.percent,
   );
 
+  const panelBody = (values: PanelValues) => ({
+    name: values.name,
+    breakerRatingAmps: Number(values.breakerRatingAmps),
+    voltageV: values.voltageV,
+    phases: values.phases,
+    continuousLoadPercent: continuousLoadValue(values.continuousPercent),
+    safetyMarginKw: Number(values.safetyMarginKw),
+    oversubscriptionRatio: Number(values.oversubscriptionRatio),
+    // On edit, null clears the feeding phases (the load counts on every
+    // parent phase).
+    ...(isSubPanelPhaseConnectionAllowed(values.phases, parentPhases) &&
+    values.phaseConnections != null
+      ? { phaseConnections: values.phaseConnections }
+      : isEdit
+        ? { phaseConnections: null }
+        : {}),
+  });
+
   const mutation = useMutation({
     mutationFn: async () => {
-      const body = {
-        name,
-        ...(isEdit ? {} : { parentPanelId }),
-        breakerRatingAmps,
-        voltageV,
-        phases,
-        continuousLoadPercent: continuousLoadValue(continuousPercent),
-        safetyMarginKw: Number(safetyMarginKw),
-        oversubscriptionRatio: Number(oversubscriptionRatio),
-        // On edit, null clears the feeding phases (the load counts on every
-        // parent phase).
-        ...(showPhaseConnections && phaseConnections != null
-          ? { phaseConnections }
-          : isEdit
-            ? { phaseConnections: null }
-            : {}),
-        // On edit, null clears the link.
-        ...(selectedTransformerId != null || isEdit
-          ? { transformerId: selectedTransformerId }
-          : {}),
-      };
       if (isEdit) {
-        return api.patch(`/v1/sites/${siteId}/panels/${panel.id}`, body);
+        return api.patch(`/v1/sites/${siteId}/panels/${panel.id}`, {
+          ...changedFields(panelBody(form), panelBody(base)),
+          // Null clears the link; an untouched field sends nothing: the
+          // transformers may not be loaded, or another user linked it meanwhile.
+          ...(pickedTransformerId !== undefined ? { transformerId: selectedTransformerId } : {}),
+        });
       }
+      const body = {
+        ...panelBody(form),
+        parentPanelId,
+        ...(selectedTransformerId != null ? { transformerId: selectedTransformerId } : {}),
+      };
       return api.post(`/v1/sites/${siteId}/panels`, body);
     },
     onSuccess: () => {
@@ -235,12 +270,21 @@ export function PanelForm({
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
+    const nameError = requiredError(t, name);
+    if (nameError != null) errors.name = nameError;
+    const breakerError = wholeNumberError(t, breakerRatingAmps, 1, BREAKER_RATING_MAX_AMPS);
+    if (breakerError != null) errors.breakerRatingAmps = breakerError;
     if (!isPanelVoltageAllowed(voltageV, phases)) {
       errors.voltageV = t('loadManagement.threePhaseVoltageHint');
     }
     const percentError = continuousLoadError(continuousPercent, t);
     if (percentError != null) errors.continuousLoadPercent = percentError;
-    const marginError = safetyMarginError(t, safetyMarginKw, maxContinuousKw);
+    const marginError = safetyMarginError(
+      t,
+      safetyMarginKw,
+      // Without a valid breaker rating there is no capacity to compare with.
+      breakerError == null ? maxContinuousKw : null,
+    );
     if (marginError != null) errors.safetyMarginKw = marginError;
     const ratio = Number(oversubscriptionRatio);
     if (oversubscriptionRatio.trim() === '') {
@@ -255,12 +299,24 @@ export function PanelForm({
     return errors;
   }
 
-  const errors = getValidationErrors();
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(mutation, clientErrors, {
+    name,
+    parentPanelId,
+    breakerRatingAmps,
+    voltageV,
+    phases,
+    continuousLoadPercent: continuousPercent,
+    safetyMarginKw,
+    oversubscriptionRatio,
+    phaseConnections,
+    transformerId: selectedTransformerId,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     mutation.mutate();
   }
 
@@ -279,19 +335,26 @@ export function PanelForm({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit}>
           <DialogBody className="grid grid-cols-1 gap-6">
-            <FormField id="panel-name" label={t('loadManagement.panelName')}>
+            <FormField
+              id="panel-name"
+              label={t('loadManagement.panelName')}
+              error={hasSubmitted && errors.name}
+            >
               <Input
                 id="panel-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                required
               />
             </FormField>
 
             {availableParents.length > 0 && (
-              <FormField id="parent-panel" label={t('loadManagement.parentPanel')}>
+              <FormField
+                id="parent-panel"
+                label={t('loadManagement.parentPanel')}
+                error={hasSubmitted && errors.parentPanelId}
+              >
                 <Select
                   id="parent-panel"
                   value={parentPanelId ?? ''}
@@ -310,24 +373,27 @@ export function PanelForm({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="breaker-rating" label={t('loadManagement.breakerRating')}>
+              <FormField
+                id="breaker-rating"
+                label={t('loadManagement.breakerRating')}
+                error={hasSubmitted && errors.breakerRatingAmps}
+              >
                 <Input
                   id="breaker-rating"
                   type="number"
                   min={1}
                   value={breakerRatingAmps}
                   onChange={(e) => {
-                    setBreakerRatingAmps(Number(e.target.value));
+                    setBreakerRatingAmps(e.target.value);
                   }}
-                  required
                 />
               </FormField>
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="voltage"
-                  label={t('loadManagement.voltage')}
-                  {...(phases === 3 ? { hint: t('loadManagement.threePhaseVoltageHint') } : {})}
-                />
+              <FormField
+                id="voltage"
+                label={t('loadManagement.voltage')}
+                tip={phases === 3 ? t('loadManagement.threePhaseVoltageHint') : undefined}
+                error={hasSubmitted && errors.voltageV}
+              >
                 <Select
                   id="voltage"
                   value={voltageV}
@@ -337,14 +403,11 @@ export function PanelForm({
                 >
                   {PANEL_VOLTAGES.map((v) => (
                     <option key={v} value={v}>
-                      {v}V
+                      {v} V
                     </option>
                   ))}
                 </Select>
-                {hasSubmitted && errors.voltageV != null && (
-                  <FieldError>{errors.voltageV}</FieldError>
-                )}
-              </div>
+              </FormField>
             </div>
 
             <ContinuousLoadField
@@ -356,7 +419,11 @@ export function PanelForm({
             />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="phases" label={t('loadManagement.phases')}>
+              <FormField
+                id="phases"
+                label={t('loadManagement.phases')}
+                error={hasSubmitted && errors.phases}
+              >
                 <Select
                   id="phases"
                   value={phases}
@@ -390,12 +457,12 @@ export function PanelForm({
             </div>
 
             {showPhaseConnections && (
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="panel-phase-connections"
-                  label={t('loadManagement.subPanelPhaseConnections')}
-                  hint={t('loadManagement.subPanelPhaseConnectionsHint')}
-                />
+              <FormField
+                id="panel-phase-connections"
+                label={t('loadManagement.subPanelPhaseConnections')}
+                tip={t('loadManagement.subPanelPhaseConnectionsHint')}
+                error={hasSubmitted && errors.phaseConnections}
+              >
                 <Select
                   id="panel-phase-connections"
                   value={phaseConnections ?? ''}
@@ -410,26 +477,25 @@ export function PanelForm({
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             )}
 
-            <div className="grid gap-2">
-              <FieldLabel
-                htmlFor="panel-transformer"
-                label={t('loadManagement.fedByTransformer')}
-                hint={
-                  effectiveParentId == null
-                    ? t('loadManagement.fedByTransformerHelpTop')
-                    : t('loadManagement.fedByTransformerHelpSub')
-                }
-              />
+            <FormField
+              id="panel-transformer"
+              label={t('loadManagement.fedByTransformer')}
+              tip={
+                effectiveParentId == null
+                  ? t('loadManagement.fedByTransformerHelpTop')
+                  : t('loadManagement.fedByTransformerHelpSub')
+              }
+              error={hasSubmitted && errors.transformerId}
+            >
               <Select
                 id="panel-transformer"
                 value={selectedTransformerId ?? ''}
                 onChange={(e) => {
-                  setTransformerId(e.target.value || null);
+                  setPickedTransformerId(e.target.value || null);
                 }}
-                invalid={refusedField(mutation.error) === 'transformerId'}
               >
                 <option value="">{t('loadManagement.fedByTransformerNone')}</option>
                 {transformerOptions.map((tx) => (
@@ -438,7 +504,7 @@ export function PanelForm({
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
 
             <FormField
               id="oversubscription-ratio"
@@ -459,7 +525,7 @@ export function PanelForm({
                 <FormulaLabel
                   label={t('loadManagement.maxContinuousPower')}
                   tip={panelCapacityFormula(t, {
-                    breakerRatingAmps,
+                    breakerRatingAmps: breakerAmps,
                     voltageV,
                     phases,
                     continuousLoad,
@@ -476,9 +542,7 @@ export function PanelForm({
             </div>
           </DialogBody>
 
-          {mutation.isError && (
-            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
-          )}
+          {mutation.isError && <SaveError error={saveError} />}
 
           <DialogFooter>
             <CancelButton onClick={onClose} />

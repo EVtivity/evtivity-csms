@@ -43,27 +43,19 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/lib/api', () => ({
-  api: { get: getMock, patch: patchMock, put: putMock },
-  ApiError: class ApiError extends Error {
-    constructor(
-      public status: number,
-      public body: unknown,
-    ) {
-      super(`API error ${String(status)}`);
-    }
-  },
-}));
-
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, api: { get: getMock, patch: patchMock, put: putMock } };
+});
 vi.mock('@/components/GoogleMapPicker', () => ({ GoogleMapPicker: () => null }));
 // Covered by its own test (SiteAiCard.test.tsx).
 vi.mock('@/components/ai/usage/SiteAiCard', () => ({ SiteAiCard: () => null }));
 vi.mock('@/lib/timezone', () => ({
-  TIMEZONE_OPTIONS: [],
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => `date:${value}`,
 }));
 
+import { ApiError } from '@/lib/api';
 import { Tabs } from '@/components/ui/tabs';
 import { siteDimensions } from '@evtivity/lib/site-region';
 import type { SiteLayoutSettings } from '@evtivity/lib/site-layout';
@@ -99,7 +91,7 @@ const SITE = {
 
 function renderTab(
   site: SiteDetailsTabProps['site'] = SITE,
-  options: { onDelete?: () => void; deleteError?: unknown } = {},
+  options: { onDelete?: () => void; onDeleteOpen?: () => void; deleteError?: unknown } = {},
 ): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -111,6 +103,7 @@ function renderTab(
             siteId={site.id}
             googleMapsApiKey=""
             onDelete={options.onDelete ?? (() => undefined)}
+            onDeleteOpen={options.onDeleteOpen ?? (() => undefined)}
             deleteIsPending={false}
             deleteError={options.deleteError}
           />
@@ -189,6 +182,22 @@ describe('SiteDetailsTab writes', () => {
     expect(screen.queryByLabelText('sites.carbonRegion')).toBeNull();
   });
 
+  it('says why a site with stations cannot be deleted', () => {
+    renderTab({ ...SITE, stationCount: 2 });
+    const button = screen.getByRole('button', { name: 'common.delete' });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    // The button takes no mouse and no focus: the shared tooltip around it holds the reason.
+    expect(screen.getByText('sites.removeStationsFirst')).toBeTruthy();
+  });
+
+  it('forgets an earlier refusal when the delete question opens', () => {
+    const onDeleteOpen = vi.fn();
+    renderTab(SITE, { onDeleteOpen });
+    expect(onDeleteOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('common.delete'));
+    expect(onDeleteOpen).toHaveBeenCalledTimes(1);
+  });
+
   it('sends null for a field the operator emptied', async () => {
     renderTab({ ...SITE, contactEmail: 'ops@example.com', contactPhone: '555' });
     fireEvent.click(screen.getByText('common.edit'));
@@ -196,10 +205,11 @@ describe('SiteDetailsTab writes', () => {
     fireEvent.change(screen.getByLabelText('sites.contactPhone'), { target: { value: ' ' } });
     fireEvent.submit(screen.getByLabelText('common.name').closest('form') as HTMLFormElement);
     await waitFor(() => {
-      expect(patchMock).toHaveBeenCalledWith(
-        '/v1/sites/sit_1',
-        expect.objectContaining({ contactEmail: null, contactPhone: null, address: null }),
-      );
+      // Only the emptied fields: an untouched one never puts back another user's change.
+      expect(patchMock).toHaveBeenCalledWith('/v1/sites/sit_1', {
+        contactEmail: null,
+        contactPhone: null,
+      });
     });
   });
 
@@ -376,5 +386,31 @@ describe('SiteDetailsTab site type and layout summary', () => {
         expect.objectContaining({ siteType: 'curbside' }),
       );
     });
+  });
+});
+
+describe('SiteDetailsTab refusals of the server', () => {
+  it('shows a refusal at its field until the value changes', async () => {
+    patchMock.mockRejectedValueOnce(
+      new ApiError(400, {
+        error: 'body/hoursOfOperation must NOT have more than 500 characters',
+        code: 'VALIDATION_ERROR',
+        details: { hoursOfOperation: 'must NOT have more than 500 characters' },
+      }),
+    );
+    renderTab(SITE);
+    fireEvent.click(screen.getByText('common.edit'));
+    const hours = screen.getByLabelText('sites.hoursOfOperation');
+    fireEvent.change(hours, { target: { value: 'x'.repeat(501) } });
+    fireEvent.submit(hours.closest('form') as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(hours.getAttribute('aria-invalid')).toBe('true');
+    });
+    const message = document.getElementById(hours.getAttribute('aria-describedby') ?? '');
+    expect(message?.textContent).toContain('validation.');
+
+    fireEvent.change(hours, { target: { value: 'Mon-Fri' } });
+    expect(hours.getAttribute('aria-invalid')).not.toBe('true');
   });
 });

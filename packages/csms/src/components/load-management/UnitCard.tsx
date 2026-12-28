@@ -33,11 +33,11 @@ export function UnitCard({
   const { t } = useTranslation();
   const [editOpen, setEditOpen] = useState(false);
   const unitsQuery = useStationUnits(siteId, station);
-  if (unitsQuery.isLoading || unitsQuery.isError) {
+  if (unitsQuery.isLoading || unitsQuery.isLoadingError) {
     return (
       <Card data-testid="infrastructure-detail">
         <CardContent className="pt-6">
-          {unitsQuery.isError ? (
+          {unitsQuery.isLoadingError ? (
             <ErrorState
               onRetry={() => {
                 void unitsQuery.refetch();

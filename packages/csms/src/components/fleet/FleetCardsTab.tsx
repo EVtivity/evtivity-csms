@@ -181,7 +181,12 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
   const query = new URLSearchParams({ page: String(page), limit: String(pageSize) });
   if (search !== '') query.set('search', search);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['fleets', fleetId, 'cards', page, pageSize, search],
     queryFn: () =>
       api.get<{ data: FleetCard[]; total: number }>(

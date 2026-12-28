@@ -312,4 +312,28 @@ describe('StationSimulate', () => {
     });
     expect(postMock).toHaveBeenCalledWith('/v1/css/actions/comeOnline', { stationId: 'CS-1' });
   });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    'warns of an unknown token only when no vehicle holds it (known: %s)',
+    async (known, warns) => {
+      getMock.mockImplementation((path) =>
+        Promise.resolve(path.startsWith('/v1/vehicles/') ? { known } : { data: [], total: 0 }),
+      );
+      renderTab('ocpp2.1', true, 'occupied');
+      enterToken('VID:92D50A693F80');
+      fireEvent.click(screen.getByRole('button', { name: 'simulate.startCharging' }));
+      await waitFor(() => {
+        expect(postMock).toHaveBeenCalled();
+      });
+      expect(getMock).toHaveBeenCalledWith('/v1/vehicles/known-id?value=VID%3A92D50A693F80');
+      expect(toastMock.mock.calls.flat()).toEqual(
+        warns
+          ? expect.arrayContaining([{ title: 'simulate.tokenNotFound' }])
+          : expect.not.arrayContaining([{ title: 'simulate.tokenNotFound' }]),
+      );
+    },
+  );
 });

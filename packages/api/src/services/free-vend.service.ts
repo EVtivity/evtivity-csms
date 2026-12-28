@@ -12,7 +12,6 @@ import {
   stationConfigurations,
   chargingStations,
   writeAudit,
-  clearFreeVendCache,
 } from '@evtivity/database';
 import {
   FREE_VEND_OCPP_21_VARIABLES,
@@ -22,9 +21,14 @@ import {
 } from '@evtivity/lib';
 import type { ConfigTemplateVariable, FreeVendRestoreKey16 } from '@evtivity/lib';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
-import { pushTemplateToSiteStations } from '../lib/config-push.js';
+import { templateProtocolCondition } from '@evtivity/services/config-push';
+import {
+  endOpenFreeVendPushes,
+  expireQueuedFreeVendValues,
+  pushFreeVendSwitch,
+} from '@evtivity/services/free-vend-push';
+import { invalidateFreeVendCaches } from '../lib/station-site-invalidation.js';
 import { publishOcpiLocationPush } from '../lib/ocpi-location-push.js';
-import { templateProtocolCondition } from '../lib/template-protocols.js';
 
 type SiteRow = typeof sites.$inferSelect;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -168,7 +172,9 @@ function restoreTemplates(
  * Off: the restore templates (created with the documented defaults for a site
  * turned on before they existed) push authorization back. Each switch locks
  * the site row, so two switches at once create one set of templates. The
- * pushes run after the commit and reach the online stations of each protocol.
+ * pushes run after the commit and reach the online stations of each protocol;
+ * a station that connects later gets the free vend template from the OCPP
+ * server (`pushFreeVendOnReady`).
  */
 export async function setSiteFreeVend(
   site: SiteRow,
@@ -285,9 +291,18 @@ export async function setSiteFreeVend(
 
     const [updated] = await tx
       .update(sites)
-      .set({ ...changes, freeVendEnabled: enabled, updatedAt: new Date() })
+      .set({
+        ...changes,
+        freeVendEnabled: enabled,
+        // Database time after the site lock: the pushes since then are this switch's.
+        freeVendSwitchedAt: sql`clock_timestamp()`,
+        updatedAt: new Date(),
+      })
       .where(eq(sites.id, current.id))
       .returning();
+    // What an earlier switch still has to send must not reach a station after this one.
+    await endOpenFreeVendPushes(tx, { ...current, ...changes });
+    if (!enabled) await expireQueuedFreeVendValues(tx, current.id, { ...current, ...changes });
     await writeAudit(
       { table: siteAuditLog, idColumn: 'site_id' },
       {
@@ -302,22 +317,28 @@ export async function setSiteFreeVend(
       tx,
       log,
     );
-    return { wasEnabled: current.freeVendEnabled, pushTemplate21, pushTemplate16 };
+    return {
+      wasEnabled: current.freeVendEnabled,
+      switchedAt: updated?.freeVendSwitchedAt ?? null,
+      pushTemplate21,
+      pushTemplate16,
+    };
   });
 
-  clearFreeVendCache();
+  // Before the answer and the pushes: no process prices or frees by the old value.
+  await invalidateFreeVendCaches(log);
   // The OCPI location tells partners whether charging is free.
   if (outcome.wasEnabled !== enabled) await publishOcpiLocationPush(site.id, null, log);
 
   // Outside the transaction: the pushes dispatch OCPP commands. The 2.1 and
   // 1.6 pushes reach disjoint station sets, so they run in parallel.
+  const push = async (templateId: string | null): Promise<string> =>
+    templateId == null || outcome.switchedAt == null
+      ? ''
+      : pushFreeVendSwitch(site.id, templateId, enabled, outcome.switchedAt);
   const [pushId21, pushId16] = await Promise.all([
-    outcome.pushTemplate21 != null
-      ? pushTemplateToSiteStations(outcome.pushTemplate21, site.id)
-      : Promise.resolve(''),
-    outcome.pushTemplate16 != null
-      ? pushTemplateToSiteStations(outcome.pushTemplate16, site.id)
-      : Promise.resolve(''),
+    push(outcome.pushTemplate21),
+    push(outcome.pushTemplate16),
   ]);
   return { pushId21, pushId16 };
 }

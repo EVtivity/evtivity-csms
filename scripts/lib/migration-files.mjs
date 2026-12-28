@@ -88,6 +88,31 @@ export function migrationFileProblems(contents) {
   return problems;
 }
 
+const DEADLOCK_DETECTED = '40P01';
+const DEADLOCK_ATTEMPTS = 10;
+
+/**
+ * Applies one migration file, again when PostgreSQL ended it for a deadlock.
+ * An upgrade migrates while the previous version still runs: a file that alters
+ * several tables and a query that reads two of them can wait for each other, and
+ * PostgreSQL then ends one of them. The transaction is rolled back as a whole,
+ * and a no-transaction file is safe to run again, so the file starts over.
+ */
+export async function applyMigrationFile(sql, file, waitMs = 2000) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await applyOnce(sql, file);
+      return;
+    } catch (err) {
+      if (err?.code !== DEADLOCK_DETECTED || attempt === DEADLOCK_ATTEMPTS) throw err;
+      console.log(
+        `a running query and the migration waited for each other, attempt ${attempt + 1}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+  }
+}
+
 /**
  * Applies one migration file and records its hash with the journal `when`.
  * A transactional file runs every statement and the record in one
@@ -95,7 +120,7 @@ export function migrationFileProblems(contents) {
  * records the hash after the last one succeeded. `sql` is a postgres.js
  * client with max: 1, so the caller's session advisory lock covers it.
  */
-export async function applyMigrationFile(sql, { contents, hash, when }) {
+async function applyOnce(sql, { contents, hash, when }) {
   const statements = splitStatements(contents);
   if (isNoTransaction(contents)) {
     for (const statement of statements) {

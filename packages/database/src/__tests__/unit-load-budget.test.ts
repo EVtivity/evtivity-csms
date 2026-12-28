@@ -94,9 +94,9 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1'), type2('evs_2')],
+      [],
       [{ country: 'US' }],
       [{ phaseConnections: null, panelPhases: 3 }],
-      [],
       [acRow()],
     ];
     const result = await setUnitLoadBudget(
@@ -142,8 +142,8 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1'), type2('evs_2')],
-      [{ country: 'US' }],
       [acRow()],
+      [{ country: 'US' }],
       [acRow({ continuousLoadPercent: 100 })],
     ];
     const result = await setUnitLoadBudget(
@@ -171,9 +171,9 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1')],
+      [],
       [{ country: 'US' }],
       [{ phaseConnections: 'L1', panelPhases: 3 }],
-      [],
       [acRow({ phases: 1 })],
     ];
     await setUnitLoadBudget({ ...INPUT, budget: { kind: 'ac', maxCurrentA: 32 } }, CTX);
@@ -242,13 +242,39 @@ describe('setUnitLoadBudget', () => {
   });
 
   it('refuses an AC fuse whose 80 percent stays below 6 A', async () => {
-    state.results = [[], [{ circuitId: 'cir_1' }], [{ name: 'Box 1' }], [type2('evs_1')]];
-    const refused = setUnitLoadBudget(
-      { ...INPUT, budget: { kind: 'ac', maxCurrentA: 7.4, phases: 3 } },
-      CTX,
-    );
-    await expect(refused).rejects.toBeInstanceOf(LoadTreeValidationError);
-    await expect(refused).rejects.toMatchObject({ field: 'maxCurrentA' });
+    const refused = (
+      maxCurrentA: number,
+      continuousLoadPercent: number | null,
+      country: string,
+    ) => {
+      state.results = [
+        [],
+        [{ circuitId: 'cir_1' }],
+        [{ name: 'Box 1' }],
+        [type2('evs_1')],
+        [],
+        [{ country }],
+      ];
+      state.index = 0;
+      return setUnitLoadBudget(
+        { ...INPUT, budget: { kind: 'ac', maxCurrentA, phases: 3, continuousLoadPercent } },
+        CTX,
+      ).catch((err: unknown) => err);
+    };
+    // The refusal names the lowest Fuse Rating in the words of the form, in every language.
+    for (const [amps, percent, country, values] of [
+      [7.4, null, 'US', { minimumA: 7.5, percent: 80 }],
+      [7.4, null, 'DE', { minimumA: 7.5, percent: 100 }],
+      [10, 50, 'US', { minimumA: 12, percent: 50 }],
+    ] as const) {
+      const err = await refused(amps, percent, country);
+      expect(err).toBeInstanceOf(LoadTreeValidationError);
+      expect(err).toMatchObject({
+        field: 'maxCurrentA',
+        refusal: { code: 'UNIT_LOAD_BUDGET_TOO_LOW', values },
+      });
+      expect((err as Error).message).toContain('Fuse Rating');
+    }
   });
 
   it('writes no audit row for the same budget', async () => {
@@ -257,8 +283,8 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: null }],
       [{ name: 'Box 1' }],
       [type2('evs_1')],
-      [{ country: 'US' }],
       [acRow()],
+      [{ country: 'US' }],
       [acRow()],
     ];
     const result = await setUnitLoadBudget(
@@ -267,6 +293,97 @@ describe('setUnitLoadBudget', () => {
     );
     expect(result).toMatchObject({ ok: true, changed: false });
     expect(writeAuditMock).not.toHaveBeenCalled();
+  });
+
+  describe('a change of single fields', () => {
+    const change = async (
+      stored: Record<string, unknown> | null,
+      budget: Parameters<typeof setUnitLoadBudget>[0]['budget'],
+      connectors: unknown[] = [],
+    ) => {
+      state.ops = [];
+      state.index = 0;
+      state.results = [
+        [],
+        [{ circuitId: 'cir_1' }],
+        [{ name: 'Box 1' }],
+        connectors,
+        stored == null ? [] : [stored],
+        // The country, then the phases of the circuit: read for an AC budget.
+        [{ country: 'DE' }],
+        [{ phaseConnections: null, panelPhases: 3 }],
+        [acRow()],
+        [acRow()],
+      ];
+      const result = await setUnitLoadBudget({ ...INPUT, budget }, CTX).catch(
+        (err: unknown) => err,
+      );
+      const written = state.ops
+        .find((o) => o.op === 'insert')
+        ?.calls.find(([m]) => m === 'values')?.[1][0];
+      return { result, written };
+    };
+    const stored = acRow({ maxCurrentA: '20.0', phases: 1, continuousLoadPercent: 60 });
+    const whole = { kind: 'ac', maxCurrentA: '20.0', phases: 1, continuousLoadPercent: 60 };
+
+    it('keeps every field it does not name, so no limit rises with it', async () => {
+      expect((await change(stored, { maxCurrentA: 16 })).written).toMatchObject({
+        ...whole,
+        maxCurrentA: '16.0',
+      });
+      expect((await change(stored, { continuousLoadPercent: 80 })).written).toMatchObject({
+        ...whole,
+        continuousLoadPercent: 80,
+      });
+      expect((await change(stored, { phases: 3 })).written).toMatchObject({ ...whole, phases: 3 });
+      expect((await change(stored, {})).written).toMatchObject(whole);
+      // Null asks for the default: the circuit phases, the percent of the country.
+      expect(
+        (await change(stored, { phases: null, continuousLoadPercent: null })).written,
+      ).toMatchObject({ ...whole, phases: 3, continuousLoadPercent: null });
+    });
+
+    it('checks the whole budget that results', async () => {
+      // 8 A at the stored 60 percent leaves less than 6 A.
+      const low = await change(stored, { maxCurrentA: 8 });
+      expect(low.result).toMatchObject({
+        refusal: { code: 'UNIT_LOAD_BUDGET_TOO_LOW', values: { minimumA: 10, percent: 60 } },
+      });
+      expect(low.written).toBeUndefined();
+      const percent = await change(acRow({ maxCurrentA: '10.0', continuousLoadPercent: 100 }), {
+        continuousLoadPercent: 50,
+      });
+      expect(percent.result).toMatchObject({ field: 'maxCurrentA' });
+      expect(percent.written).toBeUndefined();
+    });
+
+    it('makes no budget from a part of one, and mixes no kinds', async () => {
+      const dc = acRow({ kind: 'dc', maxCurrentA: null, phases: null, maxPowerKw: '50.00' });
+      for (const [row, budget, field] of [
+        [null, { continuousLoadPercent: 80 }, 'kind'],
+        [null, { maxCurrentA: 32 }, 'kind'],
+        [null, { kind: 'ac' }, 'maxCurrentA'],
+        [null, { kind: 'dc' }, 'maxPowerKw'],
+        [dc, { maxCurrentA: 32 }, 'maxCurrentA'],
+        [dc, { phases: 3 }, 'phases'],
+        [dc, { kind: 'ac' }, 'maxCurrentA'],
+        [stored, { maxPowerKw: 50 }, 'maxPowerKw'],
+        [stored, { kind: 'dc' }, 'maxPowerKw'],
+      ] as const) {
+        const { result, written } = await change(row, budget);
+        expect(result, JSON.stringify(budget)).toBeInstanceOf(LoadTreeValidationError);
+        expect(result).toMatchObject({ field });
+        expect(written).toBeUndefined();
+      }
+    });
+
+    it('refuses a change of a budget whose connectors are of the other kind now', async () => {
+      const { result, written } = await change(stored, { continuousLoadPercent: 80 }, [
+        ccs('evs_1'),
+      ]);
+      expect(result).toEqual({ ok: false, reason: 'kind_mismatch' });
+      expect(written).toBeUndefined();
+    });
   });
 
   it('accepts a unit with no typed connector', async () => {

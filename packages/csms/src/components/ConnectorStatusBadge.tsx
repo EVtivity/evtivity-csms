@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Pause } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { connectorStatusClassName, connectorStatusVariant } from '@/lib/status-variants';
+import { connectorStatusClassName, connectorStatusVariant } from '@evtivity/lib/charger-status';
 
 /**
  * The connector status every connector view shows (the station Connectors

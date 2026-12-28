@@ -25,6 +25,7 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../..'
 const EXEMPT = new Set([
   'packages/lib/src/pricing-engine.ts',
   'packages/lib/src/cost-calculator.ts',
+  'packages/lib/src/price-basis.ts',
   'packages/lib/src/price-display.ts',
   'packages/lib/src/testing/pricing-oracle.ts',
 ]);

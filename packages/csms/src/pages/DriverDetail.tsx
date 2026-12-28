@@ -102,6 +102,7 @@ export function DriverDetail(): React.JSX.Element {
     data: driver,
     isLoading,
     error: driverError,
+    isLoadingError: driverFailed,
     refetch: refetchDriver,
   } = useQuery({
     queryKey: ['drivers', id],
@@ -112,7 +113,7 @@ export function DriverDetail(): React.JSX.Element {
   const {
     data: tokens,
     isLoading: tokensLoading,
-    isError: tokensError,
+    isLoadingError: tokensError,
     refetch: refetchTokens,
   } = useQuery({
     queryKey: driverTokensKey(id ?? ''),
@@ -138,7 +139,7 @@ export function DriverDetail(): React.JSX.Element {
   const {
     data: driverVehicles,
     isLoading: vehiclesLoading,
-    isError: vehiclesError,
+    isLoadingError: vehiclesError,
     refetch: refetchVehicles,
   } = useQuery({
     queryKey: ['drivers', id, 'vehicles'],
@@ -150,11 +151,7 @@ export function DriverDetail(): React.JSX.Element {
     return <LoadingLogo />;
   }
 
-  if (
-    driver == null &&
-    driverError != null &&
-    !(driverError instanceof ApiError && driverError.status === 404)
-  ) {
+  if (driverFailed && !(driverError instanceof ApiError && driverError.status === 404)) {
     return (
       <ErrorState
         onRetry={() => {

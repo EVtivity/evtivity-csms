@@ -14,15 +14,15 @@ export interface QueryState {
   onRetry: () => void;
 }
 
-/** The query state of a TanStack query, for a card. */
+/** The query state of a TanStack query, for a card. A failed refresh keeps the chart. */
 export function queryState(query: {
   isLoading: boolean;
-  isError: boolean;
+  isLoadingError: boolean;
   refetch: () => unknown;
 }): QueryState {
   return {
     isLoading: query.isLoading,
-    isError: query.isError,
+    isError: query.isLoadingError,
     onRetry: () => {
       void query.refetch();
     },

@@ -83,7 +83,7 @@ export function SimulatedCardSetup({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form noValidate onSubmit={handleSubmit} className="space-y-4">
       {error !== '' && <SaveError>{error}</SaveError>}
       {challenge != null ? (
         <SimulatedChallenge busy={loading} onResolve={handleChallenge} />

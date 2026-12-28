@@ -27,6 +27,8 @@ function makeChain() {
     'returning',
     'set',
     'onConflictDoUpdate',
+    'onConflictDoNothing',
+    'for',
     'delete',
     'insert',
     'update',
@@ -203,6 +205,7 @@ describe('NEVI routes', () => {
     mockWriteAudit.mockClear();
     setupDbResults(
       [{ id: 1 }],
+      [], // the insert meets the stored row
       [{ stationId: '1', operatorName: 'Old Operator', operatorEmail: 'test@example.com' }],
       [
         {

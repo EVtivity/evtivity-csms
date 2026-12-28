@@ -5,6 +5,8 @@
 // typed on the canvas opens it. It takes the decimal separator of every
 // language, shows the allowed range below, and keeps the field open with the
 // range in red when a value does not fit (a value is refused, never cut).
+// Leaving the field applies like Enter: the number keypad of a phone has no
+// Enter. Escape drops what was typed.
 
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +15,7 @@ import { FieldHint } from '@/components/ui/field-error';
 import { Label } from '@/components/ui/label';
 import { resolveLocale } from '@evtivity/lib/number';
 import { cn } from '@/lib/utils';
+import { FieldNote } from './FieldNote';
 import { readNumber, type NumberRange } from './number-range';
 
 /** A number as it can be typed: the decimal separator of the language, no thousands separators. */
@@ -58,29 +61,32 @@ export function NumberField({
     range.whole === true
       ? t('layoutDesigner.siteLayout.range', shown)
       : t('layoutDesigner.numberRange', shown);
+  const apply = () => {
+    // Nothing typed: the value keeps the digits the field does not show.
+    if (text === opened) {
+      onClose();
+      return;
+    }
+    const typed = readNumber(text, range);
+    if (!typed.ok) {
+      setRefused(typed.why === 'unclear' ? t('layoutDesigner.numberUnclear') : hint);
+      return;
+    }
+    const why = refusalOf?.(typed.value) ?? null;
+    if (why != null) {
+      setRefused(why);
+      return;
+    }
+    onClose();
+    if (typed.value !== value) onApply(typed.value);
+  };
   return (
     <form
       noValidate
       className="relative"
       onSubmit={(e) => {
         e.preventDefault();
-        // Nothing typed: the value keeps the digits the field does not show.
-        if (text === opened) {
-          onClose();
-          return;
-        }
-        const typed = readNumber(text, range);
-        if (!typed.ok) {
-          setRefused(typed.why === 'unclear' ? t('layoutDesigner.numberUnclear') : hint);
-          return;
-        }
-        const why = refusalOf?.(typed.value) ?? null;
-        if (why != null) {
-          setRefused(why);
-          return;
-        }
-        onClose();
-        if (typed.value !== value) onApply(typed.value);
+        apply();
       }}
     >
       <Label htmlFor={id} className="sr-only">
@@ -102,7 +108,7 @@ export function NumberField({
           setText(e.target.value);
           setRefused(null);
         }}
-        onBlur={onClose}
+        onBlur={apply}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
@@ -110,14 +116,11 @@ export function NumberField({
           }
         }}
       />
-      <div
-        role="status"
-        className="pointer-events-none absolute top-full left-1/2 z-10 mt-1 w-48 -translate-x-1/2 rounded-md border bg-card px-2 py-1 text-center shadow-md"
-      >
+      <FieldNote>
         <FieldHint id={`${id}-hint`} invalid={refused != null}>
           {refused ?? hint}
         </FieldHint>
-      </div>
+      </FieldNote>
     </form>
   );
 }

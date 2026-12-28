@@ -186,6 +186,34 @@ export function parseZodRequest<T extends z.ZodType>(schema: T, value: unknown):
 }
 
 /**
+ * The preValidation hook of a route that keeps the fields a save leaves out.
+ * There a misspelled field would answer 200 and change nothing, and Ajv would
+ * turn null into false, 0 or an empty text. So it refuses, with 400
+ * VALIDATION_ERROR naming the field, an unknown key and null for a field that
+ * takes no null.
+ */
+export function refuseUnmeantFields(
+  schema: z.ZodObject,
+): (request: FastifyRequest) => Promise<void> {
+  const rejectUnknown = rejectUnknownBodyKeys(schema);
+  const takesNoNull = Object.entries(schema.shape)
+    .filter(([, field]) => !(field as z.ZodType).safeParse(null).success)
+    .map(([key]) => key);
+  return async (request) => {
+    await rejectUnknown(request);
+    const body = request.body;
+    if (body == null || typeof body !== 'object' || Array.isArray(body)) return;
+    const wrong = takesNoNull.filter((key) => (body as Record<string, unknown>)[key] === null);
+    const first = wrong[0];
+    if (first == null) return;
+    throw new ValidationError(
+      `${first} takes no null: leave it out to keep the stored value`,
+      wrong.map((key) => ({ path: [key], message: 'Takes no null' })),
+    );
+  };
+}
+
+/**
  * A preValidation hook that refuses a JSON object body with a key the schema
  * does not name: 400 VALIDATION_ERROR naming the key. Fastify's Ajv runs with
  * `removeAdditional`, so without it an unknown key (a misspelled field, or a

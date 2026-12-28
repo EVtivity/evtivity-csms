@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { CABLE_ONLY_STATUSES, IN_SESSION_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import {
   SECURITY_SEVERITIES,
   getSecuritySeverity,
@@ -80,24 +81,15 @@ const IN_SESSION: SimulateAction[] = [
  * of truth (it ignores or refuses an action that does not apply); this is a UX hint only.
  */
 export function getValidActions(connectorStatus: string): Set<SimulateAction> {
+  // OCPP 1.6 Finishing: cable still connected, session ended, ready for the next driver. Real 1.6
+  // stations accept a fresh RemoteStart here without an Unplug/Plug-in cycle, so it matches the
+  // 2.1 'occupied' post-stop set.
+  if (isStatusIn(CABLE_ONLY_STATUSES, connectorStatus)) return new Set(IDLE_WITH_CABLE);
+  if (isStatusIn(IN_SESSION_STATUSES, connectorStatus)) return new Set(IN_SESSION);
   switch (connectorStatus) {
     case 'available':
     case 'reserved':
       return new Set(['plugIn', 'authorize', 'goOffline', 'injectFault', 'powerCycle']);
-    // OCPP 1.6 Finishing: cable still connected, session ended, ready for the next
-    // driver. Real 1.6 stations accept a fresh RemoteStart here without an
-    // Unplug/Plug-in cycle, so it matches the 2.1 'occupied' post-stop set.
-    case 'preparing':
-    case 'ev_connected':
-    case 'occupied':
-    case 'finishing':
-      return new Set(IDLE_WITH_CABLE);
-    case 'charging':
-    case 'discharging':
-    case 'suspended_ev':
-    case 'suspended_evse':
-    case 'idle':
-      return new Set(IN_SESSION);
     case 'faulted':
       // clearFault returns a session the fault kept to Occupied (1.6 SuspendedEVSE)
       return new Set(['clearFault', 'goOffline', 'powerCycle']);

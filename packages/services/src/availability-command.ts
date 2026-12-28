@@ -24,25 +24,34 @@ function classifyCommandResult(result: CommandResult): {
 // stations, which silently ignore it.
 // With a target, only that EVSE (or connector) changes: 2.1 `evse { id,
 // connectorId }`; a 1.6 station gets the EVSE number as its connectorId.
+// `noQueue`: a station that is not connected is never sent the change later from
+// the offline queue (the caller sends what is true when it is back).
 export async function sendAvailabilityCommand(
   stationOcppId: string,
   operationalStatus: 'Inoperative' | 'Operative',
   logger?: ServiceLogger,
   target?: { evseId: number; connectorId?: number },
+  options: { noQueue?: boolean } = {},
 ): Promise<{ command: string; commandStatus: string; error: string | null }> {
   const command = `ChangeAvailability(${operationalStatus})`;
   try {
-    const result = await sendOcppCommandAndWait(stationOcppId, 'ChangeAvailability', {
-      operationalStatus,
-      ...(target != null
-        ? {
-            evse: {
-              id: target.evseId,
-              ...(target.connectorId != null ? { connectorId: target.connectorId } : {}),
-            },
-          }
-        : {}),
-    });
+    const result = await sendOcppCommandAndWait(
+      stationOcppId,
+      'ChangeAvailability',
+      {
+        operationalStatus,
+        ...(target != null
+          ? {
+              evse: {
+                id: target.evseId,
+                ...(target.connectorId != null ? { connectorId: target.connectorId } : {}),
+              },
+            }
+          : {}),
+      },
+      undefined,
+      options,
+    );
     const classified = classifyCommandResult(result);
     if (classified.error != null) {
       logger?.warn({ stationId: stationOcppId, error: classified.error }, `${command} failed`);

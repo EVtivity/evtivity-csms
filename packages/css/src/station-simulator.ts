@@ -429,6 +429,25 @@ function profileTxId(profile: Record<string, unknown>): string | null {
 export const SIMULATED_HIGH_TEMPERATURE_C = '95.0';
 export const SIMULATED_NORMAL_TEMPERATURE_C = '40.0';
 
+/** OCPP 2.x variables that hold a whole number: any other value is refused. */
+const INTEGER_VARIABLES: ReadonlySet<string> = new Set([
+  'EVConnectionTimeOut',
+  'HeartbeatInterval',
+  'Interval',
+  'MessageAttemptInterval',
+  'MessageAttempts',
+  'MessageTimeout',
+  'NetworkProfileConnectionAttempts',
+  'OfflineThreshold',
+  'ResetRetries',
+  'RetryBackOffRandomRange',
+  'RetryBackOffRepeatTimes',
+  'RetryBackOffWaitMinimum',
+  'TxEndedInterval',
+  'TxUpdatedInterval',
+  'WebSocketPingInterval',
+]);
+
 export class StationSimulator {
   readonly client: OcppClient;
   private readonly config: StationConfig;
@@ -1293,11 +1312,33 @@ export class StationSimulator {
     this.destroyed = false;
     this.offlineFlag = false;
 
+    // Before the memory is built from the open transactions.
+    await this.closeLeftoverTransactions();
     await this.loadConfigVariables();
     // A failed first connection throws here. The client keeps retrying, and the
     // connection that succeeds runs the boot sequence (onReconnect).
     await this.client.connect();
     await this.bootAfterPowerUp();
+  }
+
+  /**
+   * A process that ended during a charge left its transaction open here. The CSMS ends it at the
+   * boot, and this station refused every later remote start of the port as TxInProgress. A
+   * transaction kept for a resumption (`preserved_at`) stays.
+   */
+  private async closeLeftoverTransactions(): Promise<void> {
+    try {
+      await this.sql`
+        UPDATE css_transactions
+        SET status = 'completed', stopped_at = now(), stopped_reason = 'PowerLoss', current_power_w = 0
+        WHERE css_station_id = ${this.config.id} AND status = 'active' AND preserved_at IS NULL
+      `;
+    } catch (err: unknown) {
+      logger.warn(
+        { err, stationId: this.config.stationId },
+        'Leftover transactions not closed, a remote start may be refused',
+      );
+    }
   }
 
   // The boot sequence after power-up: BootNotification, then (when Accepted)
@@ -1517,7 +1558,38 @@ export class StationSimulator {
       }
     } else {
       ctx.state = 'Preparing';
+      if (this.startsWithoutDriver() && ev?.autocharge == null) {
+        try {
+          await this.beginTransaction(
+            evseId,
+            '',
+            'NoAuthorization',
+            undefined,
+            undefined,
+            'CablePluggedIn',
+          );
+        } catch (err) {
+          logger.warn(
+            { err, stationId: this.config.stationId, evseId },
+            'Free vend start of the transaction failed',
+          );
+        }
+      }
     }
+  }
+
+  /**
+   * Free vend on OCPP 2.x: authorization is off and the transaction starts with the cable
+   * (`free-vend-defaults.ts`). OCPP 1.6 has no standard setting for it.
+   */
+  private startsWithoutDriver(): boolean {
+    return (
+      !this.is16 &&
+      this.getConfigValue('AuthCtrlr.Enabled') === 'false' &&
+      (this.getConfigValue('TxCtrlr.TxStartPoint') ?? '')
+        .split(',')
+        .some((point) => point.trim() === 'EVConnected')
+    );
   }
 
   /**
@@ -1733,7 +1805,8 @@ export class StationSimulator {
       // Idempotent: if a transaction is already running for the same token
       // (e.g. plugIn auto-started after authorize), return its id rather than
       // throwing. Different token still throws so genuine conflicts surface.
-      if (ctx.authorizedToken === idToken) {
+      // A free vend start with the cable came first: the driver just charges.
+      if (ctx.authorizedToken === idToken || this.startsWithoutDriver()) {
         return ctx.transactionId;
       }
       throw new Error('Transaction already active on this EVSE');
@@ -2210,11 +2283,9 @@ export class StationSimulator {
     // Transition status after stop. A scheduled ChangeAvailability(Inoperative)
     // that returned Scheduled while this transaction was running must be applied
     // now that the blocking transaction has ended: the EVSE rests at Unavailable
-    // instead of Finishing/Occupied. hasAnyActiveTransaction guards the case
-    // where another EVSE on the station is still mid-transaction.
+    // instead of Finishing/Occupied, also while another EVSE still charges.
     const connectorId = this.getConnectorId(evseId);
-    const applyScheduledDown =
-      this.isEvseAdminUnavailable(evseId) && !(await this.hasAnyActiveTransaction());
+    const applyScheduledDown = this.isEvseAdminUnavailable(evseId);
 
     if (applyScheduledDown) {
       ctx.state = 'Unavailable';
@@ -3202,8 +3273,7 @@ export class StationSimulator {
   // connector 0 (the charge point itself) before its connectors.
   private async sendChargePointStatus16(): Promise<void> {
     if (!this.is16) return;
-    const down =
-      this.availabilityState === 'Inoperative' || this.availabilityState === 'Unavailable';
+    const down = this.isStationAdminUnavailable();
     await this.sendStatusNotification(0, 0, down ? 'Unavailable' : 'Available');
   }
 
@@ -3300,6 +3370,17 @@ export class StationSimulator {
     }
   }
 
+  private isStationAdminUnavailable(): boolean {
+    return this.availabilityState === 'Inoperative' || this.availabilityState === 'Unavailable';
+  }
+
+  /** An EVSE that is out of service or faulted refuses a remote start (OCPP 2.1 F01.FR.23). */
+  private refusesRemoteStart(evseId: number): boolean {
+    return (
+      this.isEvseAdminUnavailable(evseId) || this.evseConnectorStatus.get(evseId) === 'Faulted'
+    );
+  }
+
   // True when the station or the specific EVSE is administratively down, so a
   // status that would contradict that (Available/Occupied/etc.) must clamp to
   // Unavailable. evseAdminUnavailable is the authoritative per-EVSE flag set by
@@ -3307,8 +3388,7 @@ export class StationSimulator {
   // paths that set Unavailable without going through that handler.
   private isEvseAdminUnavailable(evseId: number): boolean {
     return (
-      this.availabilityState === 'Inoperative' ||
-      this.availabilityState === 'Unavailable' ||
+      this.isStationAdminUnavailable() ||
       this.evseAdminUnavailable.has(evseId) ||
       this.evseConnectorStatus.get(evseId) === 'Unavailable'
     );
@@ -4911,6 +4991,10 @@ export class StationSimulator {
           };
         }
 
+        if (this.refusesRemoteStart(evseId)) {
+          return { status: 'Rejected', statusInfo: { reasonCode: 'NotEnabled' } };
+        }
+
         // Check if EVSE is reserved for a different token
         const startTokenStr = idToken['idToken'] as string;
         for (const res of this.reservations.values()) {
@@ -5026,7 +5110,7 @@ export class StationSimulator {
         }
 
         // Reject if transaction already active on this connector
-        if (ctx16.transactionId != null) {
+        if (ctx16.transactionId != null || this.refusesRemoteStart(connId)) {
           return { status: 'Rejected' };
         }
 
@@ -5194,7 +5278,7 @@ export class StationSimulator {
         }
 
         // Check if connector is unavailable
-        if (this.availabilityState === 'Inoperative' || this.availabilityState === 'Unavailable') {
+        if (this.isEvseAdminUnavailable(unlockEvseId)) {
           return { status: 'UnlockFailed' };
         }
 
@@ -5232,16 +5316,17 @@ export class StationSimulator {
           newAvail = payload['operationalStatus'] as string;
           console.log(`[${this.config.stationId}] Availability -> ${newAvail}`);
         }
-        this.availabilityState = newAvail;
-
         const goingUnavailable = newAvail === 'Inoperative' || newAvail === 'Unavailable';
 
-        // Determine target EVSEs from the payload
-        let targetEvseId: number | undefined;
-        if (!this.is16) {
-          const evseObj = payload['evse'] as Record<string, unknown> | undefined;
-          targetEvseId = evseObj?.['id'] as number | undefined;
-        }
+        // Determine target EVSEs from the payload: none, or 0, is the whole station.
+        const targetEvseId = this.is16
+          ? (payload['connectorId'] as number | undefined)
+          : ((payload['evse'] as Record<string, unknown> | undefined)?.['id'] as
+              | number
+              | undefined);
+        const wholeStation = targetEvseId == null || targetEvseId === 0;
+        // One connector out of service leaves the station itself in service.
+        if (wholeStation || !goingUnavailable) this.availabilityState = newAvail;
 
         // Track per-EVSE administrative state regardless of whether the change
         // applies now or is scheduled. The clamp on the transaction-end
@@ -5256,19 +5341,25 @@ export class StationSimulator {
           }
         }
 
-        const anyActiveTx = await this.hasAnyActiveTransaction();
-        if (anyActiveTx) {
-          return { status: 'Scheduled' };
-        }
-
         const statusValue = goingUnavailable ? 'Unavailable' : 'Available';
-
+        // Only the EVSEs with a transaction wait, each for the end of its own; the others
+        // change at once, also when the answer is Scheduled (OCPP 2.1 G04, test case
+        // TC_G_14_CS step 3; OCPP 1.6 leaves the moment of the idle connectors open).
+        const waiting = new Set<number>();
         for (const evse of this.config.evses) {
           // If a specific EVSE was targeted, only change that one
           if (targetEvseId != null && targetEvseId !== 0 && evse.evseId !== targetEvseId) continue;
+          const availCtx = this.evseContexts.get(evse.evseId);
+          const charging =
+            availCtx != null
+              ? availCtx.transactionId != null
+              : (await this.getActiveTransaction(evse.evseId)) != null;
+          if (charging) {
+            waiting.add(evse.evseId);
+            continue;
+          }
           this.evseConnectorStatus.set(evse.evseId, statusValue);
-          const availCtx = this.evseContexts.get(evse.evseId) as EvseContext;
-          availCtx.state = statusValue;
+          if (availCtx != null) availCtx.state = statusValue;
           void this.sendStatusNotification(evse.evseId, evse.connectorId, statusValue).catch(
             () => {},
           );
@@ -5282,7 +5373,7 @@ export class StationSimulator {
               targetEvseId === 0 ||
               res.evseId === targetEvseId ||
               res.evseId === 0;
-            if (affectsEvse) {
+            if (affectsEvse && !waiting.has(res.evseId)) {
               this.clearReservationTimer(resId);
               this.reservations.delete(resId);
               void this.sendReservationStatusUpdate(resId, 'Removed').catch(() => {});
@@ -5290,7 +5381,7 @@ export class StationSimulator {
           }
         }
 
-        return { status: 'Accepted' };
+        return { status: waiting.size > 0 ? 'Scheduled' : 'Accepted' };
       }
 
       case 'TriggerMessage': {
@@ -5564,6 +5655,15 @@ export class StationSimulator {
             varName === 'BasicAuthPassword' &&
             validateStationPassword(newValue, this.config.ocppProtocol) != null
           ) {
+            return {
+              attributeStatus: 'Rejected',
+              attributeType: reqAttrType,
+              component: item['component'],
+              variable: item['variable'],
+            };
+          }
+
+          if (INTEGER_VARIABLES.has(varName) && !/^\d+$/.test(newValue)) {
             return {
               attributeStatus: 'Rejected',
               attributeType: reqAttrType,
@@ -7317,12 +7417,6 @@ export class StationSimulator {
         this.scheduleStreamFlush(stream);
         return { status: 'Accepted' };
       }
-
-      case 'ClosePeriodicEventStream':
-        return {};
-
-      case 'OpenPeriodicEventStream':
-        return { status: 'Accepted' };
 
       case 'GetPeriodicEventStream': {
         // N14: the open periodic event streams

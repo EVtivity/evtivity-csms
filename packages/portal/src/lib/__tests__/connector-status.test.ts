@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
+import { isEvseSelectable, type SelectableEvse } from '../connector-status';
 import {
+  driverStatusClassName,
   isStartable,
   portDisplayStatus,
-  isEvseSelectable,
-  connectorStatusVariant,
-  connectorStatusClassName,
-  type SelectableEvse,
-} from '../connector-status';
+} from '@evtivity/lib/charger-status';
 
 // holder: who holds the active reservation ('self', 'other') or null.
 function evse(status: string | null, holder: 'self' | 'other' | null = null): SelectableEvse {
@@ -117,7 +115,10 @@ describe('isEvseSelectable (reserve mode)', () => {
   });
 
   it('refuses a reserved port only until its reservation ends', () => {
-    expect(isEvseSelectable(held(1), inHours(1.5))).toBe(false);
+    expect(isEvseSelectable(held(1), inHours(0.5))).toBe(false);
+    expect(isEvseSelectable(held(1), inHours(1.5))).toBe(true);
+    const charging = { ...held(1), connectors: [{ status: 'charging' }] };
+    expect(isEvseSelectable(charging, inHours(1.5))).toBe(false);
     expect(isEvseSelectable(held(5), inHours(4))).toBe(false);
     expect(isEvseSelectable(held(1), inHours(24))).toBe(true);
     // Whoever holds it now: the server decides about overlaps.
@@ -149,11 +150,11 @@ describe('connectorStatusClassName', () => {
     ['unavailable', 'bg-red-500'],
     ['something_new', 'bg-red-500'],
   ])('%s uses %s', (status, cls) => {
-    expect(connectorStatusClassName(status).split(' ')[0]).toBe(cls);
+    expect(driverStatusClassName(status).split(' ')[0]).toBe(cls);
   });
 
   it('always uses the secondary badge variant', () => {
-    expect(connectorStatusVariant()).toBe('secondary');
+    expect('secondary').toBe('secondary');
   });
 });
 

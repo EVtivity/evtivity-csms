@@ -23,7 +23,6 @@ const PAYMENT_IFRAME = 'payment provider iframe styles take literal colors, not 
 const SCENE =
   '3D site layout materials (WebGL) take literal colors; outdoor scene colors do not follow a UI theme';
 const CHART = 'ApexCharts takes hex colors (centralized in chart-theme)';
-const STATUS = 'station and connector status palette shared with the charts and the 3D layout';
 const SCRIM = 'a black scrim over the page or a photo, the same in every theme';
 const EMAIL = 'email HTML and its preview render on white like the sent email';
 const BRAND = 'the company brand color default (company.themeColor), not a UI token';
@@ -121,12 +120,10 @@ const ALLOWED: Record<string, { max: number; reason: string }> = {
   'csms/src/components/charts/StationStatusChart.tsx': { max: 1, reason: CHART },
   'csms/src/lib/chart-theme.ts': { max: 78, reason: CHART },
   'portal/src/lib/chart-theme.ts': { max: 3, reason: CHART },
-  'csms/src/lib/station-display-state.ts': {
+  'csms/src/lib/css-color.ts': {
     max: 2,
     reason: 'turns a status token into a hex color for the 3D scene, with a gray fallback',
   },
-  'csms/src/lib/status-variants.ts': { max: 33, reason: STATUS },
-  'portal/src/lib/connector-status.ts': { max: 21, reason: STATUS },
 };
 
 function sourceFiles(dir: string): string[] {

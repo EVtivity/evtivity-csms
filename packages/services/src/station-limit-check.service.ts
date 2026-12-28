@@ -5,16 +5,15 @@ import type postgres from 'postgres';
 import {
   client,
   db,
-  recordStationRateUnit,
   requestLoadManagementRecompute,
   stationAuditLog,
-  stationEvseSet,
   toIsoOrNull,
   writeAudit,
   type AuditActor,
 } from '@evtivity/database';
 import { generateId, type ServiceLogger } from '@evtivity/lib';
 import {
+  closeOpenSteps,
   SHAPE_METHOD,
   emptyStep,
   limitCheckAwaitingConfirmation,
@@ -45,11 +44,13 @@ import {
 } from '@evtivity/load-rules/load-limit-views';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
-import { changeStationLoadLimitMethodForCheck } from './station-limit-method.js';
 import {
   LimitCheckAborted,
+  LimitCheckCancelled,
+  LimitCheckLost,
   clearTestProfile,
   hasTestProfileIds,
+  isInControllerZone,
   plannedProfiles,
   readCheckStation,
   runPauseStep,
@@ -68,7 +69,7 @@ export type { LimitCheckDeps } from './station-limit-check-steps.js';
 
 /** A step lease: how long one request may run a step before another may take the run. */
 const LEASE_MS = 3 * 60_000;
-/** A run nobody touched for this long is abandoned and its test profiles cleared. */
+/** A run that waits this long for its confirmation is abandoned. */
 const ABANDONED_AFTER_MS = 30 * 60_000;
 
 export interface LimitCheckActor {
@@ -91,6 +92,8 @@ export interface LimitCheckView {
   steps: LimitCheckStep[];
   /** The run waits for the operator's one confirmation before its first sending step (C6). */
   awaitingConfirmation: boolean;
+  /** An operator cancelled the run, which still ends its step and takes its test limits back. */
+  cancelRequested: boolean;
   pendingClears: PendingClear[];
   result: LimitCheckResult | null;
   appliedMethod: string | null;
@@ -107,14 +110,10 @@ export type LimitCheckError =
   | 'station_not_idle'
   | 'no_profile_id'
   | 'controller_zone'
-  | 'check_outdated'
   | 'check_running'
   | 'check_not_found'
   | 'step_not_ready'
-  | 'confirmation_required'
-  | 'method_not_passed'
-  | 'evse_defaults_only'
-  | 'station_not_on_site';
+  | 'confirmation_required';
 
 export type LimitCheckOutcome =
   | { ok: true; check: LimitCheckView }
@@ -139,9 +138,13 @@ interface CheckRow {
   applied_at: Date | string | null;
   follow_state: string;
   out_of_date_at: Date | string | null;
-  /** The station's EVSE and connector set at the start (`stationEvseSet`); null: an earlier build. */
-  evse_set: string | null;
+  cancel_requested_at: Date | string | null;
+  /** The end of the lease of the process that works on the run; null while none does. */
+  busy_until: Date | string | null;
 }
+
+/** A row this process holds the lease of; `lease` changes with every write that keeps it. */
+type HeldRow = CheckRow & { lease: string };
 
 export function defaultLimitCheckDeps(log: ServiceLogger): LimitCheckDeps {
   return {
@@ -164,8 +167,17 @@ function viewOf(row: CheckRow): LimitCheckView {
     startedBy: row.started_by,
     startedAt: toIsoOrNull(row.started_at) ?? '',
     finishedAt: toIsoOrNull(row.finished_at),
-    steps: row.steps,
-    awaitingConfirmation: limitCheckAwaitingConfirmation(row),
+    // An abandoned run ends in one statement, and runs of earlier versions kept open steps.
+    steps:
+      row.status === 'incomplete' || row.status === 'cancelled'
+        ? closeOpenSteps(row.steps, toIsoOrNull(row.finished_at))
+        : row.steps,
+    // A confirmed run starts its first step a moment later: it waits for nobody then.
+    awaitingConfirmation:
+      row.cancel_requested_at == null &&
+      (row.busy_until == null || new Date(row.busy_until).getTime() <= Date.now()) &&
+      limitCheckAwaitingConfirmation(row),
+    cancelRequested: row.status === 'running' && row.cancel_requested_at != null,
     pendingClears: row.pending_clears,
     result: row.result,
     appliedMethod: row.applied_method,
@@ -212,61 +224,83 @@ async function audit<B, A>(
   );
 }
 
-/** Takes the step lease of a running check; null when another request holds it. */
-async function claim(sql: postgres.Sql, checkId: string): Promise<CheckRow | null> {
-  const [row] = await sql<CheckRow[]>`
+const leaseEnd = (sql: postgres.Sql) =>
+  sql`now() + ${`${String(LEASE_MS / 1000)} seconds`}::interval`;
+
+/** The end of the lease to the microsecond: whoever wrote it last holds the row. */
+const leaseKey = (sql: postgres.Sql) =>
+  sql`(extract(epoch FROM busy_until) * 1000000)::bigint::text`;
+
+/** Takes the lease of a running check, or of an ended one to clean up; null when another holds it. */
+async function claim(sql: postgres.Sql, checkId: string, running = true): Promise<HeldRow | null> {
+  const [row] = await sql<HeldRow[]>`
     UPDATE station_limit_checks
-    SET busy_until = now() + ${`${String(LEASE_MS / 1000)} seconds`}::interval, updated_at = now()
-    WHERE id = ${checkId} AND status = 'running'
+    SET busy_until = ${leaseEnd(sql)}, updated_at = now()
+    WHERE id = ${checkId} AND (status = 'running') = ${running}
       AND (busy_until IS NULL OR busy_until < now())
-    RETURNING *`;
+    RETURNING *, ${leaseKey(sql)} AS lease`;
   return row ?? null;
 }
 
-async function release(sql: postgres.Sql, checkId: string): Promise<void> {
-  await sql`UPDATE station_limit_checks SET busy_until = NULL WHERE id = ${checkId} AND status = 'running'`;
+/** A run with the lease its writes keep. */
+interface HeldRun extends StepRun {
+  lease: string;
 }
 
-function stepRun(deps: LimitCheckDeps, station: CheckStation, row: CheckRow): StepRun {
-  const run: StepRun = {
+/**
+ * The run of a claimed row. Every write asks for the lease this process holds, so once another
+ * process took the row over, this one stops (LimitCheckLost).
+ */
+function stepRun(deps: LimitCheckDeps, station: CheckStation, row: HeldRow): HeldRun {
+  const running = row.status === 'running';
+  const { sql } = deps;
+  const keep = (rows: { lease: string; cancelled: boolean }[]): { cancelled: boolean } => {
+    const [kept] = rows;
+    if (kept == null) throw new LimitCheckLost();
+    run.lease = kept.lease;
+    return { cancelled: kept.cancelled };
+  };
+  const run: HeldRun = {
     deps,
     station,
     checkId: row.id,
     steps: row.steps,
-    pendingClears: row.pending_clears,
+    pendingClears: [...row.pending_clears],
     known: row.known_profiles ?? [],
+    lease: row.lease,
+    lostSends: [],
     persist: async () => {
-      const [kept] = await deps.sql<{ id: string }[]>`
-        UPDATE station_limit_checks
-        SET steps = ${deps.sql.json(run.steps)},
-          pending_clears = ${deps.sql.json(run.pendingClears)},
-          known_profiles = ${deps.sql.json(run.known)},
-          busy_until = now() + ${`${String(LEASE_MS / 1000)} seconds`}::interval,
-          updated_at = now()
-        WHERE id = ${row.id} AND status = 'running'
-        RETURNING id`;
-      if (kept == null) throw new LimitCheckAborted('abandoned');
+      keep(
+        await sql<{ lease: string; cancelled: boolean }[]>`
+          UPDATE station_limit_checks
+          SET steps = ${sql.json(run.steps)}, pending_clears = ${sql.json(run.pendingClears)},
+            known_profiles = ${sql.json(run.known)}, busy_until = ${leaseEnd(sql)},
+            updated_at = now()
+          WHERE id = ${row.id} AND (status = 'running') = ${running}
+            AND ${leaseKey(sql)} = ${run.lease}
+          RETURNING ${leaseKey(sql)} AS lease, cancel_requested_at IS NOT NULL AS cancelled`,
+      );
     },
+    renew: async () =>
+      keep(
+        await sql<{ lease: string; cancelled: boolean }[]>`
+          UPDATE station_limit_checks SET busy_until = ${leaseEnd(sql)}
+          WHERE id = ${row.id} AND (status = 'running') = ${running}
+            AND ${leaseKey(sql)} = ${run.lease}
+          RETURNING ${leaseKey(sql)} AS lease, cancel_requested_at IS NOT NULL AS cancelled`,
+      ),
   };
   return run;
 }
 
-/** Clears pending test profiles of a run that may have ended meanwhile: the clears are kept unguarded. */
-function clearTarget(
-  run: StepRun,
-): Pick<StepRun, 'deps' | 'station' | 'pendingClears' | 'persist'> {
-  return {
-    deps: run.deps,
-    station: run.station,
-    pendingClears: run.pendingClears,
-    persist: async () => {
-      await run.deps.sql`
-        UPDATE station_limit_checks
-        SET pending_clears = ${run.deps.sql.json(run.pendingClears)},
-          updated_at = now()
-        WHERE id = ${run.checkId}`;
-    },
-  };
+/** Gives a run that waits for the confirmation free; false when it was cancelled meanwhile. */
+async function release(run: HeldRun): Promise<boolean> {
+  const [freed] = await run.deps.sql<{ id: string }[]>`
+    UPDATE station_limit_checks SET busy_until = NULL
+    WHERE id = ${run.checkId} AND status = 'running' AND cancel_requested_at IS NULL
+      AND ${leaseKey(run.deps.sql)} = ${run.lease}
+    RETURNING id`;
+  return freed != null;
 }
 
 /** Load management holds a station while its check runs or a test profile may remain: ask it to look again. */
@@ -281,24 +315,33 @@ async function releaseLoadManagementHold(deps: LimitCheckDeps, stationId: string
   }
 }
 
-/** Ends a running check once (P5); false when another path ended it first. */
+/**
+ * Ends the running check this process holds, once (P5), and returns how it ended; null when it
+ * was taken over. A cancel stored by then wins: the check ends as cancelled, with no result.
+ */
 async function finish(
-  run: StepRun,
+  run: HeldRun,
   status: LimitCheckStatus,
   reason: LimitCheckIncompleteReason | null,
-): Promise<boolean> {
+): Promise<LimitCheckStatus | null> {
+  const { sql } = run.deps;
   const result = status === 'completed' ? resultOf(run) : null;
-  const ended = await run.deps.sql<{ id: string }[]>`
+  const closed = closeOpenSteps(run.steps, run.deps.now().toISOString());
+  const steps = status === 'completed' ? run.steps : closed;
+  const [ended] = await sql<{ status: LimitCheckStatus }[]>`
     UPDATE station_limit_checks
-    SET status = ${status}, incomplete_reason = ${reason}, finished_at = now(), busy_until = NULL,
-      steps = ${run.deps.sql.json(run.steps)},
-      pending_clears = ${run.deps.sql.json(run.pendingClears)},
-      result = ${result == null ? null : run.deps.sql.json(result)},
-      updated_at = now()
-    WHERE id = ${run.checkId} AND status = 'running'
-    RETURNING id`;
+    SET status = CASE WHEN cancel_requested_at IS NULL THEN ${status} ELSE 'cancelled' END,
+      incomplete_reason = CASE WHEN cancel_requested_at IS NULL THEN ${reason}::varchar END,
+      steps = CASE WHEN cancel_requested_at IS NULL THEN ${sql.json(steps)}::jsonb
+        ELSE ${sql.json(closed)}::jsonb END,
+      result = CASE WHEN cancel_requested_at IS NULL
+        THEN ${result == null ? null : sql.json(result)}::jsonb END,
+      pending_clears = ${sql.json(run.pendingClears)},
+      finished_at = now(), busy_until = NULL, updated_at = now()
+    WHERE id = ${run.checkId} AND status = 'running' AND ${leaseKey(sql)} = ${run.lease}
+    RETURNING status`;
   await releaseLoadManagementHold(run.deps, run.station.id);
-  return ended.length > 0;
+  return ended?.status ?? null;
 }
 
 /** The shapes a run tries, in the order its steps run. */
@@ -380,8 +423,11 @@ function stepDecision(
       ? { kind: 'fail', code: 'unsupported_purpose' }
       : null;
   }
-  if (run.steps.find((s) => s.id === ids.shape)?.state !== 'passed') {
-    return { kind: 'skip', code: 'skipped_not_accepted' };
+  const shapeStep = run.steps.find((s) => s.id === ids.shape);
+  if (shapeStep?.state !== 'passed') {
+    // A shape no longer tried was never sent, so the station did not refuse it.
+    const tried = shapeStep?.summary.code !== 'skipped_earlier_shape';
+    return { kind: 'skip', code: tried ? 'skipped_not_accepted' : 'skipped_earlier_shape' };
   }
   if (role.role === 'pause' && !shapePassed(run.steps, role.shape)) {
     return { kind: 'skip', code: 'skipped_not_passed' };
@@ -401,6 +447,7 @@ async function advance(run: StepRun, mode: 'reads' | 'all'): Promise<'waiting' |
   for (const step of run.steps) {
     const id = step.id;
     if (step.state !== 'pending') continue;
+    if ((await run.renew()).cancelled) throw new LimitCheckCancelled();
     if (id === 'follows_change') {
       step.summary = { code: 'pending_b6', params: {} };
       continue;
@@ -444,7 +491,7 @@ async function advance(run: StepRun, mode: 'reads' | 'all'): Promise<'waiting' |
 
 /** Clears every pending test profile it can (C3); the ones the station did not confirm stay. */
 async function clearPending(
-  run: Pick<StepRun, 'deps' | 'station' | 'pendingClears' | 'persist'>,
+  run: Pick<StepRun, 'deps' | 'station' | 'pendingClears' | 'persist' | 'renew'>,
 ): Promise<void> {
   for (const clear of [...run.pendingClears]) {
     try {
@@ -458,8 +505,61 @@ async function clearPending(
   }
 }
 
+/** Gives the lease of a cleaned up check free. */
+async function releaseEnded(run: HeldRun): Promise<void> {
+  const { sql } = run.deps;
+  await sql`
+    UPDATE station_limit_checks SET busy_until = NULL
+    WHERE id = ${run.checkId} AND status <> 'running' AND ${leaseKey(sql)} = ${run.lease}`;
+}
+
+/**
+ * Takes back the test limits this process sent while another one took the run over and cleared
+ * them, maybe before the station stored them. They go into the row first, so the cleanup job
+ * finds what is not confirmed here. The row is written only once nobody else holds it. A run
+ * that goes on elsewhere is waited for, since it writes its own list of limits.
+ */
+async function takeBackLostSends(run: HeldRun): Promise<void> {
+  const { deps, station, checkId, lostSends } = run;
+  const deadline = deps.now().getTime() + ABANDONED_AFTER_MS;
+  for (;;) {
+    const row = await claim(deps.sql, checkId, false);
+    if (row != null) {
+      const ended = stepRun(deps, station, row);
+      const listed = new Set(ended.pendingClears.map((c) => c.profileId));
+      ended.pendingClears.push(...lostSends.filter((c) => !listed.has(c.profileId)));
+      await ended.persist();
+      await clearPending(ended);
+      await releaseEnded(ended);
+      await releaseLoadManagementHold(deps, station.id);
+      return;
+    }
+    if (deps.now().getTime() >= deadline) break;
+    await deps.wait(1000);
+  }
+  // Its holder is gone or slow: the cleanup finds the limits in the row all the same.
+  await deps.sql`
+    UPDATE station_limit_checks
+    SET pending_clears = pending_clears || ${deps.sql.json(lostSends)}::jsonb
+    WHERE id = ${checkId}`;
+  deps.log.error(
+    { stationId: station.ocppId, checkId, profileIds: lostSends.map((c) => c.profileId) },
+    'Charging Limit Check: test limits sent after the run was taken over wait for the cleanup',
+  );
+}
+
+/** Another process took the run over: what this one sent meanwhile is taken back, nothing else. */
+async function afterLoss(run: HeldRun): Promise<void> {
+  run.deps.log.warn(
+    { stationId: run.station.ocppId, checkId: run.checkId, lostSends: run.lostSends.length },
+    'Charging Limit Check taken over by another process',
+  );
+  if (run.lostSends.length > 0) await takeBackLostSends(run);
+  await clearInterruptedLimitChecks(run.deps, run.station.id);
+}
+
 async function runGuarded(
-  run: StepRun,
+  run: HeldRun,
   actor: LimitCheckActor | null,
   mode: 'reads' | 'all',
 ): Promise<void> {
@@ -467,7 +567,7 @@ async function runGuarded(
     const state = await advance(run, mode);
     if (state === 'done') {
       const ended = await finish(run, 'completed', null);
-      if (actor != null && ended) {
+      if (actor != null && ended === 'completed') {
         const passed = passedMethod(resultOf(run));
         await audit(
           actor,
@@ -479,23 +579,27 @@ async function runGuarded(
           run.deps.log,
         );
       }
-    } else {
-      await release(run.deps.sql, run.checkId);
+    } else if (!(await release(run))) {
+      throw new LimitCheckCancelled();
     }
   } catch (err) {
+    if (err instanceof LimitCheckLost) {
+      await afterLoss(run);
+      return;
+    }
     const reason: LimitCheckIncompleteReason =
       err instanceof LimitCheckAborted ? err.reason : 'command_failed';
-    if (!(err instanceof LimitCheckAborted)) {
+    if (!(err instanceof LimitCheckAborted || err instanceof LimitCheckCancelled)) {
       run.deps.log.error(
         { err, stationId: run.station.ocppId, checkId: run.checkId },
         'Charging Limit Check step failed',
       );
     }
-    const target = clearTarget(run);
-    await clearPending(target);
-    await target.persist();
+    await clearPending(run);
     const ended = await finish(run, 'incomplete', reason);
-    if (actor != null && ended) {
+    if (ended == null) await afterLoss(run);
+    // The cancel wrote its own entry when it was asked for.
+    if (actor != null && ended === 'incomplete') {
       await audit(
         actor,
         run.station.id,
@@ -515,33 +619,25 @@ export async function startLimitCheck(
   const station = await readCheckStation(deps.sql, input.stationId);
   if (station == null) return { ok: false, error: 'station_not_found' };
   if (!station.online) return { ok: false, error: 'station_offline' };
-  // A Local Controller sets the limits of a member of its zone (plan I4), and
-  // the controller's own station limit is the zone budget: no test profiles.
-  const [zone] = await deps.sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM charging_stations cs
-    JOIN panels p ON p.local_controller_id = COALESCE(cs.local_controller_id, cs.id)
-    WHERE cs.id = ${station.id}
-      AND (cs.local_controller_id IS NOT NULL OR cs.kind = 'local_controller')`;
-  if ((zone?.n ?? 0) > 0) return { ok: false, error: 'controller_zone' };
+  if (await isInControllerZone(deps.sql, station.id)) {
+    return { ok: false, error: 'controller_zone' };
+  }
   const idle = await stationIdleState(deps.sql, station.id);
   if (idle === 'session') return { ok: false, error: 'station_charging' };
   if (idle === 'busy') return { ok: false, error: 'station_not_idle' };
   if (idle === 'offline') return { ok: false, error: 'station_offline' };
   if (!hasTestProfileIds(station)) return { ok: false, error: 'no_profile_id' };
   const steps = limitCheckStepOrder().map(emptyStep);
-  const evseSet = await stationEvseSet(deps.sql, station.id);
-  let row: CheckRow | undefined;
+  let row: HeldRow | undefined;
   try {
-    [row] = await deps.sql<CheckRow[]>`
+    [row] = await deps.sql<HeldRow[]>`
       INSERT INTO station_limit_checks
-        (id, station_id, status, ocpp_protocol, firmware_version, started_by, busy_until, steps,
-          evse_set)
+        (id, station_id, status, ocpp_protocol, firmware_version, started_by, busy_until, steps)
       VALUES (${generateId('stationLimitCheck')}, ${station.id}, 'running', ${station.protocol},
         ${station.firmware}, ${input.actor.userId},
-        now() + ${`${String(LEASE_MS / 1000)} seconds`}::interval,
-        ${deps.sql.json(steps)}, ${evseSet})
+        ${leaseEnd(deps.sql)}, ${deps.sql.json(steps)})
       ON CONFLICT (station_id) WHERE status = 'running' DO NOTHING
-      RETURNING *`;
+      RETURNING *, ${leaseKey(deps.sql)} AS lease`;
   } catch (err) {
     deps.log.warn({ err, stationId: station.id }, 'Charging Limit Check start failed');
     throw err;
@@ -567,19 +663,26 @@ export async function startLimitCheck(
   return { ok: true, check: viewOf(fresh ?? row) };
 }
 
+interface LimitCheckRunInput {
+  stationId: string;
+  checkId: string;
+  confirmUnchecked: boolean;
+  actor: LimitCheckActor;
+}
+
 /**
- * The operator's one confirmation (C6): runs every sending step to the end,
- * each still idle only, never replacing and clearing by id, stopping at any abort.
+ * The operator's one confirmation (C6): takes the run, or says why it cannot run, and runs
+ * every sending step to the end in the background, each still idle only, never replacing and
+ * clearing by id, stopping at any abort. The steps take minutes, longer than a proxy keeps a
+ * request open, so the caller reads the run for its progress. `ended` settles when the run is
+ * over and never rejects.
  */
-export async function runLimitCheck(
+export async function beginLimitCheckRun(
   deps: LimitCheckDeps,
-  input: {
-    stationId: string;
-    checkId: string;
-    confirmUnchecked: boolean;
-    actor: LimitCheckActor;
-  },
-): Promise<LimitCheckOutcome> {
+  input: LimitCheckRunInput,
+): Promise<
+  { ok: true; check: LimitCheckView; ended: Promise<void> } | { ok: false; error: LimitCheckError }
+> {
   const current = await readCheck(deps.sql, input.stationId, input.checkId);
   if (current == null) return { ok: false, error: 'check_not_found' };
   if (!limitCheckAwaitingConfirmation(current)) return { ok: false, error: 'step_not_ready' };
@@ -589,43 +692,81 @@ export async function runLimitCheck(
   }
   const station = await readCheckStation(deps.sql, input.stationId);
   if (station == null) return { ok: false, error: 'station_not_found' };
+  if (await isInControllerZone(deps.sql, station.id)) {
+    return { ok: false, error: 'controller_zone' };
+  }
   const row = await claim(deps.sql, input.checkId);
   if (row == null) return { ok: false, error: 'step_not_ready' };
+  const run = stepRun(deps, station, row);
   if (!limitCheckAwaitingConfirmation(row)) {
-    await release(deps.sql, input.checkId);
+    await release(run);
     return { ok: false, error: 'step_not_ready' };
   }
-  const run = stepRun(deps, station, row);
-  await runGuarded(run, input.actor, 'all');
-  const fresh = await readCheck(deps.sql, input.stationId, input.checkId);
-  return { ok: true, check: viewOf(fresh ?? row) };
+  // The view is made before the run changes the steps of the row.
+  const check = structuredClone(viewOf(row));
+  const ended = runGuarded(run, input.actor, 'all').catch((err: unknown) => {
+    // The lease runs out and the cleanup takes the test limits back.
+    deps.log.error(
+      { err, stationId: station.ocppId, checkId: input.checkId },
+      'Charging Limit Check run failed',
+    );
+  });
+  return { ok: true, check, ended };
 }
 
+/** Runs a confirmed check and waits for its end. */
+export async function runLimitCheck(
+  deps: LimitCheckDeps,
+  input: LimitCheckRunInput,
+): Promise<LimitCheckOutcome> {
+  const begun = await beginLimitCheckRun(deps, input);
+  if (!begun.ok) return begun;
+  await begun.ended;
+  const fresh = await readCheck(deps.sql, input.stationId, input.checkId);
+  return { ok: true, check: fresh != null ? viewOf(fresh) : begun.check };
+}
+
+/**
+ * Cancels a running check at any time. The cancel is stored first: the process that runs the
+ * check sends no further test limit from then on, takes back the ones it sent and ends the
+ * check. When no process works on it (it waits for the confirmation, or its process died), it
+ * ends here.
+ */
 export async function cancelLimitCheck(
   deps: LimitCheckDeps,
   input: { stationId: string; checkId: string; actor: LimitCheckActor },
 ): Promise<LimitCheckOutcome> {
   const current = await readCheck(deps.sql, input.stationId, input.checkId);
   if (current == null) return { ok: false, error: 'check_not_found' };
-  if (current.status !== 'running') return { ok: true, check: viewOf(current) };
-  const station = await readCheckStation(deps.sql, input.stationId);
-  if (station == null) return { ok: false, error: 'station_not_found' };
-  const row = await claim(deps.sql, input.checkId);
-  if (row == null) return { ok: false, error: 'step_not_ready' };
-  const run = stepRun(deps, station, row);
-  if (station.online) await clearPending(clearTarget(run));
-  await finish(run, 'cancelled', null);
-  await audit(
-    input.actor,
-    station.id,
-    'Charging Limit Check cancelled',
-    {
-      after: { limitCheckId: row.id },
-    },
-    deps.log,
-  );
+  const [asked] = await deps.sql<{ id: string }[]>`
+    UPDATE station_limit_checks SET cancel_requested_at = now()
+    WHERE id = ${input.checkId} AND status = 'running' AND cancel_requested_at IS NULL
+    RETURNING id`;
+  if (asked != null) {
+    await audit(
+      input.actor,
+      input.stationId,
+      'Charging Limit Check cancelled',
+      { after: { limitCheckId: input.checkId } },
+      deps.log,
+    );
+  }
+  await endCancelled(deps, input);
   const fresh = await readCheck(deps.sql, input.stationId, input.checkId);
-  return { ok: true, check: viewOf(fresh ?? row) };
+  return { ok: true, check: viewOf(fresh ?? current) };
+}
+
+/** Ends a cancelled check no process works on: its test limits are taken back first. */
+async function endCancelled(
+  deps: LimitCheckDeps,
+  input: { stationId: string; checkId: string },
+): Promise<void> {
+  const station = await readCheckStation(deps.sql, input.stationId);
+  const row = station == null ? null : await claim(deps.sql, input.checkId);
+  if (station == null || row == null) return;
+  const run = stepRun(deps, station, row);
+  if (station.online) await clearPending(run);
+  await finish(run, 'cancelled', null);
 }
 
 /** Reads a check and changes nothing (the AI read tool). */
@@ -657,8 +798,8 @@ export async function getLimitCheck(
     const station = row != null ? await readCheckStation(deps.sql, input.stationId) : null;
     if (reason != null && row != null && station != null) {
       const run = stepRun(deps, station, row);
-      if (station.online) await clearPending(clearTarget(run));
-      if (await finish(run, 'incomplete', reason)) {
+      if (station.online) await clearPending(run);
+      if ((await finish(run, 'incomplete', reason)) === 'incomplete') {
         await audit(
           input.actor,
           station.id,
@@ -712,6 +853,21 @@ export interface LimitMethodStatusView {
   pendingClears: number;
 }
 
+/**
+ * The run that carries the latest pick of a limit method, while the station still uses that
+ * method (no pick: the Whole-Station Limit); null after a change by a side effect.
+ */
+async function runOfMethodInUse(
+  sql: postgres.Sql,
+  stationId: string,
+  stationMethod: string | null,
+): Promise<CheckRow | null> {
+  const [latest] = await sql<CheckRow[]>`
+    SELECT * FROM station_limit_checks WHERE station_id = ${stationId} AND applied_method IS NOT NULL
+    ORDER BY applied_at DESC, id DESC LIMIT 1`;
+  return latest?.applied_method === (stationMethod ?? 'station_max') ? latest : null;
+}
+
 export async function stationLimitMethodStatus(
   sql: postgres.Sql,
   stationId: string,
@@ -720,10 +876,8 @@ export async function stationLimitMethodStatus(
     SELECT load_limit_method AS method, firmware_version AS firmware
     FROM charging_stations WHERE id = ${stationId}`;
   if (station == null) return null;
-  const [[applied], [finished], [running], [pending]] = await Promise.all([
-    sql<CheckRow[]>`
-      SELECT * FROM station_limit_checks WHERE station_id = ${stationId} AND applied_method IS NOT NULL
-      ORDER BY applied_at DESC, id DESC LIMIT 1`,
+  const [applied, [finished], [running], [pending]] = await Promise.all([
+    runOfMethodInUse(sql, stationId, station.method),
     sql<CheckRow[]>`
       SELECT * FROM station_limit_checks WHERE station_id = ${stationId} AND status <> 'running'
       ORDER BY started_at DESC, id DESC LIMIT 1`,
@@ -750,120 +904,54 @@ export async function stationLimitMethodStatus(
 }
 
 /**
- * Apply <method>: the method the run passed becomes the station's load limit
- * method, and load management computes the station again at once.
- */
-export async function applyLimitCheckMethod(
-  deps: LimitCheckDeps,
-  input: { stationId: string; checkId: string; method: LoadLimitMethod; actor: LimitCheckActor },
-): Promise<LimitCheckOutcome> {
-  const current = await readCheck(deps.sql, input.stationId, input.checkId);
-  if (current == null) return { ok: false, error: 'check_not_found' };
-  const passed = current.status === 'completed' ? passedMethod(current.result) : null;
-  if (passed == null || passed !== input.method) return { ok: false, error: 'method_not_passed' };
-  const station = await readCheckStation(deps.sql, input.stationId);
-  if (station == null) return { ok: false, error: 'station_not_found' };
-  if (station.siteId == null) return { ok: false, error: 'station_not_on_site' };
-  const method = input.method;
-  // The running check, the newest check, the firmware, the protocol and the EVSE set
-  // are read under the method writer's site and station locks.
-  const change = await changeStationLoadLimitMethodForCheck(deps.sql, {
-    siteId: station.siteId,
-    stationId: station.id,
-    method,
-    limitCheck: {
-      checkId: current.id,
-      firmwareVersion: current.firmware_version,
-      ocppProtocol: current.ocpp_protocol,
-      evseSet: current.evse_set,
-    },
-  });
-  if (change.kind === 'not_found') return { ok: false, error: 'station_not_found' };
-  if (change.kind === 'check_running') return { ok: false, error: 'check_running' };
-  if (change.kind === 'check_outdated') return { ok: false, error: 'check_outdated' };
-  if (change.kind === 'active_session') return { ok: false, error: 'station_charging' };
-  if (change.kind === 'evse_defaults_only') return { ok: false, error: 'evse_defaults_only' };
-  for (const unit of current.result?.provenUnits ?? []) {
-    await recordStationRateUnit(deps.sql, station.id, unit);
-  }
-  await deps.sql`
-    UPDATE station_limit_checks
-    SET applied_method = ${method}, applied_by = ${input.actor.userId}, applied_at = now(),
-      updated_at = now()
-    WHERE id = ${current.id}`;
-  await audit(
-    input.actor,
-    station.id,
-    'load limit method changed by the Charging Limit Check',
-    {
-      before: { loadLimitMethod: change.before },
-      after: { loadLimitMethod: method },
-      facts: { limitCheckId: current.id },
-    },
-    deps.log,
-  );
-  try {
-    await requestLoadManagementRecompute(
-      deps.sql,
-      { stationUuid: station.id },
-      'limit_method_applied',
-    );
-  } catch (err: unknown) {
-    deps.log.warn(
-      { err, stationId: station.id },
-      'Load management recompute after an applied limit method failed; the next cycle applies it',
-    );
-  }
-  const fresh = await readCheck(deps.sql, input.stationId, input.checkId);
-  return { ok: true, check: viewOf(fresh ?? current) };
-}
-
-/**
- * Ends abandoned runs and clears the test profiles of finished runs the station
- * did not confirm (C3). Runs for one station, or for every station (the cron).
+ * Ends the runs whose process is gone as soon as their lease is over (`interrupted`; a cancelled
+ * one as cancelled) and those nobody confirmed (`abandoned`), and clears the test profiles of
+ * finished runs the station did not confirm (C3), one process at a time per run. Runs for one
+ * station, or for every station (the cron).
  */
 export async function clearInterruptedLimitChecks(
   deps: LimitCheckDeps,
   stationId?: string,
 ): Promise<{ abandoned: number; cleared: number }> {
+  const cancelled = await deps.sql<{ id: string; station_id: string }[]>`
+    SELECT id, station_id FROM station_limit_checks
+    WHERE status = 'running' AND cancel_requested_at IS NOT NULL
+      AND (busy_until IS NULL OR busy_until < now())
+      AND (${stationId ?? null}::text IS NULL OR station_id = ${stationId ?? null})`;
+  for (const row of cancelled) {
+    await endCancelled(deps, { stationId: row.station_id, checkId: row.id });
+  }
   const abandoned = await deps.sql<{ id: string; station_id: string }[]>`
     UPDATE station_limit_checks
-    SET status = 'incomplete', incomplete_reason = 'abandoned', finished_at = now(),
+    SET status = 'incomplete', finished_at = now(),
+      incomplete_reason = CASE WHEN busy_until IS NULL THEN 'abandoned' ELSE 'interrupted' END,
       busy_until = NULL, updated_at = now()
     WHERE status = 'running'
       AND (${stationId ?? null}::text IS NULL OR station_id = ${stationId ?? null})
-      AND COALESCE(busy_until, updated_at) < now() - ${`${String(ABANDONED_AFTER_MS / 1000)} seconds`}::interval
+      AND (busy_until < now()
+        OR busy_until IS NULL
+          AND updated_at < now() - ${`${String(ABANDONED_AFTER_MS / 1000)} seconds`}::interval)
     RETURNING id, station_id`;
   for (const row of abandoned) await releaseLoadManagementHold(deps, row.station_id);
-  const rows = await deps.sql<CheckRow[]>`
-    SELECT lc.* FROM station_limit_checks lc
+  const rows = await deps.sql<{ id: string; station_id: string }[]>`
+    SELECT lc.id, lc.station_id FROM station_limit_checks lc
     JOIN charging_stations cs ON cs.id = lc.station_id
     WHERE lc.status <> 'running' AND jsonb_array_length(lc.pending_clears) > 0
       AND cs.is_online
       AND (${stationId ?? null}::text IS NULL OR lc.station_id = ${stationId ?? null})
     LIMIT 100`;
   let cleared = 0;
-  for (const row of rows) {
-    const station = await readCheckStation(deps.sql, row.station_id);
-    if (station == null) continue;
-    const pendingClears = [...row.pending_clears];
-    const before = pendingClears.length;
-    const target = {
-      deps,
-      station,
-      pendingClears,
-      persist: async () => {
-        await deps.sql`
-          UPDATE station_limit_checks
-          SET pending_clears = ${deps.sql.json(pendingClears)},
-            updated_at = now()
-          WHERE id = ${row.id}`;
-      },
-    };
-    await clearPending(target);
-    cleared += before - pendingClears.length;
-    if (before > 0 && pendingClears.length === 0) {
-      await releaseLoadManagementHold(deps, row.station_id);
+  for (const { id, station_id } of rows) {
+    const station = await readCheckStation(deps.sql, station_id);
+    const row = station == null ? null : await claim(deps.sql, id, false);
+    if (station == null || row == null) continue;
+    const run = stepRun(deps, station, row);
+    const before = run.pendingClears.length;
+    await clearPending(run);
+    await releaseEnded(run);
+    cleared += before - run.pendingClears.length;
+    if (before > 0 && run.pendingClears.length === 0) {
+      await releaseLoadManagementHold(deps, station_id);
     }
   }
   return { abandoned: abandoned.length, cleared };
@@ -957,15 +1045,33 @@ function limitProblem(status: LimitRecordStatus): 'refused' | 'no_answer' | null
 }
 
 /**
- * The switch-over of a station to its applied method, read from its load
+ * The switch-over a run shows: only the run of the latest pick, while the station uses that
+ * method; null on every other run.
+ */
+export async function limitCheckSwitchOver(
+  sql: postgres.Sql,
+  check: Pick<LimitCheckView, 'id' | 'stationId' | 'appliedMethod'>,
+): Promise<LimitSwitchOver | null> {
+  if (check.appliedMethod == null) return null;
+  const switchOver = await stationLimitSwitchOver(sql, check.stationId);
+  if (switchOver == null) return null;
+  const inUse = await runOfMethodInUse(sql, check.stationId, switchOver.method);
+  return inUse?.id === check.id ? switchOver : null;
+}
+
+/**
+ * The switch-over of a station to its limit method, read from its load
  * management entry: the new limits in force, the old ones still to clear.
  */
 export async function stationLimitSwitchOver(
   sql: postgres.Sql,
   stationId: string,
 ): Promise<LimitSwitchOver | null> {
-  const [row] = await sql<{ method: string | null; applied: unknown }[]>`
-    SELECT cs.load_limit_method AS method, slm.applied_allocations AS applied
+  const [row] = await sql<
+    { method: string | null; applied: unknown; enabled: boolean; on_circuit: boolean }[]
+  >`
+    SELECT cs.load_limit_method AS method, slm.applied_allocations AS applied,
+      COALESCE(slm.is_enabled, false) AS enabled, cs.circuit_id IS NOT NULL AS on_circuit
     FROM charging_stations cs
     LEFT JOIN site_load_management slm ON slm.site_id = cs.site_id
     WHERE cs.id = ${stationId}`;
@@ -973,9 +1079,10 @@ export async function stationLimitSwitchOver(
   const entry = (parseAppliedAllocations(row.applied) ?? []).find(
     (e) => e.stationDbId === stationId,
   );
-  if (entry == null) {
+  // Off, or a station on no circuit: nothing will be sent. On, the limits come with the next cycle.
+  if (!row.enabled || entry == null) {
     return {
-      managed: false,
+      managed: row.enabled && row.on_circuit,
       method: row.method,
       newLimits: null,
       oldLimitsWaiting: 0,

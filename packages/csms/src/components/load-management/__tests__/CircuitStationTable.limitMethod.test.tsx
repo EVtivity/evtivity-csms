@@ -35,6 +35,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import { InfrastructureDetail } from '../InfrastructureDetail';
+import { hierarchyWithStation } from '@/__tests__/helpers/load-management-tree';
 
 const STATION: CircuitStationStatus = {
   id: 'sta_one',
@@ -58,7 +59,7 @@ function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
         <InfrastructureDetail
           siteId="sit_one"
           selection={{ kind: 'station', id: station.id }}
-          hierarchy={[]}
+          hierarchy={hierarchyWithStation(station)}
           stations={[station]}
           transformers={[]}
           canWrite={canWrite}
@@ -143,9 +144,78 @@ describe('CircuitStationTable limit method', () => {
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith(
         '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
-        { mode: 'evse', method: 'station_max' },
+        { method: 'station_max' },
       );
     });
+  });
+
+  it('never puts back the mode or a method another person changed while the page is open', async () => {
+    apiMock.put.mockResolvedValue({});
+    const stored = { ...STATION, balancingMode: 'evse' as const };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const pane = (station: CircuitStationStatus): React.JSX.Element => (
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <InfrastructureDetail
+            siteId="sit_one"
+            selection={{ kind: 'station', id: station.id }}
+            hierarchy={hierarchyWithStation(station)}
+            stations={[station]}
+            transformers={[]}
+            canWrite
+            strategy="equal_share"
+            onRefresh={() => undefined}
+            onSelect={() => undefined}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const view = render(pane(stored));
+    const method = (): HTMLSelectElement =>
+      within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
+    fireEvent.change(method(), { target: { value: 'evse_defaults_l0' } });
+    // Read again with the same values: the pick stays.
+    view.rerender(pane({ ...stored, allocatedLimitKw: 7 }));
+    expect(method().value).toBe('evse_defaults_l0');
+    // Another person switched the station to Station balancing: the pick no longer counts.
+    view.rerender(pane({ ...stored, balancingMode: 'station' }));
+    expect(method().value).toBe('station_max');
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(
+        '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
+        {},
+      );
+    });
+  });
+
+  it('keeps a minimum power that is being typed when another person changes it', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const pane = (station: CircuitStationStatus): React.JSX.Element => (
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <InfrastructureDetail
+            siteId="sit_one"
+            selection={{ kind: 'station', id: station.id }}
+            hierarchy={hierarchyWithStation(station)}
+            stations={[station]}
+            transformers={[]}
+            canWrite
+            strategy="equal_share"
+            onRefresh={() => undefined}
+            onSelect={() => undefined}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const stored = { ...STATION, minPowerApplies: true, loadMinPowerKw: 10 };
+    const view = render(pane(stored));
+    const field = (): HTMLInputElement => screen.getByLabelText(/minPowerFor/);
+    view.rerender(pane({ ...stored, loadMinPowerKw: 12 }));
+    expect(field().value).toBe('12');
+    fireEvent.change(field(), { target: { value: '30' } });
+    view.rerender(pane({ ...stored, loadMinPowerKw: 15 }));
+    expect(field().value).toBe('30');
   });
 
   it('says a change is refused while charging and shows the refusal', async () => {
@@ -214,7 +284,7 @@ describe('CircuitStationTable limit method', () => {
     // The schedule kind is helper text under the select, named by aria-describedby.
     const hintId = select.getAttribute('aria-describedby') ?? '';
     expect(document.getElementById(hintId)?.textContent).toBe(
-      'loadManagement.limitMethodStationHint',
+      'loadManagement.limitMethodStationPerEvseHint',
     );
     fireEvent.change(select, { target: { value: 'evse_defaults_l0' } });
     expect(document.getElementById(hintId)?.textContent).toBe(

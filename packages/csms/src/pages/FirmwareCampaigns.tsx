@@ -16,7 +16,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/firmware-campaigns` (the API list sort definition in `lib/sorts/`). */
@@ -57,7 +57,7 @@ export function FirmwareCampaigns({ embedded }: { embedded?: boolean } = {}): Re
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['firmware-campaigns', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: Campaign[]; total: number }>(
@@ -97,6 +97,12 @@ export function FirmwareCampaigns({ embedded }: { embedded?: boolean } = {}): Re
         <CardContent className={embedded ? '' : 'pt-6'}>
           {isLoading ? (
             <LoadingLogo size="inline" />
+          ) : isLoadingError ? (
+            <ErrorState
+              onRetry={() => {
+                void refetch();
+              }}
+            />
           ) : data == null || data.data.length === 0 ? (
             <EmptyState>{t('firmwareCampaigns.noCampaigns')}</EmptyState>
           ) : (

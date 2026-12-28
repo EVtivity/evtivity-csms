@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
+import type { FinishCandidate } from '../maintenance-finish.js';
 
 // ---------------------------------------------------------------------------
 // Hoisted mock state. Everything referenced inside a vi.mock factory must be
@@ -46,6 +47,7 @@ const h = vi.hoisted(() => {
     insertReturning: { rows: [] as unknown[] },
     insertCalls: [] as Array<{ table: string | null; values: unknown }>,
     updateReturning: { rows: [] as unknown[] },
+    updateCalls: [] as Array<{ table: string | null; set: unknown }>,
     // ---- spies ----
     writeAudit: vi.fn(
       async (_config: unknown, _args: { action?: string } & Record<string, unknown>) => {},
@@ -70,6 +72,10 @@ const h = vi.hoisted(() => {
       }),
     ),
     invalidateMaintenanceCheckCache: vi.fn(() => {}),
+    loadAvailableEvses: vi.fn(async (_ids: string[]) => new Map<string, number[]>()),
+    loadCoveredStations: vi.fn(async (_ids: string[]) => new Set<string>()),
+    isStartDone: vi.fn(async (_id: string) => false),
+    loadFinishCandidates: vi.fn(async (): Promise<FinishCandidate[]> => []),
     dispatchDriverNotification: vi.fn(
       async (
         _client: unknown,
@@ -161,8 +167,12 @@ vi.mock('@evtivity/database', () => {
     return chain;
   };
 
+  let updated: string | null = null;
   const updateChain = {
-    set: () => updateChain,
+    set: (set: unknown) => {
+      h.updateCalls.push({ table: updated, set });
+      return updateChain;
+    },
     where: () => updateChain,
     returning: () => Promise.resolve(h.updateReturning.rows),
     // bare update (no returning) is awaited directly
@@ -172,7 +182,10 @@ vi.mock('@evtivity/database', () => {
   const db: Record<string, unknown> = {
     select: () => makeSelectChain(),
     insert: (tbl: { __table?: string } | undefined) => makeInsertChain(tbl),
-    update: () => updateChain,
+    update: (tbl: { __table?: string } | undefined) => {
+      updated = tbl?.__table ?? null;
+      return updateChain;
+    },
     execute: (arg: { __sqlText?: string } | undefined) => {
       const text = arg?.__sqlText ?? '';
       h.executeCalls.push(text);
@@ -254,10 +267,22 @@ vi.mock('../template-dirs.js', () => ({
 
 // The status-after settle is a real 5s wait in production; tests resolve it
 // immediately so runner tests stay fast.
+vi.mock('../maintenance-finish.js', async (importOriginal) => ({
+  finishAction: (await importOriginal<typeof import('../maintenance-finish.js')>()).finishAction,
+  loadAvailableEvses: h.loadAvailableEvses,
+  loadCoveredStations: h.loadCoveredStations,
+  loadFinishCandidates: h.loadFinishCandidates,
+  isStartDone: h.isStartDone,
+  loadLostStarts: vi.fn(async () => []),
+}));
+vi.mock('../station-derived-status.js', () => ({
+  buildDerivedStatusSubquery: () => 'derived status',
+}));
 vi.mock('../sleep.js', () => ({
   sleep: vi.fn(async () => {}),
 }));
 
+import { sleep } from '../sleep.js';
 import {
   createEvent,
   updateEvent,
@@ -266,6 +291,7 @@ import {
   cancelEvent,
   enterMaintenance,
   exitMaintenance,
+  queueUnfinishedMaintenance,
   runMaintenanceFanout,
   applyStationSiteMove,
   enqueueMaintenanceFanout,
@@ -328,6 +354,7 @@ beforeEach(() => {
   h.transactions.count = 0;
   h.insertReturning.rows = [];
   h.insertCalls.length = 0;
+  h.updateCalls.length = 0;
   h.updateReturning.rows = [];
   // Sensible defaults so awaited chains never throw.
   setSelect('maintenanceEvents', []);
@@ -538,9 +565,15 @@ describe('createEvent', () => {
 
     expect(result.status).toBe('active');
     // ChangeAvailability Inoperative pushed to the station
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     // slot 9005 pushed
     expect(h.pushStationMessageSlot).toHaveBeenCalledWith(
       'CS-001',
@@ -551,6 +584,114 @@ describe('createEvent', () => {
     );
     // started audit written
     expect(auditCallsByAction('started')).toHaveLength(1);
+  });
+
+  describe('a station that reports its status later', () => {
+    const FOLLOW_STEP_MS = 2000;
+    const at = (status: string) => [
+      { id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1', status },
+    ];
+
+    /** The stations, their status before and after the first wait, then as read on. */
+    function slowStation(reads: string[]): void {
+      const activeRow = makeEventRow({
+        eventType: 'immediate',
+        status: 'active',
+        startedAt: new Date(),
+      });
+      setSelect('maintenanceEvents', [activeRow]);
+      setSelect('sites', [{ name: 'Site One' }]);
+      queueSelect('chargingStations', reads.map(at));
+      h.executeHandler.fn = (text) =>
+        text.includes("status = 'active'") || text.includes("status = 'completed'")
+          ? [{ id: 'mne_1' }]
+          : [];
+      h.insertReturning.rows = [{ id: 7, stationDbId: 'sta_1' }];
+      h.sendOcppCommandAndWait.mockResolvedValue({ response: { status: 'Accepted' } });
+    }
+
+    /** Holds every wait of the follow-up until the test lets it go. */
+    function holdFollowUp(): { release: () => void } {
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.mocked(sleep).mockImplementation((ms) =>
+        ms === FOLLOW_STEP_MS ? held : Promise.resolve(),
+      );
+      return { release };
+    }
+
+    const followSteps = () =>
+      vi.mocked(sleep).mock.calls.filter(([ms]) => ms === FOLLOW_STEP_MS).length;
+    const storedAfter = () =>
+      h.updateCalls.filter((c) => c.table === 'maintenanceEventStations').map((c) => c.set);
+
+    beforeEach(() => {
+      vi.mocked(sleep).mockReset();
+      vi.mocked(sleep).mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      vi.mocked(sleep).mockReset();
+      vi.mocked(sleep).mockResolvedValue(undefined);
+    });
+
+    it('stores it later, without holding the fan-out', async () => {
+      slowStation(['available', 'available', 'available', 'available', 'unavailable']);
+      const follow = holdFollowUp();
+
+      // Ends while the follow-up still waits.
+      await enterMaintenance('mne_1', OPERATOR_ACTOR);
+      const stored = h.insertCalls.find((c) => c.table === 'maintenanceEventStations');
+      // Never "available" after an accepted change: not known yet.
+      expect(stored?.values).toEqual([
+        expect.objectContaining({ statusBefore: 'available', statusAfter: null }),
+      ]);
+      expect(storedAfter()).toEqual([]);
+
+      follow.release();
+      await vi.waitFor(() => {
+        expect(storedAfter()).toEqual([{ statusAfter: 'unavailable' }]);
+      });
+    });
+
+    it('stores what the station shows after 60 seconds and stops', async () => {
+      slowStation(['available']);
+      await enterMaintenance('mne_1', OPERATOR_ACTOR);
+      await vi.waitFor(() => {
+        expect(storedAfter()).toEqual([{ statusAfter: 'available' }]);
+      });
+      expect(followSteps() * FOLLOW_STEP_MS).toBe(60_000);
+    });
+
+    it('follows a station that goes back into service', async () => {
+      slowStation(['unavailable', 'unavailable', 'unavailable', 'unavailable', 'available']);
+      await exitMaintenance('mne_1', OPERATOR_ACTOR);
+      const stored = h.insertCalls.find((c) => c.table === 'maintenanceEventStations');
+      expect(stored?.values).toEqual([
+        expect.objectContaining({ statusBefore: 'unavailable', statusAfter: null }),
+      ]);
+      await vi.waitFor(() => {
+        expect(storedAfter()).toEqual([{ statusAfter: 'available' }]);
+      });
+    });
+
+    it('stops once the station has a newer result', async () => {
+      slowStation(['available', 'available', 'available', 'available', 'unavailable']);
+      queueSelect('maintenanceEventStations', [[], [{ id: 8, stationDbId: 'sta_1' }]]);
+      h.publish.mockClear();
+      const follow = holdFollowUp();
+      await enterMaintenance('mne_1', OPERATOR_ACTOR);
+      const before = h.publish.mock.calls.length;
+      follow.release();
+      // The follow-up publishes when it is done.
+      await vi.waitFor(() => {
+        expect(h.publish.mock.calls.length).toBeGreaterThan(before);
+      });
+      expect(followSteps()).toBe(2);
+      expect(storedAfter()).toEqual([]);
+    });
   });
 
   it('falls back to the created row when the post-activation refresh returns null', async () => {
@@ -629,9 +770,15 @@ describe('enterMaintenance', () => {
     await enterMaintenance('mne_1', SYSTEM_ACTOR);
 
     // ChangeAvailability Inoperative
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     // RequestStopTransaction for the active session
     expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'RequestStopTransaction', {
       transactionId: 'tx_1',
@@ -641,7 +788,7 @@ describe('enterMaintenance', () => {
       expect.objectContaining({
         reservationDbId: 'rsv_1',
         actor: 'system',
-        reason: 'system_cleanup',
+        reason: 'maintenance',
         note: 'Cancelled by maintenance event mne_1',
         chargeFee: false,
       }),
@@ -1030,9 +1177,15 @@ describe('enterMaintenance', () => {
 
     await enterMaintenance('mne_1', SYSTEM_ACTOR);
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
   });
 
   it('uses empty reason and undefined protocol when stopping a session on a null-reason event', async () => {
@@ -1251,9 +1404,15 @@ describe('runMaintenanceFanout', () => {
       actor: { type: 'operator', userId: 'usr_1', label: null },
     });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(auditCallsByAction('started')).toHaveLength(1);
   });
 
@@ -1265,9 +1424,15 @@ describe('runMaintenanceFanout', () => {
 
     await runMaintenanceFanout({ eventId: 'mne_1', phase: 'release' });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.clearStationMessageSlot).toHaveBeenCalledWith('CS-001', 'ocpp2.1', 9005);
   });
 
@@ -1309,9 +1474,15 @@ describe('runMaintenanceFanout', () => {
       actor: { type: 'system' },
     });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-002',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
   });
 
   it('remove phase releases the given station ids', async () => {
@@ -1322,10 +1493,214 @@ describe('runMaintenanceFanout', () => {
 
     await runMaintenanceFanout({ eventId: 'mne_1', phase: 'remove', stationDbIds: ['sta_2'] });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-002',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.clearStationMessageSlot).toHaveBeenCalledWith('CS-002', 'ocpp2.1', 9005);
+  });
+
+  it('leaves out a station that another running window covers when it releases', async () => {
+    setSelect('maintenanceEvents', [
+      makeEventRow({ status: 'completed', affectedStationIds: ['sta_1', 'sta_2'] }),
+    ]);
+    setSelect('chargingStations', [
+      { id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1', disabledReason: null },
+      { id: 'sta_2', stationId: 'CS-002', ocppProtocol: 'ocpp2.1', disabledReason: null },
+    ]);
+    h.loadCoveredStations.mockResolvedValueOnce(new Set(['sta_1']));
+
+    await runMaintenanceFanout({ eventId: 'mne_1', phase: 'release' });
+
+    expect(h.sendOcppCommandAndWait.mock.calls.map((c) => c[0])).toEqual(['CS-002']);
+    expect(h.clearStationMessageSlot.mock.calls).toEqual([['CS-002', 'ocpp2.1', 9005]]);
+  });
+
+  it('runs the start of a window once, whichever of two jobs comes first', async () => {
+    setSelect('maintenanceEvents', [makeEventRow({ status: 'active' })]);
+    setSelect('chargingStations', [
+      { id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1', disabledReason: null },
+    ]);
+    h.isStartDone.mockResolvedValueOnce(true);
+    await runMaintenanceFanout({ eventId: 'mne_1', phase: 'enter' });
+    expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+    expect(h.applyReservationCancellation).not.toHaveBeenCalled();
+  });
+
+  it('marks the start done with its last step, and adds to both numbers', async () => {
+    setSelect('maintenanceEvents', [makeEventRow({ status: 'active' })]);
+    await runMaintenanceFanout({ eventId: 'mne_1', phase: 'enter' });
+    const [last] = h.updateCalls.filter((c) => c.table === 'maintenanceEvents').slice(-1);
+    expect(last?.set).toMatchObject({
+      startDoneAt: { __sqlText: 'now()' },
+      sessionsStoppedCount: { __sqlText: expect.stringContaining('+') },
+    });
+  });
+
+  describe.each(['enter', 'add'] as const)('a window that changes while %s waits', (phase) => {
+    const job = { eventId: 'mne_1', phase, stationDbIds: ['sta_1', 'sta_2'], actor: SYSTEM_ACTOR };
+    const running = {
+      status: 'active' as const,
+      activeSessionPolicy: 'stop_graceful' as const,
+      affectedStationIds: ['sta_1', 'sta_2'],
+    };
+    beforeEach(() => {
+      setSelect('chargingStations', [
+        { id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1' },
+        { id: 'sta_2', stationId: 'CS-002', ocppProtocol: 'ocpp2.1' },
+      ]);
+      setSelect('reservations', [{ id: 'rsv_1', stationId: 'sta_1', driverId: 'drv_1' }]);
+      setSelect('chargingSessions', [
+        { id: 'ses_1', driverId: null, transactionId: 'tx_1', stationDbId: 'sta_1' },
+        { id: 'ses_2', driverId: null, transactionId: 'tx_2', stationDbId: 'sta_2' },
+      ]);
+    });
+    const stopped = () =>
+      h.sendOcppCommandAndWait.mock.calls.filter((c) => c[1] === 'RequestStopTransaction');
+
+    it('cancels and stops nothing once it was ended', async () => {
+      queueSelect('maintenanceEvents', [
+        [makeEventRow(running)],
+        [makeEventRow(running)],
+        [makeEventRow({ ...running, status: 'cancelled' })],
+      ]);
+      await runMaintenanceFanout(job);
+      expect(h.insertCalls.map((c) => c.table)).toContain('maintenanceEventStations');
+      expect(h.applyReservationCancellation).not.toHaveBeenCalled();
+      expect(stopped()).toEqual([]);
+      expect(auditCallsByAction('started')).toEqual([]);
+      expect(h.updateCalls.filter((c) => c.table === 'maintenanceEvents')).toEqual([]);
+    });
+
+    it('acts with its new end and stations', async () => {
+      const plannedEndAt = new Date('2026-06-10T11:00:00Z');
+      queueSelect('maintenanceEvents', [
+        [makeEventRow(running)],
+        [makeEventRow(running)],
+        [makeEventRow({ ...running, plannedEndAt, affectedStationIds: ['sta_1'] })],
+      ]);
+      await runMaintenanceFanout(job);
+      expect(stopped().map((c) => c[0])).toEqual(['CS-001']);
+      expect(h.dispatchDriverNotification).toHaveBeenCalledWith(
+        expect.anything(),
+        'reservation.CancelledForMaintenance',
+        'drv_1',
+        expect.objectContaining({ plannedEndAt: plannedEndAt.toISOString() }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  describe('finish phase', () => {
+    const candidate = (change: Partial<FinishCandidate> = {}): FinishCandidate => ({
+      stationDbId: 'sta_1',
+      eventId: 'mne_1',
+      coveredBy: 'mne_1',
+      phase: 'enter',
+      offlinePhase: 'enter',
+      inoperative: true,
+      commandStatus: 'scheduled',
+      attempts: 1,
+      sessionEnded: false,
+      disabled: false,
+      available: false,
+      commandAgeMin: 1,
+      changeAgeMin: 1,
+      ...change,
+    });
+    const stored = () =>
+      h.insertCalls
+        .filter((c) => c.table === 'maintenanceEventStations')
+        .flatMap(
+          (c) => c.values as { phase: string; commandStatus: string; error: string | null }[],
+        )
+        .map(({ phase, commandStatus, error }) => ({ phase, commandStatus, error }));
+    beforeEach(() => {
+      setSelect('maintenanceEvents', [makeEventRow({ status: 'active' })]);
+      setSelect('sites', [{ name: 'Site One' }]);
+      setSelect('chargingStations', [
+        { id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1', disabledReason: null },
+      ]);
+      h.sendOcppCommandAndWait.mockResolvedValue({ response: { status: 'Accepted' } });
+    });
+
+    it('commands the station again and stores the answer in the phase it completes', async () => {
+      h.loadFinishCandidates.mockResolvedValueOnce([
+        candidate(),
+        candidate({ stationDbId: 'sta_other', eventId: 'mne_2', coveredBy: 'mne_2' }),
+      ]);
+      await runMaintenanceFanout({ eventId: 'mne_1', phase: 'finish' });
+      expect(h.sendOcppCommandAndWait.mock.calls.map((c) => [c[0], c[2]])).toEqual([
+        ['CS-001', { operationalStatus: 'Inoperative' }],
+      ]);
+      expect(stored()).toEqual([{ phase: 'enter', commandStatus: 'accepted', error: null }]);
+    });
+
+    it('counts a station that a reconnect commanded last under Taken Offline', async () => {
+      h.loadFinishCandidates.mockResolvedValueOnce([
+        candidate({ phase: 'reassert', offlinePhase: 'add' }),
+      ]);
+      await runMaintenanceFanout({ eventId: 'mne_1', phase: 'finish' });
+      expect(stored()).toEqual([{ phase: 'add', commandStatus: 'accepted', error: null }]);
+    });
+
+    it('names an EVSE that is still available although the station accepted', async () => {
+      h.loadFinishCandidates.mockResolvedValueOnce([candidate()]);
+      h.loadAvailableEvses.mockResolvedValueOnce(new Map([['sta_1', [2, 3]]]));
+      await runMaintenanceFanout({ eventId: 'mne_1', phase: 'finish' });
+      expect(stored()).toEqual([
+        {
+          phase: 'enter',
+          commandStatus: 'failed',
+          error: 'The station accepted the change but still reports EVSE 2, 3 as available',
+        },
+      ]);
+    });
+
+    it('sends nothing out of service once the window ended', async () => {
+      setSelect('maintenanceEvents', [makeEventRow({ status: 'cancelled' })]);
+      h.loadFinishCandidates.mockResolvedValueOnce([candidate()]);
+      await runMaintenanceFanout({ eventId: 'mne_1', phase: 'finish' });
+      expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+      expect(stored()).toEqual([]);
+    });
+
+    it('gives a station back, in its own phase or as a lost release', async () => {
+      setSelect('maintenanceEvents', [makeEventRow({ status: 'completed' })]);
+      for (const [change, phase] of [
+        [{ inoperative: false, phase: 'cancel' }, 'cancel'],
+        [{ commandStatus: 'accepted', commandAgeMin: 60, changeAgeMin: 60 }, 'release'],
+      ] as const) {
+        h.insertCalls.length = 0;
+        h.sendOcppCommandAndWait.mockClear();
+        h.loadFinishCandidates.mockResolvedValueOnce([candidate({ coveredBy: null, ...change })]);
+        await runMaintenanceFanout({ eventId: 'mne_1', phase: 'finish' });
+        expect(h.sendOcppCommandAndWait.mock.calls.map((c) => c[2])).toEqual([
+          { operationalStatus: 'Operative' },
+        ]);
+        expect(stored()).toEqual([{ phase, commandStatus: 'accepted', error: null }]);
+      }
+    });
+
+    it('queues one job per window and minute', async () => {
+      h.loadFinishCandidates.mockResolvedValue([
+        candidate(),
+        candidate({ stationDbId: 'sta_2' }),
+        candidate({ stationDbId: 'sta_3', commandStatus: 'rejected' }),
+      ]);
+      expect(await queueUnfinishedMaintenance()).toBe(1);
+      await queueUnfinishedMaintenance();
+      h.loadFinishCandidates.mockResolvedValue([]);
+      const ids = h.addJob.mock.calls.map((c) => c[3]?.jobId);
+      expect(ids[0]).toMatch(/^mf\.mne_1\.finish\.\d+$/);
+      expect(new Set(ids).size).toBeLessThanOrEqual(2);
+    });
   });
 
   it('reassert phase re-sends Inoperative + slot message for the reconnected station', async () => {
@@ -1342,9 +1717,15 @@ describe('runMaintenanceFanout', () => {
       nonce: 'abc123',
     });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-002',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.pushStationMessageSlot).toHaveBeenCalledWith(
       'CS-002',
       'ocpp2.1',
@@ -1352,6 +1733,11 @@ describe('runMaintenanceFanout', () => {
       'Unavailable',
       expect.any(String),
     );
+    // Once per job, so the Re-asserted column of an open page follows.
+    const changes = h.publish.mock.calls.filter(([, payload]) =>
+      payload.includes('maintenance.changed'),
+    );
+    expect(changes).toHaveLength(1);
   });
 
   it('enter phase skips when the event was cancelled while the job sat queued', async () => {
@@ -1500,9 +1886,15 @@ describe('runMaintenanceFanout', () => {
       logger,
     );
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ stationId: 'CS-001' }),
       'maintenance message push failed during re-assert',
@@ -1550,9 +1942,15 @@ describe('runMaintenanceFanout', () => {
     });
 
     expect(h.sendOcppCommandAndWait).toHaveBeenCalledTimes(1);
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-M', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-M',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.clearStationMessageSlot).toHaveBeenCalledWith('CS-M', 'ocpp1.6', 9005);
     expect(h.clearStationMessageSlot).not.toHaveBeenCalledWith('CS-S', 'ocpp2.1', 9005);
   });
@@ -1615,9 +2013,15 @@ describe('fan-out failure handling', () => {
 
     await runMaintenanceFanout({ ...addJob, actor: SYSTEM_ACTOR });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-002',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
   });
 
   it('release phase records no status when the status read fails, and still releases', async () => {
@@ -1632,9 +2036,15 @@ describe('fan-out failure handling', () => {
 
     await runMaintenanceFanout({ eventId: 'mne_1', phase: 'release' });
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     const tracked = h.insertCalls.find((c) => c.table === 'maintenanceEventStations');
     expect(tracked?.values).toEqual([expect.objectContaining({ statusBefore: null })]);
   });
@@ -1755,9 +2165,15 @@ describe('exitMaintenance', () => {
 
     await exitMaintenance('mne_1', OPERATOR_ACTOR);
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.clearStationMessageSlot).toHaveBeenCalledWith('CS-001', 'ocpp2.1', 9005);
     expect(auditCallsByAction('ended')).toHaveLength(1);
     expect(auditCallsByAction('ended')[0]).toMatchObject({ actor: 'operator' });
@@ -1800,9 +2216,15 @@ describe('exitMaintenance', () => {
 
     await exitMaintenance('mne_1', SYSTEM_ACTOR, logger);
 
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(auditCallsByAction('ended')).toHaveLength(1);
     expect((logger as unknown as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalled();
   });
@@ -1959,9 +2381,13 @@ describe('updateEvent', () => {
     });
   });
 
-  it('cancels reservations falling inside the new window and writes reservations_cancelled audit', async () => {
-    const before = makeEventRow({ status: 'scheduled', affectedStationIds: ['sta_1'] });
-    const after = makeEventRow({ status: 'scheduled', affectedStationIds: ['sta_1'] });
+  it.each([
+    ['running', 'active', 1],
+    // A planned window cancels its reservations when it starts.
+    ['planned', 'scheduled', 0],
+  ] as const)('a new end of a %s window cancels %#', async (_n, status, cancelled) => {
+    const before = makeEventRow({ status, affectedStationIds: ['sta_1'] });
+    const after = makeEventRow({ status, affectedStationIds: ['sta_1'] });
     // loadEventById -> before; updated -> after
     setSelect('maintenanceEvents', [before]);
     h.updateReturning.rows = [after];
@@ -1979,18 +2405,53 @@ describe('updateEvent', () => {
 
     await updateEvent('mne_1', { plannedEndAt: new Date('2026-06-10T14:00:00Z') }, OPERATOR_ACTOR);
 
-    expect(h.applyReservationCancellation).toHaveBeenCalledWith(
-      expect.objectContaining({ reservationDbId: 'rsv_9', actor: 'system' }),
+    expect(h.applyReservationCancellation).toHaveBeenCalledTimes(cancelled);
+    expect(auditCallsByAction('reservations_cancelled').map((a) => a['notes'])).toEqual(
+      cancelled === 1 ? ['Cancelled 1 reservation(s) after window change'] : [],
     );
-    expect(auditCallsByAction('reservations_cancelled')).toHaveLength(1);
-    expect(auditCallsByAction('reservations_cancelled')[0]).toMatchObject({
-      notes: 'Cancelled 1 reservation(s) after window change',
-    });
   });
 
+  it.each([
+    ['later', '2026-06-10T14:00:00Z', ['rsv_9']],
+    // A cancel that failed before is made up for.
+    ['equal', '2026-06-10T12:00:00Z', ['rsv_9']],
+  ] as const)(
+    'an active window that is sent a %s end cancels what is inside',
+    async (_n, end, ids) => {
+      const event = {
+        status: 'active' as const,
+        affectedStationIds: ['sta_1'],
+        plannedEndAt: new Date('2026-06-10T12:00:00Z'),
+      };
+      setSelect('maintenanceEvents', [makeEventRow(event)]);
+      h.updateReturning.rows = [makeEventRow({ ...event, plannedEndAt: new Date(end) })];
+      setSelect('chargingStations', [
+        { id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1' },
+      ]);
+      setSelect('reservations', [
+        { id: 'rsv_9', stationId: 'sta_1', stationOcppId: 'CS-001', driverId: 'drv_9' },
+      ]);
+
+      await updateEvent('mne_1', { plannedEndAt: new Date(end) }, OPERATOR_ACTOR);
+
+      expect(h.applyReservationCancellation.mock.calls.map((c) => c[0]['reservationDbId'])).toEqual(
+        ids,
+      );
+      // The same notice as for a planned window, with the new end; nothing else runs again.
+      expect(h.dispatchDriverNotification.mock.calls.map((c) => [c[1], c[2], c[3]])).toEqual(
+        ids.map(() => [
+          'reservation.CancelledForMaintenance',
+          'drv_9',
+          expect.objectContaining({ plannedEndAt: new Date(end).toISOString() }),
+        ]),
+      );
+      expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+    },
+  );
+
   it('skips reservation cancellation on a window change when the site has no stations', async () => {
-    const before = makeEventRow({ status: 'scheduled' });
-    const after = makeEventRow({ status: 'scheduled' });
+    const before = makeEventRow({ status: 'active' });
+    const after = makeEventRow({ status: 'active' });
     setSelect('maintenanceEvents', [before]);
     h.updateReturning.rows = [after];
     setSelect('chargingStations', []); // no stations -> stationIds empty
@@ -2092,7 +2553,7 @@ describe('addStationsToMaintenance', () => {
       affectedStationIds: ['sta_1', 'sta_2'],
       activeSessionPolicy: 'stop_graceful',
     });
-    setSelect('maintenanceEvents', [before]);
+    queueSelect('maintenanceEvents', [[before], [after]]);
     h.updateReturning.rows = [after];
 
     // chargingStations is read twice: ownership check, then newStations detail.
@@ -2118,9 +2579,15 @@ describe('addStationsToMaintenance', () => {
 
     expect(result.affectedStationIds).toEqual(['sta_1', 'sta_2']);
     // Inoperative + stop only for CS-002 (the new station)
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-002',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'RequestStopTransaction', {
       transactionId: 'tx_2',
     });
@@ -2242,9 +2709,15 @@ describe('removeStationsFromMaintenance', () => {
     const result = await removeStationsFromMaintenance('mne_1', ['sta_2'], OPERATOR_ACTOR);
 
     expect(result.affectedStationIds).toEqual(['sta_1']);
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-002', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-002',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.clearStationMessageSlot).toHaveBeenCalledWith('CS-002', 'ocpp2.1', 9005);
     expect(auditCallsByAction('updated')).toHaveLength(1);
   });
@@ -2348,9 +2821,15 @@ describe('cancelEvent', () => {
     const result = await cancelEvent('mne_1', SYSTEM_ACTOR);
 
     expect(result.status).toBe('cancelled');
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(h.clearStationMessageSlot).toHaveBeenCalledWith('CS-001', 'ocpp2.1', 9005);
     expect(auditCallsByAction('cancelled')).toHaveLength(1);
     expect(h.invalidateMaintenanceCheckCache).toHaveBeenCalled();
@@ -2373,9 +2852,15 @@ describe('cancelEvent', () => {
 
     expect(result.status).toBe('cancelled');
     // null protocol passed through as undefined to OCPP
-    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'ChangeAvailability', {
-      operationalStatus: 'Operative',
-    });
+    expect(h.sendOcppCommandAndWait).toHaveBeenCalledWith(
+      'CS-001',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Operative',
+      },
+      undefined,
+      { noQueue: true },
+    );
     expect(auditCallsByAction('cancelled')).toHaveLength(1);
     expect((logger as unknown as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalled();
   });

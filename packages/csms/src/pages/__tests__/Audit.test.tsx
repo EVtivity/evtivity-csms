@@ -166,7 +166,7 @@ describe('Audit page', () => {
     expect(row.textContent).toContain('Downtown Garage');
     expect(row.textContent).not.toContain('sit_1');
     const unnamed = await screen.findByTestId('audit-row-site-8');
-    expect(unnamed.querySelector('[data-testid="audit-entity-name"]')?.textContent).toBe('--');
+    expect(unnamed.querySelector('[data-testid="audit-entity-name"]')?.textContent).toBe('-');
     expect(unnamed.textContent).toContain('audit.actorKindUser');
     expect(unnamed.textContent).not.toContain('usr_1');
   });

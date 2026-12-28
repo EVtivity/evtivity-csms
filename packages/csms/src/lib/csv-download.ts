@@ -6,7 +6,7 @@
 // read as a formula (=, +, -, @, TAB or CR first, or after a ; or TAB that a
 // semicolon locale splits on) gets a leading quote, as the server exports do.
 
-import { ApiError } from '@/lib/api';
+import { refusedWrite, sessionFetch } from '@/lib/api';
 
 const FORMULA_START = new Set(['=', '+', '-', '@', '\t', '\r']);
 const SPLIT_FORMULA = /([;\t]\s*)([=+\-@])/g;
@@ -33,13 +33,33 @@ export function buildCsvText(headers: readonly string[], rows: readonly unknown[
   return [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-/** Downloads a file the API builds (an export route) and saves it under `fileName`. */
-export async function downloadApiFile(url: string, fileName: string): Promise<Headers> {
-  const res = await fetch(url, { credentials: 'include' });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+/**
+ * Reads a file the API builds (an export route, a PDF), with the renewal of an expired session.
+ * An answer that is not the file throws, so nobody saves an error as the file.
+ */
+export async function fetchApiFile(path: string): Promise<Response> {
+  const res = await sessionFetch(path, {});
+  if (!res.ok) throw await refusedWrite(res);
+  return res;
+}
+
+/** The name the API gives the file, else `fallback`. */
+export function apiFileName(headers: Headers, fallback: string): string {
+  return /filename="([^"]+)"/.exec(headers.get('content-disposition') ?? '')?.[1] ?? fallback;
+}
+
+/**
+ * Downloads a file the API builds and saves it under `fileName`, which can depend on the reply
+ * (`apiFileName`). Every download of the app goes through it.
+ */
+export async function downloadApiFile(
+  path: string,
+  fileName: string | ((headers: Headers) => string),
+): Promise<Headers> {
+  const res = await fetchApiFile(path);
   const link = document.createElement('a');
   link.href = URL.createObjectURL(await res.blob());
-  link.download = fileName;
+  link.download = typeof fileName === 'string' ? fileName : fileName(res.headers);
   link.click();
   URL.revokeObjectURL(link.href);
   return res.headers;

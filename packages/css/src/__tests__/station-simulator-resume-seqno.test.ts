@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// A simulator process restart resumes the active css_transactions rows: the transaction goes on
+// A transaction kept over a power cycle (`preserved_at`) goes on after a restart: it continues
 // with the seqNo after the last one it sent, never at 1 again (seen after a 3-minute OCPP outage), and
 // every TransactionEvent stores the highest seqNo so the next restart finds it.
 

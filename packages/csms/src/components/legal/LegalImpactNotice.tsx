@@ -52,7 +52,11 @@ export function LegalImpactNotice({
   asksDrivers: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const { data, isLoading, isError } = useLegalImpact(documentKey, change, asksDrivers);
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+  } = useLegalImpact(documentKey, change, asksDrivers);
 
   if (!asksDrivers) {
     return (

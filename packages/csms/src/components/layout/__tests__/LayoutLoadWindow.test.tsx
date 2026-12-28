@@ -49,6 +49,13 @@ describe('loadWindowStations', () => {
     const all = [st('sta_b', 'CS-10'), st('sta_a', 'CS-2')];
     expect(loadWindowStations(all, null).map((s) => s.stationId)).toEqual(['CS-2', 'CS-10']);
     expect(loadWindowStations(all, 'sta_b').map((s) => s.stationId)).toEqual(['CS-10']);
+    // Only stations on a circuit (a reply without the circuit lists all).
+    const some = [
+      st('sta_b', 'CS-10', { circuitId: 'cir_1' }),
+      st('sta_a', 'CS-2', { circuitId: null }),
+    ];
+    expect(loadWindowStations(some, null).map((s) => s.stationId)).toEqual(['CS-10']);
+    expect(loadWindowStations(some, 'sta_a').map((s) => s.stationId)).toEqual(['CS-10']);
     // A selected station load management does not manage shows every station.
     expect(loadWindowStations(all, 'sta_x')).toHaveLength(2);
   });
@@ -88,6 +95,23 @@ describe('LayoutLoadWindow', () => {
     ).toBe('/sites/sit_1?tab=load-management');
     fireEvent.click(screen.getByRole('button', { name: 'sites.layoutView.loadView.close' }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('says that a station has no limit, instead of a limit of 0 kW', () => {
+    render(
+      <MemoryRouter>
+        <LayoutLoadWindow
+          siteId="sit_1"
+          stations={[st('sta_a', 'CS-1', { allocatedLimitKw: null })]}
+          roots={[]}
+          focusId={null}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const bar = screen.getByTestId('layout-load-station-CS-1').textContent;
+    expect(bar).toContain('loadManagement.barLimitNone');
+    expect(bar).not.toContain('0.0 kW');
   });
 
   it('says so when no station is on a circuit', () => {

@@ -79,7 +79,7 @@ export function DriverPncContractsCard({
   const {
     data: contracts,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['drivers', driverId, 'pnc-contracts'],

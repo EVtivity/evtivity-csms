@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/lib';
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -110,7 +111,20 @@ import {
 import { findCommandStation } from '../lib/command-station.js';
 import { ocppVersionMismatchReason } from '../lib/ocpp-version-mismatch.js';
 
-const RESPONSE_TIMEOUT_MS = 35_000;
+const REMOTE_START_ACTIONS: ReadonlySet<string> = new Set([
+  'RequestStartTransaction',
+  'RemoteStartTransaction',
+]);
+
+/**
+ * Commands for a person who stands at the station now. Sent on a later reconnect they would start
+ * a session on somebody's RFID card, or open a connector, with nobody there: an offline station
+ * answers 409 STATION_OFFLINE, as for the driver portal and roaming partners.
+ */
+const NEVER_QUEUED_ACTIONS: ReadonlySet<string> = new Set([
+  ...REMOTE_START_ACTIONS,
+  'UnlockConnector',
+]);
 
 // ---------------------------------------------------------------------------
 // Shared response schemas
@@ -462,7 +476,7 @@ async function dispatchCommandRaw(
     const reply = await awaitPubSubReply<CommandResult>(pubsub, {
       replyChannel: OCPP_COMMAND_RESULTS_CHANNEL,
       commandId,
-      timeoutMs: RESPONSE_TIMEOUT_MS,
+      timeoutMs: OCPP_COMMAND_RESPONSE_TIMEOUT_MS,
       send: () =>
         publishOcppCommand(pubsub, {
           commandId,
@@ -470,6 +484,7 @@ async function dispatchCommandRaw(
           action,
           payload,
           version: ocppVersion,
+          ...(NEVER_QUEUED_ACTIONS.has(action) ? { noQueue: true } : {}),
         }),
     });
     const result: CommandResult = reply ?? {
@@ -559,10 +574,12 @@ async function dispatchCommandRaw(
         stationId,
         action,
         response: result.response,
-        ...(await startFacts(app, stationId, payload, result.response, {
-          since: requestedAt,
-          readsTokens: options?.readsTokens,
-        })),
+        ...(REMOTE_START_ACTIONS.has(action)
+          ? await startFacts(app, stationId, payload, result.response, {
+              since: requestedAt,
+              readsTokens: options?.readsTokens,
+            })
+          : {}),
       },
     };
   } catch (err: unknown) {

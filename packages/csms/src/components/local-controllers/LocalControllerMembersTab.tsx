@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ocppVersionLabel } from '@/lib/ocpp-version';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -171,7 +172,7 @@ export function LocalControllerMembersTab({
                             : t('status.offlineViaLocalController')}
                       </span>
                     </TableCell>
-                    <TableCell>{member.ocppProtocol ?? t('common.na')}</TableCell>
+                    <TableCell>{ocppVersionLabel(member.ocppProtocol) ?? t('common.na')}</TableCell>
                     <TableCell>{member.securityProfile}</TableCell>
                   </TableRow>
                 );

@@ -50,14 +50,15 @@ export function LayoutLoadButton({
   );
 }
 
-/** The stations of the window: the selected one alone, else all of them by OCPP id. */
+/** The stations of the window, only those on a circuit: the selected one alone, else all by OCPP id. */
 export function loadWindowStations(
   stations: readonly LoadManagementStation[],
   focusId: string | null,
 ): LoadManagementStation[] {
-  const focused = focusId == null ? [] : stations.filter((s) => s.id === focusId);
+  const onCircuit = stations.filter((s) => s.circuitId !== null);
+  const focused = focusId == null ? [] : onCircuit.filter((s) => s.id === focusId);
   if (focused.length > 0) return focused;
-  return [...stations].sort((a, b) =>
+  return onCircuit.sort((a, b) =>
     a.stationId.localeCompare(b.stationId, undefined, { numeric: true }),
   );
 }
@@ -94,6 +95,7 @@ export function LayoutLoadWindow({
     <section
       aria-labelledby={titleId}
       data-testid="layout-load-window"
+      data-stage-window
       className={cn(
         'pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex max-h-[calc(100%-6.5rem)] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-lg sm:right-auto sm:w-[26rem] sm:max-w-[calc(100%-1.5rem)]',
         placementClassName,
@@ -126,7 +128,7 @@ export function LayoutLoadWindow({
               <PowerBar
                 label={s.stationId}
                 currentKw={s.currentDrawKw}
-                limitKw={s.allocatedLimitKw ?? 0}
+                limitKw={s.allocatedLimitKw}
                 maxKw={s.stationMaxKw ?? 0}
               />
             </div>

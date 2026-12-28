@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { RESERVATION_CANCEL_REASONS } from '@evtivity/lib/reservation-cancel-cause';
+import { isOpenReservation } from '@evtivity/lib/record-status';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
@@ -153,19 +155,7 @@ const reservationDetailItem = z
       .nullable()
       .describe('Actor who cancelled (driver/operator/system), null if not cancelled'),
     cancelReason: z
-      .enum([
-        'driver_initiated',
-        'operator_manual',
-        'expired_no_show',
-        'station_rejected_occupied',
-        'station_rejected_other',
-        'station_offline_at_activation',
-        'evse_in_use_at_activation',
-        'station_faulted_at_activation',
-        'system_cleanup',
-        'station_no_response',
-        'station_unavailable_during_hold',
-      ])
+      .enum(RESERVATION_CANCEL_REASONS)
       .nullable()
       .describe('Typed cancel reason, null if not cancelled'),
     cancelNote: z.string().max(500).nullable().describe('Operator-provided free-text note'),
@@ -926,7 +916,10 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.EVSE_ALREADY_RESERVED,
             ERROR_CODES.EVSE_IN_USE,
+            ERROR_CODES.EVSE_OUT_OF_SERVICE,
+            ERROR_CODES.STATION_NO_FREE_CONNECTOR,
             ERROR_CODES.RESERVATION_CONFLICT,
             ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
             ERROR_CODES.STATION_UNAVAILABLE,
@@ -1044,7 +1037,10 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.EVSE_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.EVSE_ALREADY_RESERVED,
             ERROR_CODES.EVSE_IN_USE,
+            ERROR_CODES.EVSE_OUT_OF_SERVICE,
+            ERROR_CODES.STATION_NO_FREE_CONNECTOR,
             ERROR_CODES.RESERVATION_CONFLICT,
             ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
             ERROR_CODES.RESERVATION_NOT_ACTIVE,
@@ -1238,7 +1234,7 @@ export function reservationRoutes(app: FastifyInstance): void {
         return;
       }
 
-      if (reservation.status !== 'active' && reservation.status !== 'scheduled') {
+      if (!isOpenReservation(reservation.status)) {
         await reply
           .status(400)
           .send({ error: 'Reservation is not active', code: 'RESERVATION_NOT_ACTIVE' });
@@ -1340,7 +1336,10 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.EVSE_ALREADY_RESERVED,
             ERROR_CODES.EVSE_IN_USE,
+            ERROR_CODES.EVSE_OUT_OF_SERVICE,
+            ERROR_CODES.STATION_NO_FREE_CONNECTOR,
             ERROR_CODES.RESERVATION_CONFLICT,
             ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
             ERROR_CODES.RESERVATION_NOT_ACTIVE,

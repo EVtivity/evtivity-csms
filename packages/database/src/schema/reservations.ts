@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { RESERVATION_CANCEL_REASONS } from '@evtivity/lib/reservation-cancel-cause';
 import { sql } from 'drizzle-orm';
 import {
   pgTable,
@@ -40,21 +41,10 @@ export const reservationCancelledByEnum = pgEnum('reservation_cancelled_by', [
 // Why the reservation was cancelled. Stable enum so the UI and notification
 // templates can render the right localized string. Free-form notes from the
 // operator land in `cancelNote` instead.
-export const reservationCancelReasonEnum = pgEnum('reservation_cancel_reason', [
-  'driver_initiated',
-  'operator_manual',
-  'expired_no_show',
-  'station_rejected_occupied',
-  'station_rejected_other',
-  'station_offline_at_activation',
-  'evse_in_use_at_activation',
-  'station_faulted_at_activation',
-  'system_cleanup',
-  // v0.1.45 (migration 0450): the station never answered ReserveNow (G4), and
-  // the station went offline or faulted while it held the EVSE (G16, E12).
-  'station_no_response',
-  'station_unavailable_during_hold',
-]);
+export const reservationCancelReasonEnum = pgEnum(
+  'reservation_cancel_reason',
+  RESERVATION_CANCEL_REASONS,
+);
 
 /**
  * The no-show fee of a reservation (migration 0451): none, due (the expiry

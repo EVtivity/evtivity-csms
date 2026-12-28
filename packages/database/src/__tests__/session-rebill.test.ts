@@ -9,7 +9,7 @@ vi.mock('../lib/idling-setting.js', () => ({ getIdlingGracePeriodMinutes: graceM
 const periodsMock = vi.fn();
 vi.mock('../lib/electricity-rate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/electricity-rate.js')>()),
-  getElectricityRatePeriodsForSite: periodsMock,
+  loadElectricityRatePeriodsForSite: periodsMock,
 }));
 
 const billableMock = vi.fn();

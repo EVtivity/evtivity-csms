@@ -87,6 +87,7 @@ const SESSION = {
     currency: 'USD',
     preAuthAmountCents: 5000,
     capturedAmountCents: 100,
+    refundableCents: 100,
     refundedAmountCents: 0,
     failureReason: null,
     pendingOperation: null,

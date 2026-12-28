@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { LoadingState } from '@/components/ui/content-state';
 import { getErrorMessage } from '@/lib/error-message';
@@ -26,10 +27,10 @@ import { depotLocalToIso, formatDepotDateTime, isoToDepotLocal } from '@/lib/dep
 import {
   TargetFields,
   targetBody,
+  changedTarget,
   targetError,
   targetMaxError,
   targetValues,
-  type TargetFormValues,
 } from './DepartureScheduleDialog';
 import { useSavedToast } from '@/components/saved-message';
 import {
@@ -75,7 +76,7 @@ export function DepartureDialog({
     queryFn: () => api.get<DepotSite>(`/v1/sites/${encodeURIComponent(siteId)}`),
     enabled: needsZone,
   });
-  const zoneKnown = !needsZone || site.data != null || site.isError;
+  const zoneKnown = !needsZone || site.data != null || site.isLoadingError;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[95vw] md:max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -104,6 +105,28 @@ export function DepartureDialog({
   );
 }
 
+function departureForm(departure: Departure | null, timezone: string | null) {
+  // An ad hoc request has no time and the arrival is optional: they start empty.
+  const local = (iso: string | null | undefined): { date: string; time: string } =>
+    iso != null ? isoToDepotLocal(iso, timezone) : { date: '', time: '' };
+  const leaves = local(departure?.departureAt);
+  // The expected arrival, in the depot's time like the departure.
+  const arrives = local(departure?.expectedArrivalAt);
+  return {
+    vehicleId: departure?.vehicleId ?? '',
+    siteId: departure?.siteId ?? '',
+    date: leaves.date,
+    time: leaves.time,
+    target: targetValues(departure ?? undefined),
+    arrivalDate: arrives.date,
+    arrivalTime: arrives.time,
+    arrivalSoc:
+      departure?.expectedArrivalSocPercent != null
+        ? String(departure.expectedArrivalSocPercent)
+        : '',
+  };
+}
+
 function DepartureForm({
   fleetId,
   departure,
@@ -121,30 +144,25 @@ function DepartureForm({
   const { t } = useTranslation();
   const savedToast = useSavedToast();
   const queryClient = useQueryClient();
-  const [vehicleId, setVehicleId] = useState(departure?.vehicleId ?? '');
-  const [siteId, setSiteId] = useState(departure?.siteId ?? '');
   // A new departure takes the zone of the depot picked.
   const [pickedTimezone, setPickedTimezone] = useState<string | null>(null);
   // An edit takes the zone of its row, so its fields start in the depot's time.
   const timezone = departure != null ? siteTimezone : pickedTimezone;
-  // An ad hoc request has no time: the edit starts empty.
-  const initial =
-    departure?.departureAt != null
-      ? isoToDepotLocal(departure.departureAt, timezone)
-      : { date: '', time: '' };
-  const [date, setDate] = useState(initial.date);
-  const [time, setTime] = useState(initial.time);
-  const [target, setTarget] = useState<TargetFormValues>(targetValues(departure ?? undefined));
-  // The expected arrival (optional), in the depot's time like the departure.
-  const initialArrival =
-    departure?.expectedArrivalAt != null
-      ? isoToDepotLocal(departure.expectedArrivalAt, timezone)
-      : { date: '', time: '' };
-  const [arrivalDate, setArrivalDate] = useState(initialArrival.date);
-  const [arrivalTime, setArrivalTime] = useState(initialArrival.time);
-  const [arrivalSoc, setArrivalSoc] = useState(
-    departure?.expectedArrivalSocPercent != null ? String(departure.expectedArrivalSocPercent) : '',
+  const [form, setForm, , base] = useLoadedValues(
+    departureForm(departure, departure != null ? siteTimezone : null),
+    undefined,
+    { recordId: departure?.id ?? 'new' },
   );
+  const { vehicleId, siteId, date, time, target, arrivalDate, arrivalTime, arrivalSoc } = form;
+  const setField = fieldSetter(setForm);
+  const setVehicleId = setField('vehicleId');
+  const setSiteId = setField('siteId');
+  const setDate = setField('date');
+  const setTime = setField('time');
+  const setTarget = setField('target');
+  const setArrivalDate = setField('arrivalDate');
+  const setArrivalTime = setField('arrivalTime');
+  const setArrivalSoc = setField('arrivalSoc');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const mutation = useMutation({
@@ -213,22 +231,26 @@ function DepartureForm({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0 || departureAt == null) return;
-    const body: Record<string, unknown> = { departureAt, ...targetBody(target) };
     if (departure == null) {
-      body['vehicleId'] = vehicleId;
-      body['siteId'] = siteId;
-      if (arrivalAt != null) body['expectedArrivalAt'] = arrivalAt;
-      if (socValue != null) body['expectedArrivalSocPercent'] = socValue;
-    } else {
-      // An emptied field removes the stored value (null); an untouched empty one sends nothing.
-      if (arrivalAt != null || departure.expectedArrivalAt != null) {
-        body['expectedArrivalAt'] = arrivalAt;
-      }
-      if (socValue != null || departure.expectedArrivalSocPercent != null) {
-        body['expectedArrivalSocPercent'] = socValue;
-      }
+      mutation.mutate({
+        departureAt,
+        ...targetBody(target),
+        vehicleId,
+        siteId,
+        ...(arrivalAt != null ? { expectedArrivalAt: arrivalAt } : {}),
+        ...(socValue != null ? { expectedArrivalSocPercent: socValue } : {}),
+      });
+      return;
     }
-    mutation.mutate(body);
+    // Only the edited fields; an emptied one removes the stored value (null).
+    mutation.mutate({
+      ...(date !== base.date || time !== base.time ? { departureAt } : {}),
+      ...changedTarget(target, base.target),
+      ...(arrivalDate !== base.arrivalDate || arrivalTime !== base.arrivalTime
+        ? { expectedArrivalAt: arrivalAt }
+        : {}),
+      ...(socText !== base.arrivalSoc ? { expectedArrivalSocPercent: socValue } : {}),
+    });
   }
 
   return (

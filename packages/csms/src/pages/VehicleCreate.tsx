@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { vehicleYearOptions } from '@evtivity/lib/vehicle-year';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,10 +43,7 @@ interface VehicleLookup {
   models: { make: string; model: string }[];
 }
 
-const CURRENT_YEAR = new Date().getFullYear();
-const YEAR_OPTIONS: string[] = Array.from({ length: CURRENT_YEAR + 1 - 2010 + 1 }, (_, i) =>
-  String(CURRENT_YEAR + 1 - i),
-);
+const YEAR_OPTIONS = vehicleYearOptions();
 
 interface Vehicle {
   id: string;

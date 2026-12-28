@@ -1059,67 +1059,30 @@ async function lockSiteAndStation(
 }
 
 /**
- * The station's EVSE and connector set, the in-service ones only: "1:1,2;2:1"
- * (EVSE numbers, each with its connector numbers, sorted). A Charging Limit
- * Check stores it at its start; Apply refuses a check whose station has another.
+ * Records an operator's pick of a limit method on the station's newest finished Charging
+ * Limit Check, in the transaction that stores the method: the check shows the switch-over and
+ * its history from it. Only a pick that changes how the station is limited counts, no pick being
+ * the Whole-Station Limit. It sends nothing and touches no limit record. The time is the one
+ * under the locks: a transaction that waited for them started earlier than the pick it follows.
  */
-export async function stationEvseSet(
-  sql: postgres.Sql | postgres.TransactionSql,
-  stationId: string,
-): Promise<string> {
-  const rows = await sql<{ evse: number; connector: number | null }[]>`
-    SELECT e.evse_id AS evse, c.connector_id AS connector
-    FROM evses e
-    LEFT JOIN connectors c ON c.evse_id = e.id AND c.retired_at IS NULL
-    WHERE e.station_id = ${stationId} AND e.retired_at IS NULL`;
-  const byEvse = new Map<number, number[]>();
-  for (const row of rows) {
-    const list = byEvse.get(row.evse) ?? [];
-    if (row.connector != null) list.push(row.connector);
-    byEvse.set(row.evse, list);
-  }
-  return [...byEvse]
-    .sort(([a], [b]) => a - b)
-    .map(([evse, list]) => `${String(evse)}:${list.sort((a, b) => a - b).join(',')}`)
-    .join(';');
-}
-
-/** The Charging Limit Check an Apply rests on, checked again under the method writer's locks. */
-export interface LimitCheckBasis {
-  checkId: string;
-  firmwareVersion: string | null;
-  ocppProtocol: string | null;
-  evseSet: string | null;
-}
-
-// Under the site and station row locks: no run is open, the check is the
-// newest finished one, and the station still has its firmware, protocol and EVSE set.
-async function limitCheckRefusal(
+async function recordMethodUse(
   tx: postgres.TransactionSql,
-  stationId: string,
-  basis: LimitCheckBasis,
-): Promise<'check_running' | 'check_outdated' | null> {
-  const [open] = await tx<{ id: string }[]>`
-    SELECT id FROM station_limit_checks WHERE station_id = ${stationId} AND status = 'running'
-    LIMIT 1`;
-  if (open != null) return 'check_running';
-  const [newest] = await tx<{ id: string }[]>`
-    SELECT id FROM station_limit_checks WHERE station_id = ${stationId} AND status <> 'running'
-    ORDER BY started_at DESC, id DESC LIMIT 1`;
-  const [station] = await tx<{ firmware: string | null; protocol: string | null }[]>`
-    SELECT firmware_version AS firmware, ocpp_protocol AS protocol
-    FROM charging_stations WHERE id = ${stationId}`;
-  if (
-    newest?.id !== basis.checkId ||
-    station == null ||
-    station.firmware !== basis.firmwareVersion ||
-    station.protocol !== basis.ocppProtocol ||
-    basis.evseSet == null ||
-    (await stationEvseSet(tx, stationId)) !== basis.evseSet
-  ) {
-    return 'check_outdated';
-  }
-  return null;
+  input: { stationId: string; userId?: string | null },
+  before: string | null,
+  after: string | null,
+): Promise<void> {
+  const method = after ?? 'station_max';
+  if ((before ?? 'station_max') === method) return;
+  await tx`
+    UPDATE station_limit_checks
+    SET applied_method = ${method}, applied_by = ${input.userId ?? null},
+      applied_at = clock_timestamp(),
+      updated_at = now()
+    WHERE id = (
+      SELECT id FROM station_limit_checks
+      WHERE station_id = ${input.stationId} AND status <> 'running'
+      ORDER BY started_at DESC, id DESC LIMIT 1
+    )`;
 }
 
 async function hasActiveSession(tx: postgres.TransactionSql, stationId: string): Promise<boolean> {
@@ -1166,12 +1129,13 @@ export function isWholeStationMethod(method: string | null): boolean {
  * Sets the limit method of a station of `siteId` (null: not confirmed). The one
  * writer of `charging_stations.load_limit_method` besides the balancing mode and
  * unit budget writers, which set EVSE Default Limits level 1 under the same
- * locks: the operator route and the Charging Limit Check apply step call it.
+ * locks.
  * Under the site and station row locks it refuses the Whole-Station Limit on a
  * station with unit box budgets balanced per EVSE (`needsStationMode`) and a
  * change while the station has an active session (`activeSession`). Nulls
  * `applied_at` of the site so the next cycle sends the station's limits in the
- * new method. Returns the method before, or undefined when the station is not
+ * new method, and records the pick on the newest Charging Limit Check
+ * (`recordMethodUse`). Returns the method before, or undefined when the station is not
  * of that site.
  */
 export async function setStationLoadLimitMethod(
@@ -1180,23 +1144,18 @@ export async function setStationLoadLimitMethod(
     siteId: string;
     stationId: string;
     method: string | null;
-    /** Apply of a Charging Limit Check: refused unless the check still holds under the locks. */
-    limitCheck?: LimitCheckBasis;
+    /** Who picked it. */
+    userId?: string | null;
   },
-): Promise<
-  | {
-      before: string | null;
-      stationOcppId: string;
-      activeSession?: true;
-      needsStationMode?: true;
-      limitCheckRefused?: 'check_running' | 'check_outdated';
-    }
-  | undefined
-> {
+): Promise<LimitMethodWrite | undefined> {
   return sql.begin(async (tx) => {
     const { site, station } = await lockSiteAndStation(tx, input.siteId, input.stationId);
     if (station == null) return undefined;
-    return writeLimitMethodLocked(tx, input, site, station);
+    const written = await writeLimitMethodLocked(tx, input, site, station);
+    if (written.activeSession !== true && written.needsStationMode !== true) {
+      await recordMethodUse(tx, input, written.before, input.method);
+    }
+    return written;
   });
 }
 
@@ -1205,21 +1164,16 @@ type LimitMethodWrite = {
   stationOcppId: string;
   activeSession?: true;
   needsStationMode?: true;
-  limitCheckRefused?: 'check_running' | 'check_outdated';
 };
 
 // The method writer's rules, under the site and station row locks the caller holds.
 async function writeLimitMethodLocked(
   tx: postgres.TransactionSql,
-  input: { siteId: string; stationId: string; method: string | null; limitCheck?: LimitCheckBasis },
+  input: { siteId: string; stationId: string; method: string | null },
   site: SiteRow | undefined,
   station: StationRow,
 ): Promise<LimitMethodWrite> {
   const row = { before: station.method, stationOcppId: station.stationOcppId };
-  if (input.limitCheck != null) {
-    const refused = await limitCheckRefusal(tx, input.stationId, input.limitCheck);
-    if (refused != null) return { ...row, limitCheckRefused: refused };
-  }
   if (
     isWholeStationMethod(input.method) &&
     evseDefaultsOnly({ unitBoxBudgets: station.unitBoxBudgets, balancingMode: station.mode })
@@ -1323,9 +1277,13 @@ export type StationLoadSettingsWrite =
   | { kind: 'needs_station_mode' }
   | {
       kind: 'ok';
-      mode: BalancingModeWrite;
+      stationOcppId: string;
+      /** The mode step; undefined when the save named no mode. */
+      mode?: BalancingModeWrite;
       /** The method after the mode step, before the method step. */
       methodBefore: string | null;
+      /** What the station holds now. */
+      stored: { mode: string; method: string | null };
     };
 
 class LoadSettingsRefused extends Error {
@@ -1337,29 +1295,59 @@ class LoadSettingsRefused extends Error {
 /**
  * Sets the balancing mode, then the limit method, of a station of `siteId` in
  * one transaction under the site and station row locks, through the same rules
- * as the two writers. A refusal of either step writes nothing. Undefined when
- * the station is not of that site.
+ * as the two writers. A pick left out keeps what is stored now, apart from the
+ * method the mode step moves; a save without a pick sends the limits again.
+ * A refusal of either step writes nothing. Undefined when the station is not
+ * of that site.
  */
 export async function setStationLoadSettings(
   sql: postgres.Sql,
-  input: { siteId: string; stationId: string; mode: 'station' | 'evse'; method: string | null },
+  input: {
+    siteId: string;
+    stationId: string;
+    mode?: 'station' | 'evse' | undefined;
+    method?: string | null | undefined;
+    /** Who picked them. */
+    userId?: string | null;
+  },
 ): Promise<StationLoadSettingsWrite | undefined> {
   try {
     return await sql.begin(async (tx) => {
       const { site, station } = await lockSiteAndStation(tx, input.siteId, input.stationId);
       if (station == null) return undefined;
-      const mode = await writeBalancingModeLocked(tx, input, site, station);
-      if (mode.activeSession === true) return { kind: 'active_session' as const };
-      const methodBefore = mode.methodAfter !== undefined ? mode.methodAfter : station.method;
+      const { siteId, stationId } = input;
+      const mode =
+        input.mode === undefined
+          ? undefined
+          : await writeBalancingModeLocked(
+              tx,
+              { siteId, stationId, mode: input.mode },
+              site,
+              station,
+            );
+      if (mode?.activeSession === true) return { kind: 'active_session' as const };
+      const methodBefore = mode?.methodAfter !== undefined ? mode.methodAfter : station.method;
+      const stored = {
+        mode: input.mode ?? station.mode,
+        method: input.method === undefined ? methodBefore : input.method,
+      };
       // The site row as locked: the station's entry moves once, from its stored method to the final one.
-      const method = await writeLimitMethodLocked(tx, input, site, {
-        ...station,
-        mode: input.mode,
-        method: methodBefore,
-      });
+      const method = await writeLimitMethodLocked(
+        tx,
+        { siteId, stationId, method: stored.method },
+        site,
+        { ...station, mode: stored.mode, method: methodBefore },
+      );
       if (method.needsStationMode === true) throw new LoadSettingsRefused('needs_station_mode');
       if (method.activeSession === true) throw new LoadSettingsRefused('active_session');
-      return { kind: 'ok' as const, mode, methodBefore };
+      await recordMethodUse(tx, input, station.method, stored.method);
+      return {
+        kind: 'ok' as const,
+        stationOcppId: station.stationOcppId,
+        ...(mode != null ? { mode } : {}),
+        methodBefore,
+        stored,
+      };
     });
   } catch (err: unknown) {
     // Thrown inside the transaction so the mode write rolls back with it.

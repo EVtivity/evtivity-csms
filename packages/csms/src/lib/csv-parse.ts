@@ -13,7 +13,7 @@ export function readCsvText(raw: string): string {
 // Parse a single RFC 4180 CSV line into an array of fields. Handles quoted
 // values, embedded commas inside quotes, and escaped quotes (`""`). Used by
 // the CSV import paths on the Sites and Tokens pages.
-export function parseCsvLine(line: string): string[] {
+export function parseCsvLine(line: string, separator = ','): string[] {
   const result: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -31,7 +31,7 @@ export function parseCsvLine(line: string): string[] {
       }
     } else if (char === '"') {
       inQuotes = true;
-    } else if (char === ',') {
+    } else if (char === separator) {
       result.push(current);
       current = '';
     } else {
@@ -40,4 +40,46 @@ export function parseCsvLine(line: string): string[] {
   }
   result.push(current);
   return result;
+}
+
+export interface CsvTable {
+  columns: string[];
+  /** The rows by column name; a cell the row does not have is an empty text. */
+  rows: Record<string, string>[];
+  /** The cells in the order of the file. */
+  cells: string[][];
+}
+
+/**
+ * The table of a CSV file. Excel separates with semicolons and writes 22,5 for a number in German,
+ * Spanish and other languages: the header decides, and such a number is read as 22.5.
+ */
+export function readCsvTable(raw: string): CsvTable {
+  const lines = readCsvText(raw)
+    .split('\n')
+    .filter((line) => line.trim() !== '');
+  const header = lines[0] ?? '';
+  const semicolons = header.includes(';') && !header.includes(',');
+  const separator = semicolons ? ';' : ',';
+  const columns = parseCsvLine(header, separator).map((name) => name.trim());
+  const cells = lines
+    .slice(1)
+    .map((line) => parseCsvLine(line, separator))
+    .map((parts) =>
+      semicolons ? parts.map((c) => (/^-?\d+,\d+$/.test(c) ? c.replace(',', '.') : c)) : parts,
+    );
+  const rows = cells.map((parts) =>
+    Object.fromEntries(columns.map((name, i) => [name, parts[i] ?? ''])),
+  );
+  return { columns, rows, cells };
+}
+
+/** The text key of what makes a file useless for an import, null when it can be used. */
+export function csvTableProblem(
+  table: CsvTable,
+  column?: string,
+): 'sites.importNoRows' | 'sites.importNoColumn' | null {
+  if (table.rows.length === 0) return 'sites.importNoRows';
+  if (column != null && !table.columns.includes(column)) return 'sites.importNoColumn';
+  return null;
 }

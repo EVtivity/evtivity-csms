@@ -277,13 +277,14 @@ describe('circuit phase rotation', () => {
     expect(h.createCircuit).not.toHaveBeenCalled();
   });
 
-  it('clears a stored rotation when the circuit moves to fewer phases, and on null', async () => {
+  it('clears a stored rotation on null and leaves the drop on fewer phases to the writer', async () => {
     const rotated = { ...circuitRow, phaseRotation: 'SRT' };
     results([threePhase], [rotated], [{ count: 0 }]);
     h.updateCircuit.mockResolvedValue({ ...circuitRow, phaseConnections: 'L2' });
     expect((await send('PATCH', url, { phaseConnections: 'L2' })).statusCode).toBe(200);
     const moved = h.updateCircuit.mock.calls[0]?.[0] as { set: Record<string, unknown> };
-    expect(moved.set).toMatchObject({ phaseRotation: null });
+    expect(moved.set).toMatchObject({ phaseConnections: 'L2' });
+    expect(moved.set).not.toHaveProperty('phaseRotation');
 
     results([threePhase], [rotated], [{ count: 0 }]);
     h.updateCircuit.mockResolvedValue(circuitRow);
@@ -307,8 +308,15 @@ describe('GET circuits', () => {
     expect(res.json<{ code: string }>().code).toBe('SITE_NOT_FOUND');
   });
 
+  it('answers 404 for a panel that is not at the site', async () => {
+    results([]);
+    const res = await send('GET', base);
+    expect(res.statusCode).toBe(404);
+    expect(res.json<{ code: string }>().code).toBe('PANEL_NOT_FOUND');
+  });
+
   it('lists the circuits with numeric capacities', async () => {
-    results([{ ...circuitRow, stationCount: 3 }]);
+    results([{ id: 'pnl_a' }], [{ ...circuitRow, stationCount: 3 }]);
     const res = await send('GET', base);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([

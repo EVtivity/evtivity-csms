@@ -25,9 +25,9 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/lib/api', () => {
-  class ApiError extends Error {}
-  return { api: { post: postMock, get: getMock }, ApiError };
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, api: { post: postMock, get: getMock } };
 });
 vi.mock('@/lib/auth', () => ({
   useHasPermission: () => permission.canWrite,
@@ -39,6 +39,7 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { ApiError } from '@/lib/api';
 import {
   RecalculateElectricityCostAction,
   SiteElectricityRatesNotice,
@@ -133,6 +134,30 @@ describe('RecalculateElectricityCostAction', () => {
     });
   });
 
+  it('cannot replace while the number is not known, and says so', async () => {
+    getMock.mockRejectedValueOnce(new ApiError(0, { code: 'OFFLINE' }));
+    wrap(<RecalculateElectricityCostAction siteId="sit_1" siteName="Depot" />);
+    fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
+    const confirm = (name: string): HTMLButtonElement =>
+      within(screen.getByRole('dialog')).getByRole<HTMLButtonElement>('button', { name });
+    // Filling missing costs needs no number.
+    expect(confirm('sites.electricityCostRecalculate').disabled).toBe(false);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('status').textContent).toBe('sites.electricityCostCounting');
+    expect(confirm('sites.electricityCostReplaceConfirm').disabled).toBe(true);
+    const error = await screen.findByRole('alert');
+    expect(error.textContent).toContain('sites.electricityCostCountUnknown');
+    expect(confirm('sites.electricityCostReplaceConfirm').disabled).toBe(true);
+    fireEvent.click(confirm('sites.electricityCostReplaceConfirm'));
+    expect(postMock).not.toHaveBeenCalled();
+
+    getMock.mockResolvedValue({ sessions: 12 });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    await screen.findByText('sites.electricityCostReplaceQuestion(count=12)');
+    expect(confirm('sites.electricityCostReplaceConfirm').disabled).toBe(false);
+  });
+
   it('sends nothing until confirmed and says when no session got a cost', async () => {
     postMock.mockResolvedValueOnce({ updated: 0, remaining: 0, next: null });
     wrap(<RecalculateElectricityCostAction siteId="sit_rates" siteName="Residential Complex" />);
@@ -152,10 +177,50 @@ describe('RecalculateElectricityCostAction', () => {
     expect(postMock).toHaveBeenCalledTimes(1);
   });
 
+  it('starts on the current month of the site', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-30T20:00:00Z'), toFake: ['Date'] });
+    try {
+      wrap(
+        <RecalculateElectricityCostAction
+          siteId="sit_1"
+          siteName="Depot"
+          timezone="Pacific/Auckland"
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(screen.getByLabelText<HTMLInputElement>('common.from').value).toBe('2026-12-01');
+      expect(screen.getByLabelText<HTMLInputElement>('common.to').value).toBe('2026-12-01');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says that the stored costs were kept when a replacement changed none', async () => {
+    getMock.mockResolvedValue({ sessions: 3 });
+    postMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/replace')
+          ? { replaced: 0, kept: 3, next: null }
+          : { updated: 0, remaining: 0, next: null },
+      ),
+    );
+    wrap(<RecalculateElectricityCostAction siteId="sit_1" siteName="Depot" />);
+    fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    await screen.findByText('sites.electricityCostReplaceQuestion(count=3)');
+    fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostReplaceConfirm' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'sites.electricityCostKeptTitle' }),
+      );
+    });
+  });
+
   it('refreshes the page after an error too, earlier requests stored their part', async () => {
     postMock
       .mockResolvedValueOnce({ updated: 900, remaining: 3, next: 'ses_1' })
-      .mockRejectedValueOnce(new Error('timeout'));
+      .mockRejectedValueOnce(new ApiError(0, { code: 'OFFLINE' }));
     const queryClient = wrap(<RecalculateElectricityCostAction siteId="sit_1" siteName="Depot" />);
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
@@ -165,8 +230,10 @@ describe('RecalculateElectricityCostAction', () => {
       }),
     );
     await waitFor(() => {
-      expect(toastMock).toHaveBeenCalledWith({ title: 'common.error', variant: 'destructive' });
+      // The text of the code, never the message of the error object.
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
     });
+    expect(JSON.stringify(toastMock.mock.calls)).not.toContain('API error');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites', 'sit_1'] });
   });
 

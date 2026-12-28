@@ -5,6 +5,7 @@ import { eq, and, inArray, sql } from 'drizzle-orm';
 import {
   db,
   chargingStations,
+  configTemplateInForce,
   configTemplates,
   effectiveDataPlanSql,
   isOperatorStation,
@@ -20,7 +21,7 @@ import {
 } from '@evtivity/lib';
 
 export async function configDriftDetectionHandler(log: Logger): Promise<void> {
-  const templates = await db.select().from(configTemplates);
+  const templates = await db.select().from(configTemplates).where(configTemplateInForce());
   const pubsub = getPubSub();
 
   let driftCount = 0;

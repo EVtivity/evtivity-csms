@@ -35,6 +35,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import { InfrastructureDetail } from '../InfrastructureDetail';
+import { hierarchyWithStation } from '@/__tests__/helpers/load-management-tree';
 
 const STATION: CircuitStationStatus = {
   id: 'sta_one',
@@ -58,7 +59,7 @@ function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
         <InfrastructureDetail
           siteId="sit_one"
           selection={{ kind: 'station', id: station.id }}
-          hierarchy={[]}
+          hierarchy={hierarchyWithStation(station)}
           stations={[station]}
           transformers={[]}
           canWrite={canWrite}
@@ -89,7 +90,7 @@ describe('CircuitStationTable balancing mode', () => {
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith(
         '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
-        { mode: 'evse', method: null },
+        { mode: 'evse' },
       );
     });
     expect(apiMock.patch).not.toHaveBeenCalled();
@@ -160,7 +161,7 @@ describe('CircuitStationTable balancing mode', () => {
     });
     expect(apiMock.put).toHaveBeenCalledWith(
       '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
-      { mode: 'station', method: null },
+      { mode: 'station' },
     );
   });
 

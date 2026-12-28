@@ -662,9 +662,10 @@ describe('InvoiceDetail', () => {
       await waitFor(() => {
         expect(printMock.printPdf).toHaveBeenCalledTimes(1);
       });
-      expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/v1\/invoices\/inv_1\/pdf$/), {
-        credentials: 'include',
-      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/v1\/invoices\/inv_1\/pdf$/),
+        expect.objectContaining({ credentials: 'include' }),
+      );
       const printed = printMock.printPdf.mock.calls[0]?.[0] as Blob;
       expect(await printed.text()).toBe('%PDF-1.7');
       expect(pagePrint).not.toHaveBeenCalled();

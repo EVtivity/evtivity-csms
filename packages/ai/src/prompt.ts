@@ -1,12 +1,14 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
+
 /**
  * Prompt helpers every AI surface shares: the CSMS languages a prompt can be
  * written in, and the framing of content the operator did not write.
  */
 
-export const PROMPT_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
+export const PROMPT_LANGUAGES = UI_LANGUAGES;
 export type PromptLanguage = (typeof PROMPT_LANGUAGES)[number];
 
 /** How the prompt names each language to the model. */

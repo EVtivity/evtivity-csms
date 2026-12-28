@@ -104,3 +104,17 @@ describe.each(commands)('Advanced Command %s %s', (version, action) => {
     expect(JSON.parse(formToPayloadJson(values, def, ZONE, now))).toEqual(payload);
   });
 });
+
+describe('advanced commands', () => {
+  // A message only a station sends (OCPP 2.1 use cases M01, M06, N11, N12): a real station
+  // answers it with an error.
+  it.each([
+    'Get15118EVCertificate',
+    'GetCertificateChainStatus',
+    'OpenPeriodicEventStream',
+    'ClosePeriodicEventStream',
+  ])('do not offer %s', (action) => {
+    expect(CSMS_ACTIONS).not.toContain(action);
+    expect(CSMS_ACTIONS_201).not.toContain(action);
+  });
+});

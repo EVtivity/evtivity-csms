@@ -26,6 +26,8 @@ export interface LiveSession {
   startedAt: string;
   drawKw: number | null;
   paused: boolean;
+  /** At 0 A until the stations on its supply confirm their limits. */
+  waiting?: boolean;
   /** Until when the pause holds even with room again; null once it may lift. */
   pauseHeldUntil?: string | null;
   /** Only with pricing:read. */
@@ -174,6 +176,9 @@ function StationLiveCard({
                         {s.paused && (
                           <Badge variant="warning">{t('loadManagement.live.paused')}</Badge>
                         )}
+                        {s.waiting === true && (
+                          <Badge variant="secondary">{t('loadManagement.live.waiting')}</Badge>
+                        )}
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
@@ -238,7 +243,7 @@ function StationLiveCard({
         </div>
       )}
       {sessions
-        .filter((s) => s.paused)
+        .filter((s) => s.paused || s.waiting === true)
         .map((s) => (
           <p
             key={s.sessionId}
@@ -246,11 +251,13 @@ function StationLiveCard({
             data-testid={`live-pause-${s.sessionId}`}
           >
             {t('loadManagement.live.pausedEvse', { evse: s.evseNumber })}{' '}
-            {s.pauseHeldUntil != null
-              ? t('loadManagement.live.pausedUntil', {
-                  time: formatDateTime(s.pauseHeldUntil, timezone),
-                })
-              : t('loadManagement.live.pausedForRoom')}
+            {!s.paused
+              ? t('loadManagement.live.waitingForLimits')
+              : s.pauseHeldUntil != null
+                ? t('loadManagement.live.pausedUntil', {
+                    time: formatDateTime(s.pauseHeldUntil, timezone),
+                  })
+                : t('loadManagement.live.pausedForRoom')}
           </p>
         ))}
     </CardSection>

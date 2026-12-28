@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { ValidationError } from '@evtivity/lib';
 import {
-  assignableSessionVehicle,
   VEHICLE_BATTERY_CAPACITY_KWH,
   VEHICLE_MAX_CHARGE_POWER_KW,
   VEHICLE_PRECONDITIONING_POWER_KW,
@@ -13,6 +12,8 @@ import {
   batteryColumn,
   preconditioningMinutesValue,
 } from '../services/vehicle.service.js';
+
+import { assignableSessionVehicle } from '../lib/session-vehicle-choice.js';
 
 describe('vehicle battery fields', () => {
   it('leaves an absent value and clears a null one', () => {

@@ -43,9 +43,10 @@ describe('useAuth.hydrate', () => {
     expect(useAuth.getState().isAuthenticated).toBe(false);
   });
 
-  it('marks the API down on a server error without signing out', async () => {
+  it.each([503, 429])('marks the API down on %s without signing out', async (status) => {
+    useAuth.setState({ apiDown: false });
     localStorage.setItem('role', 'admin');
-    mockGet.mockRejectedValueOnce(new ApiError(503, null));
+    mockGet.mockRejectedValueOnce(new ApiError(status, null));
 
     useAuth.getState().hydrate();
     await flush();

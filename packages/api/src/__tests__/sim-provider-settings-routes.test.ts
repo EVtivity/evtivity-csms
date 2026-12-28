@@ -18,7 +18,10 @@ const {
   mockSchedule,
   mockClearMisses,
   published,
+  beforeLock,
 } = vi.hoisted(() => ({
+  /** What another save commits before the lock is given. */
+  beforeLock: { run: undefined as (() => void) | undefined },
   mockClearMisses: vi.fn(async (_tx: unknown) => 3),
   stored: { rows: [] as Array<{ key: string; value: unknown }> },
   written: [] as Array<{ key: string; value: unknown }>,
@@ -38,6 +41,13 @@ vi.mock('@evtivity/database', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const chain = { from: () => chain, where: () => Promise.resolve(stored.rows) };
   const tx = {
+    select: () => chain,
+    execute: () => {
+      const { run } = beforeLock;
+      beforeLock.run = undefined;
+      run?.();
+      return Promise.resolve([]);
+    },
     insert: () => ({
       values: (row: { key: string; value: unknown }) => ({
         onConflictDoUpdate: async () => {
@@ -252,6 +262,25 @@ describe('SIM provider settings routes', () => {
       ]);
     });
 
+    it('checks the thresholds again when another save changed the other one meanwhile (L2)', async () => {
+      const put = (payload: object) =>
+        app.inject({ method: 'PUT', url: '/settings/sim-providers', headers: auth(), payload });
+      stored.rows = [
+        { key: 'sim.signal.goodDbm', value: -85 },
+        { key: 'sim.signal.fairDbm', value: -105 },
+      ];
+      beforeLock.run = () => {
+        stored.rows = [
+          { key: 'sim.signal.goodDbm', value: -95 },
+          { key: 'sim.signal.fairDbm', value: -105 },
+        ];
+      };
+      // Allowed beside -85, refused beside -95.
+      const res = await put({ signalFairDbm: -90 });
+      expect(res.statusCode).toBe(400);
+      expect(written).toEqual([]);
+    });
+
     it('starts the low signal monitor sync without waiting for it, only when the alert changed', async () => {
       // The scheduled sync never settles here: the save still answers.
       let scheduledBeforeAudit = 0;
@@ -325,7 +354,7 @@ describe('SIM provider settings routes', () => {
       expect(written).toEqual([]);
     });
 
-    describe('cached lookup misses (owner decision 2026-12-15)', () => {
+    describe('cached lookup misses', () => {
       const audited = (
         key: string,
         side: 'after' | 'facts' = 'after',

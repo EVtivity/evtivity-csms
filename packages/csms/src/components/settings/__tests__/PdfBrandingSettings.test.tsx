@@ -108,3 +108,26 @@ describe('PdfBrandingSettings', () => {
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
   });
 });
+
+describe('the PDF footer while the settings are read again', () => {
+  it('keeps what the user typed, saves it, and follows the stored footer when nothing is typed', async () => {
+    put.mockClear();
+    const client = new QueryClient();
+    const card = (footer: string) => (
+      <QueryClientProvider client={client}>
+        <PdfBrandingSettings settings={{ 'pdf.footer': footer }} />
+      </QueryClientProvider>
+    );
+    const view = render(card('one'));
+    const field = screen.getByLabelText<HTMLInputElement>('settings.pdfFooter');
+    view.rerender(card('two'));
+    expect(field.value).toBe('two');
+    fireEvent.change(field, { target: { value: 'mine' } });
+    view.rerender(card('three'));
+    expect(field.value).toBe('mine');
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith('/v1/settings/pdf.footer', { value: 'mine' });
+    });
+  });
+});

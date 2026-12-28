@@ -127,10 +127,10 @@ export function ConversationList({
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {list.isLoading && <LoadingState />}
-        {list.isError && (
+        {list.isLoadingError && (
           <SaveError className="p-2">{getErrorMessage(list.error, t, 'ai.loadFailed')}</SaveError>
         )}
-        {list.isSuccess && items.length === 0 && (
+        {list.data != null && items.length === 0 && (
           <p className="p-2 text-sm text-muted-foreground">
             {search !== '' ? t('ai.noConversationsMatch') : t('ai.noConversations')}
           </p>
@@ -146,6 +146,7 @@ export function ConversationList({
             >
               {renamingId === c.id ? (
                 <form
+                  noValidate
                   className="flex flex-1 items-center gap-1 p-1"
                   onSubmit={(e) => {
                     e.preventDefault();

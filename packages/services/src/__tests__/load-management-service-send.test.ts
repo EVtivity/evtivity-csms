@@ -26,7 +26,13 @@ import {
   clearRemovesLoadManagementProfile,
 } from '@evtivity/load-rules/load-management-profiles';
 import { sendRateUnit } from '@evtivity/load-rules/load-management-rate-units';
-import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
+import {
+  parseAppliedAllocations,
+  type AppliedAllocation,
+} from '@evtivity/load-rules/load-limit-records';
+import { limitReservations } from '@evtivity/load-rules/load-limit-reservations';
+import { retiredDefaultReleases } from '@evtivity/load-rules/evse-limit-profiles';
+import { mightMap } from '../load-management-credit-refresh.js';
 import {
   type HierarchyNode,
   type AllocationResult,
@@ -1089,6 +1095,87 @@ describe('raises wait for the stations to confirm the cuts', () => {
       ),
     ).resolves.toBe(true);
     expect(sentTo()).toEqual(['CS-002']);
+  });
+});
+
+describe('the old EVSE defaults of a station that moves to the Whole-Station Limit', () => {
+  // Its station limit was cleared (accepted, no limit held) while it was on EVSE defaults.
+  const nowMs = Date.parse('2026-12-27T12:00:00Z');
+  const cleared = { state: 'accepted' as const, commandId: 'c-clear', mightKw: null };
+  const old = (evseNumber: number) => ({
+    evseNumber,
+    unitId: null,
+    kind: 'ac' as const,
+    limitA: 16,
+    limitKw: 11,
+    rateUnit: 'A' as const,
+    limit: {
+      state: 'accepted' as const,
+      commandId: `c-${String(evseNumber)}`,
+      sentKw: 11,
+      mightKw: null,
+    },
+  });
+  const entry: AppliedAllocation = {
+    stationId: 'CS-001',
+    stationDbId: 'sta_1',
+    allocatedKw: 22,
+    limit: cleared,
+    retiredDefaults: [old(1), old(2)],
+  };
+  const station = makeStation({ id: 'sta_1', stationId: 'CS-001', maxPowerKw: 22 });
+  const actions = (): string[] =>
+    pubsubState.publish.mock.calls
+      .filter((c) => c[0] === 'ocpp_commands')
+      .map((c) => (JSON.parse(c[1]) as { action: string }).action);
+
+  async function cycle(reply: { response: { status: string } } | null): Promise<boolean> {
+    // As the cycle does: the reserved stations keep their old defaults, this one is not reserved.
+    const reserved = new Set(limitReservations([station], [entry], { nowMs }).keys());
+    expect(reserved.size).toBe(0);
+    const releases = retiredDefaultReleases(
+      [entry],
+      new Map([['sta_1', station]]),
+      new Set(),
+      nowMs,
+      reserved,
+    );
+    expect(releases.map((r) => r.evseNumber)).toEqual([1, 2]);
+    pubsubState.reply = () => reply;
+    const send = prepareAllocationSend(
+      [{ stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 15, currentDrawKw: 0 }],
+      new Date(nowMs),
+      new Map(),
+      mightMap([entry], new Map([['sta_1', entry]]), new Map(), nowMs),
+      { defaultReleases: releases },
+    );
+    return (await dispatchAllocationSend('site-1', send, makeLogger())).sent;
+  }
+
+  it('are cleared only after the station accepted its new limit', async () => {
+    expect(await cycle({ response: { status: 'Accepted' } })).toBe(true);
+    expect(actions()).toEqual([
+      'SetChargingProfile',
+      'ClearChargingProfile',
+      'ClearChargingProfile',
+    ]);
+  });
+
+  it('stay when the station refuses the new limit', async () => {
+    expect(await cycle({ response: { status: 'Rejected' } })).toBe(false);
+    expect(actions()).toEqual(['SetChargingProfile']);
+  });
+
+  it('stay when the new limit is not answered', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent = cycle(null);
+      await vi.advanceTimersByTimeAsync(LOAD_MANAGEMENT_CUT_CONFIRM_MS + 1);
+      expect(await sent).toBe(false);
+      expect(actions()).toEqual(['SetChargingProfile']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

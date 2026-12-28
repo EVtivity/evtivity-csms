@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import csmsCss from '../../themes.css?raw';
-import { STATUS_ICON_COLORS, statusIconColor } from '../chart-theme';
+import { STATUS_ICON_COLORS, statusIconColor } from '@evtivity/lib/charger-status';
 
 /**
  * The 2D charger card (owner design 2026-11-03): its text (the ID, the

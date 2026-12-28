@@ -101,13 +101,16 @@ afterEach(() => {
 
 describe('EVSE & Connectors tab with station units', () => {
   it('renders a station without units exactly as before (one grid, no unit cards)', () => {
+    // React gives every rendering ids of its own.
+    const markup = (container: HTMLElement): string =>
+      container.innerHTML.replace(/_r_\w+_/g, 'id');
     const without = renderTab({ withUnits: false });
-    const html = without.container.innerHTML;
+    const html = markup(without.container);
     expect(screen.queryByTestId('station-unit-tree')).toBeNull();
     cleanup();
     // Passing no units at all renders the same markup.
     const plain = renderTab({ withUnits: false, units: [] });
-    expect(plain.container.innerHTML).toBe(html);
+    expect(markup(plain.container)).toBe(html);
   });
 
   it('shows one card per box with its EVSEs and status', () => {
@@ -261,12 +264,8 @@ describe('EVSE & Connectors tab with station units', () => {
     fireEvent.click(screen.getByRole('button', { name: /common\.save|save/i }));
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/stations/sta_1/units/unt_box1', {
-        name: 'Box 1',
         serialNumber: '',
         ipAddress: '',
-        model: '',
-        latitude: '',
-        longitude: '',
       });
     });
   });
@@ -288,14 +287,10 @@ describe('EVSE & Connectors tab with station units', () => {
     fireEvent.change(screen.getByLabelText('stations.longitude'), { target: { value: '7.853' } });
     fireEvent.click(screen.getByRole('button', { name: /common\.save|save/i }));
     await waitFor(() => {
-      expect(patchMock).toHaveBeenCalledWith(
-        '/v1/stations/sta_1/units/unt_box1',
-        expect.objectContaining({
-          model: 'AC Extender',
-          latitude: '47.99591',
-          longitude: '7.853',
-        }),
-      );
+      expect(patchMock).toHaveBeenCalledWith('/v1/stations/sta_1/units/unt_box1', {
+        model: 'AC Extender',
+        longitude: '7.853',
+      });
     });
   });
 
@@ -320,9 +315,6 @@ describe('EVSE & Connectors tab with station units', () => {
         name: 'Master',
         serialNumber: 'EM4-0001',
         ipAddress: '192.168.1.21',
-        model: '',
-        latitude: '',
-        longitude: '',
       });
     });
     fireEvent.click(within(box1).getByRole('button', { name: 'stationUnits.deleteUnit' }));

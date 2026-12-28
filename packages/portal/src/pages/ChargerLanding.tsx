@@ -23,14 +23,13 @@ import { OpeningHours } from '@/components/OpeningHours';
 import { PortCard } from '@/components/PortCard';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDate } from '@/lib/utils';
-import { isStartable, portDisplayStatus } from '@/lib/connector-status';
+import { isStartable, portDisplayStatus, evseDisplayStatus } from '@evtivity/lib/charger-status';
 import { checkGuestConnectorStatus, qrTransactionLimits } from '@/lib/charger-utils';
 import { guestStartExtras } from '@/lib/guest-start';
 import { useGuestStart, useOwnGuestSession } from '@/hooks/use-guest-start';
 import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { useCableCheck } from '@/hooks/use-cable-check';
-import { evseDisplayStatus } from '@evtivity/lib/evse-status';
 import { loginPathFor } from '@/lib/return-path';
 import { GuestAccountPrompt } from '@/components/GuestAccountPrompt';
 import { ErrorState } from '@/components/ui/content-state';
@@ -118,6 +117,7 @@ export function ChargerLanding(): React.JSX.Element {
   const {
     data: guestConfig,
     error: guestConfigError,
+    isLoadingError: guestConfigFailed,
     refetch: refetchGuestConfig,
   } = useQuery({
     queryKey: ['guest-charger-config', stationId, evseId],
@@ -330,7 +330,7 @@ export function ChargerLanding(): React.JSX.Element {
           {getApiErrorCode(guestConfigError) === 'GUEST_CHARGING_DISABLED' ? (
             // The operator offers no guest charging: charge with an account.
             <GuestAccountPrompt />
-          ) : guestConfig == null && guestConfigError != null ? (
+          ) : guestConfigFailed ? (
             // The guest options could not be read: retry, or sign in instead.
             <div className="space-y-2 pt-2" data-testid="guest-config-error">
               <ErrorState
@@ -361,7 +361,7 @@ export function ChargerLanding(): React.JSX.Element {
             <div className="space-y-2 pt-2">
               {freeStartError !== '' && <FieldError>{freeStartError}</FieldError>}
               {guestStart.notice}
-              {isFreeForGuest && legalVersions.isError ? (
+              {isFreeForGuest && legalVersions.isLoadingError ? (
                 // What a guest owes cannot be read: the free start waits, as the API does.
                 <ErrorState
                   className="py-2"

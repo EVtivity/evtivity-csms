@@ -5,6 +5,7 @@ import {
   siteTypeOf,
   type LayoutPowerEquipment,
   type SiteLayoutSettings,
+  type SiteType,
 } from '@evtivity/lib/site-layout';
 import type { RoadSignSet, SiteRegion } from '@evtivity/lib/site-region';
 import type { LayoutStation } from '../StationCard';
@@ -25,6 +26,8 @@ export interface DesignerSite extends DrawnSite {
    */
   equipmentHidden?: boolean | undefined;
   logoUrl: string | null;
+  /** The type the rest of the product knows the site by; absent: `ownType`. */
+  savedType?: SiteType | undefined;
   /** The type the site is drawn as today. */
   ownType: DesignerSiteType;
   /** The site's Local Controllers (none while the Local Controller switch is off). */
@@ -34,6 +37,8 @@ export interface DesignerSite extends DrawnSite {
 export interface DesignerSiteInput {
   stations: readonly LayoutStation[];
   stored: SiteLayoutSettings | null;
+  /** The site type of the site (`siteType` of the site reply). */
+  savedType?: SiteType | undefined;
   equipment: LayoutPowerEquipment;
   hierarchy: readonly HierarchyLinkNode[] | null;
   /** The region of the site's country (`siteRegion`): its stalls, charging signs and equipment. */

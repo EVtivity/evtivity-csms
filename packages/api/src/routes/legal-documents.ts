@@ -22,6 +22,7 @@ import {
   listLegalDocuments,
   updateLegalDocument,
   LegalDocumentArchivedError,
+  LegalDocumentNamesError,
   LegalDocumentNotFoundError,
   LegalDocumentSystemError,
 } from '@evtivity/database';
@@ -159,6 +160,12 @@ const updateBody = z.object({
     .optional()
     .describe(
       'New names of a document an operator added; the Terms of Service and the Privacy Policy keep theirs (400 LEGAL_DOCUMENT_SYSTEM)',
+    ),
+  base: z
+    .object({ names: namesSchema.describe('The names the caller loaded') })
+    .optional()
+    .describe(
+      'What the caller loaded. With it only the names that differ from it change, so a language somebody else named meanwhile stays. Left out, `names` replaces all of them',
     ),
 });
 
@@ -886,6 +893,7 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
           key,
           {
             ...(body.names != null ? { names: namesInput(body.names) } : {}),
+            ...(body.base != null ? { baseNames: namesInput(body.base.names) } : {}),
             ...(body.requirement != null ? { requirement: body.requirement } : {}),
           },
           getAuditActor(request),
@@ -901,6 +909,15 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
         }
         if (err instanceof LegalDocumentArchivedError) {
           await reply.status(409).send(DOCUMENT_ARCHIVED);
+          return;
+        }
+        // Two people each removed a name, and none would be left.
+        if (err instanceof LegalDocumentNamesError) {
+          await reply.status(400).send({
+            error: 'The document needs a name in at least one language',
+            code: 'VALIDATION_ERROR',
+            details: { problems: err.problems },
+          });
           return;
         }
         if (!(err instanceof LegalDocumentNotFoundError)) throw err;

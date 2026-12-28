@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { INVOICE_PAYMENT_TERMS_MAX_DAYS } from '@evtivity/lib/number-settings';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,7 +28,6 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 const PAYMENT_TERMS_KEY = 'invoice.paymentTermsDays';
 const DEFAULT_PAYMENT_TERMS_DAYS = 30;
 // The settings route accepts at most this (MAX_INVOICE_PAYMENT_TERMS_DAYS).
-const MAX_PAYMENT_TERMS_DAYS = 365;
 const RUN_DAY_KEY = 'fleet.invoiceRunDay';
 const DEFAULT_RUN_DAY = 1;
 // The settings route accepts 1 to this (MAX_FLEET_INVOICE_RUN_DAY): every month has it.
@@ -109,11 +109,11 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
   });
 
   function handleSave(): void {
-    const daysValue = parseWholeNumber(days, 0, MAX_PAYMENT_TERMS_DAYS);
+    const daysValue = parseWholeNumber(days, 0, INVOICE_PAYMENT_TERMS_MAX_DAYS);
     const runDayValue = parseWholeNumber(runDay, 1, MAX_RUN_DAY);
     setError(
       daysValue == null
-        ? t('settings.invoicePaymentTermsDaysInvalid', { max: MAX_PAYMENT_TERMS_DAYS })
+        ? t('settings.invoicePaymentTermsDaysInvalid', { max: INVOICE_PAYMENT_TERMS_MAX_DAYS })
         : null,
     );
     setRunDayError(
@@ -156,7 +156,7 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
               id="invoice-payment-terms-days"
               type="number"
               min={0}
-              max={MAX_PAYMENT_TERMS_DAYS}
+              max={INVOICE_PAYMENT_TERMS_MAX_DAYS}
               step="1"
               value={days}
               disabled={readOnly}

@@ -4,19 +4,17 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { client } from '@evtivity/database';
-import { LOAD_LIMIT_METHODS } from '@evtivity/lib';
 import { LIMIT_CHECK_STEP_IDS } from '@evtivity/lib/charging-limit-check';
 import {
-  applyLimitCheckMethod,
+  beginLimitCheckRun,
   cancelLimitCheck,
   defaultLimitCheckDeps,
   getLimitCheck,
+  limitCheckSwitchOver,
   listLimitChecks,
   readLimitCheck,
-  runLimitCheck,
   startLimitCheck,
   stationLimitMethodStatus,
-  stationLimitSwitchOver,
   stationLoadManagementContext,
   type LimitCheckActor,
   type LimitCheckError,
@@ -39,13 +37,6 @@ import { isAiToolRequest } from '../services/ai/tools/execute.js';
 const stationParams = z.object({ id: ID_PARAMS.stationId.describe('Station ID') });
 const checkParams = stationParams.extend({
   checkId: z.string().min(1).max(40).describe('Charging Limit Check run ID'),
-});
-const applyBody = z.object({
-  method: z
-    .enum(LOAD_LIMIT_METHODS)
-    .describe(
-      'The load limit method to apply: the one this run passed (accepted and updated in place)',
-    ),
 });
 const runBody = z.object({
   confirmUnchecked: z
@@ -149,6 +140,11 @@ const checkItem = z
     awaitingConfirmation: z
       .boolean()
       .describe('The run waits for the one confirmation that runs every sending step'),
+    cancelRequested: z
+      .boolean()
+      .describe(
+        'The run was cancelled while a step sends: that step ends, no further test limit goes out, and the ones sent are taken back; then the status is cancelled',
+      ),
     pendingClears: z
       .array(z.object({ evseId: z.number(), profileId: z.number() }).loose())
       .describe('Test profiles the station has not confirmed cleared'),
@@ -158,9 +154,14 @@ const checkItem = z
       .describe(
         'shape and method: the first shape that passed (accepted and updated in place), null when none did; pauseAccepted (informational), provenUnits, failures of every shape tried, blindSpots',
       ),
-    appliedMethod: z.string().nullable().describe('Method applied with Apply <method>'),
-    appliedBy: z.string().nullable().describe('User who applied it'),
-    appliedAt: z.string().nullable().describe('When it was applied'),
+    appliedMethod: z
+      .string()
+      .nullable()
+      .describe(
+        'The limit method an operator picked after this run, whether the run passed it or not; null when none was picked',
+      ),
+    appliedBy: z.string().nullable().describe('User who picked it'),
+    appliedAt: z.string().nullable().describe('When it was picked'),
     followState: z.string().describe('Step 6: pending, confirmed or not_followed'),
     outOfDateAt: z
       .string()
@@ -201,7 +202,9 @@ const checkItem = z
       .loose()
       .nullable()
       .optional()
-      .describe('The switch-over to the applied method, on the run that applied it'),
+      .describe(
+        'The switch-over to the picked method: on the run of the latest pick, while the station uses that method, else null',
+      ),
   })
   .loose();
 
@@ -211,9 +214,12 @@ const statusItem = z
       .enum(['confirmed', 'not_confirmed', 'not_checked', 'out_of_date', 'failed'])
       .describe('Method status'),
     method: z.string().nullable().describe('The station load limit method'),
-    checkId: z.string().nullable().describe('The run that applied the method'),
-    appliedAt: z.string().nullable().describe('When it was applied'),
-    appliedBy: z.string().nullable().describe('User who applied it'),
+    checkId: z
+      .string()
+      .nullable()
+      .describe('The run after which the method in use was picked, null when none'),
+    appliedAt: z.string().nullable().describe('When it was picked'),
+    appliedBy: z.string().nullable().describe('User who picked it'),
     followState: z.string().nullable().describe('Step 6 of that run'),
     runningCheckId: z.string().nullable().describe('The open run, if any'),
     pendingClears: z.number().describe('Test profiles of finished runs still to clear'),
@@ -258,12 +264,6 @@ const ERROR_REPLIES: Record<
     error: 'The station leaves no profile id for the test profiles below the TxProfile range',
     code: 'LIMIT_CHECK_NO_PROFILE_ID',
   },
-  check_outdated: {
-    status: 409,
-    error:
-      'Only the newest finished check, run on the current firmware and OCPP version, can be applied',
-    code: 'LIMIT_CHECK_NOT_NEWEST',
-  },
   check_running: {
     status: 409,
     error: 'A Charging Limit Check is already running',
@@ -283,22 +283,6 @@ const ERROR_REPLIES: Record<
     status: 409,
     error: 'Confirm that no profile set outside EVtivity is on the unchecked connectors',
     code: 'LIMIT_CHECK_CONFIRMATION_REQUIRED',
-  },
-  method_not_passed: {
-    status: 409,
-    error: 'This Charging Limit Check did not pass that method',
-    code: 'LIMIT_CHECK_METHOD_NOT_PASSED',
-  },
-  evse_defaults_only: {
-    status: 409,
-    error:
-      'A station with unit box budgets balanced per EVSE takes EVSE Default Limits only; set the balancing mode to Station for the Whole-Station Limit',
-    code: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
-  },
-  station_not_on_site: {
-    status: 409,
-    error: 'The station has no site',
-    code: 'STATION_NOT_ON_SITE',
   },
 };
 
@@ -345,6 +329,15 @@ const writeResponses = {
 };
 
 export function stationLimitCheckRoutes(app: FastifyInstance): void {
+  // The runs this process works on: a shutdown ends them, so that no test limit stays at a
+  // station, and waits for it.
+  const runs = new Set<Promise<void>>();
+  const stopping = new AbortController();
+  app.addHook('preClose', async () => {
+    stopping.abort();
+    await Promise.all(runs);
+  });
+
   app.get(
     '/stations/:id/limit-checks',
     {
@@ -376,7 +369,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'The load limit method status of a station',
         description:
-          'Confirmed: the method a Charging Limit Check applied, on the same firmware. Out of date: the firmware changed since. Failed: the newest finished run proposed no method. Not confirmed otherwise.',
+          'Confirmed: the station uses the method the newest finished run passed, on the same firmware. Out of date: the firmware changed since. Failed: the newest finished run proposed no method. Not confirmed otherwise.',
         operationId: 'getStationLimitMethodStatus',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -441,8 +434,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
         return;
       }
       const [check = read] = await hideInvisibleUsers(request, [read], CHECK_USERS);
-      if (check.appliedMethod == null) return { ...check, switchOver: null };
-      return { ...check, switchOver: await stationLimitSwitchOver(client, id) };
+      return { ...check, switchOver: await limitCheckSwitchOver(client, check) };
     },
   );
 
@@ -454,7 +446,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Start a Charging Limit Check',
         description:
-          'Idle stations only: no active session and every connector Available. Load management holds the station while the check runs. Runs the read-only steps, then waits for one confirmation (run) that lists every sending step and its test profiles. Shapes are tried in order: on a station with unit box budgets EVSE Default Limits at stack level 1, then 0, then the Whole-Station Limit; elsewhere the Whole-Station Limit, then EVSE Default Limits at stack level 1, then 0. The first shape that passes gets the update in place and pause steps; later shapes are skipped.',
+          'Idle stations only: no active session and every connector Available. Load management holds the station while the check runs. Runs the read-only steps, then waits for one confirmation (run) that lists every sending step and its test profiles. Shapes are tried in one order on every station: the Whole-Station Limit, then EVSE Default Limits at stack level 1, then 0. The first shape that passes gets the update in place and pause steps; later shapes are skipped.',
         operationId: 'startStationLimitCheck',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -483,28 +475,38 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Confirm a Charging Limit Check and run its sending steps',
         description:
-          'The one confirmation of a run that waits for it: runs every sending step to the end (send, read the composite schedule, clear every test profile by id), each only on an idle station and never into a slot a known profile holds. A session, a connector status other than Available or a failed command stops the run and clears its test profiles.',
+          'The one confirmation of a run that waits for it: starts every sending step and answers 202 at once, before the steps end, which takes minutes. Read the run (GET) until its status is no longer running. The steps run to the end (send, read the composite schedule, clear every test profile by id), each only on an idle station and never into a slot a known profile holds. A session, a connector status other than Available or a failed command stops the run and clears its test profiles.',
         operationId: 'runStationLimitCheck',
         security: [{ bearerAuth: [] }],
         params: zodSchema(checkParams),
         body: zodSchema(runBody),
-        response: writeResponses,
+        response: {
+          202: itemResponse(checkItem),
+          400: errorResponse,
+          404: errorResponse,
+          409: errorResponse,
+        },
       },
     },
     async (request, reply) => {
       const { id, checkId } = request.params as z.infer<typeof checkParams>;
       const body = (request.body ?? {}) as z.infer<typeof runBody>;
       if (!(await inScope(request, reply, id))) return;
-      return sendOutcome(
-        request,
-        reply,
-        await runLimitCheck(defaultLimitCheckDeps(request.log), {
+      const begun = await beginLimitCheckRun(
+        { ...defaultLimitCheckDeps(request.log), signal: stopping.signal },
+        {
           stationId: id,
           checkId,
           confirmUnchecked: body.confirmUnchecked === true,
           actor: actorOf(request),
-        }),
+        },
       );
+      if (begun.ok) {
+        runs.add(begun.ended);
+        void begun.ended.finally(() => runs.delete(begun.ended));
+        reply.status(202);
+      }
+      return sendOutcome(request, reply, begun);
     },
   );
 
@@ -515,7 +517,8 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Load Management'],
         summary: 'Cancel a Charging Limit Check',
-        description: 'Clears the test profiles of the run and ends it.',
+        description:
+          'Accepted at any time. No further test limit is sent from then on, and the ones sent are taken back. The reply has the status cancelled, or running with cancelRequested while a step still ends. A run that ended before keeps its status.',
         operationId: 'cancelStationLimitCheck',
         security: [{ bearerAuth: [] }],
         params: zodSchema(checkParams),
@@ -531,39 +534,6 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
         await cancelLimitCheck(defaultLimitCheckDeps(request.log), {
           stationId: id,
           checkId,
-          actor: actorOf(request),
-        }),
-      );
-    },
-  );
-
-  app.post(
-    '/stations/:id/limit-checks/:checkId/apply',
-    {
-      onRequest: [authorize('loadManagement:write')],
-      schema: {
-        tags: ['Load Management'],
-        summary: 'Apply the method a Charging Limit Check passed',
-        description:
-          'Sets the station load limit method to the method the check passed (its first shape accepted and updated in place) and records the rate units that shape proved; load management then computes the station again at once. Only the newest finished check of the station, on its current firmware and OCPP version, while no check is open. Refused while the station charges, and for the Whole-Station Limit on a station with unit box budgets balanced per EVSE.',
-        operationId: 'applyStationLimitCheck',
-        security: [{ bearerAuth: [] }],
-        params: zodSchema(checkParams),
-        body: zodSchema(applyBody),
-        response: writeResponses,
-      },
-    },
-    async (request, reply) => {
-      const { id, checkId } = request.params as z.infer<typeof checkParams>;
-      const body = request.body as z.infer<typeof applyBody>;
-      if (!(await inScope(request, reply, id))) return;
-      return sendOutcome(
-        request,
-        reply,
-        await applyLimitCheckMethod(defaultLimitCheckDeps(request.log), {
-          stationId: id,
-          checkId,
-          method: body.method,
           actor: actorOf(request),
         }),
       );

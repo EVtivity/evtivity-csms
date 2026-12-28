@@ -63,23 +63,20 @@ function renderAt(url: string): void {
 }
 
 function clickNav(name: string): void {
-  const button = screen.getByRole('button', { name });
-  const link = button.closest('a');
-  if (link == null) throw new Error(`${name} has no link`);
-  fireEvent.click(link);
+  fireEvent.click(screen.getByRole('link', { name }));
 }
 
 describe('Prev and Next keep the open tab (ISSUES item 6)', () => {
   it('links the neighbor with the current tab', () => {
     renderAt('/stations/a?tab=logs');
-    const link = screen.getByRole('button', { name: 'common.next' }).closest('a');
-    expect(link?.getAttribute('href')).toBe('/stations/b?tab=logs');
+    const link = screen.getByRole('link', { name: 'common.next' });
+    expect(link.getAttribute('href')).toBe('/stations/b?tab=logs');
   });
 
   it('links the neighbor without a tab on the default tab', () => {
     renderAt('/stations/a');
-    const link = screen.getByRole('button', { name: 'common.next' }).closest('a');
-    expect(link?.getAttribute('href')).toBe('/stations/b');
+    const link = screen.getByRole('link', { name: 'common.next' });
+    expect(link.getAttribute('href')).toBe('/stations/b');
   });
 
   it('shows the same tab on the next record', () => {

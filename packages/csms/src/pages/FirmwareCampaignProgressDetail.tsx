@@ -222,7 +222,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
                             ? t(`firmwareCampaigns.stationErrors.${station.errorInfo}`, {
                                 defaultValue: station.errorInfo,
                               })
-                            : '--'}
+                            : '-'}
                         </TableCell>
                         <TableCell className="text-xs">
                           {formatDateTime(station.updatedAt, timezone)}

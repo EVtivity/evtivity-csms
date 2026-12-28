@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useCanOpenPath } from '@/navigation/route-access';
@@ -76,17 +77,6 @@ export interface DriverInvoice {
   createdAt: string;
 }
 
-export const INVOICE_STATUS_VARIANT: Record<
-  DriverInvoice['status'],
-  'outline' | 'warning' | 'success' | 'secondary'
-> = {
-  draft: 'outline',
-  issued: 'warning',
-  paid: 'success',
-  void: 'secondary',
-  credited: 'secondary',
-};
-
 /** A row of `GET /v1/invoices`, which adds the payment state and the outstanding amount. */
 interface DriverInvoiceRow extends DriverInvoice {
   outstandingCents?: number;
@@ -148,7 +138,12 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const [question, setQuestion] = useState<InvoiceTotalQuestion | null>(null);
   const addressMissing = useDriverAddressMissing(driverId, generateOpen);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...driverInvoicesKey(driverId), page, limit, urlSort.params],
     queryFn: () =>
       api.get<{ data: DriverInvoiceRow[]; total: number }>(
@@ -326,15 +321,15 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                     )}
                   </TableCell>
                   <TableCell>
-                    <Badge variant={INVOICE_STATUS_VARIANT[inv.status]}>
+                    <Badge variant={operatorTone('invoice', inv.status)}>
                       {t(`invoices.status.${inv.status}`)}
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    {inv.issuedAt != null ? formatDateTime(inv.issuedAt, timezone) : '--'}
+                    {inv.issuedAt != null ? formatDateTime(inv.issuedAt, timezone) : '-'}
                   </TableCell>
                   <TableCell>
-                    {inv.dueAt != null ? formatDateTime(inv.dueAt, timezone) : '--'}
+                    {inv.dueAt != null ? formatDateTime(inv.dueAt, timezone) : '-'}
                   </TableCell>
                   <TableCell className="text-right">
                     {formatCents(inv.totalCents, inv.currency)}

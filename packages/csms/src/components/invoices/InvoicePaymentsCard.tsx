@@ -59,7 +59,12 @@ export function InvoicePaymentsCard({
 }: InvoicePaymentsCardProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     // Under the invoice's key, so every invoice mutation refreshes it.
     queryKey: ['invoices', invoiceId, 'payments'],
     queryFn: () => api.get<InvoicePaymentRow[]>(`/v1/invoices/${invoiceId}/payments`),

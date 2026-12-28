@@ -1,6 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  SUPPORT_CASE_CATEGORIES,
+  SUPPORT_CASE_PRIORITIES,
+  SUPPORT_CASE_STATUSES,
+} from '@evtivity/lib/support-case-options';
 import { supportSystemMessageText } from '@evtivity/lib/support-system-message';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -298,41 +303,17 @@ const listCasesQuery = paginationQuery.extend({
     .enum(SUPPORT_CASE_RESOLUTION_SOURCES)
     .optional()
     .describe('Filter by who resolved the case (operator or ai)'),
-  category: z
-    .enum([
-      'billing_dispute',
-      'charging_failure',
-      'connector_damage',
-      'account_issue',
-      'payment_problem',
-      'reservation_issue',
-      'general_inquiry',
-    ])
-    .optional()
-    .describe('Filter by case category'),
-  priority: z
-    .enum(['low', 'medium', 'high', 'urgent'])
-    .optional()
-    .describe('Filter by priority level'),
+  category: z.enum(SUPPORT_CASE_CATEGORIES).optional().describe('Filter by case category'),
+  priority: z.enum(SUPPORT_CASE_PRIORITIES).optional().describe('Filter by priority level'),
   assignedTo: ID_PARAMS.userId.optional().describe('Filter by assigned operator ID'),
 });
 
 const createCaseBody = z.object({
   subject: z.string().min(1).max(255),
   description: z.string().min(1).max(5000),
-  category: z
-    .enum([
-      'billing_dispute',
-      'charging_failure',
-      'connector_damage',
-      'account_issue',
-      'payment_problem',
-      'reservation_issue',
-      'general_inquiry',
-    ])
-    .describe('Support case category'),
+  category: z.enum(SUPPORT_CASE_CATEGORIES).describe('Support case category'),
   priority: z
-    .enum(['low', 'medium', 'high', 'urgent'])
+    .enum(SUPPORT_CASE_PRIORITIES)
     .default('medium')
     .describe('Priority level, defaults to medium'),
   driverId: ID_PARAMS.driverId.optional().describe('Driver ID to link to this case'),
@@ -342,23 +323,9 @@ const createCaseBody = z.object({
 });
 
 const updateCaseBody = z.object({
-  status: z
-    .enum(['open', 'in_progress', 'waiting_on_driver', 'resolved', 'closed'])
-    .optional()
-    .describe('New case status'),
-  priority: z.enum(['low', 'medium', 'high', 'urgent']).optional().describe('New priority level'),
-  category: z
-    .enum([
-      'billing_dispute',
-      'charging_failure',
-      'connector_damage',
-      'account_issue',
-      'payment_problem',
-      'reservation_issue',
-      'general_inquiry',
-    ])
-    .optional()
-    .describe('New case category'),
+  status: z.enum(SUPPORT_CASE_STATUSES).optional().describe('New case status'),
+  priority: z.enum(SUPPORT_CASE_PRIORITIES).optional().describe('New priority level'),
+  category: z.enum(SUPPORT_CASE_CATEGORIES).optional().describe('New case category'),
   assignedTo: ID_PARAMS.userId
     .nullable()
     .optional()

@@ -49,7 +49,7 @@ function render(value: unknown): string {
 
 // A fleet card (any holder) or a card of the simulator test driver is never valid.
 const NOT_ROAMABLE =
-  '("driver_tokens"."is_active" AND NOT ("driver_tokens"."fleet_id" IS NOT NULL OR EXISTS ( SELECT 1 FROM drivers sim_d WHERE sim_d.id = "driver_tokens"."driver_id" AND sim_d.simulator_only)))';
+  '("driver_tokens"."is_active" AND NOT ("driver_tokens"."fleet_id" IS NOT NULL OR EXISTS ( SELECT 1 FROM drivers sim_d WHERE sim_d.id = "driver_tokens"."driver_id" AND sim_d.simulator_only)) AND NOT EXISTS (SELECT 1 FROM drivers closed_d WHERE closed_d.id = "driver_tokens"."driver_id" AND closed_d.is_active = false))';
 
 describe('eMSP tokens: fleet RFID cards are never valid at partners', () => {
   beforeEach(() => {

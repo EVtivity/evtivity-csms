@@ -563,7 +563,7 @@ describe('a car that has not moved to its chosen phase (review H2)', () => {
   });
 });
 
-describe('W station limits on three-phase circuits (owner decision 2026-11-24)', () => {
+describe('W station limits on three-phase circuits', () => {
   const wStation = (
     overrides: Partial<StationPowerInfo> = {},
     car: Partial<EvseSessionInfo> = {},

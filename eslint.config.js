@@ -216,9 +216,9 @@ export default tseslint.config(
           patterns: [
             {
               regex:
-                '^(?!\\./[a-z-]+\\.js$|\\.\\./site-layout\\.js$|\\.\\./site-region\\.js$|\\.\\./evse-status\\.js$|\\.\\./site-layout-design/index\\.js$)',
+                '^(?!\\./[a-z-]+\\.js$|\\.\\./site-layout\\.js$|\\.\\./site-region\\.js$|\\.\\./charger-status/index\\.js$|\\.\\./site-layout-design/index\\.js$)',
               message:
-                'The generated layout imports only its own files, ../site-layout.js, ../site-region.js, ../evse-status.js and ../site-layout-design/index.js (no three.js, React, Node or app code).',
+                'The generated layout imports only its own files, ../site-layout.js, ../site-region.js, ../charger-status/index.js and ../site-layout-design/index.js (no three.js, React, Node or app code).',
             },
           ],
         },

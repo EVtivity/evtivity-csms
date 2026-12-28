@@ -42,6 +42,7 @@ import {
   useHasCompanyWidePermission,
   MustResetPasswordError,
 } from '../auth';
+import { ApiError } from '../api';
 import { printPdf } from '../print-pdf';
 import { queryClient } from '../query';
 import { useAiPanelStore } from '../../components/ai/use-ai-panel-store';
@@ -395,6 +396,21 @@ describe('useAuth', () => {
       await useAuth.getState().logout();
 
       expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    });
+
+    it.each([
+      ['answers', () => Promise.resolve({}), false],
+      ['knows no session', () => Promise.reject(new ApiError(401, null)), false],
+      ['refuses too many requests', () => Promise.reject(new ApiError(429, null)), true],
+      ['is not reached', () => Promise.reject(new TypeError('Failed to fetch')), true],
+    ])('says whether the sign-out was confirmed: the server %s', async (_name, answer, open) => {
+      useAuth.setState({ user, isAuthenticated: true, signOutNotConfirmed: false });
+      mockPost.mockImplementation(answer);
+
+      await useAuth.getState().logout();
+
+      expect(useAuth.getState().isAuthenticated).toBe(false);
+      expect(useAuth.getState().signOutNotConfirmed).toBe(open);
     });
 
     it('clears local state even when the server call fails', async () => {

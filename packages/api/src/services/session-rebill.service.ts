@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isCollectedPayment } from '@evtivity/lib/record-status';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   AppError,
@@ -226,7 +227,6 @@ async function loadRecord(sessionId: string): Promise<RebillRecord | null> {
 }
 
 const OPEN_PAYMENT = new Set(['pending', 'pre_authorized']);
-const PAID = new Set(['captured', 'partially_refunded', 'refunded']);
 
 /**
  * Why the session cannot be re-billed now, null when it can. A record the
@@ -261,7 +261,7 @@ export function rebillBlockedReason(
   if (record == null) return null;
   if (isRebillRecord(record)) return isStaleRebillCharge(record, now) ? 'payment_pending' : null;
   if (OPEN_PAYMENT.has(record.status) || record.pendingOperation != null) return 'payment_pending';
-  if (PAID.has(record.status)) return 'paid';
+  if (isCollectedPayment(record.status)) return 'paid';
   return null;
 }
 

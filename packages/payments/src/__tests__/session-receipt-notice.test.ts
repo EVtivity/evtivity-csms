@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 
 describe('dispatchSessionReceiptIfDue (finding JB-3)', () => {
-  it('names the site the session happened at, not the station current site (owner decision A)', async () => {
+  it('names the site the session happened at, not the station current site', async () => {
     h.results.push([{ id: 's1' }], [sessionRow({ site_name: 'Old Depot' })]);
 
     expect(await dispatchSessionReceiptIfDue('s1', deps)).toBe(true);

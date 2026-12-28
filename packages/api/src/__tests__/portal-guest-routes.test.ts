@@ -50,6 +50,7 @@ function makeChain() {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  getReservationSettings: vi.fn().mockResolvedValue({ bufferMinutes: 0 }),
   stationWebPaymentChanges: {},
   ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   // AC and DC tariffs: the charging kind readers (tested in the database package).
@@ -66,11 +67,8 @@ vi.mock('@evtivity/database', async () => ({
   stationAuditLog: { _table: 'station_audit_log' },
   sessionAuditLog: { _table: 'session_audit_log' },
   apiKeyAuditLog: { _table: 'api_key_audit_log' },
-  isStationLevelUnavailable: (
-    await vi.importActual<typeof import('../../../database/src/lib/station-status.js')>(
-      '../../../database/src/lib/station-status.js',
-    )
-  ).isStationLevelUnavailable,
+  isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
+    .isStationLevelUnavailable,
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyCountry: vi.fn(() => Promise.resolve('NL')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('net')),
@@ -110,6 +108,7 @@ vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   and: vi.fn(),
   isNull: vi.fn(),
+  inArray: vi.fn(),
   or: vi.fn(),
   ilike: vi.fn(),
   sql: vi.fn(),
@@ -158,7 +157,9 @@ vi.mock('@evtivity/payments', () => ({
   holdTerms: mockHoldTerms,
   guestHoldTerms: mockHoldTerms,
   rollbackGuestStart: mockRollbackGuestStart,
-  EvseTakenError: class EvseTakenError extends Error {},
+  EvseTakenError: class EvseTakenError extends Error {
+    reservation = null;
+  },
   closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
   otherGuestStartOpen: mockOtherGuestStartOpen,
   takeEvse: vi.fn(() => Promise.resolve()),
@@ -211,10 +212,6 @@ vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
 
 vi.mock('../lib/session-limit.js', () => ({ sessionLimitReached: vi.fn(async () => null) }));
 
-vi.mock('../lib/reservation-buffer.js', () => ({
-  isEvseInReservationBuffer: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock('@evtivity/services/maintenance.service', () => ({
   getActiveMaintenanceForStation: vi.fn().mockResolvedValue(null),
 }));
@@ -250,7 +247,6 @@ vi.mock('../lib/guest-velocity.js', () => ({
 import { registerAuth } from '../plugins/auth.js';
 import { portalGuestRoutes } from '../routes/portal/guest.js';
 import { isStationChargingFree, resolveStationPricing } from '@evtivity/database';
-import { isEvseInReservationBuffer } from '../lib/reservation-buffer.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { triggerAndWaitForStatus } from '../lib/station-status-check.js';
 import { db, writeAudit } from '@evtivity/database';
@@ -317,7 +313,6 @@ describe('Portal guest routes - handler logic', () => {
     });
     mockRollbackGuestStart.mockResolvedValue(true);
     vi.mocked(isStationChargingFree).mockResolvedValue(true);
-    vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
     vi.mocked(getActiveMaintenanceForStation).mockResolvedValue(null);
     mockEvseHeldByScan.mockResolvedValue(false);
     mockCheckRecaptcha.mockResolvedValue(true);
@@ -2045,8 +2040,12 @@ describe('Portal guest routes - handler logic', () => {
     };
 
     it('returns 409 when EVSE has a reservation starting within the buffer window', async () => {
-      setupDbResults([stationRow], [{ id: 'evs_000000000001' }], [{ status: 'available' }]);
-      vi.mocked(isEvseInReservationBuffer).mockResolvedValue(true);
+      setupDbResults(
+        [stationRow],
+        [{ id: 'evs_000000000001' }],
+        [{ status: 'available' }],
+        [{ id: 'rsv_1', driverId: 'drv_1', upcoming: true }],
+      );
 
       const response = await app.inject({
         method: 'POST',
@@ -2067,7 +2066,6 @@ describe('Portal guest routes - handler logic', () => {
         [], // evse active session check (none)
         [{ freeVendEnabled: false }], // siteFreeVend lookup before tariff resolve
       );
-      vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
       vi.mocked(isStationChargingFree).mockResolvedValue(true);
 
       const response = await app.inject({

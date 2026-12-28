@@ -40,7 +40,7 @@ import { certificateStatusVariant } from '@/lib/status-variants';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { Textarea } from '@/components/ui/textarea';
 import { RemoveIconButton } from '@/components/remove-icon-button';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
@@ -94,6 +94,9 @@ export function CaCertificatesTab(): React.JSX.Element {
 
   const {
     data: caCerts,
+    isLoading,
+    isError,
+    refetch,
     page: caPage,
     totalPages: caTotalPages,
     setPage: setCaPage,
@@ -202,7 +205,11 @@ export function CaCertificatesTab(): React.JSX.Element {
               <Info className="h-4 w-4" />
               <AlertDescription>{t('pnc.caCertificatesHelp')}</AlertDescription>
             </Alert>
-            {caCerts == null || caCerts.length === 0 ? (
+            {isLoading ? (
+              <LoadingState />
+            ) : isError ? (
+              <ErrorState onRetry={refetch} />
+            ) : caCerts == null || caCerts.length === 0 ? (
               <EmptyState>{t('pnc.noCaCertificates')}</EmptyState>
             ) : (
               <>

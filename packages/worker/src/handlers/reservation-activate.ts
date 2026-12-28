@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Job } from 'bullmq';
-import { eq, and, desc, isNull, lte, or } from 'drizzle-orm';
+import { eq, and, desc, isNull, lte, or, sql } from 'drizzle-orm';
 import {
   client,
   db,
@@ -81,6 +81,96 @@ async function cancelAtActivation(
 }
 
 const DONE = { waitUntil: null };
+
+/** How often a start of the holder that waits for the car is looked at again. */
+const HOLDER_START_RECHECK_MS = 30_000;
+
+/**
+ * The open session of the reservation's driver at its EVSE (or at the station,
+ * for a reservation of the whole station), the newest first. `waiting`: a remote
+ * start the station has reported no transaction for yet.
+ */
+async function holderSession(
+  reservation: ActivationRow,
+  driverId: string,
+): Promise<{ id: string; evseId: string | null; waiting: boolean } | null> {
+  const [session] = await db
+    .select({
+      id: chargingSessions.id,
+      evseId: chargingSessions.evseId,
+      // The table by name: a column of the only table is written without it, and
+      // the subquery would read its own id.
+      waiting: sql<boolean>`${chargingSessions.remoteStartId} IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM transaction_events te WHERE te.session_id = charging_sessions.id)`,
+    })
+    .from(chargingSessions)
+    .where(
+      and(
+        eq(chargingSessions.stationId, reservation.stationDbId),
+        eq(chargingSessions.driverId, driverId),
+        isNull(chargingSessions.endedAt),
+        reservation.evseDbId != null
+          ? eq(chargingSessions.evseId, reservation.evseDbId)
+          : undefined,
+      ),
+    )
+    .orderBy(desc(chargingSessions.startedAt))
+    .limit(1);
+  return session ?? null;
+}
+
+interface TakenReservation {
+  fleetReservationId: string | null;
+  status: 'in_use' | 'used';
+}
+
+/**
+ * The running session of the driver goes on into this reservation. A session carries one
+ * reservation, and its price has the holding fee of that one: without one it takes this
+ * one (`in_use`), else it keeps the first and this one is `used` at once, with no minute
+ * held, since the car is there. Null, with nothing written, when the reservation is no
+ * longer due or the session ended since both were read.
+ */
+async function takeByRunningSession(
+  reservation: ActivationRow,
+  sessionId: string,
+): Promise<TakenReservation | null> {
+  return db.transaction(async (tx): Promise<TakenReservation | null> => {
+    // The reservation first, as the OCPP projection locks them.
+    const [due] = await tx
+      .select({ id: reservations.id, fleetReservationId: reservations.fleetReservationId })
+      .from(reservations)
+      .where(
+        and(
+          eq(reservations.id, reservation.id),
+          eq(reservations.status, 'scheduled'),
+          eq(reservations.driverId, reservation.driverId ?? ''),
+          or(isNull(reservations.startsAt), lte(reservations.startsAt, new Date())),
+        ),
+      )
+      .for('update');
+    if (due == null) return null;
+    const [session] = await tx
+      .select({ reservationId: chargingSessions.reservationId })
+      .from(chargingSessions)
+      .where(and(eq(chargingSessions.id, sessionId), isNull(chargingSessions.endedAt)))
+      .for('update');
+    if (session == null) return null;
+    const isFirst = session.reservationId == null || session.reservationId === due.id;
+    const status = isFirst ? 'in_use' : 'used';
+    await tx
+      .update(reservations)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(reservations.id, due.id));
+    if (isFirst) {
+      await tx
+        .update(chargingSessions)
+        .set({ reservationId: due.id, updatedAt: new Date() })
+        .where(eq(chargingSessions.id, sessionId));
+    }
+    return { fleetReservationId: due.fleetReservationId, status };
+  });
+}
 
 /**
  * Activates a scheduled reservation at its start: ReserveNow to the station,
@@ -218,74 +308,65 @@ export async function handleReservationActivate(
   const connectorRows = await db
     .select({
       status: connectors.status,
+      evseId: connectors.evseId,
     })
     .from(connectors)
     .innerJoin(evses, eq(connectors.evseId, evses.id))
     .where(and(...targetConditions));
 
-  const hasAvailable = connectorRows.some((c) => c.status === 'available');
+  const availableEvses = new Set(
+    connectorRows.filter((c) => c.status === 'available').map((c) => c.evseId),
+  );
 
-  if (!hasAvailable && connectorRows.length > 0) {
-    // Before cancelling, check whether the reservation's own driver is
-    // already charging on the reserved EVSE. They showed up early, plugged
-    // in, and their session is in progress -- treat that as the reservation
-    // being fulfilled rather than blocked. Link the session so the
-    // TransactionEvent.Ended projection can later transition in_use -> used
-    // when they unplug.
-    if (reservation.driverId != null) {
-      const sessionConditions = [
-        eq(chargingSessions.stationId, reservation.stationDbId),
-        eq(chargingSessions.driverId, reservation.driverId),
-        isNull(chargingSessions.endedAt),
-      ];
-      if (reservation.evseDbId != null) {
-        sessionConditions.push(eq(chargingSessions.evseId, reservation.evseDbId));
-      }
-      const [activeSession] = await db
-        .select({ id: chargingSessions.id })
-        .from(chargingSessions)
-        .where(and(...sessionConditions))
-        .orderBy(desc(chargingSessions.startedAt))
-        .limit(1);
-      if (activeSession != null) {
-        const flipped = await db
-          .update(reservations)
-          .set({ status: 'in_use', updatedAt: new Date() })
-          .where(and(eq(reservations.id, reservationDbId), eq(reservations.status, 'scheduled')))
-          .returning({ id: reservations.id, fleetReservationId: reservations.fleetReservationId });
-        if (flipped.length > 0) {
-          await refreshFleetReservationStatuses(
-            flipped.map((r) => r.fleetReservationId),
-            log,
-          );
-          await db
-            .update(chargingSessions)
-            .set({ reservationId: reservationDbId, updatedAt: new Date() })
-            .where(eq(chargingSessions.id, activeSession.id));
-          await writeReservationAudit({
-            reservationId: reservationDbId,
-            action: 'used',
-            actor: 'system',
-            driverIdBefore: reservation.driverId,
-            driverIdAfter: reservation.driverId,
-            statusBefore: 'scheduled',
-            statusAfter: 'in_use',
-            notes: `same-driver session ${activeSession.id} present at activation`,
-          });
-          log.info(
-            {
-              reservationDbId,
-              sessionId: activeSession.id,
-              stationId: reservation.stationOcppId,
-            },
-            'Same-driver session active on reserved EVSE; transitioning reservation to in_use without ReserveNow',
-          );
-          notifyReservationChanged();
-        }
-        return DONE;
-      }
-    }
+  // The reservation's own driver came early: with a Buffer Time the start of
+  // the session already used the reservation (reservation-projections.ts), so
+  // this is a start still waiting for the car, or one made before the Buffer Time.
+  const ownSession =
+    reservation.driverId != null ? await holderSession(reservation, reservation.driverId) : null;
+  if (ownSession?.waiting === true) {
+    // ReserveNow would meet the driver's own start. It becomes a session, which
+    // uses the reservation, or ends at the connection timeout.
+    log.info(
+      { reservationDbId, sessionId: ownSession.id },
+      'A start of the same driver waits for the car, activation waits for it',
+    );
+    return { waitUntil: new Date(Date.now() + HOLDER_START_RECHECK_MS) };
+  }
+  // A session whose connector reads available has lost its end: it uses nothing.
+  const isCharging =
+    ownSession != null &&
+    (ownSession.evseId == null
+      ? availableEvses.size === 0
+      : !availableEvses.has(ownSession.evseId));
+  if (isCharging) {
+    const taken = await takeByRunningSession(reservation, ownSession.id);
+    // The session ended, or the start moved, since it was read: look again.
+    if (taken == null) return { waitUntil: new Date(Date.now() + 1000) };
+    await refreshFleetReservationStatuses([taken.fleetReservationId], log);
+    await writeReservationAudit({
+      reservationId: reservationDbId,
+      action: 'used',
+      actor: 'system',
+      driverIdBefore: reservation.driverId,
+      driverIdAfter: reservation.driverId,
+      statusBefore: 'scheduled',
+      statusAfter: taken.status,
+      notes: `same-driver session ${ownSession.id} present at activation`,
+    });
+    log.info(
+      {
+        reservationDbId,
+        sessionId: ownSession.id,
+        stationId: reservation.stationOcppId,
+        status: taken.status,
+      },
+      'Same-driver session active on reserved EVSE; reservation taken without ReserveNow',
+    );
+    notifyReservationChanged();
+    return DONE;
+  }
 
+  if (availableEvses.size === 0 && connectorRows.length > 0) {
     // No same-driver session: cancel up front with a reason that matches
     // the connector state. `station_faulted_at_activation` if every
     // connector is non-operational, otherwise `evse_in_use_at_activation`

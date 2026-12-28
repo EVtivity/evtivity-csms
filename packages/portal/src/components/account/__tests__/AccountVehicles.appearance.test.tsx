@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe('AccountVehicles color and body type', () => {
-  it("shows a vehicle's color and body type and saves a change", async () => {
+  it("shows a vehicle's color and body type and saves only the changed one", async () => {
     patchMock.mockResolvedValue({});
     renderVehicles();
     const color = await screen.findByLabelText<HTMLSelectElement>('vehicles.color: Kia EV9');
@@ -77,7 +77,6 @@ describe('AccountVehicles color and body type', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/portal/vehicles/veh_1', {
         color: 'white',
-        bodyType: 'suv',
       });
     });
   });

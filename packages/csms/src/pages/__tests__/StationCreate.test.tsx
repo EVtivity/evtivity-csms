@@ -32,7 +32,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: getMock, post: postMock },
   getApiErrorFieldDetails: () => ({}),
   getApiErrorCode: (err: { body?: { code?: string } }) => err.body?.code ?? null,

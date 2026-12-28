@@ -22,6 +22,7 @@ import {
   isOperatorStation,
 } from '@evtivity/database';
 import { PLAN_HORIZON_HOURS } from '@evtivity/lib/charging-plan';
+import { assignableVehiclesOfSessions } from './session-vehicle-choice.js';
 import {
   departureItem,
   departureView,
@@ -128,6 +129,12 @@ export const sitePlanItem = z
                 'Driver of the session, null when none; only with sessions:read and drivers:read',
               ),
             startedAt: z.coerce.date().nullable().describe('When the session started'),
+            assignableVehicleIds: z
+              .array(z.string())
+              .optional()
+              .describe(
+                'The vehicles of the listed departures that may be set on the session (PUT /v1/sessions/{id}/vehicle); only with fleets:read and sessions:read',
+              ),
           })
           .loose(),
       )
@@ -268,6 +275,13 @@ export async function siteChargingPlanView(
       ? 'strategy'
       : null;
   const stored = planning ? plan : undefined;
+  const choices =
+    access.departures && access.sessionIds
+      ? await assignableVehiclesOfSessions(
+          sessionRows.map((row) => row.sessionId),
+          [...new Set(departureRows.map((row) => row.departure.vehicleId))],
+        )
+      : null;
 
   return {
     planning,
@@ -320,6 +334,7 @@ export async function siteChargingPlanView(
       ...(access.sessionIds ? { sessionId } : {}),
       ...row,
       ...(access.sessionDriverIds ? { driverId } : {}),
+      ...(choices != null ? { assignableVehicleIds: choices.get(sessionId) ?? [] } : {}),
     })),
   };
 }

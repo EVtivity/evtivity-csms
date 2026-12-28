@@ -1,11 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { statusOfChargingState } from '@evtivity/lib/charger-status';
 import type postgres from 'postgres';
 import type { DomainEvent } from '@evtivity/lib';
 import {
   isSiteFreeVendEnabledByStation,
-  getElectricityRatePeriodsForSite,
+  loadElectricityRatePeriodsForSite,
   sessionElectricityCost,
   getCompanyCurrency,
   applyEvseChargingState,
@@ -109,15 +110,6 @@ const PRECONDITIONING_STATUSES: ReadonlySet<string> = new Set([
   'NotReady',
   'Preconditioning',
 ]);
-
-const CHARGING_STATE_TO_STATUS: Record<string, string> = {
-  Charging: 'charging',
-  EVConnected: 'ev_connected',
-  SuspendedEV: 'suspended_ev',
-  SuspendedEVSE: 'suspended_evse',
-  Idle: 'idle',
-  Discharging: 'discharging',
-};
 
 /**
  * A TransactionEvent the station queued while offline and sent after it
@@ -508,7 +500,7 @@ export class TransactionProjector {
 
   /**
    * Links the session to its reservation: the echoed reservation id, or the
-   * holder's live hold on this EVSE (G12). A start by someone else leaves the
+   * holder's live hold on this EVSE, from the Buffer Time before it (G12). A start by someone else leaves the
    * hold active with its fee waived (G13, reservation-projections.ts). Run at
    * the start, and again when a later event brings what was missing: the idToken
    * (cable first, E02.FR.01), the reservation id (E02.FR.03) or the EVSE (RFID
@@ -528,6 +520,7 @@ export class TransactionProjector {
         stationOcppId: tx.stationId,
         ocppReservationId: typeof payload.reservationId === 'number' ? payload.reservationId : null,
         idToken: (payload.idToken as string | null | undefined) ?? null,
+        at: startTime(tx),
         awaitingToken,
         attempt: tx.attempt,
       });
@@ -2433,7 +2426,7 @@ export class TransactionProjector {
       // Portal SSE forwarder only relays 'station.status', so the
       // 'session.updated' notify below isn't enough -- we publish here too.
       if (chargingState != null && sessionActive && !isOfflineEvent(payload)) {
-        const connectorStatus = CHARGING_STATE_TO_STATUS[chargingState];
+        const connectorStatus = statusOfChargingState(chargingState);
         if (connectorStatus != null && sessionEvseUuid != null) {
           await applyEvseChargingState(this.deps.sql, sessionEvseUuid, connectorStatus, timestamp);
           const updatedStationStatusSiteId = await this.deps.lookups.resolveSiteId(stationUuid);
@@ -2749,7 +2742,7 @@ export class TransactionProjector {
       // station does not send a follow-up StatusNotification.
       const endedChargingState = getString(payload, 'chargingState');
       if (endedChargingState != null && !isOfflineEvent(payload)) {
-        const endedConnectorStatus = CHARGING_STATE_TO_STATUS[endedChargingState];
+        const endedConnectorStatus = statusOfChargingState(endedChargingState);
         if (endedConnectorStatus != null && endedEvseUuid != null) {
           await applyEvseChargingState(
             this.deps.sql,
@@ -2949,7 +2942,7 @@ export class TransactionProjector {
         logNoElectricityCost('no_site');
       } else {
         try {
-          const periods = await getElectricityRatePeriodsForSite(siteId);
+          const periods = await loadElectricityRatePeriodsForSite(siteId);
           if (periods.length === 0) {
             logNoElectricityCost('no_periods');
           } else {

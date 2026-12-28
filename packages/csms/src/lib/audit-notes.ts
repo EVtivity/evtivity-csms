@@ -38,6 +38,42 @@ const STATION_NOTES = [
   ['^Left local controller (?<ref>\\S+) \\(.*\\)$', 'leftController'],
 ].map(([pattern, key]) => [new RegExp(pattern as string), key as StationNoteKey] as const);
 
+/** The notes of the site changes an operator makes, each with the text that shows it. */
+const SITE_NOTES = [
+  ['^site type changed$', 'siteTypeChanged'],
+  ['^charger placement changed$', 'placementChanged'],
+  ['^carbon-region updated$', 'carbonRegionUpdated'],
+  ['^electricity rate created: (?<ref>.+)$', 'rateCreated'],
+  ['^electricity rate updated: (?<ref>.+)$', 'rateUpdated'],
+  ['^electricity rate deleted: (?<ref>.+)$', 'rateDeleted'],
+  ['^stored electricity costs replaced$', 'costsReplaced'],
+  ['^electricity cost recalculated$', 'costRecalculated'],
+  ['^free-vend enabled$', 'freeVendEnabled'],
+  ['^free-vend disabled$', 'freeVendDisabled'],
+  ['^CSV import$', 'csvImport'],
+  ['^site simulation started$', 'simulationStarted'],
+  ['^site simulation stopped$', 'simulationStopped'],
+  ['^AI insights suppressed$', 'aiInsightsSuppressed'],
+  ['^AI insights resumed$', 'aiInsightsResumed'],
+].map(([pattern, key]) => [new RegExp(pattern as string), key as SiteNoteKey] as const);
+
+type SiteNoteKey =
+  | 'siteTypeChanged'
+  | 'placementChanged'
+  | 'carbonRegionUpdated'
+  | 'rateCreated'
+  | 'rateUpdated'
+  | 'rateDeleted'
+  | 'costsReplaced'
+  | 'costRecalculated'
+  | 'freeVendEnabled'
+  | 'freeVendDisabled'
+  | 'csvImport'
+  | 'simulationStarted'
+  | 'simulationStopped'
+  | 'aiInsightsSuppressed'
+  | 'aiInsightsResumed';
+
 type StationNoteKey =
   | 'loadManagementCreated'
   | 'loadManagementUpdated'
@@ -83,6 +119,10 @@ export function auditNote(t: TFunction, note: string): string {
   for (const [pattern, key] of STATION_NOTES) {
     const match = pattern.exec(note);
     if (match != null) return t(`audit.stationNotes.${key}`, { ref: match.groups?.['ref'] ?? '' });
+  }
+  for (const [pattern, key] of SITE_NOTES) {
+    const match = pattern.exec(note);
+    if (match != null) return t(`audit.siteNotes.${key}`, { ref: match.groups?.['ref'] ?? '' });
   }
   return note;
 }

@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useMemo, useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useUnsavedChanges } from '@/lib/unsaved-changes';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
@@ -64,6 +64,14 @@ interface Draft {
   name: string;
   document: InvoiceTemplateDocument;
   letterheadSha256: string | null;
+}
+
+function draftOf(template: InvoiceTemplateDetail): Draft {
+  return {
+    name: template.name,
+    document: template.currentRevision.document,
+    letterheadSha256: template.currentRevision.letterheadSha256,
+  };
 }
 
 function CodeList({
@@ -138,30 +146,34 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
   // The invoice language follows the UI language until the user picks one.
   const [pickedLanguage, setLanguage] = useState<InvoiceLanguage | null>(null);
   const language = pickedLanguage ?? uiInvoiceLanguage(i18n.language);
-  const baseline = useMemo<Draft>(
-    () => ({
-      name: template.name,
-      document: template.currentRevision.document,
-      letterheadSha256: template.currentRevision.letterheadSha256,
-    }),
-    [template],
-  );
-  const [draft, setDraft] = useState<Draft>(baseline);
+  const baseline = draftOf(template);
+  const [draft, setDraft, takeNextLoad, base] = useLoadedValues<Draft>(baseline, undefined, {
+    recordId: template.id,
+  });
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // Column width problems the server measured on the last live preview render.
   const [previewProblems, setPreviewProblems] = useState<string[]>([]);
   const preview = usePreviewSource();
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
-  useUnsavedChanges(dirty);
 
   const save = useMutation({
-    mutationFn: () =>
-      api.put<InvoiceTemplateDetail>(`/v1/invoice-templates/${template.id}`, {
-        ...(template.isSystem ? {} : { name: draft.name.trim() }),
+    // The API saves the differences from the loaded template (`base`) on top of
+    // the current revision: what another user saved meanwhile stays.
+    mutationFn: () => {
+      const named = template.isSystem ? undefined : draft.name.trim();
+      return api.put<InvoiceTemplateDetail>(`/v1/invoice-templates/${template.id}`, {
+        ...(named != null ? { name: named } : {}),
         document: draft.document,
         letterheadSha256: draft.letterheadSha256,
-      }),
+        base: {
+          ...(named != null ? { name: base.name } : {}),
+          document: base.document,
+          letterheadSha256: base.letterheadSha256,
+        },
+      });
+    },
     onSuccess: (saved) => {
+      takeNextLoad(draft);
       queryClient.setQueryData([...INVOICE_TEMPLATES_KEY, template.id], saved);
       void queryClient.invalidateQueries({ queryKey: INVOICE_TEMPLATES_KEY });
     },

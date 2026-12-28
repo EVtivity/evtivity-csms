@@ -300,7 +300,7 @@ describe('accessible charging space at a unit station', () => {
   });
 });
 
-describe('units at a depot and on a street (owner decision 2026-11-12)', () => {
+describe('units at a depot and on a street', () => {
   const depot = effectiveLayoutSettings({
     siteType: 'depot',
     spotsPerRow: 1,
@@ -393,7 +393,7 @@ describe('units at a depot and on a street (owner decision 2026-11-12)', () => {
   });
 });
 
-describe('dual-outlet depot bus charger (owner decision 2026-11-12)', () => {
+describe('dual-outlet depot bus charger', () => {
   const depotShape = effectiveLayoutSettings({
     siteType: 'depot',
     spotsPerRow: 1,
@@ -449,7 +449,7 @@ describe('dual-outlet depot bus charger (owner decision 2026-11-12)', () => {
   });
 });
 
-describe('two-port curb post (owner decision 2026-11-12)', () => {
+describe('two-port curb post', () => {
   const street = effectiveLayoutSettings({
     siteType: 'curbside',
     spotsPerRow: 8,
@@ -495,5 +495,21 @@ describe('two-port curb post (owner decision 2026-11-12)', () => {
     expect(counts.widestSpan).toBeUndefined();
     const plain = layoutStationCountsOfKinds([layoutStationKind(type1(1), 1)]);
     expect(plain.curbSpots).toBeUndefined();
+  });
+
+  it('fills the curb without a count by spots, room for the widest station included', () => {
+    const counts = layoutStationCountsOfKinds([
+      layoutStationKind(type1(2), 2),
+      layoutStationKind(type1(2), 2),
+    ]);
+    const base = { ...effectiveLayoutSettings(null), siteType: 'curbside' as const };
+    const filled = (one: { chargersLeft?: number; chargersRight?: number }) => {
+      const s = effectiveLayoutSettings({ ...base, ...one }, [], counts);
+      return [s.chargersLeft, s.chargersRight];
+    };
+    expect(filled({ chargersRight: 2 })).toEqual([2, 2]);
+    expect(filled({ chargersLeft: 0 })).toEqual([0, 4]);
+    expect(filled({ chargersLeft: 3 })).toEqual([3, 1]);
+    expect(filled({ chargersLeft: 1 })).toEqual([1, 3]);
   });
 });

@@ -15,6 +15,14 @@ export function presetRange(days: number, timezone: string): { from: string; to:
   return { from: addDays(to, -days), to };
 }
 
+/** The longest range of the day charts, both days included (`MAX_RANGE_DAYS` in the API). */
+export const CHART_MAX_RANGE_DAYS = 90;
+
+/** The number of days from `from` to `to`, both included. */
+export function rangeDays(from: string, to: string): number {
+  return (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
+}
+
 /** The calendar month of today, up to today, and the whole month before it, in the user's time zone. */
 export function monthRanges(
   timezone: string,

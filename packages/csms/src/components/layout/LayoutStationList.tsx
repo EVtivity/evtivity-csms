@@ -17,7 +17,7 @@ import {
   stationStateLabelKey,
   stationStateTextColor,
   type StationDisplayState,
-} from '@/lib/station-display-state';
+} from '@evtivity/lib/charger-status';
 import { cn } from '@/lib/utils';
 import { SearchInput } from '@/components/search-input';
 import { LAYOUT_CHIP_FRAME_CLASS, LAYOUT_CHIP_ITEM_CLASS } from './layout-chip';

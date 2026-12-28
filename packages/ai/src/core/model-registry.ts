@@ -231,6 +231,7 @@ const REGISTRY: Readonly<Record<ProviderId, ProviderEntry>> = {
         cachedInputPerMTok: null,
         outputPerMTok: 500_000,
       }),
+      anthropicModel('claude-fable-5-2', 'Claude Fable 5.2', null),
       anthropicModel('claude-fable-5-1', 'Claude Fable 5.1', null),
     ],
   },

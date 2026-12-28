@@ -44,6 +44,10 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: 'the station rows of the load management tree, each selecting the station pane',
   },
+  '../../components/SiteElectricityRatesTab.tsx': {
+    count: 1,
+    reason: 'the weekdays of an electricity rate, any number of them on at once',
+  },
   '../../components/dashboard/LoadManagementWidget.tsx': {
     count: 1,
     reason: 'count tiles that each toggle a filter on and off, not a pick of one option',

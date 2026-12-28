@@ -4,20 +4,24 @@
 // What the designer draws over the 3D canvas, following the camera every
 // frame: the outline of the selected element (or the ghost of a tile being
 // dropped), its handles, and its measurements. A handle starts a drag; a
-// measurement opens a number field in place (Enter applies, Escape cancels).
+// measurement opens a number field in place (Enter or leaving it applies, Escape
+// cancels).
 
 import { onSceneViewDrawn } from '../site-layout-frame-signal';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { FieldError } from '@/components/ui/field-error';
 import { formatNumber } from '@/lib/formatting';
+import { cn } from '@/lib/utils';
 import type { Point } from '@evtivity/lib/site-layout-design';
+import { FieldNote } from './FieldNote';
 import { placedLabels, type Rect } from './label-places';
 import { NumberField } from './number-field';
 import { useOwnPress } from './use-own-press';
 import type { DesignerSceneApi } from './scene-api';
-import type { Handle, Measure, TextField } from './shape-ops';
+import { textFits, type Handle, type Measure, type TextField } from './shape-ops';
 
 export interface OverlayShape {
   outline: readonly Point[];
@@ -30,9 +34,10 @@ export interface OverlayShape {
   ghost: boolean;
 }
 
+// `touch-none`: without it the browser takes a finger's drag for a scroll and cancels it.
 // A finger gets a 44 px hit area around the drawn dot (an empty `before` box the press lands on).
-const HANDLE_BASE =
-  'pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden pointer-coarse:before:absolute pointer-coarse:before:top-1/2 pointer-coarse:before:left-1/2 pointer-coarse:before:size-11 pointer-coarse:before:-translate-x-1/2 pointer-coarse:before:-translate-y-1/2';
+export const HANDLE_BASE =
+  'pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 touch-none shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden pointer-coarse:before:absolute pointer-coarse:before:top-1/2 pointer-coarse:before:left-1/2 pointer-coarse:before:size-11 pointer-coarse:before:-translate-x-1/2 pointer-coarse:before:-translate-y-1/2';
 export const HANDLE_CLASS: Record<Handle['kind'], string> = {
   turn: `${HANDLE_BASE} h-4 w-4 cursor-grab rounded-full border-2 border-primary bg-background`,
   move: `${HANDLE_BASE} h-5 w-5 cursor-move rounded-full border-2 border-background bg-primary`,
@@ -75,7 +80,7 @@ export function useFrameTick(on: boolean): number {
 function useMeasureText(): (m: Measure) => string {
   const { t } = useTranslation();
   return (m) => {
-    const unit = t(`layoutDesigner.units.${m.unit}`);
+    const unit = t(`layoutDesigner.units.${m.unit}`, { count: m.value });
     return `${formatNumber(m.value, m.unit === 'count' ? 0 : 2)}${unit === '' ? '' : ` ${unit}`}`;
   };
 }
@@ -125,13 +130,18 @@ export function MeasureLabel({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
-  const unit = t(`layoutDesigner.units.${m.unit}`);
+  const unit = t(`layoutDesigner.units.${m.unit}`, { count: m.value });
   const text = useMeasureText()(m);
   const name = t(`layoutDesigner.measures.${measureName(m.id)}`);
   return (
     <div
       data-designer-ui
-      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2"
+      // While it is typed in, the field and its note lie over every label and tag beside them.
+      // During a drag it only shows a value and lets the pointer through to the canvas.
+      className={cn(
+        'absolute -translate-x-1/2 -translate-y-1/2 has-[input]:z-10',
+        onApply == null ? 'pointer-events-none' : 'pointer-events-auto',
+      )}
       style={{ left: at.x, top: at.y }}
     >
       {editing ? (
@@ -151,6 +161,7 @@ export function MeasureLabel({
       ) : (
         <button
           type="button"
+          data-canvas-part
           disabled={onApply == null}
           aria-label={t('layoutDesigner.editMeasure', { name, value: text })}
           className="rounded-sm bg-foreground/85 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-background tabular-nums shadow-sm hover:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden disabled:pointer-events-none"
@@ -165,25 +176,38 @@ export function MeasureLabel({
   );
 }
 
-/** A text on the object: a click opens it in place, Enter keeps it, Escape leaves it. */
+/**
+ * A text on the object: a click opens it in place, Enter or leaving the field
+ * keeps it (a phone's keypad may have no Enter), Escape drops it. A text too long says the limit and stays open. A drag moves the
+ * object the text covers.
+ */
 function TextLabel({
   field,
   at,
   onApply,
+  onPress,
 }: {
   field: TextField;
   at: { x: number; y: number };
   onApply: (id: TextField['id'], value: string) => void;
+  onPress: (e: React.PointerEvent) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const inputId = useId();
   const [editing, setEditing] = useState<string | null>(null);
   const name = t(`layoutDesigner.texts.${field.id}`);
+  const tooLong = editing != null && !textFits(editing, field.max);
+  const apply = () => {
+    if (editing == null || tooLong) return;
+    onApply(field.id, editing);
+    setEditing(null);
+  };
   const shown = field.value === '' ? t('layoutDesigner.texts.empty') : field.value;
   return (
     <div
       data-designer-ui
-      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2"
+      // While it is typed in, the field and its note lie over every label and tag beside them.
+      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 has-[input]:z-10"
       style={{ left: at.x, top: at.y }}
     >
       {editing != null ? (
@@ -191,8 +215,7 @@ function TextLabel({
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            onApply(field.id, editing);
-            setEditing(null);
+            apply();
           }}
         >
           <Label htmlFor={inputId} className="sr-only">
@@ -202,12 +225,15 @@ function TextLabel({
             id={inputId}
             autoFocus
             className="w-36 bg-card"
+            aria-invalid={tooLong}
+            aria-describedby={tooLong ? `${inputId}-error` : undefined}
             value={editing}
             onChange={(e) => {
               setEditing(e.target.value);
             }}
             onBlur={() => {
-              setEditing(null);
+              if (editing === field.value) setEditing(null);
+              else apply();
             }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
@@ -216,12 +242,21 @@ function TextLabel({
               }
             }}
           />
+          {tooLong && (
+            <FieldNote>
+              <FieldError id={`${inputId}-error`} align="center">
+                {t('validation.maxLength', { max: field.max })}
+              </FieldError>
+            </FieldNote>
+          )}
         </form>
       ) : (
         <button
           type="button"
+          data-canvas-part
           aria-label={t('layoutDesigner.editText', { name, value: field.value })}
-          className="rounded-md border-2 border-primary bg-card px-2 py-0.5 text-sm font-semibold whitespace-nowrap shadow-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+          onPointerDown={onPress}
+          className="touch-none rounded-md border-2 border-primary bg-card px-2 py-0.5 text-sm font-semibold whitespace-nowrap shadow-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
           onClick={() => {
             setEditing(field.value);
           }}
@@ -239,12 +274,15 @@ export function CanvasOverlay({
   onHandleDown,
   onMeasure,
   onText,
+  onTextDown,
 }: {
   api: DesignerSceneApi | null;
   shape: OverlayShape | null;
   onHandleDown: (handle: Handle, e: React.PointerEvent) => void;
   onMeasure: ((id: string, value: number) => void) | null;
   onText: (id: TextField['id'], value: string) => void;
+  /** A press on a text of the object: a drag from there moves the object. */
+  onTextDown: (e: React.PointerEvent) => void;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const ownPress = useOwnPress();
@@ -275,6 +313,7 @@ export function CanvasOverlay({
             <button
               key={h.id}
               type="button"
+              data-canvas-part
               data-designer-ui
               aria-label={t(`layoutDesigner.handles.${h.kind}`)}
               title={t(`layoutDesigner.handles.${h.kind}`)}
@@ -291,7 +330,13 @@ export function CanvasOverlay({
         shape.texts.map((f) => {
           const at = screen(f.at);
           return at == null ? null : (
-            <TextLabel key={`${f.id}:${f.value}`} field={f} at={at} onApply={onText} />
+            <TextLabel
+              key={`${f.id}:${f.value}`}
+              field={f}
+              at={at}
+              onApply={onText}
+              onPress={onTextDown}
+            />
           );
         })}
       {places(shape, screen).map(({ m, x, y }) => (

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { formatCardBrand } from '@evtivity/lib/card-brand';
 import { useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
@@ -181,7 +182,7 @@ export function PaymentTerminalPaymentsTab({
                 <TableCell className="whitespace-nowrap">
                   {txn.cardLast4 != null
                     ? t('paymentTerminals.payments.cardEnding', {
-                        brand: txn.cardBrand ?? '',
+                        brand: formatCardBrand(txn.cardBrand),
                         last4: txn.cardLast4,
                       }).trim()
                     : na}

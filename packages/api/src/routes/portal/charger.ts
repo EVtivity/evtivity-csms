@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { heldNowBy } from '../../lib/reservation-now.js';
+import { isOpenReservation, LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import { chargingKindsOf } from '@evtivity/lib/tariff-scope';
 import crypto from 'node:crypto';
@@ -91,7 +93,7 @@ import {
   locationChargers,
   SEARCH_ROW_LIMIT,
 } from '../../lib/portal-units.js';
-import { evseDisplayStatus } from '@evtivity/lib/evse-status';
+import { evseDisplayStatus, isStartable } from '@evtivity/lib/charger-status';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { loadManagedStationIds } from '../../lib/charging-profile-id.js';
 import { optionalDriverId } from '../../lib/optional-driver.js';
@@ -105,7 +107,7 @@ import {
   reservationFeesView,
   reservationNoShowFeeSchema,
 } from '../../lib/reservation-fee-view.js';
-import { EVSE_ALREADY_IN_USE } from '../../lib/evse-in-use.js';
+import { EVSE_ALREADY_IN_USE, evseTakenAnswer, reservationRefusal } from '../../lib/evse-in-use.js';
 import { scheduleRemoteStartTimeout } from '../../lib/remote-start-timeout.js';
 import {
   arrayResponse,
@@ -168,7 +170,7 @@ import {
 import { activePaymentProvider, activePaymentState, paymentContext } from '../../lib/payments.js';
 import { dispatchDriverNotification } from '@evtivity/lib';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
-import { isEvseInReservationBuffer } from '../../lib/reservation-buffer.js';
+import { reservationAccess, type OwnReservation } from '@evtivity/payments/reservation-access';
 import { driverBillingSchema, toDriverBilling } from '../../lib/portal-billing.js';
 import { getAuditActor } from '../../lib/audit-actor.js';
 import { commandOutcome, recordStationCommandAudit } from '../../lib/station-command-audit.js';
@@ -544,7 +546,7 @@ const reservationCancelCauseField = z
   .enum(RESERVATION_CANCEL_CAUSES)
   .nullable()
   .describe(
-    'Why the reservation was cancelled, for the driver: port_in_use (a car was plugged in when it began), station_unavailable, not_confirmed (the station did not confirm it), not_available (the station dropped it, or the system cancelled it for another reason), operator. Null when it was not cancelled, or by the driver',
+    'Why the reservation was cancelled, for the driver: port_in_use (a car was plugged in when it began), station_unavailable, not_confirmed (the station did not confirm it), not_available (the station dropped it, or the system cancelled it for another reason), maintenance, operator. Null when it was not cancelled, or by the driver',
   );
 
 const reservationItem = z
@@ -688,8 +690,6 @@ const reservationListQuery = z.object({
       'upcoming: scheduled, active and running (in_use) reservations; past: every other status; omit for all',
     ),
 });
-
-const UPCOMING_RESERVATION_STATUSES = ['scheduled', 'active', 'in_use'] as const;
 
 const reservationIdParams = z.object({
   id: ID_PARAMS.reservationId.describe('Reservation ID'),
@@ -1147,19 +1147,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         const [reservation] = await db
           .select({ expiresAt: reservations.expiresAt, driverId: reservations.driverId })
           .from(reservations)
-          .where(
-            and(
-              eq(reservations.stationId, station.id),
-              or(eq(reservations.evseId, evse.id), sql`${reservations.evseId} IS NULL`),
-              or(eq(reservations.status, 'active'), eq(reservations.status, 'scheduled')),
-              // Window-current only: scheduled reservations whose start is in the
-              // future should not surface as "reserved" yet. This also handles
-              // the worker-activation-lag case where status is still 'scheduled'
-              // past startsAt -- those should be treated as live.
-              sql`COALESCE(${reservations.startsAt}, ${reservations.createdAt}) <= NOW()`,
-              sql`${reservations.expiresAt} > NOW()`,
-            ),
-          )
+          .where(heldNowBy(station.id, evse.id))
           .orderBy(asc(reservations.expiresAt))
           .limit(1);
         if (reservation != null) {
@@ -2342,14 +2330,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             driverId: reservations.driverId,
           })
           .from(reservations)
-          .where(
-            and(
-              eq(reservations.stationId, station.id),
-              or(eq(reservations.status, 'active'), eq(reservations.status, 'scheduled')),
-              sql`COALESCE(${reservations.startsAt}, ${reservations.createdAt}) <= NOW()`,
-              sql`${reservations.expiresAt} > NOW()`,
-            ),
-          )
+          .where(heldNowBy(station.id))
           .orderBy(asc(reservations.expiresAt));
 
         for (const res of activeReservations) {
@@ -2440,7 +2421,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         tags: ['Portal Chargers'],
         summary: 'Check connector status via TriggerMessage',
         description:
-          'Dispatches OCPP TriggerMessage(StatusNotification) and waits up to 10s for the station to report fresh connector status. Used by the portal pre-start flow to detect cable presence before remote start. Per-station rate limited (5/min).',
+          'Dispatches OCPP TriggerMessage(StatusNotification) and waits up to 10s for the station to report fresh connector status. Used by the portal pre-start flow to detect cable presence before remote start. Refused before any check at a connector that a reservation keeps for another driver: 403 CONNECTOR_RESERVED during the reservation, 409 RESERVATION_BUFFER_ACTIVE within the Buffer Time before it. Per-station rate limited (5/min).',
         operationId: 'portalCheckConnectorStatus',
         security: [{ bearerAuth: [] }],
         params: zodSchema(chargerParams),
@@ -2453,9 +2434,13 @@ export function portalChargerRoutes(app: FastifyInstance): void {
               .loose(),
           ),
           400: errorWith('Station is offline', [ERROR_CODES.STATION_OFFLINE]),
+          403: errorWith('Reserved for another driver', [ERROR_CODES.CONNECTOR_RESERVED]),
           404: errorWith('Resource not found', [
             ERROR_CODES.CONNECTOR_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+          ]),
+          409: errorWith('Reserved for another driver soon', [
+            ERROR_CODES.RESERVATION_BUFFER_ACTIVE,
           ]),
           429: errorWith('Rate limit exceeded', [ERROR_CODES.RATE_LIMITED]),
           502: errorWith('Station rejected the status check', [ERROR_CODES.STATUS_CHECK_REJECTED]),
@@ -2486,6 +2471,16 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       }
       if (!station.isOnline) {
         await sendStatusCheckError(reply, 'STATION_OFFLINE');
+        return;
+      }
+
+      // Reservation, then cable, then payment: nobody is told to plug in at a
+      // connector that is kept for someone else.
+      const { driverId } = request.user as DriverJwtPayload;
+      const { refusal } = await reservationAccess({ stationOcppId: stationId, evseId }, driverId);
+      if (refusal != null) {
+        const answer = reservationRefusal(refusal);
+        await reply.status(answer.statusCode).send(answer.body);
         return;
       }
 
@@ -2565,7 +2560,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         tags: ['Portal Chargers'],
         summary: 'Start a charging session on a charger EVSE',
         description:
-          'Validates connector availability, performs a fail-fast pre-authorization with the active payment provider on the supplied payment method (skipped for free tariffs and for drivers whose fleet bills on account, who need no payment method), then dispatches RequestStartTransaction (OCPP 2.1) or RemoteStartTransaction (OCPP 1.6) to the station. On TxInProgress rejection, attempts ghost-transaction recovery (RequestStop + retry). Returns 402 PAYMENT_PREAUTH_FAILED if the card is declined, 402 FLEET_CREDIT_LIMIT_REACHED when the billing fleet of the driver is at its credit limit, 402 FLEET_USAGE_LIMIT_REACHED when a usage limit of that fleet (sessions per day, sessions at once, energy or spend per month, the spend of each member) is reached, 403 FLEET_CHARGE_SCOPE_NOT_ALLOWED when the driver holds fleet RFID cards of that fleet and none may charge at this station (their charge scope), 400 if the connector is not in a startable state, 409 EVSE_IN_USE before any hold while a session or the start of a guest or another driver has the connector (the holder of a reservation goes before a guest who started after it was made; a repeated start of the same driver answers its open session), 502/504 on station rejection or timeout.',
+          'Validates connector availability, performs a fail-fast pre-authorization with the active payment provider on the supplied payment method (skipped for free tariffs and for drivers whose fleet bills on account, who need no payment method), then dispatches RequestStartTransaction (OCPP 2.1) or RemoteStartTransaction (OCPP 1.6) to the station. On TxInProgress rejection, attempts ghost-transaction recovery (RequestStop + retry). Returns 402 PAYMENT_PREAUTH_FAILED if the card is declined, 402 FLEET_CREDIT_LIMIT_REACHED when the billing fleet of the driver is at its credit limit, 402 FLEET_USAGE_LIMIT_REACHED when a usage limit of that fleet (sessions per day, sessions at once, energy or spend per month, the spend of each member) is reached, 403 FLEET_CHARGE_SCOPE_NOT_ALLOWED when the driver holds fleet RFID cards of that fleet and none may charge at this station (their charge scope), 400 if the connector is not in a startable state, 409 EVSE_IN_USE before any hold while a session or the start of a guest or another driver has the connector (the holder of a reservation that has begun goes before a guest who started after it was made; a reservation keeps the connector for its holder from the Buffer Time before it: the holder may start and that session uses the reservation, anyone else gets 403 CONNECTOR_RESERVED or 409 RESERVATION_BUFFER_ACTIVE; a repeated start of the same driver answers its open session), 502/504 on station rejection or timeout.',
         operationId: 'portalStartCharging',
         security: [{ bearerAuth: [] }],
         params: zodSchema(chargerParams),
@@ -2688,42 +2683,18 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         .where(and(eq(connectors.evseId, evse.id), isNull(connectors.retiredAt)))
         .limit(1);
 
-      // Reservation gate first: if any active reservation covers this EVSE,
-      // ONLY the reservation holder may start, regardless of connector
-      // status. The connector legitimately flips to `preparing` /
+      // Reservation gate first: a reservation that has begun, or starts within
+      // the Buffer Time, keeps this EVSE for its holder, regardless of connector
+      // status (reservationAccess). The connector legitimately flips to `preparing` /
       // `occupied` / `ev_connected` the moment the holder plugs in, but
       // those statuses are also "startable" in the generic sense, so
       // without this check any other driver (or guest) could race the
       // reservation holder and start a session against the holder&#39;s plug.
-      const [activeReservation] = await db
-        .select({
-          id: reservations.id,
-          driverId: reservations.driverId,
-          tokenId: reservations.tokenId,
-          status: reservations.status,
-          feeTaxBasis: reservations.feeTaxBasis,
-          feePerMinute: reservations.feePerMinute,
-        })
-        .from(reservations)
-        .where(
-          and(
-            eq(reservations.stationId, station.id),
-            or(eq(reservations.evseId, evse.id), sql`${reservations.evseId} IS NULL`),
-            or(eq(reservations.status, 'active'), eq(reservations.status, 'scheduled')),
-            // Block holder/non-holder only when the reservation window is current.
-            // A scheduled reservation for tomorrow must not block other drivers today.
-            sql`COALESCE(${reservations.startsAt}, ${reservations.createdAt}) <= NOW()`,
-            sql`${reservations.expiresAt} > NOW()`,
-          ),
-        )
-        .orderBy(asc(reservations.expiresAt))
-        .limit(1);
-
-      if (activeReservation != null && activeReservation.driverId !== driverId) {
-        await reply.status(403).send({
-          error: 'Connector is reserved for another driver',
-          code: 'CONNECTOR_RESERVED',
-        });
+      const place = { stationOcppId: station.stationId, evseId: params.evseId };
+      const { refusal, own: ownReservation } = await reservationAccess(place, driverId);
+      if (refusal === 'CONNECTOR_RESERVED') {
+        const answer = reservationRefusal(refusal);
+        await reply.status(answer.statusCode).send(answer.body);
         return;
       }
 
@@ -2753,16 +2724,24 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         return;
       }
 
+      // The Buffer Time before the reservation of someone else. Asked after the
+      // driver's own start, so a repeated start that was let in before the
+      // Buffer Time began still gets its session.
+      if (refusal != null) {
+        const answer = reservationRefusal(refusal);
+        await reply.status(answer.statusCode).send(answer.body);
+        return;
+      }
+
       // 'finishing' (OCPP 1.6) means cable is still plugged after a previous
       // stop; real stations accept a new RemoteStart from this state. The
       // OCPP 2.1 equivalent is 'occupied' which is already in the set.
       // 'reserved' is allowed when we got past the gate above (i.e., the
       // requesting driver IS the holder).
-      const startableStatuses = ['available', 'occupied', 'preparing', 'ev_connected', 'finishing'];
       if (
         connector != null &&
-        !startableStatuses.includes(connector.status) &&
-        !(connector.status === 'reserved' && activeReservation?.driverId === driverId)
+        !isStartable(connector.status) &&
+        !(connector.status === 'reserved' && ownReservation != null)
       ) {
         await reply.status(400).send({
           error: 'Connector is not available for charging',
@@ -2799,11 +2778,14 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // A guest who paid first waits here for his session (cable maybe not
       // plugged in): refused before a card is held, and decided again under the
       // EVSE's lock where this start is recorded. A guest start recorded after
-      // the driver's own reservation was made does not count.
+      // the driver's own reservation was made does not count, once that
+      // reservation has begun: before, a guest who was let in keeps his start.
+      const begunReservation =
+        ownReservation != null && !ownReservation.upcoming ? ownReservation : null;
       const startPlace = {
-        stationOcppId: station.stationId,
-        evseId: params.evseId,
-        ...(activeReservation != null ? { reservationId: activeReservation.id } : {}),
+        ...place,
+        driverId,
+        ...(begunReservation != null ? { reservationId: begunReservation.id } : {}),
         ...(waitingSessionId != null ? { takeOverSessionId: waitingSessionId } : {}),
       };
       if (await otherGuestStartOpen(startPlace)) {
@@ -2831,16 +2813,6 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: 'You already have an active charging session',
           code: 'SESSION_ALREADY_ACTIVE',
-        });
-        return;
-      }
-
-      // Block start if the EVSE has an upcoming reservation within the buffer window
-      const inBuffer = await isEvseInReservationBuffer(station.id, evse.id);
-      if (inBuffer) {
-        await reply.status(409).send({
-          error: 'This connector has an upcoming reservation and cannot start a new session',
-          code: 'RESERVATION_BUFFER_ACTIVE',
         });
         return;
       }
@@ -2948,16 +2920,16 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         // free-vend sites, so demanding a payment method here would block
         // drivers from starting at a free-vend site that happens to have a
         // paid tariff assigned.
-        // The holder of the active reservation pays its holding fee, so a
+        // The holder of the reservation pays its holding fee, so a
         // reservation fee makes their charging paid.
         const chargingIsFree = await isStationChargingFree(
           {
             stationUuid: station.id,
             driverUuid: driverId,
-            reserved: activeReservation?.driverId === driverId,
+            reserved: ownReservation != null,
             // The fee the reservation was booked on is billed, not the tariff's of now.
-            ...(activeReservation?.feeTaxBasis != null
-              ? { bookedReservationFeePerMinute: activeReservation.feePerMinute ?? '0' }
+            ...(ownReservation?.feeTaxBasis != null
+              ? { bookedReservationFeePerMinute: ownReservation.feePerMinute ?? '0' }
               : {}),
             freeVend,
             // The EVSE's charging kind (AC and DC tariffs); a mixed EVSE
@@ -3014,25 +2986,6 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         }
       }
 
-      // The starter's own current hold on this EVSE (or a station-wide one):
-      // the session carries it, so the hold is consumed instead of billed as
-      // a no-show when the station's Started does not echo the reservation
-      // id (G12). The gate above found it: active, inside its window.
-      const heldReservationId =
-        activeReservation != null &&
-        activeReservation.driverId === driverId &&
-        activeReservation.status === 'active'
-          ? activeReservation.id
-          : null;
-      // The start of a held reservation carries the token the hold was made
-      // for (the one ReserveNow sent): a station enforcing the hold (OCPP H01)
-      // refuses any other token. Without a hold, the
-      // driver id as a Central token.
-      const startIdToken =
-        heldReservationId != null && activeReservation != null
-          ? (await reserveNowToken({ tokenId: activeReservation.tokenId, driverId })).idToken
-          : { idToken: driverId, type: 'Central' };
-
       // Create session first so event projection can match via remote_start_id
       const remoteStartId = Math.floor(Math.random() * 2_147_483_647);
       // A taken-over transaction keeps its id (see the takeover below).
@@ -3077,16 +3030,21 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // Recorded under the EVSE's lock, so of a guest and a driver, or two
       // drivers, who start at the same moment only one is recorded.
       let sessionRows: { id: string; transactionId: string }[];
+      let usedReservation: OwnReservation | null;
+      // The starter's own reservation of this EVSE (or a station-wide one), begun
+      // or within the Buffer Time, as it is under the lock: the session carries it,
+      // so the reservation is used instead of billed as a no-show when the
+      // station's Started does not echo the reservation id (G12).
       try {
-        sessionRows = await db.transaction(async (tx) => {
-          await takeEvse(tx, startPlace);
-          return waitingSessionId != null
+        [sessionRows, usedReservation] = await db.transaction(async (tx) => {
+          const own = await takeEvse(tx, startPlace);
+          const rows = await (waitingSessionId != null
             ? tx
                 .update(chargingSessions)
                 .set({
                   driverId,
                   remoteStartId,
-                  ...(heldReservationId != null ? { reservationId: heldReservationId } : {}),
+                  ...(own != null ? { reservationId: own.id } : {}),
                   ...(freeVend ? {} : sessionBillingColumns(accountBilling)),
                   updatedAt: new Date(),
                 })
@@ -3106,7 +3064,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
                   status: 'active',
                   startedAt: new Date(),
                   remoteStartId,
-                  reservationId: heldReservationId,
+                  reservationId: own?.id ?? null,
                   currency: sessionCurrency,
                   // Write-once billing stamp (the gate keeps it): card or account.
                   ...(freeVend ? {} : sessionBillingColumns(accountBilling)),
@@ -3114,7 +3072,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
                 .returning({
                   id: chargingSessions.id,
                   transactionId: chargingSessions.transactionId,
-                });
+                }));
+          return [rows, own] as const;
         });
       } catch (err) {
         if (!(err instanceof EvseTakenError)) throw err;
@@ -3123,9 +3082,19 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         if (own != null && isOwnStart(own, driverId) && !(await isSessionEnding(own.id))) {
           return { chargingSessionId: own.id };
         }
-        await reply.status(409).send(EVSE_ALREADY_IN_USE);
+        const answer = evseTakenAnswer(err.reservation);
+        await reply.status(answer.statusCode).send(answer.body);
         return;
       }
+
+      // The start of a reservation the station holds carries the token it was made
+      // for (the one ReserveNow sent): a station enforcing the hold (OCPP H01)
+      // refuses any other token. Without a hold on the station, the
+      // driver id as a Central token.
+      const startIdToken =
+        usedReservation?.status === 'active'
+          ? (await reserveNowToken({ tokenId: usedReservation.tokenId, driverId })).idToken
+          : { idToken: driverId, type: 'Central' };
 
       const session = sessionRows[0];
       if (session == null && waitingSessionId != null) {
@@ -3238,7 +3207,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // reservation was made is replaced there: that guest's hold is cancelled.
       // Until then the guest keeps his start.
       const endReplacedGuestStarts = async (): Promise<void> => {
-        if (activeReservation == null) return;
+        if (begunReservation == null) return;
         await endGuestStartsAfterReservation(
           startPlace,
           paymentContext(request.log, getAuditActor(request)),
@@ -3704,9 +3673,9 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         eq(reservations.driverId, driverId),
         isOperatorStation(),
         period === 'upcoming'
-          ? inArray(reservations.status, [...UPCOMING_RESERVATION_STATUSES])
+          ? inArray(reservations.status, [...LIVE_RESERVATION_STATUSES])
           : period === 'past'
-            ? notInArray(reservations.status, [...UPCOMING_RESERVATION_STATUSES])
+            ? notInArray(reservations.status, [...LIVE_RESERVATION_STATUSES])
             : undefined,
       );
 
@@ -3936,7 +3905,10 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           409: errorWith(
             'Conflict, or the fees are not those the driver was shown (details: the new quote)',
             [
+              ERROR_CODES.EVSE_ALREADY_RESERVED,
               ERROR_CODES.EVSE_IN_USE,
+              ERROR_CODES.EVSE_OUT_OF_SERVICE,
+              ERROR_CODES.STATION_NO_FREE_CONNECTOR,
               ERROR_CODES.RESERVATION_CONFLICT,
               ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
               ERROR_CODES.RESERVATION_FEES_CHANGED,
@@ -4115,7 +4087,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         return;
       }
 
-      if (reservation.status !== 'active' && reservation.status !== 'scheduled') {
+      if (!isOpenReservation(reservation.status)) {
         await reply
           .status(400)
           .send({ error: 'Reservation is not active', code: 'RESERVATION_NOT_ACTIVE' });

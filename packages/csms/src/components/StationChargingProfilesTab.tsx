@@ -7,6 +7,7 @@ import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Eye } from 'lucide-react';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { Badge } from '@/components/ui/badge';
 import { RefreshButton } from '@/components/refresh-button';
 import { PushButton } from '@/components/push-button';
@@ -146,7 +147,12 @@ export function StationChargingProfilesTab({
 
   const isOcpp16 = ocppProtocol === 'ocpp1.6';
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['stations', stationId, 'charging-profiles', page, limit, profilesListSort.params],
     queryFn: () =>
       api.get<{ data: ChargingProfile[]; total: number }>(
@@ -269,16 +275,17 @@ export function StationChargingProfilesTab({
         actions={
           canManageProfiles ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              <RefreshButton
-                label={t('stations.refreshProfiles')}
-                pending={isRefreshing}
-                disabled={!isOnline || isOcpp16}
-                isPending={isRefreshing}
-                onClick={() => {
-                  refreshMutation.mutate();
-                }}
-                title={isOcpp16 ? t('stations.notSupportedOcpp16') : undefined}
-              />
+              <DisabledWithReason reason={t('stations.notSupportedOcpp16')} active={isOcpp16}>
+                <RefreshButton
+                  label={t('stations.refreshProfiles')}
+                  pending={isRefreshing}
+                  disabled={!isOnline || isOcpp16}
+                  isPending={isRefreshing}
+                  onClick={() => {
+                    refreshMutation.mutate();
+                  }}
+                />
+              </DisabledWithReason>
               <PushButton
                 access="smartCharging:write"
                 label={t('stations.pushChargingProfile')}

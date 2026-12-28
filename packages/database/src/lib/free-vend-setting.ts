@@ -6,16 +6,11 @@ import { db } from '../config.js';
 import { chargingStations } from '../schema/assets.js';
 import { sites } from '../schema/assets.js';
 import { createLogger } from '@evtivity/lib';
+import { StationSwitchCache } from './station-switch-cache.js';
 
 const logger = createLogger('free-vend-setting');
 
-interface CacheEntry {
-  value: boolean;
-  expiresAt: number;
-}
-
-const cache = new Map<string, CacheEntry>();
-const TTL_MS = 60_000;
+const cache = new StationSwitchCache();
 
 /**
  * Returns true when the station's site has free vend enabled.
@@ -26,35 +21,32 @@ const TTL_MS = 60_000;
  * transient outage does not break the authorize path.
  */
 export async function isSiteFreeVendEnabledByStation(stationOcppId: string): Promise<boolean> {
-  const now = Date.now();
-  const cached = cache.get(stationOcppId);
-  if (cached != null && cached.expiresAt > now) {
-    return cached.value;
-  }
-
-  try {
-    const [row] = await db
-      .select({ freeVendEnabled: sites.freeVendEnabled })
-      .from(chargingStations)
-      .innerJoin(sites, eq(chargingStations.siteId, sites.id))
-      .where(eq(chargingStations.stationId, stationOcppId));
-    const value = row?.freeVendEnabled === true;
-    cache.set(stationOcppId, { value, expiresAt: now + TTL_MS });
-    return value;
-  } catch (err) {
-    logger.warn(
-      { err, stationId: stationOcppId },
-      'isSiteFreeVendEnabledByStation failed, using the cached value or default',
-    );
-    return cached?.value ?? false;
-  }
+  return cache.read(
+    stationOcppId,
+    async () => {
+      const [row] = await db
+        .select({ freeVendEnabled: sites.freeVendEnabled })
+        .from(chargingStations)
+        .innerJoin(sites, eq(chargingStations.siteId, sites.id))
+        .where(eq(chargingStations.stationId, stationOcppId));
+      return row?.freeVendEnabled === true;
+    },
+    (err) => {
+      logger.warn(
+        { err, stationId: stationOcppId },
+        'isSiteFreeVendEnabledByStation failed, using the cached value or default',
+      );
+    },
+  );
 }
 
 /**
  * Drop every cached free-vend lookup. The toggle is per site but the cache
  * keys by stationOcppId, so a site flip would otherwise require knowing every
  * station's ocpp id at invalidation time. Dropping the whole map is simpler
- * and the cache repopulates on demand.
+ * and the cache repopulates on demand. The API clears every process with
+ * `cache_invalidate` kind `free_vend` (`invalidateFreeVendCaches`), at a switch
+ * and when a station moves to another site.
  */
 export function clearFreeVendCache(): void {
   cache.clear();

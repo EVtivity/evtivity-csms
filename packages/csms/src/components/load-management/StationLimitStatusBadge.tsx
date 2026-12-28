@@ -52,7 +52,7 @@ export function StationLimitStatusBadge({
   return (
     <Badge
       variant={STATION_LIMIT_TONE_VARIANT[stationLimitTone(issues)]}
-      className="shrink-0 normal-case"
+      className="shrink-0"
       data-testid={testId}
       data-state={first.state}
     >

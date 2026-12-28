@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { driverTone, isOpenReservation } from '@evtivity/lib/record-status';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
@@ -45,27 +46,6 @@ interface ReservationsResponse {
   total: number;
 }
 
-function statusVariant(
-  status: string,
-): 'default' | 'secondary' | 'destructive' | 'outline' | 'info' {
-  switch (status) {
-    case 'scheduled':
-      return 'info';
-    case 'active':
-      return 'default';
-    case 'in_use':
-      return 'default';
-    case 'used':
-      return 'secondary';
-    case 'cancelled':
-      return 'destructive';
-    case 'expired':
-      return 'outline';
-    default:
-      return 'outline';
-  }
-}
-
 export function Reservations(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -74,7 +54,12 @@ export function Reservations(): React.JSX.Element {
   const { page, setPage, pageSize, pageCount } = useListPage();
 
   // The server splits Upcoming (scheduled, active) from Past and pages each.
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-reservations', tab, page, pageSize],
     queryFn: () =>
       api.get<ReservationsResponse>(
@@ -144,7 +129,7 @@ export function Reservations(): React.JSX.Element {
             actionClassName="px-3 pb-3"
             action={
               tab === 'upcoming' &&
-              (reservation.status === 'active' || reservation.status === 'scheduled') && (
+              isOpenReservation(reservation.status) && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -163,7 +148,7 @@ export function Reservations(): React.JSX.Element {
                 <p className="min-w-0 flex-1 text-base font-semibold">
                   {reservation.stationOcppId}
                 </p>
-                <Badge variant={statusVariant(reservation.status)} className="shrink-0">
+                <Badge variant={driverTone('reservation', reservation.status)} className="shrink-0">
                   {t(`reservations.${reservation.status}`)}
                 </Badge>
               </div>

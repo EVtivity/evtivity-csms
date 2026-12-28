@@ -3,7 +3,6 @@
 
 import {
   OCPP_NOTIFICATION_EVENT_TYPES,
-  SECURITY_NOTICE_EVENT_TYPES,
   ocppNotificationEventsFor,
 } from '@evtivity/lib/notification-events';
 
@@ -139,111 +138,7 @@ export const DRIVER_EVENT_TYPES = [
 export const SYSTEM_EVENT_TYPES = DRIVER_ACCOUNT_EVENTS;
 export const MFA_EVENT_TYPES = DRIVER_MFA_EVENTS;
 
-// System/operator-facing events: notifications sent to operators/admins
-export const OPERATOR_ACCOUNT_EVENTS = [
-  'operator.UserCreated',
-  'operator.FleetManagerInvite',
-  'operator.ForgotPassword',
-  'operator.PasswordChanged',
-] as const;
-
-export const OPERATOR_SUPPORT_EVENTS = [
-  'supportCase.NewCaseFromDriver',
-  'supportCase.DriverReply',
-  'supportCase.DriverClosed',
-] as const;
-
-// Session alerts: sent to operators who manage the session's site
-export const OPERATOR_SESSION_EVENTS = ['session.EndRequestFailed'] as const;
-
-// Payment terminal alerts: sent to operators who manage the terminal's site
-export const OPERATOR_PAYMENT_TERMINAL_EVENTS = ['paymentTerminal.Offline'] as const;
-
-// Payment alerts: sent to operators who manage the payments of every site
-export const OPERATOR_PAYMENT_EVENTS = ['operator.PaymentsNeedAttention'] as const;
-
-// Load management alerts: sent to operators who manage the site's load management
-export const OPERATOR_LOAD_MANAGEMENT_EVENTS = ['loadManagement.StationHeldCharging'] as const;
-
-// Local Controller alerts: sent to operators who manage the controller's or station's site
-export const OPERATOR_LOCAL_CONTROLLER_EVENTS = [
-  'localController.CertificateExpiring',
-  'localController.Unregistered',
-  'localController.Offline',
-  'localController.Online',
-] as const;
-
-// Site host events: notifications sent to a site's contact
-export const SITE_HOST_EVENTS = ['site.PayoutOnboarding'] as const;
-
-// Fleet billing alerts: sent to a fleet's billing contacts, fleet managers and the operators who manage fleets
-export const FLEET_BILLING_SYSTEM_EVENTS = [
-  'fleet.CreditLimitWarning',
-  'fleet.CreditLimitReached',
-  'fleet.UsageLimitWarning',
-  'fleet.UsageLimitReached',
-  'fleet.LimitTooLittleLeft',
-  'fleet.InvoiceRunFailed',
-  'fleet.BillingTaxIdChanged',
-] as const;
-
-// Fleet manager notices: sent to a fleet's fleet users who may read its payments
-export const FLEET_MANAGER_EVENTS = [
-  'fleet.ManagerCreditLimitWarning',
-  'fleet.ManagerCreditLimitReached',
-  'fleet.ManagerInvoiceIssued',
-] as const;
-
-// Fleet invitations: the registration link to an invited address, and the notices to the inviter
-export const FLEET_INVITATION_EVENTS = [
-  'fleet.InvitationNewDriver',
-  'fleet.InvitationAccepted',
-  'fleet.InvitationDeclined',
-  'fleet.InvitationExpired',
-] as const;
-
-// Depot departure alerts: sent to the operators who manage fleets at the depot
-export const FLEET_DEPARTURE_EVENTS = [
-  'fleet.DepartureAtRisk',
-  'fleet.DepartureMissed',
-  'fleet.DepotRequestsRefused',
-] as const;
-
-// Fleet invoices: emailed with the PDF to a fleet's billing contacts
-export const FLEET_INVOICE_EVENTS = [
-  'invoice.FleetInvoice',
-  'invoice.FleetCreditNote',
-  'invoice.FleetOverdue',
-] as const;
-
-// AI: the daily digest of AI insight actions, sent to opted-in operators who can confirm them
-export const OPERATOR_AI_EVENTS = [
-  'ai.ProposalDigest',
-  'ai.ProviderQuotaExceeded',
-  'ai.BudgetWarning',
-  'ai.BudgetExhausted',
-] as const;
-
-// Account security notices: sent to operators and drivers when the account's security changes
-export const SECURITY_NOTICE_EVENTS = SECURITY_NOTICE_EVENT_TYPES;
-
-export const OPERATOR_EVENT_TYPES = [
-  ...OPERATOR_ACCOUNT_EVENTS,
-  ...OPERATOR_SUPPORT_EVENTS,
-  ...OPERATOR_SESSION_EVENTS,
-  ...OPERATOR_PAYMENT_TERMINAL_EVENTS,
-  ...OPERATOR_PAYMENT_EVENTS,
-  ...OPERATOR_LOAD_MANAGEMENT_EVENTS,
-  ...OPERATOR_LOCAL_CONTROLLER_EVENTS,
-  ...SITE_HOST_EVENTS,
-  ...FLEET_BILLING_SYSTEM_EVENTS,
-  ...FLEET_MANAGER_EVENTS,
-  ...FLEET_INVITATION_EVENTS,
-  ...FLEET_DEPARTURE_EVENTS,
-  ...FLEET_INVOICE_EVENTS,
-  ...OPERATOR_AI_EVENTS,
-  ...SECURITY_NOTICE_EVENTS,
-] as const;
+export * from '@evtivity/lib/operator-event-groups';
 
 export const COMMON_VARIABLES: TemplateVariable[] = [
   { name: 'companyName', description: 'Company name' },
@@ -542,12 +437,12 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     {
       name: 'billingMode',
       description:
-        'How the session is paid: account (billed to a fleet), card, or empty (prepaid, roaming, free vend)',
+        'How the session is paid: account (billed to a fleet), card (credit card), or empty (prepaid, roaming, free vend)',
     },
     {
       name: 'billedTo',
       description:
-        'Fleet the session is billed to, no card charged (charge on account); empty otherwise, use with #if',
+        'Fleet the session is billed to, no credit card charged (charge on account); empty otherwise, use with #if',
     },
     {
       name: 'billedToMember',
@@ -878,12 +773,12 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     {
       name: 'billingMode',
       description:
-        'How the session is paid: account (billed to a fleet), card, or empty (prepaid, roaming, free vend)',
+        'How the session is paid: account (billed to a fleet), card (credit card), or empty (prepaid, roaming, free vend)',
     },
     {
       name: 'billedTo',
       description:
-        'Fleet the session is billed to, no card charged (charge on account); empty otherwise, use with #if',
+        'Fleet the session is billed to, no credit card charged (charge on account); empty otherwise, use with #if',
     },
     {
       name: 'billedToMember',
@@ -1067,7 +962,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
     { name: 'email', description: 'Driver email address' },
-    { name: 'idToken', description: 'Prepaid card identifier (e.g. RFID UID)' },
+    { name: 'idToken', description: 'Prepaid RFID card number (RFID UID)' },
     {
       name: 'balanceFormatted',
       description: 'Balance after the debit, with currency, in the driver language (e.g. $3.50)',
@@ -1087,7 +982,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     {
       name: 'billedTo',
       description:
-        'Fleet the driver sessions are now billed to; empty when they pay by card, use with #if',
+        'Fleet the driver sessions are now billed to; empty when they pay by credit card, use with #if',
     },
     {
       name: 'accountBilling',
@@ -1096,7 +991,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     {
       name: 'invoicedTo',
       description:
-        'Who now gets the monthly invoice for the driver sessions: fleet, member (the driver), or empty for card',
+        'Who now gets the monthly invoice for the driver sessions: fleet, member (the driver), or empty when they pay by credit card',
     },
     {
       name: 'invoicedToMember',
@@ -1107,7 +1002,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
     { name: 'email', description: 'Driver email address' },
-    { name: 'idToken', description: 'Prepaid card identifier (e.g. RFID UID)' },
+    { name: 'idToken', description: 'Prepaid RFID card number (RFID UID)' },
     { name: 'siteName', description: 'Site name (empty when the station has no site)' },
     { name: 'stationId', description: 'Station identifier' },
     { name: 'transactionId', description: 'Transaction ID' },
@@ -1354,7 +1249,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
         'Limit kind: daily_sessions, concurrent_sessions, energy, pool_spend or member_spend',
     },
     { name: 'limitLabel', description: 'Name of the limit in the template language' },
-    { name: 'scope', description: 'Whose limit it is: card, fleet or member' },
+    { name: 'scope', description: 'Whose limit it is: card (RFID card), fleet or member' },
     { name: 'isCardLimit', description: 'True for a limit of one RFID card' },
     { name: 'isMemberLimit', description: 'True for the limit of one fleet member' },
     { name: 'cardLabel', description: 'Label of the RFID card (empty without a label)' },
@@ -1376,7 +1271,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
         'Limit kind: daily_sessions, concurrent_sessions, energy, pool_spend or member_spend',
     },
     { name: 'limitLabel', description: 'Name of the limit in the template language' },
-    { name: 'scope', description: 'Whose limit it is: card, fleet or member' },
+    { name: 'scope', description: 'Whose limit it is: card (RFID card), fleet or member' },
     { name: 'isCardLimit', description: 'True for a limit of one RFID card' },
     { name: 'isMemberLimit', description: 'True for the limit of one fleet member' },
     { name: 'cardLabel', description: 'Label of the RFID card (empty without a label)' },

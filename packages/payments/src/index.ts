@@ -60,6 +60,7 @@ export { createPaymentRegistry } from './create-registry.js';
 export type { CreatePaymentRegistryOptions } from './create-registry.js';
 export {
   clearPaymentSettingsCache,
+  companyPreAuthAmountCents,
   DEFAULT_PRE_AUTH_AMOUNT_CENTS,
   DEFAULT_SIMULATED_SETTINGS,
   getPaymentSettings,

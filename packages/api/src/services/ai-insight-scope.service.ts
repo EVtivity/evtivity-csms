@@ -77,7 +77,8 @@ export interface AiInsightScopeStation {
 }
 
 export interface AiInsightScopeUpdate {
-  mode: AiInsightScopeMode;
+  /** Left out: the stored mode stays. */
+  mode?: AiInsightScopeMode | undefined;
   /** Sites to select or unselect (`selected` only); others keep their state. */
   sites?: { siteId: string; selected: boolean }[] | undefined;
   /** Stations to turn on or off (`selected` only); others keep their state. */
@@ -264,9 +265,12 @@ export async function updateAiInsightScope(
 ): Promise<AiInsightScopeUpdateResult> {
   const siteChanges = (input.sites ?? []).map((s) => ({ id: s.siteId, on: s.selected }));
   const stationChanges = (input.stations ?? []).map((s) => ({ id: s.stationId, on: s.enabled }));
-  if (input.mode === 'all' && (siteChanges.length > 0 || stationChanges.length > 0)) {
-    throw new AiInsightScopeError('Sites and stations are chosen only for the selected scope');
-  }
+  const assertNoChoices = (mode: AiInsightScopeMode | undefined): void => {
+    if (mode === 'all' && (siteChanges.length > 0 || stationChanges.length > 0)) {
+      throw new AiInsightScopeError('Sites and stations are chosen only for the selected scope');
+    }
+  };
+  assertNoChoices(input.mode);
   unique(siteChanges, 'A site');
   unique(stationChanges, 'A station');
 
@@ -302,7 +306,6 @@ export async function updateAiInsightScope(
       throw new AiInsightScopeError('Unknown station', unknownStations);
     }
 
-    const before = await inScopeNow(tx);
     const [modeRow] = await tx
       .select({ value: settings.value })
       .from(settings)
@@ -310,19 +313,22 @@ export async function updateAiInsightScope(
     const modeBefore = isAiInsightScopeMode(modeRow?.value)
       ? modeRow.value
       : DEFAULT_AI_INSIGHT_SCOPE_MODE;
-    if (modeBefore !== input.mode) {
+    const mode = input.mode ?? modeBefore;
+    assertNoChoices(mode);
+    const before = await inScopeNow(tx);
+    if (modeBefore !== mode) {
       await tx
         .insert(settings)
-        .values({ key: AI_INSIGHT_SCOPE_SETTING_KEY, value: input.mode })
+        .values({ key: AI_INSIGHT_SCOPE_SETTING_KEY, value: mode })
         .onConflictDoUpdate({
           target: settings.key,
-          set: { value: input.mode, updatedAt: new Date() },
+          set: { value: mode, updatedAt: new Date() },
         });
     }
 
     let siteFlips: FlagChange[];
     let stationFlips: FlagChange[];
-    if (input.mode === 'all') {
+    if (mode === 'all') {
       // Every site selected and every station on: the flags agree with `all`.
       const sitesOn = await tx
         .update(sites)
@@ -361,10 +367,10 @@ export async function updateAiInsightScope(
       }
     }
     const after = await inScopeNow(tx);
-    return { modeBefore, before, after, siteFlips, stationFlips };
+    return { mode, modeBefore, before, after, siteFlips, stationFlips };
   });
 
-  await auditScopeChange(input.mode, outcome.modeBefore, outcome, actor, log);
+  await auditScopeChange(outcome.mode, outcome.modeBefore, outcome, actor, log);
 
   // What left the scope: sites, then stations whose site stays in scope (a
   // site's closing covers its stations).

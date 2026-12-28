@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { SaveError } from '@/components/ui/field-error';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
@@ -28,6 +29,17 @@ interface PricingGroupDetailsTabProps {
   onDeleted: () => void;
 }
 
+function groupForm(group: PricingGroup) {
+  return {
+    name: group.name,
+    description: group.description ?? '',
+  };
+}
+
+function groupBody({ name, description }: ReturnType<typeof groupForm>) {
+  return { name, description: description.trim() !== '' ? description : null };
+}
+
 export function PricingGroupDetailsTab({
   group,
   timezone,
@@ -40,8 +52,13 @@ export function PricingGroupDetailsTab({
   const canWrite = useHasCompanyWidePermission('pricing:write');
 
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [form, setForm, , base] = useLoadedValues(groupForm(group), undefined, {
+    recordId: editing ? group.id : 'closed',
+  });
+  const { name, description } = form;
+  const setField = fieldSetter(setForm);
+  const setName = setField('name');
+  const setDescription = setField('description');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -67,8 +84,6 @@ export function PricingGroupDetailsTab({
   });
 
   function startEdit(): void {
-    setName(group.name);
-    setDescription(group.description ?? '');
     setHasSubmitted(false);
     updateMutation.reset();
     setEditing(true);
@@ -86,10 +101,7 @@ export function PricingGroupDetailsTab({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
-    updateMutation.mutate({
-      name,
-      description: description.trim() !== '' ? description : null,
-    });
+    updateMutation.mutate(changedFields(groupBody(form), groupBody(base)));
   }
 
   return (
@@ -155,7 +167,11 @@ export function PricingGroupDetailsTab({
               {group.description ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('common.default')} valueClassName="font-normal">
-              {group.isDefault ? <Badge variant="default">{t('common.default')}</Badge> : '-'}
+              {group.isDefault ? (
+                <Badge variant="default">{t('common.default')}</Badge>
+              ) : (
+                t('common.no')
+              )}
             </DescriptionItem>
             <DescriptionItem label={t('common.created')}>
               {formatDateTime(group.createdAt, timezone)}

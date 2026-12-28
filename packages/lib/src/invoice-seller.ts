@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isEmailAddress } from './email-address.js';
+
 /**
  * Invoice seller settings: the details printed in the "From" block of every
  * invoice and credit note PDF (driver and fleet invoices) next to
@@ -82,7 +84,6 @@ export const VAT_ID_PATTERN = /^[A-Z]{2}[0-9A-Z+*]{2,14}$/;
 /** An EAS code (CEF Electronic Address Scheme): four digits. */
 export const EINVOICE_ENDPOINT_SCHEME_PATTERN = /^\d{4}$/;
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/;
 
@@ -102,7 +103,7 @@ export function normalizeInvoiceSellerSetting(
   const trimmed =
     key === COMPANY_VAT_ID_KEY ? value.replace(/\s/g, '').toUpperCase() : value.trim();
   if (trimmed.length > INVOICE_SELLER_MAX_LENGTHS[key]) return null;
-  if (key === COMPANY_INVOICE_EMAIL_KEY && trimmed !== '' && !EMAIL_PATTERN.test(trimmed)) {
+  if (key === COMPANY_INVOICE_EMAIL_KEY && trimmed !== '' && !isEmailAddress(trimmed)) {
     return null;
   }
   if (key === COMPANY_VAT_ID_KEY && trimmed !== '' && !VAT_ID_PATTERN.test(trimmed)) return null;

@@ -6,10 +6,10 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import type { DesignElement, DesignFloor } from '@evtivity/lib/site-layout-design';
+import type { DesignElement, DesignFloor, PlacedEquipment } from '@evtivity/lib/site-layout-design';
 import { layoutForType } from '@evtivity/lib/site-layout-generate';
 import type { DesignerSite } from '../designer-site';
-import type { DesignerSceneApi } from '../scene-api';
+import type { DesignerPick, DesignerSceneApi } from '../scene-api';
 import { useCanvasEditing } from '../use-canvas-editing';
 import { lotDimensions } from '../../regions';
 import { US_LOT_DIMENSIONS, type LotDimensions } from '../../site-layout-grid';
@@ -33,36 +33,57 @@ const fence = {
   },
 } as DesignElement;
 
-function editing(extra: DesignElement[] = [], dims: LotDimensions = US_LOT_DIMENSIONS) {
+function editing(
+  extra: DesignElement[] = [],
+  dims: LotDimensions = US_LOT_DIMENSIONS,
+  pinned: string[] = [],
+  siteType: 'parking_lot' | 'depot' = 'parking_lot',
+  equipment: PlacedEquipment[] = [],
+  pick: DesignerPick | null = null,
+) {
   const site = SITES['parking lot'] as DesignerSite;
   const [drawn] = layoutForType(site, 'parking_lot').floors as [DesignFloor];
-  const floor = { ...drawn, elements: [...drawn.elements, fence, ...extra] };
+  const floor = {
+    ...drawn,
+    elements: [...drawn.elements, fence, ...extra],
+    equipment: [...drawn.equipment, ...equipment],
+    pinned,
+  };
+  const chargers = new Map();
   const notify = vi.fn();
   const commitFloor = vi.fn();
   const api = {
-    // 10 px per meter, and nothing directly under the pointer.
+    // 10 px per meter, and nothing directly under the pointer but added equipment.
     toScreen: (p: { x: number; z: number }) => ({ x: p.x * 10, y: p.z * 10 }),
-    pickAt: () => null,
+    pickAt: () => (equipment[0] == null ? pick : { kind: 'solar', id: equipment[0].refId }),
+    groundAt: (p: { clientX: number; clientY: number }) => ({
+      x: p.clientX / 10,
+      z: p.clientY / 10,
+    }),
+    holdCamera: () => undefined,
     screenBoxOf: () => ({ minX: 0, minY: 0, maxX: 1, maxY: 1 }),
   } as unknown as DesignerSceneApi;
-  const { result } = renderHook(() =>
-    useCanvasEditing({
-      api,
-      floor,
-      chargers: new Map(),
-      snapMode: 'off',
-      labelText: '',
-      wallSignText: '',
-      standardSign: () => '',
-      dims,
-      boxSelect: false,
-      boxTool: false,
-      commitFloor,
-      notify,
-      canvasMiddle: () => null,
-    }),
+  const { result, rerender } = renderHook(
+    ({ standardSign }) =>
+      useCanvasEditing({
+        api,
+        floor,
+        siteType,
+        chargers,
+        snapMode: 'off',
+        labelText: '',
+        wallSignText: '',
+        standardSign,
+        dims,
+        boxSelect: false,
+        boxTool: false,
+        commitFloor,
+        notify,
+        canvasMiddle: () => null,
+      }),
+    { initialProps: { standardSign: () => '' } },
   );
-  return { result, notify, commitFloor, floor };
+  return { result, rerender, notify, commitFloor, floor };
 }
 
 describe('a selection managed on another tab', () => {
@@ -75,7 +96,7 @@ describe('a selection managed on another tab', () => {
     act(() => {
       result.current.selectIds([`eq:${q?.id ?? ''}`]);
     });
-    expect(result.current.refusals).toEqual({ copy: reason, remove: reason });
+    expect(result.current.refusals).toEqual({ copy: reason, remove: reason, turn: null });
     act(() => {
       result.current.deleteSelected();
       result.current.duplicateSelected();
@@ -84,17 +105,358 @@ describe('a selection managed on another tab', () => {
     expect(commitFloor).not.toHaveBeenCalled();
   });
 
+  it('says that a battery cannot be turned', () => {
+    const { result, notify, commitFloor, floor } = editing();
+    const q = floor.equipment.find((x) => x.kind === 'battery');
+    if (q == null) throw new Error('no battery');
+    act(() => {
+      result.current.selectIds([`eq:${q.id}`]);
+    });
+    expect(result.current.refusals.turn).toBe('noTurn');
+    act(() => {
+      result.current.turnSelected(15);
+    });
+    expect(notify.mock.calls).toEqual([['noTurn']]);
+    expect(commitFloor).not.toHaveBeenCalled();
+  });
+
   it('copies and deletes what a person drew', () => {
     const { result, commitFloor } = editing();
     act(() => {
       result.current.selectIds(['el:f1']);
     });
-    expect(result.current.refusals).toEqual({ copy: null, remove: null });
+    expect(result.current.refusals).toEqual({ copy: null, remove: null, turn: null });
     act(() => {
       result.current.deleteSelected();
     });
     const [after] = commitFloor.mock.calls[0] as [DesignFloor];
     expect(after.elements.some((e) => e.id === 'f1')).toBe(false);
+  });
+});
+
+describe('a wall sign', () => {
+  const wall = {
+    id: 'w1',
+    kind: 'wall',
+    v: 1,
+    heightM: 3,
+    geometry: {
+      type: 'polyline',
+      widthM: 0.2,
+      points: [
+        { x: -100, z: -100 },
+        { x: -90, z: -100 },
+      ],
+    },
+  } as DesignElement;
+  const sign = (z: number) =>
+    ({
+      id: 's1',
+      kind: 'wall_sign',
+      v: 1,
+      text: 'EV CHARGING',
+      geometry: { type: 'point', at: { x: -95, z }, angleDeg: 0 },
+    }) as DesignElement;
+  const placed = (commit: ReturnType<typeof vi.fn>) =>
+    (commit.mock.calls[0] as [DesignFloor])[0].elements.find((e) => e.id === 's1');
+
+  it('goes onto a wall the arrow keys bring it near to, and off it again', () => {
+    const near = editing([wall, sign(-97.5)]);
+    act(() => {
+      near.result.current.selectIds(['el:s1']);
+    });
+    act(() => {
+      near.result.current.nudgeSelected(0, -1);
+    });
+    // On the face of the wall, at its height.
+    expect(placed(near.commitFloor)).toMatchObject({
+      geometry: { at: { x: -95, z: -99.9 }, angleDeg: 0 },
+      mountM: 2.134,
+    });
+    const on = editing([wall, sign(-99.9)]);
+    act(() => {
+      on.result.current.selectIds(['el:s1']);
+    });
+    act(() => {
+      on.result.current.nudgeSelected(0, 1);
+    });
+    expect(placed(on.commitFloor)).toMatchObject({ geometry: { at: { x: -95, z: -98.9 } } });
+  });
+
+  it('is dragged by its text, which covers it, and a click there moves nothing', () => {
+    const { result, commitFloor } = editing([wall, sign(-90)]);
+    const event = (y: number, more = {}) =>
+      ({
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        pointerType: 'mouse',
+        altKey: false,
+        clientX: -950,
+        clientY: y,
+        currentTarget: {
+          setPointerCapture: vi.fn(),
+          hasPointerCapture: () => false,
+          releasePointerCapture: vi.fn(),
+        },
+        ...more,
+      }) as unknown as React.PointerEvent<HTMLElement>;
+    act(() => {
+      result.current.selectIds(['el:s1']);
+    });
+    act(() => {
+      result.current.onTextDown(event(-900));
+      result.current.containerHandlers.onPointerMove(event(-903));
+      result.current.containerHandlers.onPointerUp(event(-903));
+    });
+    expect(commitFloor).not.toHaveBeenCalled();
+    expect(result.current.selected).toBe('el:s1');
+    act(() => {
+      result.current.onTextDown(event(-900));
+      result.current.containerHandlers.onPointerMove(event(-930));
+      result.current.containerHandlers.onPointerUp(event(-930));
+    });
+    expect(placed(commitFloor)).toMatchObject({ geometry: { at: { x: -95, z: -93 } } });
+  });
+
+  it('stays where it is when a finger drags the ground after a tap on its text', () => {
+    const { result, commitFloor } = editing([wall, sign(-90)]);
+    const canvas = document.createElement('canvas');
+    const finger = (x: number, more = {}) =>
+      ({
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        pointerType: 'touch',
+        shiftKey: false,
+        altKey: false,
+        clientX: x,
+        clientY: -700,
+        target: canvas,
+        stopPropagation: vi.fn(),
+        preventDefault: vi.fn(),
+        currentTarget: {
+          setPointerCapture: vi.fn(),
+          hasPointerCapture: () => false,
+          releasePointerCapture: vi.fn(),
+        },
+        ...more,
+      }) as unknown as React.PointerEvent<HTMLElement>;
+    const stage = () => result.current.containerHandlers;
+    act(() => {
+      result.current.selectIds(['el:s1']);
+    });
+    const text = { target: document.createElement('button') };
+    act(() => {
+      stage().onPointerDownCapture(finger(-950, text));
+      result.current.onTextDown(finger(-950, text));
+      stage().onPointerUp(finger(-950, { ...text, buttons: 0 }));
+    });
+    act(() => {
+      stage().onPointerDownCapture(finger(-700));
+    });
+    act(() => {
+      stage().onPointerMove(finger(-650));
+    });
+    act(() => {
+      stage().onPointerUp(finger(-650, { buttons: 0 }));
+    });
+    expect(commitFloor).not.toHaveBeenCalled();
+  });
+});
+
+describe('a road sign', () => {
+  it('shows its standard text in the new language while it stays selected', () => {
+    const sign = {
+      id: 'r1',
+      kind: 'road_sign',
+      v: 1,
+      face: 'one_way',
+      geometry: { type: 'point', at: { x: -95, z: -90 }, angleDeg: 0 },
+    } as DesignElement;
+    const { result, rerender } = editing([sign]);
+    act(() => {
+      result.current.selectIds(['el:r1']);
+    });
+    rerender({ standardSign: () => 'ALTO' });
+    expect(result.current.overlay?.texts.map((f) => f.value)).toEqual(['ALTO']);
+  });
+});
+
+describe('a locked item', () => {
+  const canvas = document.createElement('canvas');
+  const event = (x: number, more = {}) =>
+    ({
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+      shiftKey: false,
+      altKey: false,
+      clientX: x,
+      clientY: -500,
+      target: canvas,
+      stopPropagation: vi.fn(),
+      preventDefault: vi.fn(),
+      currentTarget: {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => false,
+        releasePointerCapture: vi.fn(),
+      },
+      ...more,
+    }) as unknown as React.PointerEvent<HTMLElement>;
+  const post = {
+    id: 'p1',
+    kind: 'bollard',
+    v: 1,
+    geometry: { type: 'point', at: { x: -60, z: -50 }, angleDeg: 0 },
+  } as DesignElement;
+  /** Drags from the fence 10 m to the right. */
+  const drag = (pinned: string[], select: string[], more = {}) => {
+    const { result, commitFloor, notify } = editing([post], US_LOT_DIMENSIONS, pinned);
+    act(() => {
+      result.current.selectIds(select);
+    });
+    act(() => {
+      result.current.containerHandlers.onPointerDownCapture(event(-400, more));
+      result.current.containerHandlers.onPointerMove(event(-300, more));
+      result.current.containerHandlers.onPointerUp(event(-300, more));
+    });
+    return { result, commitFloor, notify };
+  };
+
+  it('is moved by a drag while it is not locked', () => {
+    expect(drag([], []).commitFloor).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['of the item', ['el:f1'], [], {}],
+    ['of the selected item', ['el:f1'], ['el:f1'], {}],
+    ['of several items, one of them locked', ['el:p1'], ['el:f1', 'el:p1'], {}],
+    ['with Shift', ['el:f1'], ['el:f1'], { shiftKey: true }],
+    ['by a finger', ['el:f1'], ['el:f1'], { pointerType: 'touch' }],
+  ])('never moves by a drag %s', (_how, pinned, select, more) => {
+    expect(drag(pinned, select, more).commitFloor).not.toHaveBeenCalled();
+  });
+
+  it('never turns or grows by a typed number, and says why', () => {
+    const { result, commitFloor, notify } = editing([post], US_LOT_DIMENSIONS, ['el:p1']);
+    act(() => {
+      result.current.selectIds(['el:p1']);
+    });
+    act(() => {
+      result.current.onMeasure('angle', 30);
+    });
+    expect(commitFloor).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('pinned');
+  });
+});
+
+describe('a solar canopy', () => {
+  const canopy: PlacedEquipment = {
+    id: 'solar_canopy:row',
+    kind: 'solar_canopy',
+    refId: 'row',
+    at: { x: 200, z: 200 },
+    angleDeg: 0,
+    readOnly: false,
+    hidden: false,
+  };
+  const id = 'eq:solar_canopy:row';
+  const pointer = (at: number) =>
+    ({
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+      shiftKey: false,
+      altKey: false,
+      clientX: at,
+      clientY: 2000,
+      target: document.createElement('canvas'),
+      stopPropagation: vi.fn(),
+      preventDefault: vi.fn(),
+      currentTarget: {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => false,
+        releasePointerCapture: vi.fn(),
+      },
+    }) as unknown as React.PointerEvent<HTMLElement>;
+  type Editing = ReturnType<typeof editing>['result'];
+  const WAYS: [string, (r: Editing) => void][] = [
+    ['the arrow keys', (r) => r.current.nudgeSelected(1, 0)],
+    ['R', (r) => r.current.turnSelected(15)],
+    ['mirroring', (r) => r.current.mirrorSelected()],
+    ['a typed angle', (r) => r.current.onMeasure('angle', 30)],
+  ];
+  const open = (siteType: 'parking_lot' | 'depot', ids: string[] = [id], pinned: string[] = []) => {
+    const all = editing([], US_LOT_DIMENSIONS, pinned, siteType, [canopy]);
+    act(() => {
+      all.result.current.selectIds(ids);
+    });
+    return all;
+  };
+  const drag = ({ result }: ReturnType<typeof open>) => {
+    act(() => {
+      result.current.containerHandlers.onPointerDownCapture(pointer(2000));
+      result.current.containerHandlers.onPointerMove(pointer(2100));
+      result.current.containerHandlers.onPointerUp(pointer(2100));
+    });
+  };
+
+  it.each(WAYS)('stays over its row of a parking lot, and says why: %s', (_way, change) => {
+    const { result, commitFloor, notify } = open('parking_lot');
+    act(() => {
+      change(result);
+    });
+    expect(commitFloor).not.toHaveBeenCalled();
+    expect(notify.mock.calls).toEqual([['rowCanopy']]);
+  });
+
+  it.each(WAYS)('moves and turns on a depot: %s', (_way, change) => {
+    const { result, notify } = open('depot');
+    act(() => {
+      change(result);
+    });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('is selected by a click on a parking lot, never dragged, and has no turn handle', () => {
+    const lot = open('parking_lot', []);
+    drag(lot);
+    expect(lot.commitFloor).not.toHaveBeenCalled();
+    act(() => {
+      lot.result.current.containerHandlers.onPointerDownCapture(pointer(2000));
+      lot.result.current.containerHandlers.onPointerUp(pointer(2000));
+    });
+    expect(lot.result.current.selected).toBe(id);
+    expect(lot.result.current.overlay?.handles).toEqual([]);
+    expect(lot.result.current.refusals.turn).toBe('rowCanopy');
+    const depot = open('depot', []);
+    drag(depot);
+    expect(depot.commitFloor).toHaveBeenCalledTimes(1);
+    expect(depot.result.current.overlay?.handles).toHaveLength(1);
+  });
+
+  it('holds a selection it was added to, and is left out of Select All', () => {
+    const { result, commitFloor, notify } = open('parking_lot', ['el:f1', id]);
+    expect(result.current.selectionHandles).toBe(false);
+    act(() => {
+      result.current.nudgeSelected(1, 0);
+    });
+    expect(commitFloor).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('rowCanopy');
+    act(() => {
+      result.current.selectAll();
+    });
+    expect(result.current.selection).toContain('el:f1');
+    expect(result.current.selection).not.toContain(id);
+  });
+
+  it('has no turn handle where it is locked in place', () => {
+    expect(open('depot', [id], [id]).result.current.overlay?.handles).toEqual([]);
   });
 });
 
@@ -106,6 +468,32 @@ describe('a click beside a thin thing', () => {
     expect(at(-506)).toBe('el:f1');
     expect(at(-515)).toBeNull();
     expect(at(-515, 18)).toBe('el:f1');
+  });
+});
+
+describe('the outline of a selected sign', () => {
+  const sign = {
+    id: 's1',
+    kind: 'wall_sign',
+    v: 1,
+    text: 'EV',
+    geometry: { type: 'point', at: { x: -60, z: -80 }, angleDeg: 0 },
+  } as DesignElement;
+  // 10 px per meter: the outline reaches 6 px from the middle, so a reach of 2 px tells it apart.
+  const at = (x: number, z: number) => ({ clientX: x * 10, clientY: z * 10 });
+
+  it('picks the sign anywhere inside it, over the ground and the wall it hangs on', () => {
+    const under = [null, { kind: 'element', id: 'f1' }] as const;
+    for (const pick of under) {
+      const ground = pick == null ? null : 'el:f1';
+      const { result } = editing([sign], US_LOT_DIMENSIONS, [], 'parking_lot', [], pick);
+      expect(result.current.itemAt(at(-59.5, -79.5), 2)).toBe(ground);
+      act(() => {
+        result.current.selectIds(['el:s1']);
+      });
+      expect(result.current.itemAt(at(-59.5, -79.5), 2)).toBe('el:s1');
+      expect(result.current.itemAt(at(-59.3, -79.5), 2)).toBe(ground);
+    }
   });
 });
 

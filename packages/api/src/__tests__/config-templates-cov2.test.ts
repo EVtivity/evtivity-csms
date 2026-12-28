@@ -58,6 +58,7 @@ function argsOf(kind: string, method: string): unknown[][] {
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: {
+    transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ insert: () => makeChain('insert') })),
     select: vi.fn(() => makeChain('select')),
     selectDistinct: vi.fn(() => makeChain('select')),
     insert: vi.fn(() => makeChain('insert')),
@@ -66,6 +67,7 @@ vi.mock('@evtivity/database', async () => ({
   },
   configTemplates: { id: 'ct.id' },
   effectiveDataPlanSql: {},
+  configTemplateInForce: vi.fn(() => ({ inForce: true })),
   configTemplatePushes: { id: 'ctp.id', templateId: 'ctp.templateId' },
   configTemplatePushStations: {
     pushId: 'ctps.pushId',
@@ -104,8 +106,17 @@ vi.mock('drizzle-orm', () => ({
   count: vi.fn(),
 }));
 
-vi.mock('../lib/config-push.js', () => ({
+vi.mock('@evtivity/services/config-push', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  addPushStations: vi.fn((_tx: unknown, _pushId: string, stations: { id: string }[]) =>
+    Promise.resolve(stations.map((s, i) => ({ ...s, rowId: i + 1 }))),
+  ),
   processConfigPush: vi.fn().mockResolvedValue(undefined),
+}));
+
+const mockIsActiveFreeVendTemplate = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
+vi.mock('@evtivity/services/free-vend-push', () => ({
+  isActiveFreeVendTemplate: mockIsActiveFreeVendTemplate,
 }));
 
 vi.mock('../lib/site-access.js', () => ({
@@ -130,7 +141,7 @@ vi.mock('../middleware/rbac.js', () => ({
 import { registerAuth } from '../plugins/auth.js';
 import { configTemplateRoutes } from '../routes/config-templates.js';
 import { writeAudit } from '@evtivity/database';
-import { processConfigPush } from '../lib/config-push.js';
+import { processConfigPush } from '@evtivity/services/config-push';
 import { getUserSiteIds } from '../lib/site-access.js';
 
 const FILTER = { siteId: 'sit_1', vendorId: 'ven_1', model: 'M1', stationId: 'sta_1' };
@@ -397,10 +408,23 @@ describe('config template routes, uncovered paths', () => {
       });
       expect(processConfigPush).toHaveBeenCalledWith(
         'push_1',
-        targets,
+        targets.map((s, i) => ({ ...s, rowId: i + 1 })),
         template().variables,
         '1.6',
+        { noQueue: false },
       );
+    });
+
+    it('never queues the template of a Free Vend site: the next connection sends it', async () => {
+      mockIsActiveFreeVendTemplate.mockResolvedValueOnce(true);
+      setupDbResults([template()], [{ id: 'sta_1', stationId: 'CS-1' }], [{ id: 'push_1' }]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/config-templates/tpl_1/push',
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(vi.mocked(processConfigPush).mock.calls.at(-1)?.[4]).toEqual({ noQueue: true });
     });
 
     it('does nothing for a user with no sites', async () => {

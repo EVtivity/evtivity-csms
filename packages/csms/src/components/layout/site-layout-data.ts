@@ -47,6 +47,13 @@ export interface LoadManagementStation {
   allocatedLimitKw: number | null;
   /** The station maximum with each unit held to its budget; absent from older replies. */
   stationMaxKw?: number | undefined;
+  /** The parts of `stationMaxKw`: what the budget of each unit's box lets through; absent from older replies. */
+  maxPowerParts?:
+    | { units: ReadonlyArray<{ unitId: string; capKw: number | null }> }
+    | null
+    | undefined;
+  /** The circuit it is on, null for none (load management does not limit it then); absent from older replies. */
+  circuitId?: string | null | undefined;
   loadPriority: number;
   isOnline: boolean;
   hasActiveSession: boolean;
@@ -97,6 +104,8 @@ export interface SiteLayoutView {
   /** The site is in California (its state and country): the stalls add the tow-away sign. */
   california: boolean;
   power: Map<string, { currentDrawKw: number; allocatedLimitKw: number | null }>;
+  /** The load management stations, undefined without loadManagement:read. */
+  loadStations: readonly LoadManagementStation[] | undefined;
   isLoading: boolean;
   isError: boolean;
   refetch: () => void;
@@ -179,8 +188,9 @@ export function useSiteLayoutView(siteId: string, live: boolean): SiteLayoutView
     roadSigns: roadSignSet(site.data ?? {}),
     california: site.data != null && isCaliforniaSite(site.data),
     power,
+    loadStations: lm?.stations,
     isLoading: layout.isLoading || site.isLoading,
-    isError: layout.isError || site.isError,
+    isError: layout.isLoadingError || site.isLoadingError,
     refetch: () => {
       void layout.refetch();
       void site.refetch();

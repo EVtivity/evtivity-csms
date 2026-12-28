@@ -32,6 +32,7 @@ import { auditActionLabel, auditEntityLabel } from '@/lib/audit-labels';
 import { auditNote } from '@/lib/audit-notes';
 import { auditEntityRoute } from '@/lib/audit-entity-routes';
 import {
+  auditChoiceLabel,
   auditFieldChanges,
   auditFieldLabel,
   isCentsField,
@@ -58,10 +59,12 @@ function formatTimestamp(iso: string, timezone: string): string {
 const STORED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function FieldValue({
+  fieldKey,
   value,
   moneyCurrency = null,
   notRecorded = false,
 }: {
+  fieldKey: string;
   value: unknown;
   /** The currency of an amount in cents; null for any other field. */
   moneyCurrency?: string | null;
@@ -79,11 +82,13 @@ function FieldValue({
   if (typeof value === 'number' && moneyCurrency != null) {
     return <span>{formatCents(value, moneyCurrency)}</span>;
   }
+  const choice = auditChoiceLabel(t, fieldKey, value);
+  if (choice != null) return <span>{choice}</span>;
   if (typeof value === 'string') {
     const text = STORED_TIME.test(value) ? formatTimestamp(value, timezone) : value;
     return <span className="wrap-anywhere">{text}</span>;
   }
-  if (typeof value === 'number' || typeof value === 'boolean') {
+  if (typeof value === 'number') {
     return <span>{String(value)}</span>;
   }
   return (
@@ -221,7 +226,8 @@ function AuditEntryDialogBody({
           {partial && <InfoNote>{t('audit.partialEntry')}</InfoNote>}
           {visible.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="audit-no-changes">
-              {t('audit.noChanges')}
+              {/* Values without a change are behind Show Unchanged Fields. */}
+              {t(changes.length > 0 ? 'audit.noFieldChanged' : 'audit.noChanges')}
             </p>
           ) : (
             <div className="overflow-x-auto rounded-md border">
@@ -245,6 +251,7 @@ function AuditEntryDialogBody({
                       {hasBefore && (
                         <TableCell className="min-w-0 align-top text-sm whitespace-normal wrap-anywhere">
                           <FieldValue
+                            fieldKey={change.key}
                             value={change.before}
                             moneyCurrency={currencyOf(change.key)}
                             notRecorded={change.notRecorded === 'before'}
@@ -254,6 +261,7 @@ function AuditEntryDialogBody({
                       {hasAfter && (
                         <TableCell className="min-w-0 align-top text-sm whitespace-normal wrap-anywhere">
                           <FieldValue
+                            fieldKey={change.key}
                             value={change.after}
                             moneyCurrency={currencyOf(change.key)}
                             notRecorded={change.notRecorded === 'after'}

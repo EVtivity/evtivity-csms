@@ -81,6 +81,27 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
 }));
 
+/** The values of every `set` of the next transaction. */
+function captureSets(): Record<string, unknown>[] {
+  const sets: Record<string, unknown>[] = [];
+  vi.mocked(db.transaction).mockImplementationOnce((async (
+    work: (tx: unknown) => Promise<unknown>,
+  ) =>
+    work({
+      select: vi.fn(() => makeChain()),
+      insert: vi.fn(() => makeChain()),
+      update: vi.fn(() => {
+        const chain = makeChain();
+        chain['set'] = vi.fn((values: Record<string, unknown>) => {
+          sets.push(values);
+          return chain;
+        });
+        return chain;
+      }),
+    })) as never);
+  return sets;
+}
+
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: {
@@ -147,6 +168,7 @@ vi.mock('drizzle-orm', () => ({
   lte: vi.fn(),
   between: vi.fn(),
   isNotNull: vi.fn(),
+  isNull: vi.fn(),
 }));
 
 vi.mock('@evtivity/services/station-limit-check.service', () => ({
@@ -281,6 +303,7 @@ vi.mock('../lib/load-management-audit.js', () => ({
   writeStationLoadAudit: (...args: unknown[]) => stationAuditMock(...args) as Promise<void>,
 }));
 
+import { db } from '@evtivity/database';
 import { registerAuth } from '../plugins/auth.js';
 import { frameworkClientError } from '../lib/framework-error.js';
 import { loadManagementRoutes } from '../routes/load-management.js';
@@ -359,12 +382,11 @@ describe('Load management routes', () => {
 
   // --- Schema validation ---
 
-  it('PUT /v1/sites/:id/load-management rejects empty body', async () => {
+  it('PUT /v1/sites/:id/load-management rejects a missing body', async () => {
     const response = await app.inject({
       method: 'PUT',
       url: `/sites/${VALID_SITE_ID}/load-management`,
       headers: { authorization: `Bearer ${token}` },
-      payload: {},
     });
     expect(response.statusCode).toBe(400);
   });
@@ -521,6 +543,7 @@ describe('Load management routes', () => {
         heldStations: new Set<string>(),
         storedLimits: new Map(),
         holdRaises: false,
+        waitingSessionIds: ['ses_1'],
       });
     }
 
@@ -755,9 +778,10 @@ describe('Load management routes', () => {
       const pausedOf = async (plan: boolean) =>
         ((await getStationWithApplied(entry(plan)))['sessions'] as Array<Record<string, unknown>>)
           .filter((s) => s['sessionId'] === 'ses_1')
-          .map((s) => s['paused']);
-      expect(await pausedOf(false)).toEqual([true]);
-      expect(await pausedOf(true)).toEqual([false]);
+          .map((s) => ({ paused: s['paused'], waiting: s['waiting'] }));
+      expect(await pausedOf(false)).toEqual([{ paused: true, waiting: false }]);
+      // Without a pause of its own, a session that waits for limits is marked as waiting.
+      expect(await pausedOf(true)).toEqual([{ paused: false, waiting: true }]);
     });
 
     it('GET gives the station limit status from the stored records', async () => {
@@ -1443,6 +1467,8 @@ describe('Load management routes', () => {
         siteId: VALID_SITE_ID,
         stationId: VALID_STATION_ID,
         method: 'evse_defaults_l0',
+        // Who picked it, for the record on the newest Charging Limit Check.
+        userId: VALID_USER_ID,
       });
       // The entry moves inside the method write's transaction, never as a second write.
       expect(applyLimitEventMock).not.toHaveBeenCalled();
@@ -1566,8 +1592,10 @@ describe('Load management routes', () => {
     it('PUT load-limit-settings saves both picks in one write and audits each change', async () => {
       setSettingsMock.mockResolvedValueOnce({
         kind: 'ok',
+        stationOcppId: 'STATION-001',
         mode: { ...MODE_WRITE, methodBefore: null, methodAfter: 'evse_defaults_l1' },
         methodBefore: 'evse_defaults_l1',
+        stored: { mode: 'evse', method: 'evse_defaults_l0' },
       });
       const res = await app.inject({
         method: 'PUT',
@@ -1587,12 +1615,40 @@ describe('Load management routes', () => {
         stationId: VALID_STATION_ID,
         mode: 'evse',
         method: 'evse_defaults_l0',
+        userId: VALID_USER_ID,
       });
       expect(setModeMock).not.toHaveBeenCalled();
       expect(setLimitMethodMock).not.toHaveBeenCalled();
       expect(stationAuditMock.mock.calls.map((c) => (c[2] as { notes: string }).notes)).toEqual([
         'load limit method set for per-EVSE balancing with unit box budgets',
         'load balancing mode changed',
+        'load limit method changed',
+      ]);
+    });
+
+    it('PUT load-limit-settings passes one pick alone and answers what is stored', async () => {
+      setSettingsMock.mockResolvedValueOnce({
+        kind: 'ok',
+        stationOcppId: 'STATION-001',
+        methodBefore: 'evse_defaults_l1',
+        stored: { mode: 'evse', method: 'evse_defaults_l0' },
+      });
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-settings`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { method: 'evse_defaults_l0' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(setSettingsMock.mock.lastCall?.[1]).toMatchObject({
+        mode: undefined,
+        method: 'evse_defaults_l0',
+      });
+      expect(res.json()).toMatchObject({
+        loadBalancingMode: 'evse',
+        loadLimitMethod: 'evse_defaults_l0',
+      });
+      expect(stationAuditMock.mock.calls.map((c) => (c[2] as { notes: string }).notes)).toEqual([
         'load limit method changed',
       ]);
     });
@@ -1698,6 +1754,8 @@ describe('Load management routes', () => {
 
   it('PUT /v1/sites/:id/load-management updates existing config', async () => {
     setupDbResults(
+      // The site row lock, then the row as locked.
+      [{ id: VALID_SITE_ID }],
       [
         {
           id: 1,
@@ -1709,7 +1767,6 @@ describe('Load management routes', () => {
           updatedAt: new Date('2026-01-01T00:00:00Z'),
         },
       ],
-      [{ appliedAllocations: null }],
       [
         {
           id: 1,
@@ -1757,7 +1814,7 @@ describe('Load management routes', () => {
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     };
-    setupDbResults([row], [{ appliedAllocations: null }], [row]);
+    setupDbResults([{ id: VALID_SITE_ID }], [row], [row]);
     const response = await app.inject({
       method: 'PUT',
       url: `/sites/${VALID_SITE_ID}/load-management`,
@@ -1771,6 +1828,8 @@ describe('Load management routes', () => {
   it('PUT turning load management off clears the limit of every managed station', async () => {
     vi.mocked(clearLoadManagementProfiles).mockClear();
     setupDbResults(
+      // The site row lock, then the row as locked.
+      [{ id: VALID_SITE_ID }],
       [
         {
           id: 1,
@@ -1783,13 +1842,6 @@ describe('Load management routes', () => {
           ],
           createdAt: new Date('2026-01-01T00:00:00Z'),
           updatedAt: new Date('2026-01-01T00:00:00Z'),
-        },
-      ],
-      [
-        {
-          appliedAllocations: [
-            { stationId: 'STATION-OLD', stationDbId: 'sta_old', allocatedKw: 10 },
-          ],
         },
       ],
       [
@@ -1836,8 +1888,9 @@ describe('Load management routes', () => {
 
   it('PUT /v1/sites/:id/load-management creates new config when none exists', async () => {
     setupDbResults(
+      // The site row lock, no row yet, the lock of the strategy check.
+      [{ id: VALID_SITE_ID }],
       [],
-      // The site row lock of the create transaction.
       [{ id: VALID_SITE_ID }],
       [
         {
@@ -1865,6 +1918,67 @@ describe('Load management routes', () => {
       after: { strategy: 'priority_based', isEnabled: true, departureBufferMinutes: 30 },
       notes: 'load management configuration created',
     });
+  });
+
+  it('PUT writes only what it names, on top of the row as locked', async () => {
+    const stored = {
+      id: 1,
+      siteId: VALID_SITE_ID,
+      strategy: 'priority_based',
+      isEnabled: true,
+      departureBufferMinutes: 45,
+      appliedAllocations: null,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    vi.mocked(clearLoadManagementProfiles).mockClear();
+    for (const [payload, expected] of [
+      [{ departureBufferMinutes: 60 }, { departureBufferMinutes: 60 }],
+      [{ strategy: 'equal_share' }, { strategy: 'equal_share' }],
+      [{}, {}],
+    ] as const) {
+      siteAuditMock.mockClear();
+      const sets = captureSets();
+      setupDbResults(
+        [{ id: VALID_SITE_ID }],
+        [stored],
+        ...('strategy' in payload ? [[{ id: VALID_SITE_ID }]] : []),
+        [{ ...stored, ...expected }],
+      );
+      const response = await app.inject({
+        method: 'PUT',
+        url: `/sites/${VALID_SITE_ID}/load-management`,
+        headers: { authorization: `Bearer ${token}` },
+        payload,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(sets).toHaveLength(1);
+      expect(sets[0]).toMatchObject({
+        strategy: 'priority_based',
+        isEnabled: true,
+        appliedAt: null,
+        ...expected,
+      });
+      expect(response.json()).toMatchObject({ departureBufferMinutes: 45, ...expected });
+      const audited = siteAuditMock.mock.calls.map((call) => (call[2] as { after: unknown }).after);
+      expect(audited).toEqual(Object.keys(expected).length === 0 ? [] : [expected]);
+    }
+    // No limit is cleared: the site stays on.
+    expect(clearLoadManagementProfiles).not.toHaveBeenCalled();
+  });
+
+  it('PUT answers 404 for a site deleted meanwhile and writes nothing', async () => {
+    const sets = captureSets();
+    setupDbResults([]);
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/sites/${VALID_SITE_ID}/load-management`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { isEnabled: true },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json().code).toBe('SITE_NOT_FOUND');
+    expect(sets).toHaveLength(0);
   });
 
   it('PATCH load-priority updates station priority', async () => {
@@ -1904,10 +2018,20 @@ describe('Load management routes', () => {
     expect(stationAuditMock).not.toHaveBeenCalled();
   });
 
-  async function mockMinPowerSite(hasDcEvse: boolean, circuitKw = 50): Promise<void> {
+  async function mockMinPowerSite(
+    hasDcEvse: boolean,
+    circuitKw = 50,
+    maxPowerKw = 0,
+  ): Promise<void> {
     const { getSitePowerStatus } = await import('@evtivity/services/load-management-site-status');
     const { buildSiteHierarchy } = await import('@evtivity/services/load-management-hierarchy');
-    const station = { id: VALID_STATION_ID, stationId: 'STATION-001', hasDcEvse, unitBudgets: [] };
+    const station = {
+      id: VALID_STATION_ID,
+      stationId: 'STATION-001',
+      hasDcEvse,
+      unitBudgets: [],
+      maxPowerKw,
+    };
     vi.mocked(getSitePowerStatus).mockResolvedValueOnce({
       totalDrawKw: 0,
       stations: [station as never],
@@ -1938,6 +2062,7 @@ describe('Load management routes', () => {
     expect(acOnly.statusCode).toBe(400);
     expect(JSON.parse(acOnly.body).code).toBe('LOAD_MIN_POWER_DC_ONLY');
 
+    setupDbResults([]);
     await mockMinPowerSite(true, 40);
     const tooHigh = await app.inject({
       method: 'PATCH',
@@ -1953,9 +2078,28 @@ describe('Load management routes', () => {
     expect(stationAuditMock).not.toHaveBeenCalled();
   });
 
+  it('PATCH load-min-power refuses a value above the maximum power of the station', async () => {
+    setupDbResults([]);
+    await mockMinPowerSite(true, 400, 50);
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-min-power`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { loadMinPowerKw: 50.1 },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.body)).toMatchObject({
+      code: 'LOAD_MIN_POWER_EXCEEDS_STATION',
+      details: { minPowerKw: 50.1, maxPowerKw: 50 },
+    });
+    expect(stationAuditMock).not.toHaveBeenCalled();
+  });
+
   it('PATCH load-min-power sets and clears the station minimum', async () => {
     await mockMinPowerSite(true);
     setupDbResults(
+      // The connectors of the station, read for its Max Power.
+      [],
       [{ loadMinPowerKw: null }],
       [{ id: VALID_STATION_ID, stationId: 'STATION-001', loadMinPowerKw: '4.1' }],
     );
@@ -2376,7 +2520,7 @@ describe('Load management routes', () => {
       expect(recalc.json().code).toBe('FLEET_CHARGING_DISABLED');
       expect(markSitePlanStaleMock).not.toHaveBeenCalled();
 
-      setupDbResults([existingConfig('equal_share')]);
+      setupDbResults([{ id: VALID_SITE_ID }], [existingConfig('equal_share')]);
       const put = await app.inject({
         method: 'PUT',
         url: `/sites/${VALID_SITE_ID}/load-management`,
@@ -2389,8 +2533,8 @@ describe('Load management routes', () => {
 
       // A site already on Departure Aware keeps saving its other fields.
       setupDbResults(
+        [{ id: VALID_SITE_ID }],
         [existingConfig('departure_aware')],
-        [{ appliedAllocations: null }],
         [{ ...existingConfig('departure_aware'), departureBufferMinutes: 60 }],
       );
       const kept = await app.inject({

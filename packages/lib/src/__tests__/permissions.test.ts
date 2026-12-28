@@ -579,7 +579,7 @@ describe('station data reports and the role ceiling', () => {
   });
 });
 
-describe('site and station search permissions (D28, owner decision 2026-12-13)', () => {
+describe('site and station search permissions (D28)', () => {
   it('are known, and read or write implies search, never the other way', () => {
     for (const resource of ['sites', 'stations']) {
       expect(permissionCatalog.isKnown(`${resource}:search`)).toBe(true);

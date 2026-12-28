@@ -6,7 +6,12 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
 vi.mock('../lib/config.js', () => ({
-  config: { RATE_LIMIT_MAX: 2, RATE_LIMIT_WINDOW: '1 minute' },
+  config: {
+    RATE_LIMIT_MAX: 2,
+    RATE_LIMIT_WINDOW: '1 minute',
+    AUTH_RATE_LIMIT_MAX: 2,
+    AUTH_RATE_LIMIT_WINDOW: '1 minute',
+  },
 }));
 
 const { registerRateLimit } = await import('../plugins/rate-limit.js');

@@ -184,7 +184,7 @@ export function SiteLayoutWidget({
         </div>
       );
     }
-    if (sites.isError || view.isError) {
+    if (sites.isLoadingError || view.isError) {
       return (
         <ErrorState
           onRetry={() => {
@@ -237,6 +237,7 @@ export function SiteLayoutWidget({
           fitKey={fitKey}
           currentDrawKw={(id) => view.power.get(id)?.currentDrawKw}
           allocatedLimitKw={(id) => view.power.get(id)?.allocatedLimitKw}
+          powerStations={view.loadStations}
           onUnavailable={() => {
             setWebgl(false);
           }}

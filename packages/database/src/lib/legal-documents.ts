@@ -14,6 +14,7 @@ import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
 import {
   LEGAL_DOCUMENT_ACTIVE_LIMIT,
+  legalNamesProblems,
   normalizeLegalNames,
   normalizeLegalTexts,
   type LegalDocumentKey,
@@ -21,6 +22,7 @@ import {
   type LegalRequirement,
   type LegalTexts,
 } from '@evtivity/lib/legal-documents';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
 import { sanitizeLegalTexts } from '@evtivity/lib/legal-html';
 import { db } from '../config.js';
 import { legalDocuments, legalDocumentVersions } from '../schema/legal-documents.js';
@@ -109,6 +111,14 @@ export class LegalDocumentArchivedError extends Error {
   constructor(readonly key: string) {
     super(`Legal document ${key} is archived`);
     this.name = 'LegalDocumentArchivedError';
+  }
+}
+
+/** The names a change of single languages leaves cannot be stored (`legalNamesProblems`). */
+export class LegalDocumentNamesError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`The names cannot be stored: ${problems.join(', ')}`);
+    this.name = 'LegalDocumentNamesError';
   }
 }
 
@@ -400,16 +410,29 @@ async function renameLocked(
 /**
  * Renames a document and sets its requirement in one transaction under one row
  * lock, so an archive or a refusal between the two never leaves half the
- * change stored (review INFO-1). Either part may be left out.
+ * change stored (review INFO-1). Either part may be left out. With `baseNames`,
+ * the names the caller loaded, only the ones that differ from it change.
  */
 export async function updateLegalDocument(
   key: LegalDocumentKey,
-  change: { names?: LegalDocumentNames; requirement?: LegalRequirement },
+  change: {
+    names?: LegalDocumentNames;
+    baseNames?: LegalDocumentNames;
+    requirement?: LegalRequirement;
+  },
   actor: LegalDocumentActor,
 ): Promise<{ changed: boolean }> {
   const changed = await db.transaction(async (tx) => {
     const doc = await lockActiveDocument(tx, key);
-    const renamed = change.names == null ? false : await renameLocked(tx, doc, change.names, actor);
+    const names =
+      change.names == null || change.baseNames == null
+        ? change.names
+        : mergeEdits(change.names, change.baseNames, legalNamesOf(doc.names));
+    if (names != null && change.baseNames != null) {
+      const problems = legalNamesProblems(names);
+      if (problems.length > 0) throw new LegalDocumentNamesError(problems);
+    }
+    const renamed = names == null ? false : await renameLocked(tx, doc, names, actor);
     const required =
       change.requirement == null
         ? false
@@ -420,15 +443,38 @@ export async function updateLegalDocument(
   return { changed };
 }
 
+/** One active document a place up (-1) or down (1). */
+export interface LegalDocumentMove {
+  move: { key: LegalDocumentKey; by: -1 | 1 };
+}
+
+function keysAfterMove(
+  active: readonly LegalDocumentRow[],
+  { key, by }: LegalDocumentMove['move'],
+): LegalDocumentKey[] {
+  const keys = [...active]
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))
+    .map((doc) => doc.key);
+  const from = keys.indexOf(key);
+  if (from === -1) throw new LegalDocumentOrderError();
+  const other = keys[from + by];
+  if (other !== undefined) {
+    keys[from] = other;
+    keys[from + by] = key;
+  }
+  return keys;
+}
+
 /**
- * Sets the order of the active documents: `keys` lists every active document
- * once, first to last. Documents whose place changed are audited. The rows are
+ * Sets the order of the active documents: every active document once, first to
+ * last, or one document moved a place up or down from the order stored now (at
+ * the end already: no change). Documents whose place changed are audited. The rows are
  * locked in id order like every other locker (registration, guest checkout,
  * accept), never in display order, so a reorder cannot deadlock with them
  * (security case 685).
  */
 export async function reorderLegalDocuments(
-  keys: readonly LegalDocumentKey[],
+  order: readonly LegalDocumentKey[] | LegalDocumentMove,
   actor: LegalDocumentActor,
 ): Promise<{ changed: boolean }> {
   const changed = await db.transaction(async (tx) => {
@@ -439,6 +485,7 @@ export async function reorderLegalDocuments(
       .where(isNull(legalDocuments.archivedAt))
       .orderBy(asc(legalDocuments.id))
       .for('update');
+    const keys = 'move' in order ? keysAfterMove(active, order.move) : order;
     const wanted = new Set(keys);
     if (
       wanted.size !== keys.length ||

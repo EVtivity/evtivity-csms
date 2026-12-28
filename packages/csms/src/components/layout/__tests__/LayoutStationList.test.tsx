@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { stationStateLabelKey } from '@/lib/station-display-state';
+import { stationStateLabelKey } from '@evtivity/lib/charger-status';
 import harbor from '../designer/__tests__/fixtures/harbor-point.json';
 import { LayoutStationList } from '../LayoutStationList';
 import type { LayoutStation } from '../StationCard';

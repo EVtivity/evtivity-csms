@@ -25,8 +25,12 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@evtivity/database', () => {
-  const client = (strings: TemplateStringsArray, ...values: unknown[]) => {
-    const text = strings.join('?');
+  const client = (strings: TemplateStringsArray | string[], ...values: unknown[]) => {
+    // `client([...])` is the list of an IN.
+    if (!('raw' in strings)) return { list: `(${strings.map((v) => `'${v}'`).join(', ')})` };
+    const list = (v: unknown): string =>
+      typeof v === 'object' && v != null && 'list' in v ? String(v.list) : '?';
+    const text = strings.reduce((all, part, i) => all + list(values[i - 1]) + part);
     return {
       __sqlText: text,
       then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
@@ -316,18 +320,21 @@ describe('settleDueNoShowFees', () => {
 });
 
 describe('expireDueReservations (cron)', () => {
-  it('TC-RES-14: the expiry statement sets the fee due only for an acked active hold with a driver and no session', async () => {
+  it('TC-RES-14: the expiry statement sets the fee due only for an acked active hold with a driver and no session that had a transaction', async () => {
     await expireDueReservations(deps);
     const expiry = h.calls.find((c) => c.text.includes('WITH pre AS'));
     expect(expiry?.text).toContain("status IN ('active', 'scheduled') AND expires_at < now()");
     expect(expiry?.text).toContain('FOR UPDATE SKIP LOCKED');
     // The nested fragment carries the fee CASE.
-    const fragment = (expiry?.values[0] as { __sqlText: string }).__sqlText;
+    const fragment = (expiry?.values.at(-1) as { __sqlText: string }).__sqlText;
     expect(fragment).toContain("pre.prior_status = 'active'");
     expect(fragment).toContain('r.station_ack_at IS NOT NULL');
     expect(fragment).toContain('r.driver_id IS NOT NULL');
     expect(fragment).toContain("r.no_show_fee_state = 'none'");
-    expect(fragment).toContain('charging_sessions s WHERE s.reservation_id = r.id');
+    expect(fragment).toContain('JOIN transaction_events te ON te.session_id = s.id');
+    expect(fragment).toContain('s.reservation_id = r.id');
+    // The end the CSMS makes for a start the station does not know is no transaction.
+    expect(fragment).toContain("te.event_type <> 'ended' OR s.end_request_reason IS NULL");
   });
 
   it('TC-RES-14: an expired row with a due fee is settled in the same run', async () => {

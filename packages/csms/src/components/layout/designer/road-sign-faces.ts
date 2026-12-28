@@ -36,6 +36,9 @@ function letters(ctx: Ctx, s: string, x: number, y: number, size: number, maxWid
   ctx.fillText(s, x, y, maxWidth);
 }
 
+/** The widest a line gets, of the plate: clear of the frame of the us-permissive face (0.86 inside it). */
+const LEGEND_WIDTH = 0.82;
+
 /** The legend's lines, centered between `top` and `bottom`, at most `size` high. */
 function legend(
   ctx: Ctx,
@@ -52,7 +55,7 @@ function legend(
   ctx.fillStyle = color;
   lines.forEach((line, i) => {
     const y = (top + bottom) / 2 + (i - (lines.length - 1) / 2) * step;
-    letters(ctx, line, w / 2, y, Math.min(size, step / 1.25), w * 0.9);
+    letters(ctx, line, w / 2, y, Math.min(size, step / 1.25), w * LEGEND_WIDTH);
   });
 }
 

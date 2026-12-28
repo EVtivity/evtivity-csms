@@ -262,7 +262,7 @@ export function FleetMemberInvoices({
                         {member.existingInvoice.invoiceNumber}
                       </EntityLink>
                     ) : (
-                      '--'
+                      '-'
                     )}
                   </TableCell>
                   <TableCell className="text-right">

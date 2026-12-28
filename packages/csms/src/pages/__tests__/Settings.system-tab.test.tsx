@@ -141,4 +141,22 @@ describe('Settings Company tab', () => {
     expect(screen.queryByTestId('invoice-seller-panel')).toBeNull();
     expect(screen.queryByTestId('invoice-payment-panel')).toBeNull();
   });
+
+  it('opens the Payment tab with settings.payment:read alone and asks for no other setting', async () => {
+    perms.list = ['settings.payment:read'];
+    getMock.mockClear();
+    renderAt('/settings?tab=payment');
+    expect(await screen.findByRole('tab', { name: 'paymentProviders.general.tab' })).toBeTruthy();
+    const asked = getMock.mock.calls.map(([url]) => String(url));
+    expect(asked).toContain('/v1/settings/payments');
+    expect(asked).not.toContain('/v1/settings');
+    expect(asked.some((url) => url.startsWith('/v1/sites'))).toBe(false);
+    for (const name of [
+      'settings.prepaidSettings',
+      'settings.invoiceSettings',
+      'settings.paymentSubTabSiteConfigs',
+    ]) {
+      expect(screen.queryByRole('tab', { name })).toBeNull();
+    }
+  });
 });

@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { hasEmailShape } from '@evtivity/lib/email-address';
+import { storedTokenValue } from '@evtivity/lib/rfid-card-number';
 import {
   asc,
   eq,
@@ -1275,6 +1277,8 @@ export async function createToken(
 ) {
   // Before any lookup, so a refused driver learns nothing about existing cards.
   await assertDriverCardWriteAllowed(actor);
+  data = { ...data, idToken: storedTokenValue(data.idToken, data.tokenType) };
+  if (data.idToken === '') throw new ValidationError('A number is needed', { field: 'idToken' });
   const fleetId = options.fleet?.fleetId ?? data.fleetId ?? null;
   if (actor.type === 'driver' && fleetId != null) throw new TokenManagedByFleetError();
   if (
@@ -1694,6 +1698,16 @@ export async function updateToken(
       if (current == null) return null;
       // The fleet routes reach only the cards of their fleet.
       if (scope != null && current.fleetId !== scope.fleetId) return null;
+      // An unchanged number stays as it is stored, also one of before with spaces.
+      const typeChanges = data.tokenType != null && data.tokenType !== current.tokenType;
+      if (typeChanges || (data.idToken != null && data.idToken !== current.idToken)) {
+        const idToken = storedTokenValue(
+          data.idToken ?? current.idToken,
+          data.tokenType ?? current.tokenType,
+        );
+        if (idToken === '') throw new ValidationError('A number is needed', { field: 'idToken' });
+        data = { ...data, idToken };
+      }
       if (fleetWriteRefused && (data.fleetId != null || current.fleetId != null)) {
         throw new FleetCardSiteScopeError();
       }
@@ -2543,23 +2557,6 @@ export interface TokenImportRow {
 }
 
 const MAX_ID_TOKEN_LENGTH = 255;
-const WHITESPACE = /\s/;
-
-/**
- * A loose shape check, `local@domain.tld` (the driver lookup decides whether
- * the address is known): the matches of `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`,
- * checked by scanning. As a regular expression the two dotted parts after the
- * `@` backtrack quadratically on a long imported value. Exported for tests.
- */
-export function hasEmailShape(value: string): boolean {
-  if (WHITESPACE.test(value)) return false;
-  const at = value.indexOf('@');
-  if (at < 1 || value.includes('@', at + 1)) return false;
-  const domain = value.slice(at + 1);
-  // A dot with at least one character on each side.
-  const dot = domain.indexOf('.', 1);
-  return dot > 0 && dot < domain.length - 1;
-}
 
 /** What the import caller may do with drivers: link a card to one needs `drivers:write`. */
 export interface TokenImportAccess {
@@ -2597,8 +2594,8 @@ export async function importTokensCsv(
     const row = rows[i];
     if (row == null) continue;
     const rowLabel = `Row ${String(i + 1)}`;
-    const idToken = row.idToken.trim();
     const tokenType = row.tokenType.trim();
+    const idToken = storedTokenValue(row.idToken, tokenType);
     if (idToken === '' && tokenType === '' && (row.driverEmail ?? '').trim() === '') {
       // A blank line of the file.
       continue;

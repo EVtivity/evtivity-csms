@@ -289,6 +289,7 @@ export function LiveOcppWindow({
     <section
       aria-labelledby={titleId}
       data-testid="live-ocpp-window"
+      data-stage-window
       className={cn(
         'dark pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex h-72 max-h-[calc(100%-6.5rem)] min-h-48 flex-col overflow-hidden rounded-lg border bg-background text-foreground shadow-lg sm:right-auto sm:h-80 sm:w-[38rem] sm:max-w-[calc(100%-1.5rem)] sm:resize',
         placementClassName,
@@ -376,18 +377,21 @@ export function LiveOcppWindow({
           <p
             className={cn(
               'pointer-events-none absolute inset-x-0 top-3 text-center text-xs',
-              failed ? 'text-destructive' : 'text-muted-foreground',
+              failed && !paused ? 'text-destructive' : 'text-muted-foreground',
             )}
-            role={failed ? 'alert' : 'status'}
+            role={failed && !paused ? 'alert' : 'status'}
             data-testid="live-ocpp-state"
           >
-            {failed
-              ? t('sites.layoutView.liveOcpp.loadError')
-              : loading
-                ? t('sites.layoutView.liveOcpp.loading')
-                : paused
-                  ? t('sites.layoutView.liveOcpp.paused')
-                  : t('sites.layoutView.liveOcpp.waiting')}
+            {/* Paused loads and retries nothing, whatever the last load did. */}
+            {t(
+              paused
+                ? 'sites.layoutView.liveOcpp.paused'
+                : failed
+                  ? 'sites.layoutView.liveOcpp.loadError'
+                  : loading
+                    ? 'sites.layoutView.liveOcpp.loading'
+                    : 'sites.layoutView.liveOcpp.waiting',
+            )}
           </p>
         )}
         {!following && lines.length > 0 && (
@@ -411,7 +415,7 @@ export function LiveOcppWindow({
           {t('sites.layoutView.liveOcpp.paused')}
         </p>
       )}
-      {failed && lines.length > 0 && (
+      {failed && !paused && lines.length > 0 && (
         <p className="border-t px-3 py-1 text-xs text-destructive" role="alert">
           {t('sites.layoutView.liveOcpp.loadError')}
         </p>

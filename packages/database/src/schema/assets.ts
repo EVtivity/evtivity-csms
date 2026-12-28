@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { CONNECTOR_STATUSES } from '@evtivity/lib/charger-status';
 import {
   pgTable,
   pgEnum,
@@ -49,21 +50,7 @@ export const stationFirmwareStateEnum = pgEnum('station_firmware_state', ['insta
 
 export const onboardingStatusEnum = pgEnum('onboarding_status', ['pending', 'accepted', 'blocked']);
 
-export const connectorStatusEnum = pgEnum('connector_status', [
-  'available',
-  'occupied',
-  'reserved',
-  'unavailable',
-  'faulted',
-  'charging',
-  'preparing',
-  'suspended_ev',
-  'suspended_evse',
-  'finishing',
-  'idle',
-  'discharging',
-  'ev_connected',
-]);
+export const connectorStatusEnum = pgEnum('connector_status', CONNECTOR_STATUSES);
 
 // A station data plan (features/station-data-plans.md): which set of OCPP
 // station settings a station runs. Null on a station or site: not set.
@@ -98,6 +85,9 @@ export const sites = pgTable(
     // off: the values the stations reported when free vend was turned on.
     freeVendRestoreTemplateId21: text('free_vend_restore_template_id_21'),
     freeVendRestoreTemplateId16: text('free_vend_restore_template_id_16'),
+    // The last Free Vend switch, on or off: a station gets the template of a
+    // switch once (free-vend-push.ts). Null: switched before v0.1.57.
+    freeVendSwitchedAt: timestamp('free_vend_switched_at', { withTimezone: true }),
     // Autocharge at this site; null follows the autocharge.enabled setting.
     autochargeEnabled: boolean('autocharge_enabled'),
     carbonRegionCode: varchar('carbon_region_code', { length: 20 }),

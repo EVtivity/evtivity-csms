@@ -40,10 +40,16 @@ export function limitMethodLabel(
   return ctx.perEvse ? t('loadManagement.limitMethodPerEvse', { profile }) : profile;
 }
 
-/** The schedule kind of a method for its tooltip: Absolute (level 1) or Relative (level 0). */
-export function limitMethodScheduleHint(t: TFunction, method: LoadLimitMethod | null): string {
+/** What a method sends, for the line under its field: Absolute (level 1), Relative (level 0) or station limits. */
+export function limitMethodScheduleHint(
+  t: TFunction,
+  method: LoadLimitMethod | null,
+  perEvse: boolean,
+): string {
   const level = limitMethodStackLevel(method);
   if (level === 1) return t('loadManagement.limitMethodAbsoluteHint');
   if (level === 0) return t('loadManagement.limitMethodRelativeHint');
-  return t('loadManagement.limitMethodStationHint');
+  return perEvse
+    ? t('loadManagement.limitMethodStationPerEvseHint')
+    : t('loadManagement.limitMethodStationHint');
 }

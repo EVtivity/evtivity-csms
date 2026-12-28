@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -33,7 +33,11 @@ export function LocalControllerDelegationTab({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('loadManagement:write') && useHasPermission('stations:write');
-  const [panelId, setPanelId] = useState(controller.delegatedPanelId ?? '');
+  const [{ panelId }, setForm, takeNextLoad] = useLoadedValues(
+    { panelId: controller.delegatedPanelId ?? '' },
+    undefined,
+    { recordId: controller.id },
+  );
 
   const panels = useQuery({
     queryKey: ['sites', controller.siteId, 'panels'],
@@ -46,6 +50,7 @@ export function LocalControllerDelegationTab({
         panelId: panelId === '' ? null : panelId,
       }),
     onSuccess: () => {
+      takeNextLoad({ panelId });
       void queryClient.invalidateQueries({ queryKey: LOCAL_CONTROLLERS_KEY });
     },
   });
@@ -56,7 +61,7 @@ export function LocalControllerDelegationTab({
       title={t('localControllers.detail.tabs.loadManagement')}
       description={t('localControllers.delegation.description')}
       isLoading={panels.isLoading}
-      isError={panels.isError}
+      isError={panels.isLoadingError}
       onRetry={() => {
         void panels.refetch();
       }}
@@ -80,7 +85,7 @@ export function LocalControllerDelegationTab({
             value={panelId}
             disabled={!canWrite}
             onChange={(e) => {
-              setPanelId(e.target.value);
+              setForm({ panelId: e.target.value });
               save.reset();
             }}
           >

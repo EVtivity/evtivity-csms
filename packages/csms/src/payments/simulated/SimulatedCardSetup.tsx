@@ -93,7 +93,7 @@ export function SimulatedCardSetup({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form noValidate onSubmit={handleSubmit} className="space-y-4">
       <Alert variant="warning">
         <AlertTriangle className="h-4 w-4" />
         <AlertDescription>{t('paymentProviders.simulated.testMode')}</AlertDescription>

@@ -27,7 +27,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 vi.mock('@/lib/api', () => ({ api: { get: h.get } }));
-vi.mock('@/lib/config', () => ({ API_BASE_URL: 'http://api' }));
 vi.mock('@/lib/csv-download', () => ({ downloadApiFile: h.download }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/timezone', () => ({
@@ -83,14 +82,15 @@ afterEach(() => {
 });
 
 describe('FleetSessionsTab filters', () => {
-  it('sends the picked days as the start of the first and the end of the last day', async () => {
+  it('sends the picked days as days of the site of each session', async () => {
     renderTab('/fleets/flt_1?from=2026-11-01&to=2026-11-10');
     await waitFor(() => {
       expect(sessionUrls().length).toBeGreaterThan(0);
     });
     const params = new URL(`http://x${sessionUrls()[0] ?? ''}`).searchParams;
-    expect(params.get('from')).toBe('2026-11-01T00:00:00.000Z');
-    expect(params.get('to')).toBe('2026-11-10T23:59:59.999Z');
+    expect(params.get('fromDay')).toBe('2026-11-01');
+    expect(params.get('toDay')).toBe('2026-11-10');
+    expect(params.get('timeZone')).toBe('UTC');
   });
 
   it('lists the sessions of a picked member, searching members who left too', async () => {
@@ -149,8 +149,8 @@ describe('FleetSessionsTab filters', () => {
     expect(h.download).toHaveBeenCalledTimes(1);
     const [url, name] = h.download.mock.calls[0] as unknown as [string, string];
     expect(name).toBe('fleet-sessions.csv');
-    expect(url.startsWith('http://api/v1/fleets/flt_1/sessions/export?')).toBe(true);
-    expect(new URL(url).searchParams.get('from')).toBe('2026-11-01T00:00:00.000Z');
+    expect(url.startsWith('/v1/fleets/flt_1/sessions/export?')).toBe(true);
+    expect(new URL(url, 'http://api').searchParams.get('fromDay')).toBe('2026-11-01');
   });
 
   it('offers no export without sessions:read', () => {

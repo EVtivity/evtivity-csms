@@ -250,8 +250,9 @@ export function DateInput({
           if (day != null && day !== value) onChange(day);
         }}
         onBlur={() => {
-          const day = parseTypedDay(text, locale);
-          setText(day ?? value);
+          // The day in use: a typed day the caller did not take goes (a form that keeps a wrong
+          // day, with its message, holds it as its value).
+          setText(value);
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && e.altKey) {

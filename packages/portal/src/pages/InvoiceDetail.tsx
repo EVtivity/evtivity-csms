@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { driverTone } from '@evtivity/lib/record-status';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +22,6 @@ import {
   downloadInvoiceEInvoice,
   downloadInvoicePdf,
   invoiceDiscountTotals,
-  invoiceStatusVariant,
   isDiscountedLine,
   lineListNet,
 } from '@/lib/invoices';
@@ -95,7 +95,7 @@ export function InvoiceDetail(): React.JSX.Element {
       <Card>
         <CardContent className="space-y-3 p-6">
           <div className="flex items-center justify-between">
-            <Badge variant={invoiceStatusVariant(invoice.status)}>
+            <Badge variant={driverTone('invoice', invoice.status)}>
               {t(`invoices.status.${invoice.status}`)}
             </Badge>
             <span className="text-lg font-bold">

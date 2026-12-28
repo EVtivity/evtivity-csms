@@ -17,7 +17,7 @@ import {
 } from './site-layout-grid';
 import { type LinkLabel } from './site-layout-links';
 import { parseAvatarKey } from './site-layout-stall-avatars';
-import { placeLayoutPopup } from './layout-popup-position';
+import { placeLayoutPopup, type PopupRect } from './layout-popup-position';
 import { parkingSignHoverKey } from './site-layout-parking-sign-hover';
 
 /**
@@ -104,6 +104,33 @@ type Size = { width: number; height: number };
  */
 function writeStyle(el: HTMLElement, name: string, value: string): void {
   if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+}
+
+/**
+ * The layer of a label or card that shows only while something is hovered or tapped: above every
+ * bar, button, window (`z-[890]` to `z-[950]`) and details card (`z-[1000]`) of the stage, so it
+ * reads in full wherever its equipment stands. It takes no pointer: a click goes to what is under it.
+ */
+export const HOVER_LABEL_LAYER = 'pointer-events-none z-[1010]';
+
+/** Space between a hovered label and the side of the stage, which cuts what passes it, in px. */
+const LABEL_EDGE_PX = 4;
+
+/** The point of a hovered label moved so that the stage shows all of it, once it shows a part. */
+function insideStage(p: ScreenPoint | null, size: Size, stage: HTMLElement): ScreenPoint | null {
+  if (p == null) return null;
+  const { clientWidth, clientHeight } = stage;
+  const half = size.width / 2;
+  const seen =
+    p.x + half > 0 && p.x - half < clientWidth && p.y > 0 && p.y - size.height < clientHeight;
+  if (!seen) return p;
+  const x = Math.min(p.x, clientWidth - LABEL_EDGE_PX - half);
+  const y = Math.min(p.y, clientHeight - LABEL_EDGE_PX);
+  return {
+    ...p,
+    x: Math.max(x, LABEL_EDGE_PX + half),
+    y: Math.max(y, LABEL_EDGE_PX + size.height),
+  };
 }
 
 /**
@@ -266,6 +293,14 @@ export function popupAreaWidth(stage: HTMLElement, listOpen: boolean): number {
     : stage.clientWidth;
 }
 
+/** The open window of the stage (`data-stage-window`), in the stage's own px; null without one. */
+function openWindow(stage: HTMLElement): PopupRect | null {
+  const el = stage.querySelector<HTMLElement>('[data-stage-window]');
+  if (el == null) return null;
+  const { offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight } = el;
+  return { left, top, right: left + offsetWidth, bottom: top + offsetHeight };
+}
+
 /** The station popup stands clear of its charger by at most this, however near the camera is. */
 const POPUP_CLEAR_PX = 200;
 
@@ -295,10 +330,15 @@ export function placeOverhead(current: SiteScene, stage: HTMLElement, o: Overhea
       writeStyle(el, 'visibility', 'hidden');
       return;
     }
-    placeLabel(el, p(), [], sizes.get(el));
+    const size = sizes.get(el) ?? { width: el.offsetWidth, height: el.offsetHeight };
+    placeLabel(el, insideStage(p(), size, stage), [], size);
   };
   // Badges are world-size within a clamp: they shrink with the site
   // as the camera moves away (OVERHEAD_BADGE).
+  // Only the markers in the picture decide whether it is crowded: up close, a site has
+  // many more on top of each other beside it.
+  const inPicture = (r: Rect): boolean =>
+    r.right > 0 && r.bottom > 0 && r.left < stage.clientWidth && r.top < stage.clientHeight;
   const markers: Rect[] = [];
   for (const [id, el] of o.markers) {
     const p = current.labelPoint(id);
@@ -310,7 +350,7 @@ export function placeOverhead(current: SiteScene, stage: HTMLElement, o: Overhea
       OVERHEAD_BADGE.minMarkerPx,
     );
     const rect = placeMarker(el, p, placed, size);
-    if (rect != null) markers.push(rect);
+    if (rect != null && inPicture(rect)) markers.push(rect);
   }
   // Markers that overlap each other: only the state icons show, no avatars.
   const crowded = overheadBadgesCrowded(markers);
@@ -385,6 +425,7 @@ export function placeOverhead(current: SiteScene, stage: HTMLElement, o: Overhea
       },
       { left: 0, top: 0, width: popupAreaWidth(stage, o.listOpen), height: stage.clientHeight },
       18,
+      openWindow(stage),
     );
   }
   const sessionPopup = o.sessionPopup;
@@ -398,6 +439,7 @@ export function placeOverhead(current: SiteScene, stage: HTMLElement, o: Overhea
       { left: p.x, right: p.x, top: p.y, bottom: p.y },
       { left: 0, top: 0, width: popupAreaWidth(stage, o.listOpen), height: stage.clientHeight },
       24,
+      openWindow(stage),
     );
   }
 }

@@ -20,6 +20,23 @@ export function strategyUnsupported(): AppError {
 export type StrategyTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
+ * Locks the site row for a write of `site_load_management`; false when the
+ * site is gone. FOR NO KEY UPDATE: it keeps out every other site lock, and
+ * lets a foreign key check pass. The load management cycle holds the
+ * `site_load_management` row while it inserts its log, whose foreign key takes
+ * FOR KEY SHARE on the site. With FOR UPDATE here the two would wait for each
+ * other.
+ */
+export async function lockSiteForSettings(tx: StrategyTx, siteId: string): Promise<boolean> {
+  const rows = await tx
+    .select({ id: sites.id })
+    .from(sites)
+    .where(eq(sites.id, siteId))
+    .for('no key update');
+  return rows.length > 0;
+}
+
+/**
  * Takes the site row lock (the lock `setDelegatedPanel` and the joins and
  * leaves take) and refuses a strategy a delegated panel cannot run (D6). The
  * site strategy route calls it inside the transaction that writes the
@@ -31,7 +48,7 @@ export async function lockSiteAndAssertStrategy(
   siteId: string,
   strategy: string,
 ): Promise<void> {
-  await tx.select({ id: sites.id }).from(sites).where(eq(sites.id, siteId)).for('update');
+  await lockSiteForSettings(tx, siteId);
   if ((LOCAL_CONTROLLER_STRATEGIES as readonly string[]).includes(strategy)) return;
   const [row] = await tx
     .select({ n: count() })

@@ -999,7 +999,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         tags: ['Portal Auth'],
         summary: 'Refresh the access token',
         description:
-          'Rotates the refresh token and issues a new access token. Web clients use the portal_refresh cookie and receive new cookies. Mobile clients (X-Client: mobile) send { refreshToken } in the body and receive { token, refreshToken, expiresIn }; the token is device-bound via X-Device-Id. Rate limited to 30/min. Returns 401 if the token is missing, invalid, expired, revoked, the device does not match, or the driver is deactivated. While required MFA covers drivers, a driver without a usable factor gets 401 MFA_ENROLLMENT_REQUIRED and the refresh token is revoked (sign in again to set up MFA); 503 MFA_POLICY_UNAVAILABLE when the MFA settings cannot be read.',
+          'Rotates the refresh token and issues a new access token. Web clients use the portal_refresh cookie and receive new cookies. Mobile clients (X-Client: mobile) send { refreshToken } in the body and receive { token, refreshToken, expiresIn }; the token is device-bound via X-Device-Id. Rate limited by default to 30 a minute per refresh token and 300 per IP address (an invalid cookie or token: 30 per IP address). Returns 401 if the token is missing, invalid, expired, revoked, the device does not match, or the driver is deactivated. While required MFA covers drivers, a driver without a usable factor gets 401 MFA_ENROLLMENT_REQUIRED and the refresh token is revoked (sign in again to set up MFA); 503 MFA_POLICY_UNAVAILABLE when the MFA settings cannot be read.',
         operationId: 'portalRefreshToken',
         security: [],
         response: {
@@ -1013,12 +1013,8 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           503: errorWith('MFA settings unavailable', [ERROR_CODES.MFA_POLICY_UNAVAILABLE]),
         },
       },
-      config: {
-        rateLimit: {
-          max: apiConfig.AUTH_RATE_LIMIT_MAX,
-          timeWindow: apiConfig.AUTH_RATE_LIMIT_WINDOW,
-        },
-      },
+      // Its own limits: `limitSessionRenewals`.
+      config: { rateLimit: false, sessionRenewal: 'portal' },
     },
     async (request, reply) => {
       const mobile = isMobileClient(request);

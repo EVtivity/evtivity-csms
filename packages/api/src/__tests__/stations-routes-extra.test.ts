@@ -539,7 +539,7 @@ describe('Station routes - extra coverage', () => {
       expect(argsOf(listChain, 'limit')).toEqual([5]);
       expect(argsOf(listChain, 'offset')).toEqual([5]);
       // the count query uses the same where clause
-      expect(argsOf(chainsOf('select')[1], 'where')?.[0]).toBe(where);
+      expect(argsOf(chainsOf('select')[2], 'where')?.[0]).toBe(where);
     });
 
     it('leaves out conformance test stations when no filter applies', async () => {

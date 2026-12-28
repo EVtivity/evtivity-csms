@@ -131,6 +131,8 @@ vi.mock('../../../database/src/lib/audit.js', () => ({
 }));
 
 vi.mock('@evtivity/database', async () => ({
+  // The Buffer Time before a reservation (integration 72-reservation).
+  getReservationSettings: vi.fn().mockResolvedValue({ bufferMinutes: 0 }),
   isLocalControllerEnabled: vi.fn().mockResolvedValue(false),
   // The session audit of a CSMS stop or fault (tested in payment-stop.test.ts).
   writeCsmsSessionAudit: vi.fn().mockResolvedValue(undefined),
@@ -165,9 +167,7 @@ vi.mock('@evtivity/database', async () => ({
     '../../../database/src/lib/station-status.js',
   )),
   // The real driver availability rule (station-watch alert).
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/driver-availability.js',
-  )),
+  ...(await vi.importActual<Record<string, unknown>>('@evtivity/lib/charger-status/sql')),
   // The real station-watch check, running on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/station-watch.js')),
   // The real session pricing writes (tariff snapshot, segments, final cost),
@@ -773,8 +773,8 @@ describe('Event projections', () => {
       await setup();
       routeWatch();
       const { availableEvseCountSql } = await vi.importActual<
-        typeof import('../../../database/src/lib/driver-availability.js')
-      >('../../../database/src/lib/driver-availability.js');
+        typeof import('@evtivity/lib/charger-status/sql')
+      >('@evtivity/lib/charger-status/sql');
       const available = (): DomainEvent =>
         makeDomainEvent('ocpp.StatusNotification', 'CS-001', {
           evseId: 1,
@@ -2648,8 +2648,7 @@ describe('Event projections', () => {
         // loadStationPricing resolves the group, its tariffs and the site
         // timezone in one round trip. Empty: no pricing group matched.
         [], // loadStationPricing (no row)
-        [{ id: 'reservation_test_uuid' }], // SELECT id FROM reservations WHERE reservation_id = 42
-        [], // UPDATE charging_sessions SET reservation_id
+        [{ id: 'reservation_test_uuid', reservation_id: 42, station_id: 'sta_000000000001' }], // the echoed reservation
         [], // UPDATE reservations SET status = 'in_use'
         [{ site_id: null }], // resolveSiteId
         [], // pg_notify (session.started)

@@ -115,6 +115,8 @@ function sectionToggle(id: EditorSection): HTMLElement {
 
 /** Every section starts closed; most tests open them all first. */
 function renderEditor(tpl = template(), canWrite = true, openSections = true): void {
+  // The save reads the stored template first.
+  getMock.mockResolvedValue(tpl);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -169,6 +171,28 @@ describe('TemplateEditor', () => {
     expect(body.name).toBe('Fleet Green');
     expect(body.letterheadSha256).toBeNull();
     expect((body.document as { style: string }).style).toBe('classic');
+  });
+
+  it('names the loaded template, so the API keeps what another user saved meanwhile', async () => {
+    putMock.mockResolvedValue(template());
+    renderEditor();
+    const loaded = template();
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.name'), {
+      target: { value: 'Fleet Green' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    expect(putMock.mock.calls[0]?.[1]).toMatchObject({
+      name: 'Fleet Green',
+      document: loaded.currentRevision.document,
+      base: {
+        name: loaded.name,
+        document: loaded.currentRevision.document,
+        letterheadSha256: loaded.currentRevision.letterheadSha256,
+      },
+    });
   });
 
   it('blocks Save on a problem the save rules find', () => {

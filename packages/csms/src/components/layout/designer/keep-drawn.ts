@@ -29,6 +29,7 @@ import {
   outlinesOverlap,
   square,
 } from './footprints';
+import { middleOf } from './shape-ops';
 import { freeName, withoutLooseEnds } from './site-changes';
 
 /** What a lost item is called in the question to the user. */
@@ -222,6 +223,14 @@ export function keepDrawn(
     const wasEquipment = new Map(before?.equipment.map((q) => [q.id, q]));
     const spacesOf = (floor: DesignFloor | undefined, q: PlacedEquipment): EvseSpace[] =>
       q.kind === 'station' ? (floor?.evseSpaces.filter((s) => s.stationId === q.refId) ?? []) : [];
+    /** The ground a person drew or changed: what stands on it stays on it. */
+    const ownGround = {
+      ...f,
+      elements: f.elements.filter((e) => {
+        const from = wasElements.get(e.id);
+        return from == null || !sameShape(from, e);
+      }),
+    };
     /** The spaces already handled with their charger, and the name each has now. */
     const names = new Map<string, string>();
 
@@ -255,13 +264,19 @@ export function keepDrawn(
       const own = new Set([q.id, ...spaces.map((e) => e.id)]);
       // The generated spaces of this charger give way with it.
       const generated = holder == null ? [] : spacesOf(holder, q).map((l) => l.spaceId);
-      // A charger moved on the lot goes back when the new lot ends before it.
-      const post = [square(q.at, 0.2)];
+      // A charger moved on the lot goes back when the new lot ends before it or before one of
+      // its spaces: a post at the head of an edge row stands beside the paving itself.
+      const stands = [q.at, ...spaces.map(middleOf)].map((at) => [square(at, 0.2)]);
       const offLot =
         target != null &&
+        before != null &&
         q.kind === 'station' &&
-        onPaving(f, post, null) &&
-        !onPaving(target, post, null);
+        stands.some(
+          (s) =>
+            onPaving(before, s, null) &&
+            !onPaving(target, s, null) &&
+            !onPaving(ownGround, s, null),
+        );
       const fits =
         target != null &&
         !offLot &&

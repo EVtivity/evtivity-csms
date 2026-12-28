@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES, statusGroupSql } from '@evtivity/lib/record-status';
 import { sql, type SQL } from 'drizzle-orm';
 import { BELOW_MINIMUM_CAPTURE_PREFIX, NOT_TAKEN } from '@evtivity/payments';
 
@@ -42,7 +43,7 @@ function uncollectedSql(session: string, payment: string): SQL<number> {
       OR ${pr}.failure_reason LIKE ${`${BELOW_MINIMUM_CAPTURE_PREFIX}%`}) THEN 0
     WHEN ${pr}.status IN ('failed', 'cancelled', 'pre_authorized')
       THEN least(${cs}.final_cost_cents, ${invoiceLeavesOpenSql(session)})
-    WHEN ${pr}.status IN ('captured', 'partially_refunded', 'refunded')
+    WHEN ${pr}.status IN (${sql.raw(statusGroupSql(COLLECTED_PAYMENT_STATUSES))})
       THEN greatest(least(${cs}.final_cost_cents - coalesce(${pr}.captured_amount_cents, 0),
                           ${invoiceLeavesOpenSql(session)}), 0)
     ELSE 0 END)::int`;

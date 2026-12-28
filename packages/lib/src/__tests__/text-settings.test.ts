@@ -17,6 +17,18 @@ describe('checkedTextSetting', () => {
     ['sentry.dsn', 'https://abc@o1.ingest.example.com/42', true],
     ['sentry.dsn', 'https://o1.ingest.example.com/42', false],
     ['sentry.dsn', 'hello', false],
+    ['company.contactEmail', 'wrong address', false],
+    ['company.contactEmail', 'hello@example.com', true],
+    ['company.supportEmail', '', true],
+    ['company.themeColor', 'blue', false],
+    ['company.themeColor', '#2563eb', true],
+    ['ocpp.registrationPolicy', 'everyone', false],
+    ['ocpp.registrationPolicy', 'open', true],
+    ['payments.provider', 'wrong value', false],
+    ['payments.provider', 'stripe', true],
+    ['stationMessage.pricingFormat', 'short', false],
+    ['adyen.environment', 'prod', false],
+    ['adyen.liveRegion', 'eu', true],
   ])('%s = %j is accepted: %s', (key, value, valid) => {
     expect(checkedTextSetting(key)?.valid(value)).toBe(valid);
   });

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { CABLE_ONLY_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -1314,10 +1315,9 @@ function actionRoute(
             .select({ status: connectors.status })
             .from(connectors)
             .where(eq(connectors.evseId, evse.id));
-          const startableStatuses = ['preparing', 'occupied', 'ev_connected', 'finishing'];
           if (
             evseConnectors.length > 0 &&
-            !evseConnectors.some((c) => startableStatuses.includes(c.status))
+            !evseConnectors.some((c) => isStatusIn(CABLE_ONLY_STATUSES, c.status))
           ) {
             return reply.status(400).send({
               error: 'Connector is not available for charging',

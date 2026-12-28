@@ -67,6 +67,7 @@ describe('PartnerRolesCard', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/ocpi/partners/ocp_1', {
         approvedRoles: ['CPO', 'HUB'],
+        base: { approvedRoles: ['CPO'] },
       });
     });
     await waitFor(() => {

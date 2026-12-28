@@ -27,9 +27,9 @@ export function CircuitFacts({
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FactPair label={t('loadManagement.kind')}>{t('loadManagement.kindCircuit')}</FactPair>
-        <FactPair label={t('loadManagement.breakerRating')}>{circuit.breakerRatingAmps}A</FactPair>
+        <FactPair label={t('loadManagement.breakerRating')}>{circuit.breakerRatingAmps} A</FactPair>
         {circuit.voltageV != null && (
-          <FactPair label={t('loadManagement.voltage')}>{circuit.voltageV}V</FactPair>
+          <FactPair label={t('loadManagement.voltage')}>{circuit.voltageV} V</FactPair>
         )}
       </div>
       <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>

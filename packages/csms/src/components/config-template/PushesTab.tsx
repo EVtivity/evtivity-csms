@@ -64,7 +64,7 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
   const {
     data: pushes,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['config-templates', templateId, 'pushes', page, limit, listSort.params],

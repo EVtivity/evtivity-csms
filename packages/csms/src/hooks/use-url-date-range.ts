@@ -14,6 +14,11 @@ export interface UrlDateRange {
   clear: () => void;
   /** `from` and `to` as ISO bounds for the API, only those that are set. */
   apiParams: Record<string, string>;
+  /**
+   * The same days for a session list (`fromDay`, `toDay`): its rows show their start in the time
+   * zone of their site, so the API reads the days there.
+   */
+  dayParams: Record<string, string>;
 }
 
 /**
@@ -63,5 +68,17 @@ export function useUrlDateRange(): UrlDateRange {
 
   const apiParams = useMemo(() => dayRangeApiParams(from, to, timezone), [from, to, timezone]);
 
-  return { from, to, setFrom, setTo, clear, apiParams };
+  const dayParams = useMemo<Record<string, string>>(
+    () =>
+      from === '' && to === ''
+        ? {}
+        : {
+            ...(from !== '' ? { fromDay: from } : {}),
+            ...(to !== '' ? { toDay: to } : {}),
+            timeZone: timezone,
+          },
+    [from, to, timezone],
+  );
+
+  return { from, to, setFrom, setTo, clear, apiParams, dayParams };
 }

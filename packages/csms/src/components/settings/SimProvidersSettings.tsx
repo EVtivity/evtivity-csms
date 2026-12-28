@@ -28,7 +28,7 @@ import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
-import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { DataRetentionLink } from './DataRetentionSettings';
 import { StoredSecretInput } from './StoredSecretInput';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
@@ -177,7 +177,10 @@ function HologramCard({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    const hologram: Record<string, unknown> = { enabled: form.enabled, orgId };
+    const hologram: Record<string, unknown> = changedFields(
+      { enabled: form.enabled, orgId },
+      { enabled: taken.enabled, orgId: taken.orgId.trim() },
+    );
     const apiKey = secretChange(form.apiKey, secret, removing, taken.apiKey);
     if (apiKey !== undefined) hologram.apiKey = apiKey;
     save.mutate(
@@ -369,7 +372,10 @@ function OneNceCard({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    const oneNce: Record<string, unknown> = { enabled: form.enabled, clientId };
+    const oneNce: Record<string, unknown> = changedFields(
+      { enabled: form.enabled, clientId },
+      { enabled: taken.enabled, clientId: taken.clientId.trim() },
+    );
     const clientSecret = secretChange(form.clientSecret, secret, removing, taken.clientSecret);
     if (clientSecret !== undefined) oneNce.clientSecret = clientSecret;
     save.mutate(
@@ -576,6 +582,24 @@ function SessionHistoryCard({
   );
 }
 
+/** The signal form as the fields of the route. */
+function signalBody(form: {
+  enabled: boolean;
+  alertBelowDbm: string;
+  keys: string;
+  goodDbm: string;
+  fairDbm: string;
+}) {
+  return {
+    stationSignalEnabled: form.enabled,
+    signalAlertBelowDbm:
+      form.alertBelowDbm.trim() === '' ? null : inRange(form.alertBelowDbm, SIM_SIGNAL_DBM),
+    ocpp16SignalKeys: parseOcpp16SignalKeys(form.keys.split('\n')),
+    signalGoodDbm: inRange(form.goodDbm, SIM_SIGNAL_DBM),
+    signalFairDbm: inRange(form.fairDbm, SIM_SIGNAL_DBM),
+  };
+}
+
 function StationSignalCard({
   data,
   canWrite,
@@ -593,7 +617,7 @@ function StationSignalCard({
     goodDbm: String(data.signalGoodDbm),
     fairDbm: String(data.signalFairDbm),
   };
-  const [form, setForm] = useLoadedValues(loaded, () => {
+  const [form, setForm, , base] = useLoadedValues(loaded, () => {
     setHasSubmitted(false);
   });
   const dirty = JSON.stringify(form) !== JSON.stringify(loaded);
@@ -630,13 +654,7 @@ function StationSignalCard({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    save.mutate({
-      stationSignalEnabled: form.enabled,
-      signalAlertBelowDbm: alertBelowDbm,
-      ocpp16SignalKeys: keys,
-      signalGoodDbm: goodDbm,
-      signalFairDbm: fairDbm,
-    });
+    save.mutate(changedFields(signalBody(form), signalBody(base)));
   }
 
   function field(
@@ -747,7 +765,12 @@ export function SimProvidersSettings(): React.JSX.Element {
   const allSites = useHasAllSiteAccess();
   const canReadSims = useHasPermission('sims:read');
   const canWrite = useHasCompanyWidePermission('settings.integrations:write');
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: SIM_PROVIDER_SETTINGS_KEY,
     queryFn: () => api.get<SimProviderSettingsResponse>('/v1/settings/sim-providers'),
     enabled: allSites,

@@ -1,10 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { ListPageHeader } from '@/components/ui/list-page-header';
-import { API_BASE_URL } from '@/lib/config';
-import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
+import { useToast } from '@/components/ui/toast';
+import { csvTableProblem, readCsvTable } from '@/lib/csv-parse';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,8 +24,11 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { api } from '@/lib/api';
+import { downloadApiFile } from '@/lib/csv-download';
+import { getErrorMessage } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { SaveError } from '@/components/ui/field-error';
@@ -39,14 +42,16 @@ interface TokenImportRow {
   label?: string;
 }
 
+const FILTER_KEYS = ['tokenType', 'status'] as const;
+
 export function Tokens(): React.JSX.Element {
+  const { toast } = useToast();
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [filterType, setFilterType] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const urlFilters = useUrlFilters(FILTER_KEYS);
   // The page needs tokens:read; import and new cards need tokens:write, as their routes.
   const canWrite = useHasPermission('tokens:write');
   const listSort = useListSort(TOKEN_SORT_KEYS);
@@ -61,6 +66,8 @@ export function Tokens(): React.JSX.Element {
     total: listTotal,
     data: tokens,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -70,8 +77,8 @@ export function Tokens(): React.JSX.Element {
     'tokens',
     '/v1/tokens',
     {
-      tokenType: filterType,
-      status: filterStatus,
+      tokenType: urlFilters.values.tokenType,
+      status: urlFilters.values.status,
       ...listSort.params,
     },
     { search: listSearch },
@@ -91,21 +98,13 @@ export function Tokens(): React.JSX.Element {
     // The export holds what the list shows: the same search and filters.
     const query = new URLSearchParams();
     if (search) query.set('search', search);
-    if (filterType) query.set('tokenType', filterType);
-    if (filterStatus) query.set('status', filterStatus);
+    if (urlFilters.values.tokenType) query.set('tokenType', urlFilters.values.tokenType);
+    if (urlFilters.values.status) query.set('status', urlFilters.values.status);
     const queryString = query.toString();
     const params = queryString !== '' ? `?${queryString}` : '';
-    const url = `${API_BASE_URL}/v1/tokens/export${params}`;
-    const link = document.createElement('a');
-    link.href = url;
-    void fetch(url, { credentials: 'include' })
-      .then((res) => res.blob())
-      .then((blob) => {
-        link.href = URL.createObjectURL(blob);
-        link.download = 'tokens.csv';
-        link.click();
-        URL.revokeObjectURL(link.href);
-      });
+    downloadApiFile(`/v1/tokens/export${params}`, 'tokens.csv').catch((err: unknown) => {
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+    });
   }
 
   function handleImportFile(e: React.ChangeEvent<HTMLInputElement>): void {
@@ -114,15 +113,16 @@ export function Tokens(): React.JSX.Element {
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = readCsvText(event.target?.result as string);
-      const lines = text.trim().split('\n');
-      const header = lines[0];
-      if (!header) return;
+      const table = readCsvTable(event.target?.result as string);
+      const problem = csvTableProblem(table);
+      if (problem != null) {
+        toast({ title: t(problem, { filename: file.name }), variant: 'destructive' });
+        return;
+      }
 
       // The export columns: idToken, tokenType, driverEmail, isActive, expiresAt,
       // label. A file without the label column still imports.
-      const rows = lines.slice(1).map((line) => {
-        const parts = parseCsvLine(line);
+      const rows = table.cells.map((parts) => {
         const row: TokenImportRow = {
           idToken: parts[0] ?? '',
           tokenType: parts[1] ?? '',
@@ -229,9 +229,9 @@ export function Tokens(): React.JSX.Element {
             <FormField id="field-tokens-type" label={t('tokens.type')} as="custom">
               <Select
                 aria-label={t('tokens.type')}
-                value={filterType}
+                value={urlFilters.values.tokenType}
                 onChange={(e) => {
-                  setFilterType(e.target.value);
+                  urlFilters.set({ tokenType: e.target.value });
                 }}
               >
                 <option value="">{t('tokens.allTypes')}</option>
@@ -245,9 +245,9 @@ export function Tokens(): React.JSX.Element {
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
-                value={filterStatus}
+                value={urlFilters.values.status}
                 onChange={(e) => {
-                  setFilterStatus(e.target.value);
+                  urlFilters.set({ status: e.target.value });
                 }}
               >
                 <option value="">{t('tokens.allStatuses')}</option>
@@ -257,7 +257,8 @@ export function Tokens(): React.JSX.Element {
             </FormField>
           </>
         );
-        const activeFilterCount = (filterType !== '' ? 1 : 0) + (filterStatus !== '' ? 1 : 0);
+        const activeFilterCount =
+          (urlFilters.values.tokenType !== '' ? 1 : 0) + (urlFilters.values.status !== '' ? 1 : 0);
         const columnsToggle = (
           <ColumnVisibilityToggle
             tableKey="tokens"
@@ -275,8 +276,7 @@ export function Tokens(): React.JSX.Element {
                 filters={filters}
                 activeCount={activeFilterCount}
                 onClearAll={() => {
-                  setFilterType('');
-                  setFilterStatus('');
+                  urlFilters.clear();
                 }}
                 columns={columnsToggle}
                 gridClassName="md:grid-cols-3"
@@ -295,6 +295,8 @@ export function Tokens(): React.JSX.Element {
             onPageChange={setPage}
             timezone={timezone}
             isLoading={isLoading}
+            isError={isError}
+            onRetry={refetch}
             visibility={visibility}
             sort={listSort}
           />

@@ -23,9 +23,15 @@ describe('sendAvailabilityCommand', () => {
   it('sends a station-wide change and lower-cases the station status', async () => {
     send.mockResolvedValue({ response: { status: 'Scheduled' } });
     const out = await sendAvailabilityCommand('CS-1', 'Inoperative', logger);
-    expect(send).toHaveBeenCalledWith('CS-1', 'ChangeAvailability', {
-      operationalStatus: 'Inoperative',
-    });
+    expect(send).toHaveBeenCalledWith(
+      'CS-1',
+      'ChangeAvailability',
+      {
+        operationalStatus: 'Inoperative',
+      },
+      undefined,
+      {},
+    );
     expect(out).toEqual({
       command: 'ChangeAvailability(Inoperative)',
       commandStatus: 'scheduled',
@@ -78,5 +84,13 @@ describe('sendAvailabilityCommand', () => {
     send.mockRejectedValueOnce('not an error');
     expect((await sendAvailabilityCommand('CS-1', 'Operative')).error).toBe('Unknown error');
     expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the change out of the offline queue when asked', async () => {
+    send.mockResolvedValue({ error: 'Station offline, command not queued', offline: true });
+    expect(
+      await sendAvailabilityCommand('CS-1', 'Operative', undefined, undefined, { noQueue: true }),
+    ).toMatchObject({ commandStatus: 'offline' });
+    expect(send.mock.calls.at(-1)?.[4]).toEqual({ noQueue: true });
   });
 });

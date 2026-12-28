@@ -686,6 +686,26 @@ describe('CommandListener', () => {
     expect(queued).toHaveLength(0);
   });
 
+  it.each([
+    ['a queued command refused before the boot', true, 'SecurityError', 1],
+    ['a command that did not wait in the queue', false, 'SecurityError', 0],
+    ['a queued command refused for another reason', true, 'NotSupported', 0],
+  ])('%s: back to the queue or not', async (_case, fromQueue, code, returned) => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValue(new StationCallError(code, 'no'));
+    await createAndStart();
+    const command = { commandId: 'cmd-q', stationId: 'CS-001', action: 'UpdateFirmware' };
+    subscribeHandler!(JSON.stringify({ ...command, payload: { requestId: 1 }, fromQueue }));
+    await new Promise((r) => setTimeout(r, 10));
+    const events = eventBus.publish.mock.calls.map(([e]) => e);
+    expect(events.filter((e) => e.eventType === 'command.Queued').map((e) => e.payload)).toEqual(
+      returned === 1 ? [{ ...command, payload: { requestId: 1 }, refused: true }] : [],
+    );
+    // The update is still to come, so it did not fail.
+    expect(events.filter((e) => e.eventType === 'command.UpdateFirmware')).toHaveLength(
+      1 - returned,
+    );
+  });
+
   it('publishes command.Queued event when station is not connected and commandId present', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
       new StationNotConnectedError('CS-001'),

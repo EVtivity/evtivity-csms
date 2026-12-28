@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 @plugin '@tailwindcss/typography';
+/* The status badge colors. */
+@source '../../lib/src/charger-status';
 /* Theme tokens (Default, Soft, High Contrast; light and dark), generated: npm run codegen:themes. */
 @import './themes.css';
 

@@ -127,6 +127,8 @@ export interface DesignerBrowserProps {
   stationStyles: readonly BrowserComponent[];
   /** The site's Local Controllers, under the stations. */
   controllers: readonly BrowserComponent[];
+  /** A Local Controller picked in the list: turns to it. */
+  onController: (id: string) => void;
   /** The stations the saved layout does not hold yet (`NewStationMarks`). */
   newStations: ReadonlySet<string>;
   /** Opens the style picker of a station or controller. */
@@ -556,12 +558,18 @@ export function DesignerBrowser(props: DesignerBrowserProps): React.JSX.Element 
                     className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
                     aria-hidden="true"
                   />
-                  <span className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left pointer-coarse:self-stretch focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                    onClick={() => {
+                      props.onController(c.id);
+                    }}
+                  >
                     <span className="block truncate">{c.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {c.styleName}
                     </span>
-                  </span>
+                  </button>
                 </Row>
               ))}
             <Row

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSavedToast } from '@/components/saved-message';
-import { getApiErrorCode } from '@/lib/api';
+import { ApiError, getApiErrorCode } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   deleteDraft,
@@ -18,12 +18,17 @@ import {
   indexedDbStorage,
   memoryStorage,
   saveDraft,
+  saveOlder,
   storedDraft,
+  storedOlder,
   userStorage,
   type DraftStorage,
+  type KeptDraft,
 } from './draft-store';
 import {
+  checkFloorPlanUpload,
   fetchSiteLayoutDesign,
+  FloorPlanUploadBrokenError,
   floorPlanBlobKey,
   planFileName,
   saveSiteLayoutDesign,
@@ -34,27 +39,33 @@ import {
   documentForSave,
   historyWithPlanKeys,
   localPlanKeys,
+  olderDrafts,
   openingDraft,
-  type OpenedDraft,
   sameDesign,
   withPlanKeys,
   type ServerDesign,
 } from './design-open';
 import {
+  checkDesignForWrite,
   isGeneratedSiteType,
+  readDesign,
+  skippedToStore,
   type DesignDraft,
   type SkippedElement,
   type DesignFloor,
+  type DesignerSiteType,
 } from '@evtivity/lib/site-layout-design';
+import { planWasRefused, savedWithoutPlanText } from './plan-errors';
+import { refusalText, serverRefusal } from './save-refusal';
 import { emptyHistory, recordChange, redo, undo, type History } from './history';
 import { removeSteps } from './history-remove';
 import { deletePlanImage, loadPlanImage } from './plan-store';
 import { useSiteDesign } from './use-designed-scene';
 import { keepDrawn, type Lost } from './keep-drawn';
 import { stationsOn } from './site-changes';
-import { withLayoutValue, type LayoutValueChange } from './site-layout-values';
+import { settingsForType, withLayoutValue, type LayoutValueChange } from './site-layout-values';
+import { chargerPlacementOf } from '@evtivity/lib/site-layout';
 import { layoutForType } from '@evtivity/lib/site-layout-generate';
-import { type DesignerSiteType } from '@evtivity/lib/site-layout-design';
 import type { DesignerSite } from './designer-site';
 
 /** A change saves itself this long after the last one. */
@@ -91,6 +102,22 @@ function withoutPlans(d: DesignDraft, keys: ReadonlyMap<string, unknown>): Desig
   };
 }
 
+/** The floor plan pictures of `keys` that none of `drafts` still needs. */
+function withoutPicturesOf(
+  keys: readonly string[],
+  drafts: ReadonlyArray<Pick<KeptDraft, 'draft'>>,
+): string[] {
+  const needed = new Set(drafts.flatMap((o) => localPlanKeys(o.draft)));
+  return keys.filter((key) => !needed.has(key));
+}
+
+/** The elements of the server's design this version cannot read. */
+function unreadableOf(server: ServerDesign | undefined): SkippedElement[] {
+  if (server?.document == null) return [];
+  const read = readDesign(server.document);
+  return read.ok ? read.skipped : [];
+}
+
 /** Whether a refused save says the stored design is one this version cannot read (a newer release saved it). */
 function isUnreadableConflict(err: unknown): boolean {
   if (getApiErrorCode(err) !== 'SITE_LAYOUT_DESIGN_STALE') return false;
@@ -114,6 +141,8 @@ interface DesignDraftOptions {
   onUnreadable: () => void;
   /** A save found a newer version of another user. */
   onStale: () => void;
+  /** An item of the drawing cannot be stored: the page selects it. */
+  onRefused: (floorId: string, elementId: string) => void;
 }
 
 export function useDesignDraft({
@@ -123,6 +152,7 @@ export function useDesignDraft({
   notify,
   onUnreadable,
   onStale,
+  onRefused,
 }: DesignDraftOptions) {
   const { t } = useTranslation();
   // Drafts and floor plan pictures are kept per user: another user on this browser never opens them.
@@ -160,7 +190,7 @@ export function useDesignDraft({
   // Bumped to open the server design again (Reload after a conflict, Discard Changes).
   const [openNonce, setOpenNonce] = useState(0);
   // Unsaved changes made before the layout was saved again: the user opens or deletes them.
-  const [older, setOlder] = useState<OpenedDraft['older']>(null);
+  const [older, setOlder] = useState<readonly KeptDraft[]>([]);
   // Bumped when the drawing changes as a whole: the view fits it again.
   const [fitKey, setFitKey] = useState(0);
 
@@ -183,8 +213,29 @@ export function useDesignDraft({
   }, [dirty]);
   // What opened last: once per site, server revision and reload.
   const openedRef = useRef<{ siteKey: string; revision: number; nonce: number } | null>(null);
+  // The drawing the server holds: an undo back to it leaves nothing to save.
+  const savedRef = useRef<DesignDraft | null>(null);
   // The browser write in flight, awaited before the browser draft is deleted.
   const autosaveRef = useRef<Promise<void>>(Promise.resolve());
+  /** Runs a browser write after those before it. */
+  const afterWrites = useCallback((write: () => Promise<unknown>, failed: string) => {
+    autosaveRef.current = autosaveRef.current.then(write).then(
+      () => undefined,
+      (err: unknown) => {
+        console.warn(failed, err);
+      },
+    );
+  }, []);
+  // A save over the version of another user runs: that version must not open.
+  const savingOverRef = useRef(false);
+  // The older changes opened in the drawing are part of it, until an undo takes them out again.
+  // The others wait for an answer, and only an answer or a save that holds them deletes them.
+  const waitingOlder = useMemo(
+    () => older.filter((o) => !history.past.some((step) => step.patch['draft'] === o.draft)),
+    [older, history],
+  );
+  // The older changes this browser keeps.
+  const keptOlderRef = useRef<readonly KeptDraft[]>([]);
 
   const serverRevision = server?.revision;
   useEffect(() => {
@@ -194,12 +245,14 @@ export function useDesignDraft({
     if (prev?.siteKey === siteKey && prev.nonce === openNonce) {
       if (prev.revision === current.revision) return undefined;
       // Someone else saved meanwhile: unsaved changes stay open, and Save offers the reload.
-      if (dirtyRef.current) return undefined;
+      if (dirtyRef.current || savingOverRef.current) return undefined;
     }
     openedRef.current = { siteKey, revision: current.revision, nonce: openNonce };
     const run = { live: true, done: false };
     void (async () => {
-      const browser = canEdit ? await storedDraft(storage, siteKey) : null;
+      const [browser, keptOlder] = canEdit
+        ? await Promise.all([storedDraft(storage, siteKey), storedOlder(storage, siteKey)])
+        : [null, null];
       if (!run.live) return;
       run.done = true;
       const s = siteRef.current;
@@ -210,6 +263,7 @@ export function useDesignDraft({
         () => layoutForType(s, s.ownType).floors,
       );
       setDraft(opened.draft);
+      savedRef.current = opened.saved;
       setSkipped(opened.skipped);
       setWarning(opened.warning);
       setUnreadable(opened.unreadable);
@@ -219,8 +273,22 @@ export function useDesignDraft({
       setDirty(opened.dirty);
       setLocalDirty(false);
       setSaveError(null);
-      setOlder(opened.older);
+      const waits = opened.unreadable
+        ? []
+        : [
+            ...(opened.older == null ? [] : [opened.older]),
+            ...olderDrafts(keptOlder, opened, siteKey, current.revision),
+          ];
+      setOlder(waits);
+      keptOlderRef.current = waits;
       setSavedStations(opened.savedStations);
+      if (opened.older != null) {
+        // Out of the way of the next change, which is kept under the key they have now.
+        afterWrites(async () => {
+          await saveOlder(storage, siteKey, waits);
+          await deleteDraft(storage, siteKey);
+        }, 'Keeping the older layout changes in this browser failed');
+      }
       if (opened.discardBrowser) {
         deleteDraft(storage, siteKey).catch((err: unknown) => {
           console.warn('Deleting the outdated layout changes kept in this browser failed', err);
@@ -232,7 +300,7 @@ export function useDesignDraft({
       // An open that never finished runs again (React runs effects twice in development).
       if (!run.done) openedRef.current = prev;
     };
-  }, [storage, siteKey, serverRevision, openNonce, canEdit]);
+  }, [storage, siteKey, serverRevision, openNonce, canEdit, afterWrites]);
 
   useEffect(() => {
     if (!dirty) return undefined;
@@ -251,14 +319,20 @@ export function useDesignDraft({
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+  const waiting = useMemo(
+    () =>
+      !canEdit || unreadable || !localDirty || draft == null
+        ? null
+        : { storage, userId, draft, skipped },
+    [canEdit, unreadable, localDirty, draft, storage, userId, skipped],
+  );
   useEffect(() => {
-    // Older changes still wait for an answer: a new draft would write over them.
-    if (!canEdit || unreadable || older != null) return undefined;
-    if (!localDirty || draft == null || autosaving) return undefined;
+    if (waiting == null || autosaving) return undefined;
     const timer = window.setTimeout(() => {
-      const sent = draft;
+      const sent = waiting.draft;
       setAutosaving(true);
-      autosaveRef.current = saveDraft(storage, sent, skipped)
+      autosaveRef.current = autosaveRef.current
+        .then(() => saveDraft(waiting.storage, sent, waiting.skipped))
         .then(() => {
           if (draftRef.current !== sent) return;
           setLocalDirty(false);
@@ -274,13 +348,70 @@ export function useDesignDraft({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [canEdit, unreadable, older, draft, localDirty, autosaving, storage, skipped, t, notify]);
+  }, [waiting, autosaving, t, notify]);
+
+  // The editor goes away before that time is over: the change is kept at once. A save, a discard
+  // and an undo to the saved drawing leave nothing waiting; a sign-out deleted every draft.
+  const waitingRef = useRef(waiting);
+  useEffect(() => {
+    waitingRef.current = waiting;
+  }, [waiting]);
+  useEffect(() => {
+    const keepNow = () => {
+      const left = waitingRef.current;
+      if (left == null || (useAuth.getState().user?.id ?? null) !== left.userId) return;
+      const kept = saveDraft(left.storage, left.draft, left.skipped);
+      // A save that still runs deletes the draft after this.
+      autosaveRef.current = Promise.all([autosaveRef.current, kept]).then(
+        () => undefined,
+        (err: unknown) => {
+          console.warn('Keeping the layout changes in this browser failed', err);
+        },
+      );
+    };
+    window.addEventListener('pagehide', keepNow);
+    return () => {
+      window.removeEventListener('pagehide', keepNow);
+      keepNow();
+    };
+  }, [siteKey]);
+
+  useEffect(() => {
+    const kept = keptOlderRef.current;
+    if (kept.length === waitingOlder.length && kept.every((o, i) => o === waitingOlder[i])) return;
+    keptOlderRef.current = waitingOlder;
+    const left = waitingRef.current;
+    afterWrites(async () => {
+      // The drawing first: it holds the older changes that no longer wait.
+      if (left != null) await saveDraft(left.storage, left.draft, left.skipped);
+      await saveOlder(storage, siteKey, waitingOlder);
+    }, 'Keeping the older layout changes in this browser failed');
+  }, [waitingOlder, storage, siteKey, afterWrites]);
 
   /** Marks an edit: not saved to the server, not yet kept in this browser. */
   const markChanged = () => {
     setDirty(true);
     setLocalDirty(true);
     setSaveError(null);
+  };
+
+  /** Marks a step back or forward: nothing is left to save when it reaches the saved drawing. */
+  const markStep = (next: DesignDraft) => {
+    const saved = savedRef.current;
+    // A design without a site type is drawn as the site's own.
+    const drawn = (d: DesignDraft) =>
+      documentForSave({ ...d, siteType: d.siteType ?? site.ownType });
+    if (saved == null || !sameDesign(drawn(next), drawn(saved))) {
+      markChanged();
+      return;
+    }
+    setDirty(false);
+    setLocalDirty(false);
+    setSaveError(null);
+    afterWrites(
+      () => deleteDraft(storage, siteKey),
+      'Deleting the undone layout changes from this browser failed',
+    );
   };
 
   const floor = draft?.floors[floorIndex] ?? draft?.floors[0] ?? null;
@@ -313,7 +444,7 @@ export function useDesignDraft({
     if (next.siteType !== draft.siteType) setFitKey((k) => k + 1);
     setDraft(next);
     setFloorIndex((i) => Math.min(i, next.floors.length - 1));
-    markChanged();
+    markStep(next);
   };
 
   /** Rolls the drawing to `done` steps of the session in effect (the timeline). */
@@ -339,7 +470,7 @@ export function useDesignDraft({
     if (next.siteType !== draft.siteType) setFitKey((k) => k + 1);
     setDraft(next);
     setFloorIndex((i) => Math.min(i, next.floors.length - 1));
-    markChanged();
+    markStep(next);
   };
 
   /** The draft after a redraw, keeping what a person drew or moved, and what cannot stay. */
@@ -348,16 +479,26 @@ export function useDesignDraft({
     const was = layoutForType(site, siteType, draft.settings).floors;
     switch (redraw.kind) {
       case 'type': {
-        const next = layoutForType(site, redraw.type, draft.settings).floors;
+        const settings = settingsForType(
+          draft.settings,
+          siteType,
+          redraw.type,
+          chargerPlacementOf(layout.settings),
+        );
+        const next = layoutForType(site, redraw.type, settings).floors;
         const kept = keepDrawn(draft.floors, was, next, { sameType: redraw.type === siteType });
         return {
-          draft: { ...draft, siteType: redraw.type, floors: kept.floors },
+          draft: { ...draft, siteType: redraw.type, settings, floors: kept.floors },
           lost: kept.lost,
         };
       }
       case 'value': {
         if (!isGeneratedSiteType(siteType)) return null;
-        const settings = withLayoutValue(draft.settings, redraw.change);
+        const settings = withLayoutValue(
+          draft.settings,
+          redraw.change,
+          layout.ground ?? layout.settings,
+        );
         const next = layoutForType(site, siteType, settings).floors;
         const kept = keepDrawn(draft.floors, was, next, { sameType: true, keepDeleted: true });
         return { draft: { ...draft, settings, floors: kept.floors }, lost: kept.lost };
@@ -414,6 +555,22 @@ export function useDesignDraft({
     commit({ ...draft, floors: draft.floors.map((f) => (f.id === next.id ? next : f)) });
   };
 
+  // For a change that ends after a wait: the drawing and its history as they are then.
+  const latestRef = useRef({ draft, commit });
+  useEffect(() => {
+    latestRef.current = { draft, commit };
+  }, [draft, commit]);
+  /** Changes a floor of the newest drawing as one undo step; false when the floor is gone. */
+  const changeFloor = (id: string, change: (floor: DesignFloor) => DesignFloor): boolean => {
+    const now = latestRef.current;
+    if (now.draft?.floors.some((f) => f.id === id) !== true) return false;
+    now.commit({
+      ...now.draft,
+      floors: now.draft.floors.map((f) => (f.id === id ? change(f) : f)),
+    });
+    return true;
+  };
+
   /** Takes timeline steps out (Delete on the selected steps). */
   const removeTimelineSteps = (indexes: ReadonlySet<number>) => {
     if (draft == null) return;
@@ -423,34 +580,87 @@ export function useDesignDraft({
     if (r.draft.siteType !== draft.siteType) setFitKey((k) => k + 1);
     setDraft(r.draft);
     setFloorIndex((i) => Math.min(i, r.draft.floors.length - 1));
-    markChanged();
+    markStep(r.draft);
   };
+
+  // The page was asked to go away since the save started. Whoever stays saves again.
+  const leavingRef = useRef(false);
+  const isLeaving = () => leavingRef.current;
+  useEffect(() => {
+    const leaving = () => {
+      leavingRef.current = true;
+    };
+    window.addEventListener('beforeunload', leaving);
+    window.addEventListener('pagehide', leaving);
+    return () => {
+      window.removeEventListener('beforeunload', leaving);
+      window.removeEventListener('pagehide', leaving);
+    };
+  }, []);
 
   /**
    * Saves the design to the server: uploads each plan picture only this browser
-   * holds (its key becomes the server's id, not an undo step; one that cannot be
-   * stored is left out), then sends the
-   * design with the revision it started from (`over`: the revision it replaces
-   * when the user keeps their version over a newer one).
+   * holds (its key becomes the server's id, not an undo step; one the server refuses
+   * or the storage does
+   * not take is left out, and a server without an answer stops the save), then sends the
+   * design with the revision it started from (`theirs`: the newer design it
+   * replaces when the user keeps their version). A drawing the server would
+   * refuse is not sent: the page names the item and selects it.
    */
-  const save = async (forSave: (d: DesignDraft) => DesignDraft, over: number = revision) => {
+  const save = async (forSave: (d: DesignDraft) => DesignDraft, theirs?: ServerDesign) => {
     if (draft == null || saving) return;
+    const held = unreadableOf(theirs ?? server);
+    const kept = skippedToStore(skipped, held);
+    const checked = checkDesignForWrite(
+      documentForSave(forSave({ ...draft, siteType }), kept),
+      held,
+    );
+    if (!checked.ok) {
+      const { refusal } = checked;
+      setSaveError(new Error(refusalText(refusal, draft.floors, t)));
+      if ('elementId' in refusal) onRefused(refusal.floorId, refusal.elementId);
+      return;
+    }
     setSaving(true);
     setSaveError(null);
+    leavingRef.current = false;
+    const opened = older.filter((o) => !waitingOlder.includes(o));
     const uploaded = new Map<string, string>();
     /** The plans that could not be stored, with the reason. */
     const left = new Map<string, unknown>();
+    /** An upload that ended without an answer. */
+    let unanswered: { err: unknown } | null = null;
     try {
       for (const key of localPlanKeys(draft)) {
+        const blob = await loadPlanImage(storage, key).catch((err: unknown) => {
+          console.warn('A floor plan picture could not be read from this browser', err);
+          return null;
+        });
+        if (blob == null) {
+          left.set(key, new Error('The picture is not in this browser'));
+          continue;
+        }
         try {
-          const blob = await loadPlanImage(storage, key);
-          if (blob == null) throw new Error('The picture is not in this browser');
           const id = await uploadFloorPlan(siteId, blob, planFileName(blob));
           queryClient.setQueryData(floorPlanBlobKey(siteId, id), blob);
           uploaded.set(key, id);
         } catch (err) {
-          // The rest of the layout is saved without it; the picture stays in this browser.
           console.warn('A floor plan picture could not be uploaded', err);
+          // The storage gave no answer: when our server still answers, only the storage is out of
+          // reach. A page that is being left asks and sends nothing more.
+          const storageOnly =
+            err instanceof FloorPlanUploadBrokenError &&
+            !isLeaving() &&
+            (await checkFloorPlanUpload(siteId, blob, planFileName(blob)).then(
+              () => true,
+              planWasRefused,
+            )) &&
+            !isLeaving();
+          if (!storageOnly && !planWasRefused(err)) {
+            unanswered = { err };
+            break;
+          }
+          // The rest of the layout is saved without it; the picture stays in this browser.
           left.set(key, err);
         }
       }
@@ -458,19 +668,26 @@ export function useDesignDraft({
         setHistory((h) => historyWithPlanKeys(h, uploaded));
         setDraft((d) => (d == null ? d : withPlanKeys(d, uploaded)));
       }
+      // Sent without the plan, the layout would lose it for everybody.
+      if (unanswered != null) {
+        const { err } = unanswered;
+        throw err instanceof ApiError ? err : new Error(t('errors.networkError'), { cause: err });
+      }
       // A station style that no longer fits its station is drawn as the automatic model and not sent.
       // Always with its site type: the design sets it, whatever the site stored before.
       const documentOf = (d: DesignDraft) =>
         documentForSave(
           forSave({ ...withoutPlans(withPlanKeys(d, uploaded), left), siteType }),
-          skipped,
+          kept,
         );
       const document = documentOf(draft);
-      const saved = await saveSiteLayoutDesign(siteId, over, document);
+      const saved = await saveSiteLayoutDesign(siteId, theirs?.revision ?? revision, document);
       // The new revision is what is open now: it must not open again.
       openedRef.current = { siteKey, revision: saved.revision, nonce: openNonce };
       setRevision(saved.revision);
+      setOlder((list) => list.filter((o) => !opened.includes(o)));
       setSavedStations(stationsOn(document.floors as DesignFloor[]));
+      savedRef.current = withoutPlans(withPlanKeys(draft, uploaded), left);
       const latest = draftRef.current;
       const unchanged =
         latest != null &&
@@ -490,7 +707,7 @@ export function useDesignDraft({
         });
       }
       await Promise.all(
-        [...uploaded.keys()].map((key) =>
+        withoutPicturesOf([...uploaded.keys()], waitingOlder).map((key) =>
           deletePlanImage(storage, key).catch((err: unknown) => {
             console.warn('Deleting an uploaded floor plan picture from this browser failed', err);
           }),
@@ -500,25 +717,14 @@ export function useDesignDraft({
       void queryClient.invalidateQueries({ queryKey: ['sites', siteId] });
       savedToast();
       if (left.size > 0) {
-        const noStorage = [...left.values()].some(
-          (err) => getApiErrorCode(err) === 'STORAGE_NOT_CONFIGURED',
-        );
-        setSaveError(
-          new Error(
-            t(
-              noStorage
-                ? 'layoutDesigner.notice.savedNoStorage'
-                : 'layoutDesigner.notice.savedWithoutPlan',
-            ),
-          ),
-        );
+        setSaveError(new Error(savedWithoutPlanText([...left.values()], t)));
       }
     } catch (err) {
       if (isUnreadableConflict(err)) {
         setUnreadable(true);
         onUnreadable();
       } else if (getApiErrorCode(err) === 'SITE_LAYOUT_DESIGN_STALE') onStale();
-      else setSaveError(err);
+      else setSaveError(serverRefusal(err, site.stations, t));
     } finally {
       setSaving(false);
     }
@@ -526,32 +732,40 @@ export function useDesignDraft({
 
   /** Saves this version over the one another user saved: on their revision, so a third save is noticed too. */
   const saveOverTheirs = async (forSave: (d: DesignDraft) => DesignDraft) => {
-    const { data, error } = await designQuery.refetch();
-    if (data == null || error != null) {
-      setSaveError(error);
-      return;
+    savingOverRef.current = true;
+    try {
+      const { data, error } = await designQuery.refetch();
+      if (data == null || error != null) {
+        setSaveError(error);
+        return;
+      }
+      await save(forSave, data);
+    } finally {
+      savingOverRef.current = false;
     }
-    await save(forSave, data.revision);
   };
 
   /** Opens the changes made before the layout was saved again, as one change that Undo takes back. */
   const openOlder = () => {
-    if (older == null) return;
-    commit({ ...older.draft, baseRevision: revision });
-    setSkipped(older.skipped);
+    const [first] = waitingOlder;
+    if (first == null) return;
+    const opened = { ...first.draft, baseRevision: revision };
+    setOlder((list) => list.map((o) => (o === first ? { ...o, draft: opened } : o)));
+    commit(opened);
+    setSkipped(first.skipped);
     setFloorIndex(0);
     setFitKey((k) => k + 1);
-    setOlder(null);
   };
 
   const deleteOlder = () => {
-    if (older == null) return;
-    const pictures = localPlanKeys(older.draft);
-    setOlder(null);
-    void Promise.all([
-      deleteDraft(storage, siteKey),
-      ...pictures.map((key) => deletePlanImage(storage, key)),
-    ]).catch((err: unknown) => {
+    const [first, ...rest] = waitingOlder;
+    if (first == null) return;
+    const pictures = withoutPicturesOf(localPlanKeys(first.draft), [
+      ...rest,
+      ...(draft == null ? [] : [{ draft }]),
+    ]);
+    setOlder((list) => list.filter((o) => o !== first));
+    void Promise.all(pictures.map((key) => deletePlanImage(storage, key))).catch((err: unknown) => {
       console.warn('Deleting the layout changes kept in this browser failed', err);
     });
   };
@@ -560,7 +774,7 @@ export function useDesignDraft({
   const reopenFromServer = async (refetch: boolean) => {
     setLocalDirty(false);
     await autosaveRef.current;
-    const pictures = draft == null ? [] : localPlanKeys(draft);
+    const pictures = draft == null ? [] : withoutPicturesOf(localPlanKeys(draft), waitingOlder);
     await Promise.all([
       deleteDraft(storage, siteKey),
       ...pictures.map((key) => deletePlanImage(storage, key)),
@@ -590,7 +804,11 @@ export function useDesignDraft({
   const importFile = async (file: File) => {
     const r = importDraft(await file.text(), siteKey);
     if (!r.ok) {
-      notify(t('layoutDesigner.notice.importFailed', { reason: r.reason }));
+      notify(
+        t('layoutDesigner.notice.importFailed', {
+          reason: t(`layoutDesigner.notice.importReasons.${r.reason}`),
+        }),
+      );
       return;
     }
     setDraft({ ...r.draft, baseRevision: revision });
@@ -621,9 +839,10 @@ export function useDesignDraft({
     skipped,
     warning,
     unreadable,
-    older,
+    older: waitingOlder[0] ?? null,
     commit,
     commitFloor,
+    changeFloor,
     restore,
     travel,
     removeTimelineSteps,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -32,7 +33,11 @@ export function LocalControllerFunctionsPanel({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected, , base] = useLoadedValues<string[]>(
+    parseLocalControllerFunctions(controller.configuredFunctions),
+    undefined,
+    { recordId: editing ? controller.id : 'closed' },
+  );
   const [submitted, setSubmitted] = useState(false);
   const label = (value: string | null): string =>
     value == null
@@ -51,7 +56,7 @@ export function LocalControllerFunctionsPanel({
     mutationFn: (functions: string[]) =>
       api.put<{ functions: string; delivery: FunctionsDelivery | null }>(
         `/v1/local-controllers/${controller.id}/functions`,
-        { functions },
+        { functions, base: { functions: base } },
       ),
     onSuccess: (result) => {
       setEditing(false);
@@ -75,7 +80,6 @@ export function LocalControllerFunctionsPanel({
           onClick={() => {
             save.reset();
             setSubmitted(false);
-            setSelected(parseLocalControllerFunctions(controller.configuredFunctions));
             setEditing(true);
           }}
         />

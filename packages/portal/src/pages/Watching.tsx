@@ -39,7 +39,7 @@ export function Watching(): React.JSX.Element {
   const {
     data: watches,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['portal-station-watches'],

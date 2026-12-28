@@ -316,6 +316,30 @@ describe('OcppServer integration', () => {
       ws.close();
     });
 
+    it('leaves every accepted boot to station.BootAccepted, also one after other messages', async () => {
+      const port = getNextPort();
+      const srv = await startServer(port);
+      const ready = collectReady(srv);
+      const boots: unknown[] = [];
+      srv.getEventBus().subscribe('station.BootAccepted', (event) => {
+        boots.push(event.payload['connectedAt']);
+        return Promise.resolve();
+      });
+
+      const ws = await connectStation(port, 'TEST-BOOT-LATE');
+      const first = waitForMessage(ws);
+      sendCall(ws, 'hb-1', 'Heartbeat', {});
+      await first;
+      expect(boots).toEqual([]);
+      await bootStation(ws);
+      await bootStation(ws);
+      await vi.waitFor(() => {
+        expect(boots).toEqual([expect.any(String), expect.any(String)]);
+      });
+      expect(ready).toEqual(['TEST-BOOT-LATE']);
+      ws.close();
+    });
+
     it('is published once, on the first message of a station that reconnects without a boot', async () => {
       const port = getNextPort();
       const srv = await startServer(port);
@@ -333,6 +357,45 @@ describe('OcppServer integration', () => {
       expect(ready).toEqual(['TEST-READY-RECONNECT']);
       expect(afterBootOf.get('TEST-READY-RECONNECT')).toBe(false);
       ws.close();
+    });
+
+    // A station may reconnect and say nothing until its next heartbeat, 15 minutes later:
+    // the commands queued while it was offline waited that long.
+    it('is published for a station that reconnects and stays silent', async () => {
+      const port = getNextPort();
+      const srv = new OcppServer({ silentReconnectReadyMs: 60 });
+      server = srv;
+      await srv.start({ port, host: '127.0.0.1' });
+      const ready = collectReady(srv);
+
+      const ws = await connectStation(port, 'TEST-READY-SILENT');
+      await vi.waitFor(() => {
+        expect(ready).toEqual(['TEST-READY-SILENT']);
+      });
+      expect(afterBootOf.get('TEST-READY-SILENT')).toBe(false);
+
+      // Its first message later does not announce it again.
+      const reply = waitForMessage(ws);
+      sendCall(ws, 'hb-1', 'Heartbeat', {});
+      await reply;
+      expect(ready).toEqual(['TEST-READY-SILENT']);
+      ws.close();
+    });
+
+    it('is not published for a silent station that left again', async () => {
+      const port = getNextPort();
+      const srv = new OcppServer({ silentReconnectReadyMs: 80 });
+      server = srv;
+      await srv.start({ port, host: '127.0.0.1' });
+      const ready = collectReady(srv);
+
+      const ws = await connectStation(port, 'TEST-READY-GONE');
+      ws.close();
+      await vi.waitFor(() => {
+        expect(srv.getConnectionManager().get('TEST-READY-GONE')).toBeUndefined();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      expect(ready).toEqual([]);
     });
   });
 

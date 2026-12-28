@@ -24,6 +24,7 @@ import { visibleNavEntries, type NavEntry } from '@/navigation/registry';
 import { usePaymentTerminalFeature } from '@/components/payment-terminals/payment-terminal-types';
 import { CloseIconButton } from '@/components/close-icon-button';
 import { AccessRefused } from '@/components/AccessRefused';
+import { OfflineBanner } from '@/components/offline-banner';
 import { routeRefusal, useViewerAccess } from '@/navigation/route-access';
 
 function SidebarContent({
@@ -243,6 +244,7 @@ export function Layout(): React.JSX.Element {
             <span className="text-lg font-bold">{companyName}</span>
           </div>
         </header>
+        <OfflineBanner />
         <main className="flex-1 overflow-auto bg-background px-4 py-4 lg:px-6 lg:py-6">
           {/* Settings > AI shows the same alerts at its top. */}
           {!onAiSettings && <AiAlertsBanner className="mb-4" />}

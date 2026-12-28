@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { focusFirstInvalidOnSubmit } from '@evtivity/lib/focus-invalid';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -610,6 +611,8 @@ describe('Register', () => {
   });
 
   it('moves to the first field that is missing', async () => {
+    // main.tsx installs it for every form.
+    focusFirstInvalidOnSubmit(document);
     mockFeatures({ recaptchaEnabled: false, recaptchaSiteKey: '' });
     await renderPage();
     fill('Long-enough-pass-1');

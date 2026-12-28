@@ -25,6 +25,7 @@ export function installLinks(scn: LinksCtx): void {
     kind: LinkKind,
     id: string,
     flowId: string,
+    still = false,
   ): THREE.Group {
     const g = new THREE.Group();
     // Each turn a short-radius bend of the same tube, core and halo alike (site-layout-link-curve.ts).
@@ -45,7 +46,8 @@ export function installLinks(scn: LinksCtx): void {
     const color = kind === 'station' ? SCENE_COLORS.linkStation : SCENE_COLORS.linkFeeder;
     const flow = scn.flowTexture();
     flow.repeat.set(Math.max(1, length / 3), 1);
-    scn.flowTextures.push(flow);
+    // The frame loop moves the light of these.
+    if (!still) scn.flowTextures.push(flow);
     const core = new THREE.Mesh(
       scn.track(linkTubeGeometry(line, kind === 'station' ? 0.035 : 0.05)),
       scn.track(
@@ -79,7 +81,7 @@ export function installLinks(scn: LinksCtx): void {
     }
     g.add(halo, core);
     const radius = kind === 'station' ? 0.035 : 0.05;
-    const entry: LinkMeshes = { core, halo, line, radius, kind, flowId, step: -1 };
+    const entry: LinkMeshes = { core, halo, line, radius, kind, flowId, still, step: -1 };
     scn.linkMeshes.set(id, entry);
     styleLink(entry, scn.linkFlow.get(flowId) ?? null);
     return g;
@@ -87,10 +89,15 @@ export function installLinks(scn: LinksCtx): void {
   scn.buildLink = buildLink;
 
   // The live flow of a link: brightness and thickness grow with the power.
-  // Without load data (null) the link keeps its plain look. Thickness changes
+  // Without load data (null) the link keeps its plain look, a battery or canopy that
+  // gives nothing (`still`) the look of no power. Thickness changes
   // in steps of a tenth, so a small change rebuilds no geometry.
   function styleLink(entry: LinkMeshes, flow: number | null): void {
-    const step = flow == null ? -1 : Math.round(Math.min(1, Math.max(0, flow)) * 10);
+    const step = entry.still
+      ? 0
+      : flow == null
+        ? -1
+        : Math.round(Math.min(1, Math.max(0, flow)) * 10);
     if (step === entry.step) return;
     entry.step = step;
     const level = step < 0 ? 0.5 : step / 10;

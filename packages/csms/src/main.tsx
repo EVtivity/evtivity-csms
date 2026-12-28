@@ -10,10 +10,12 @@ import '@fontsource/inter/600.css';
 import '@fontsource/inter/700.css';
 import './index.css';
 import { i18nReady } from './i18n';
+import { focusFirstInvalidOnSubmit } from '@evtivity/lib/focus-invalid';
 import { App } from './App';
 import { applyStartupAppearance } from './lib/theme';
 
 applyStartupAppearance();
+focusFirstInvalidOnSubmit(document);
 
 const root = document.getElementById('root');
 if (root == null) {

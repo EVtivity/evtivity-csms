@@ -192,7 +192,7 @@ describe('stationScreenWelcome', () => {
   });
 });
 
-describe('default bodies keep related text on one line (owner decision 2026-12-15)', () => {
+describe('default bodies keep related text on one line', () => {
   const full = {
     companyName: 'EVtivity',
     brandLine: 'ACME',

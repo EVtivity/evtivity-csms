@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -35,7 +36,7 @@ export function ForgotPassword(): React.JSX.Element {
     const errors: Record<string, string> = {};
     if (email.trim() === '') {
       errors.email = t('validation.required');
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    } else if (!isEmailAddress(email.trim())) {
       errors.email = t('validation.email');
     }
     return errors;

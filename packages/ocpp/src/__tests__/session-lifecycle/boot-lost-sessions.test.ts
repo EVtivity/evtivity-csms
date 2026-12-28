@@ -1,11 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { BOOT_TRANSACTION_RUNNING_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { describe, it, expect } from 'vitest';
 import {
   BOOT_LOST_END_REASON,
   BOOT_LOST_GRACE_SECONDS,
-  BOOT_TRANSACTION_RUNNING_STATUSES,
   bootElapsedSeconds,
 } from '../../server/session-lifecycle/boot-lost-sessions.js';
 
@@ -38,7 +38,7 @@ describe('boot check rules', () => {
     ]);
     // No transaction (Preparing, Finishing) or nothing said about one (2.x Occupied).
     for (const status of ['preparing', 'finishing', 'occupied', 'available', 'reserved']) {
-      expect(BOOT_TRANSACTION_RUNNING_STATUSES.has(status)).toBe(false);
+      expect(isStatusIn(BOOT_TRANSACTION_RUNNING_STATUSES, status)).toBe(false);
     }
   });
 

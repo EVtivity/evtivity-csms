@@ -203,7 +203,7 @@ describe('withDelegatedZones (safety spec 10.6)', () => {
     expect(roots[0]?.children[0]?.children[0]?.stations[0]?.maxStackLevel).toBe(1);
   });
 
-  it('declares amps only, so a refused budget is sent again in A (owner decision 2026-12-16)', () => {
+  it('declares amps only, so a refused budget is sent again in A', () => {
     const { roots } = withDelegatedZones(tree(), [zone()], 1_000);
     const lc = roots[0]?.children[0]?.children[0]?.stations[0];
     expect(lc?.supportedRateUnits).toEqual(['A']);

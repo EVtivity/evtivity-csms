@@ -11,7 +11,7 @@
 import type postgres from 'postgres';
 import type { InsightScope, InsightScopeCounts } from '@evtivity/lib/ai-insights';
 import { client } from '../config.js';
-import { stationAvailabilitySql } from './station-status.js';
+import { stationAvailabilitySql } from '@evtivity/lib/charger-status/sql';
 import { operatorStationSql } from './conformance-stations.js';
 
 export interface InsightScopeInput {

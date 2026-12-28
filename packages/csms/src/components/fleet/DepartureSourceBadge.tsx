@@ -23,7 +23,7 @@ export function DepartureSourceBadge({
       // A long system name wraps: a pill would cut its lines at the corners. The fixed names
       // are one short word and stay whole.
       className={cn(
-        'max-w-full rounded-md normal-case',
+        'max-w-full rounded-md',
         depot ? 'whitespace-normal wrap-anywhere' : 'whitespace-nowrap',
       )}
       data-testid={depot ? 'depot-system-badge' : 'departure-source-badge'}

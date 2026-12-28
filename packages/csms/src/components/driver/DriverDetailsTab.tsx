@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { timezoneLabel } from '@evtivity/lib/timezone-options';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -10,10 +11,11 @@ import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { LANGUAGES, LanguageSelect } from '@/components/ui/language-select';
 import { DistanceUnitSelect, useDistanceUnitLabel } from '@/components/ui/distance-unit-select';
-import { TimezoneSelect, timezoneLabel } from '@/components/ui/timezone-select';
+import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { MfaResetPanel } from '@/components/user/MfaResetPanel';
@@ -67,22 +69,55 @@ export interface DriverDetailsTabProps {
   timezone: string;
 }
 
+function driverForm(driver: Driver) {
+  return {
+    firstName: driver.firstName,
+    lastName: driver.lastName,
+    email: driver.email ?? '',
+    phone: driver.phone ?? '',
+    language: driver.language,
+    distanceUnit: driver.distanceUnit ?? 'miles',
+    driverTimezone: driver.timezone ?? 'America/New_York',
+    isActive: driver.isActive,
+  };
+}
+
+function driverBody(form: ReturnType<typeof driverForm>) {
+  return {
+    firstName: form.firstName,
+    lastName: form.lastName,
+    // An emptied field removes the stored value.
+    email: form.email.trim() !== '' ? form.email.trim() : null,
+    phone: form.phone.trim() !== '' ? form.phone.trim() : null,
+    language: form.language,
+    distanceUnit: form.distanceUnit,
+    timezone: form.driverTimezone,
+    isActive: form.isActive,
+  };
+}
+
 export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const canWrite = useHasPermission('drivers:write');
   const distanceUnitLabel = useDistanceUnitLabel();
 
   const [editing, setEditing] = useState(false);
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [language, setLanguage] = useState('en');
-  const [distanceUnit, setDistanceUnit] = useState('miles');
-  const [driverTimezone, setDriverTimezone] = useState('America/New_York');
-  const [isActive, setIsActive] = useState(true);
+  const [form, setForm, , base] = useLoadedValues(driverForm(driver), undefined, {
+    recordId: editing ? driver.id : 'closed',
+  });
+  const { firstName, lastName, email, phone, language, distanceUnit, driverTimezone, isActive } =
+    form;
+  const setField = fieldSetter(setForm);
+  const setFirstName = setField('firstName');
+  const setLastName = setField('lastName');
+  const setEmail = setField('email');
+  const setPhone = setField('phone');
+  const setLanguage = setField('language');
+  const setDistanceUnit = setField('distanceUnit');
+  const setDriverTimezone = setField('driverTimezone');
+  const setIsActive = setField('isActive');
   const [reactivateTokenIds, setReactivateTokenIds] = useState<ReadonlySet<string>>(new Set());
   const canWriteTokens = useHasPermission('tokens:write');
   const [hasSubmittedEdit, setHasSubmittedEdit] = useState(false);
@@ -111,14 +146,6 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
   const emailRequired = driver.portalAccess?.status === 'active';
 
   function startEdit(): void {
-    setFirstName(driver.firstName);
-    setLastName(driver.lastName);
-    setEmail(driver.email ?? '');
-    setPhone(driver.phone ?? '');
-    setLanguage(driver.language);
-    setDistanceUnit(driver.distanceUnit ?? 'miles');
-    setDriverTimezone(driver.timezone ?? 'America/New_York');
-    setIsActive(driver.isActive);
     // Chosen for a reactivation, never by an edit of a driver who is active already.
     setReactivateTokenIds(
       new Set(driver.isActive ? [] : (driver.tokensRevokedWithDriver ?? []).map((r) => r.id)),
@@ -163,29 +190,12 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
     e.preventDefault();
     setHasSubmittedEdit(true);
     if (Object.keys(editErrors).length > 0) return;
-    const trimmedEmail = email.trim();
-    const trimmedPhone = phone.trim();
+    const edited = changedFields(driverBody(form), driverBody(base));
+    const reactivates = offersTokens && reactivateTokenIds.size > 0;
     updateMutation.mutate({
-      firstName,
-      lastName,
-      // An emptied field removes the stored value; a field left empty sends nothing.
-      ...(trimmedEmail !== ''
-        ? { email: trimmedEmail }
-        : driver.email != null
-          ? { email: null }
-          : {}),
-      ...(trimmedPhone !== ''
-        ? { phone: trimmedPhone }
-        : driver.phone != null
-          ? { phone: null }
-          : {}),
-      language,
-      distanceUnit,
-      timezone: driverTimezone,
-      isActive,
-      ...(offersTokens && reactivateTokenIds.size > 0
-        ? { reactivateTokenIds: [...reactivateTokenIds] }
-        : {}),
+      ...edited,
+      // The tokens come back only with the driver.
+      ...(reactivates ? { isActive, reactivateTokenIds: [...reactivateTokenIds] } : {}),
     });
   }
 
@@ -347,7 +357,7 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
             </DescriptionItem>
             {driver.timezone != null && (
               <DescriptionItem label={t('drivers.timezone')}>
-                {timezoneLabel(driver.timezone)}
+                {timezoneLabel(driver.timezone, i18n.language)}
               </DescriptionItem>
             )}
             {driver.distanceUnit != null && (

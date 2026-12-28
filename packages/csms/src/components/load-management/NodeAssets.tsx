@@ -14,9 +14,7 @@ export function NodeAssets({ assets }: { assets: NodeEnergyAsset[] }): React.JSX
     <div className="flex flex-wrap gap-1.5">
       {assets.map((asset) => (
         <Tooltip key={asset.id} content={t(supplyStateKey(asset.supply.state))}>
-          <Badge className="normal-case" variant={supplyStateVariant(asset.supply.state)}>
-            {asset.name}
-          </Badge>
+          <Badge variant={supplyStateVariant(asset.supply.state)}>{asset.name}</Badge>
         </Tooltip>
       ))}
     </div>

@@ -64,3 +64,21 @@ export const PAYMENT_TERMINAL_MODELS = Object.freeze({
 export function terminalModelHasDisplay(model: string | null | undefined): boolean {
   return model !== 'VP7200';
 }
+
+/** The states of a terminal payment (`payment_terminal_transactions.state`). */
+export const TERMINAL_TXN_STATES = [
+  'requested',
+  'presenting',
+  'authorized',
+  'declined',
+  'expired',
+  'capture_requested',
+  'captured',
+  'void_requested',
+  'voided',
+  'refund_pending',
+  'partially_refunded',
+  'refunded',
+  'failed',
+] as const;
+export type TerminalTxnState = (typeof TERMINAL_TXN_STATES)[number];

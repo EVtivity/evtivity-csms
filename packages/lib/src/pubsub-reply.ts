@@ -87,6 +87,8 @@ export async function awaitPubSubReply<T extends { commandId: string }>(
 
       pubsub
         .subscribe(options.replyChannel, (raw: string) => {
+          // Every waiter sees every reply of the channel: parse only its own.
+          if (!raw.includes(options.commandId)) return;
           const parsed = tryParseJson(raw) as T | null | undefined;
           if (parsed == null || typeof parsed !== 'object') return;
           if (settled || parsed.commandId !== options.commandId) return;

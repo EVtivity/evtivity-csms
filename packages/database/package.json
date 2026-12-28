@@ -16,7 +16,7 @@
   "scripts": {
     "build": "node ../../scripts/tsc.mjs -b",
     "generate": "node --import tsx ../../node_modules/drizzle-kit/bin.cjs generate && node ../../scripts/check-migrations.mjs --fix-last",
-    "migrate": "node --env-file-if-exists=../../.env ../../scripts/run-migrations.mjs && node --env-file-if-exists=../../.env ../../scripts/verify-migrations-applied.mjs && node --env-file-if-exists=../../.env --import=tsx/esm src/sync-admin-permissions.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/convert-site-layouts.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/convert-stored-values.ts",
+    "migrate": "node --env-file-if-exists=../../.env ../../scripts/run-migrations.mjs && node --env-file-if-exists=../../.env ../../scripts/verify-migrations-applied.mjs && node --env-file-if-exists=../../.env --import=tsx/esm src/sync-admin-permissions.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/convert-site-layouts.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/convert-stored-values.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/sync-carbon-regions.ts",
     "convert:site-layouts": "node --env-file-if-exists=../../.env --import=tsx/esm src/convert-site-layouts.ts",
     "seed": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed.ts",
     "seed:admin": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-admin.ts",

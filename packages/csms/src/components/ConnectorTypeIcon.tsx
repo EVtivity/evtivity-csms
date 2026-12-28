@@ -8,7 +8,7 @@
 // shows only its icon, in the connector status color), else the text color.
 // The Stations list keeps its own icons (`*ListIcon`).
 
-import { statusIconColor } from '@/lib/chart-theme';
+import { statusIconColor } from '@evtivity/lib/charger-status';
 import { useDarkTheme } from '@/hooks/use-dark-theme';
 import { CONNECTOR_ICONS } from './connector-icons/connector-icon-of';
 import type { ConnectorIconSize } from '@evtivity/lib/connector-faces';

@@ -80,7 +80,11 @@ function storedKeys(): Record<string, unknown> {
   };
 }
 
+/** What GET /v1/settings answers when the save reads it. */
+let storedNow: Record<string, unknown> = {};
+
 function renderStorage(settings: Record<string, unknown>, search = '?sub=storage'): void {
+  storedNow = settings;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // useTab builds the next URL from window.location, so it starts at the same address.
   window.history.replaceState({}, '', `/settings${search}`);
@@ -126,7 +130,13 @@ function lastBody(): Record<string, unknown> {
 /** GET /v1/users/me/mfa answers these proof kinds; other GETs answer {}. */
 function proofKinds(kinds: string[]): void {
   apiMock.get.mockImplementation((url: string) =>
-    Promise.resolve(url === '/v1/users/me/mfa' ? { factorProofKinds: kinds, mfaMethod: null } : {}),
+    Promise.resolve(
+      url === '/v1/users/me/mfa'
+        ? { factorProofKinds: kinds, mfaMethod: null }
+        : url === '/v1/settings'
+          ? storedNow
+          : {},
+    ),
   );
 }
 
@@ -236,6 +246,20 @@ describe('Amazon S3 tab', () => {
       expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/s3', {
         provider: 's3',
         bucket: 'my-bucket',
+        region: 'eu-central-1',
+      });
+    });
+  });
+
+  it('keeps the bucket another person changed while the page was open', async () => {
+    renderStorage(AWS_SETTINGS);
+    storedNow = { ...AWS_SETTINGS, 's3.bucket': 'their-bucket' };
+    type('aws', 'region', 'eu-central-1');
+    save('aws');
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/s3', {
+        provider: 's3',
+        bucket: 'their-bucket',
         region: 'eu-central-1',
       });
     });

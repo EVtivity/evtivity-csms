@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { RESERVATION_CANCEL_REASONS } from '@evtivity/lib/reservation-cancel-cause';
+import { VEHICLE_YEAR_PATTERN } from '@evtivity/lib/vehicle-year';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { eq, ne, and, or, ilike, sql, desc, asc } from 'drizzle-orm';
@@ -379,15 +381,7 @@ const driverReservationItem = z
       .nullable()
       .describe('Actor who cancelled (driver/operator/system)'),
     cancelReason: z
-      .enum([
-        'driver_initiated',
-        'operator_manual',
-        'expired_no_show',
-        'station_rejected_occupied',
-        'station_rejected_other',
-        'station_offline_at_activation',
-        'system_cleanup',
-      ])
+      .enum(RESERVATION_CANCEL_REASONS)
       .nullable()
       .describe('Typed cancel reason enum value'),
     cancelNote: z.string().max(500).nullable().describe('Operator-provided free-text note'),
@@ -545,11 +539,7 @@ const vehicleItem = z
     driverId: z.string().describe('Owning driver identifier'),
     make: z.string().max(100).nullable().describe('Vehicle make (e.g. Tesla, BMW)'),
     model: z.string().max(100).nullable().describe('Vehicle model (e.g. Model 3, i4)'),
-    year: z
-      .string()
-      .regex(/^\d{4}$/)
-      .nullable()
-      .describe('Model year (4-digit)'),
+    year: z.string().regex(VEHICLE_YEAR_PATTERN).nullable().describe('Model year (4-digit)'),
     licensePlate: z.string().max(20).nullable().describe('Vehicle license plate'),
     ...vehicleAppearanceItemFields,
     ...vehicleBatteryItemFields,
@@ -616,11 +606,7 @@ const vehicleIdFields = {
 const createVehicleBody = z.object({
   make: z.string().min(1).max(100).describe('Vehicle make (e.g. Tesla, BMW)'),
   model: z.string().min(1).max(100).describe('Vehicle model (e.g. Model 3, i4)'),
-  year: z
-    .string()
-    .regex(/^\d{4}$/)
-    .optional()
-    .describe('Model year (4-digit)'),
+  year: z.string().regex(VEHICLE_YEAR_PATTERN).optional().describe('Model year (4-digit)'),
   licensePlate: z.string().max(20).optional().describe('License plate number'),
   ...vehicleAppearanceBodyFields,
   ...vehicleBatteryBodyFields,
@@ -634,7 +620,7 @@ const updateVehicleBody = z.object({
   model: z.string().min(1).max(100).optional(),
   year: z
     .string()
-    .regex(/^\d{4}$/)
+    .regex(VEHICLE_YEAR_PATTERN)
     .nullable()
     .optional()
     .describe('Model year (4-digit). Null removes it.'),
@@ -857,7 +843,7 @@ export function driverRoutes(app: FastifyInstance): void {
         params: zodSchema(driverParams),
         response: {
           200: itemResponse(portalInviteItem),
-          400: errorWith('Driver has no email address', [ERROR_CODES.EMAIL_REQUIRED]),
+          400: errorWith('Driver has no email address', [ERROR_CODES.DRIVER_EMAIL_REQUIRED]),
           404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
           409: errorWith('Driver is inactive or already has portal access', [
             ERROR_CODES.DRIVER_INACTIVE,
@@ -1821,6 +1807,40 @@ export function driverRoutes(app: FastifyInstance): void {
         .describe('Make/model pairs, optionally filtered by ?make='),
     })
     .loose();
+
+  const knownVehicleIdQuery = z.object({
+    value: z.string().min(1).max(255).describe('VIN or EVCCID as a station would send it'),
+  });
+
+  app.get(
+    '/vehicles/known-id',
+    {
+      // The Simulate tab asks before it sends the value from a simulated station.
+      onRequest: [authorize('drivers:read', 'stations:write')],
+      schema: {
+        tags: ['Drivers'],
+        summary: 'Whether a vehicle of a driver holds a vehicle ID',
+        operationId: 'isKnownVehicleId',
+        security: [{ bearerAuth: [] }],
+        querystring: zodSchema(knownVehicleIdQuery),
+        response: {
+          200: itemResponse(
+            z
+              .object({
+                known: z
+                  .boolean()
+                  .describe('Whether a vehicle holds the value as its VIN or EVCCID'),
+              })
+              .loose(),
+          ),
+        },
+      },
+    },
+    async (request) => {
+      const { value } = request.query as z.infer<typeof knownVehicleIdQuery>;
+      return { known: await vehicleService.isKnownVehicleId(value) };
+    },
+  );
 
   app.get(
     '/vehicles/lookup',

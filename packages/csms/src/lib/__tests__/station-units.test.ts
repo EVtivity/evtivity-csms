@@ -58,7 +58,8 @@ describe('unitStatus', () => {
     expect(unitStatus(['available', 'faulted'], ok)).toBe('faulted');
     expect(unitStatus([], ok)).toBe('unknown');
     expect(unitStatus(['available', 'available'], ok)).toBe('available');
-    expect(unitStatus(['available', 'unavailable'], ok)).toBe('unavailable');
+    expect(unitStatus(['available', 'unavailable'], ok)).toBe('available');
+    expect(unitStatus(['unavailable', 'unavailable'], ok)).toBe('unavailable');
   });
 
   it('keeps a connector fault of another unit out of this unit', () => {

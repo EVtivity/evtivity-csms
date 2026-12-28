@@ -13,7 +13,11 @@ import type { FastifyInstance } from 'fastify';
 const { state, writer, siteIdsMock, hierarchyMock, configMock } = vi.hoisted(() => {
   class LoadTreeValidationError extends Error {
     public readonly field: string;
-    constructor(message: string, field: string) {
+    constructor(
+      message: string,
+      field: string,
+      public readonly refusal?: { code: string; values?: Record<string, string> },
+    ) {
       super(message);
       this.field = field;
     }
@@ -317,6 +321,7 @@ describe('energy asset routes', () => {
       new writer.LoadTreeValidationError(
         'A connected battery that may charge from the grid needs a maximum charge power or an inverter rating',
         'maxChargeKw',
+        { code: 'ENERGY_ASSET_CHARGE_POWER_REQUIRED' },
       ),
     );
     const res = await app.inject({
@@ -327,7 +332,7 @@ describe('energy asset routes', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual(
-      expect.objectContaining({ code: 'VALIDATION_ERROR', field: 'maxChargeKw' }),
+      expect.objectContaining({ code: 'ENERGY_ASSET_CHARGE_POWER_REQUIRED', field: 'maxChargeKw' }),
     );
   });
 
@@ -363,7 +368,6 @@ describe('energy asset routes', () => {
       {
         siteId: SITE,
         assetId: 'ena_bat',
-        existing: batteryRow,
         set: { connectionPanelId: null, inverterKw: null },
       },
       caller,

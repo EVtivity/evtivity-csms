@@ -175,7 +175,7 @@ export function SiteFleetReadinessTab({
         }
         bodyClassName="space-y-4"
         isLoading={query.isLoading}
-        isError={query.isError}
+        isError={query.isLoadingError}
         onRetry={() => {
           void query.refetch();
         }}
@@ -209,6 +209,11 @@ export function SiteFleetReadinessTab({
             {t('sites.fleetReadiness.unidentifiedHint', {
               count: view.unidentifiedSessions.length,
             })}
+            {/* The button that assigns one shows only with the permission. */}
+            {canAssign &&
+              ` ${t('sites.fleetReadiness.unidentifiedAssign', {
+                count: view.unidentifiedSessions.length,
+              })}`}
           </InfoNote>
         )}
 
@@ -285,6 +290,7 @@ export function SiteFleetReadinessTab({
                         d.predictedMaxReadyAt != null && (
                           <div className="text-xs text-muted-foreground">
                             {t('fleets.departures.predictedMaxReady', {
+                              max: `${formatNumber(d.targetSocMaxPercent ?? 100, 0)}%`,
                               time: formatDepotTime(d.predictedMaxReadyAt, timezone),
                             })}
                           </div>
@@ -342,7 +348,7 @@ export function SiteFleetReadinessTab({
         )}
       </TabPanel>
 
-      {view != null && view.unidentifiedSessions.length > 0 && (
+      {view != null && view.unidentifiedSessions.length > 0 && !cancelledView && (
         <TabPanel
           title={t('sites.fleetReadiness.unidentifiedTitle')}
           description={t('sites.fleetReadiness.unidentifiedDescription')}

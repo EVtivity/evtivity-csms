@@ -145,6 +145,16 @@ const saveBody = z.object({
     .regex(SHA256)
     .nullable()
     .describe('SHA-256 of a letterhead uploaded through the letterhead routes, or null for none'),
+  base: z
+    .object({
+      name: z.string().max(100).optional().describe('The name the caller loaded'),
+      document: z.record(z.string(), z.unknown()).describe('The document the caller loaded'),
+      letterheadSha256: z.string().nullable().describe('The letterhead the caller loaded'),
+    })
+    .optional()
+    .describe(
+      'What the caller loaded. With it only the differences from it are saved, on top of the current revision, so what somebody else saved meanwhile stays. Left out, the body replaces the template',
+    ),
 });
 
 const numberingBody = z.object({
@@ -415,7 +425,8 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
     '/invoice-templates/:id',
     {
       onRequest: [authorize('settings.invoiceTemplates:write')],
-      bodyLimit: 2 * INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES,
+      // The document, and the one the caller loaded (`base`).
+      bodyLimit: 4 * INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES,
       schema: {
         tags: ['Invoices'],
         summary: 'Save an invoice template (appends a revision)',
@@ -443,6 +454,7 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
             ...(body.name != null ? { name: body.name } : {}),
             document: body.document,
             letterheadSha256: body.letterheadSha256,
+            ...(body.base != null ? { base: body.base } : {}),
           },
           getAuditActor(request),
         );

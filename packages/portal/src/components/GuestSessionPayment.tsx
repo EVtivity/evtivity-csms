@@ -12,7 +12,7 @@ import { useToast } from '@/components/ui/toast';
 import { CancelButton } from '@/components/cancel-button';
 import { EmailField } from '@/components/EmailField';
 import { api } from '@/lib/api';
-import { isEmailAddress } from '@/lib/email-address';
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/utils';
 
@@ -132,7 +132,7 @@ export function GuestReceiptEmail({
     );
   }
   return (
-    <form className="space-y-3" onSubmit={(e) => void save(e)}>
+    <form noValidate className="space-y-3" onSubmit={(e) => void save(e)}>
       {error !== '' && <SaveError>{error}</SaveError>}
       <FormField
         id="receipt-email"

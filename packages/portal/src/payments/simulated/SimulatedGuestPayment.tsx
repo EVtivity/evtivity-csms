@@ -60,7 +60,7 @@ export function SimulatedGuestPayment({
   }
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       {error !== '' && <SaveError>{error}</SaveError>}
       <SimulatedCardFields form={form} disabled={loading} />
       <p className="text-xs text-muted-foreground">

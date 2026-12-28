@@ -19,7 +19,7 @@ export interface CompanyCurrencyState {
 export function useCompanyCurrency(): CompanyCurrencyState {
   const {
     data: branding,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['branding'],

@@ -4,33 +4,8 @@
 // Whether a vehicle is plugged in at a connector of the site layout: the 3D view keeps the car
 // on its cable until the connector is unplugged, also after a fault ended the session.
 
+import { DOWN_STATUSES, PLUGGED_IN_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { client } from '@evtivity/database';
-
-/**
- * Connector statuses that report a cable in the connector (OCPP 1.6 Preparing to Finishing,
- * 2.x Occupied and the chargingState values).
- */
-export const PLUGGED_CONNECTOR_STATUSES: ReadonlySet<string> = new Set([
-  'occupied',
-  'charging',
-  'preparing',
-  'suspended_ev',
-  'suspended_evse',
-  'finishing',
-  'idle',
-  'discharging',
-  'ev_connected',
-]);
-
-/**
- * Statuses that say nothing about the cable: a fault, or the outage a station or operator
- * reports. The station keeps the cable state it had before.
- */
-const DOWN_STATUSES: ReadonlySet<string> = new Set(['faulted', 'unavailable']);
-
-export function isDownConnectorStatus(status: string): boolean {
-  return DOWN_STATUSES.has(status);
-}
 
 /** One `port_status_log` row of a connector, newest first. */
 export interface PortStatusRow {
@@ -45,8 +20,8 @@ export interface PortStatusRow {
  */
 export function statusBeforeDown(rows: ReadonlyArray<PortStatusRow>): string | null {
   for (const row of rows) {
-    if (!DOWN_STATUSES.has(row.newStatus)) return row.newStatus;
-    if (row.previousStatus != null && !DOWN_STATUSES.has(row.previousStatus)) {
+    if (!isStatusIn(DOWN_STATUSES, row.newStatus)) return row.newStatus;
+    if (row.previousStatus != null && !isStatusIn(DOWN_STATUSES, row.previousStatus)) {
       return row.previousStatus;
     }
   }
@@ -64,11 +39,11 @@ export function connectorPluggedIn(input: {
   statusBeforeDown: string | null;
 }): boolean {
   if (input.hasActiveSession) return true;
-  if (PLUGGED_CONNECTOR_STATUSES.has(input.status)) return true;
+  if (isStatusIn(PLUGGED_IN_STATUSES, input.status)) return true;
   return (
-    DOWN_STATUSES.has(input.status) &&
+    isStatusIn(DOWN_STATUSES, input.status) &&
     input.statusBeforeDown != null &&
-    PLUGGED_CONNECTOR_STATUSES.has(input.statusBeforeDown)
+    isStatusIn(PLUGGED_IN_STATUSES, input.statusBeforeDown)
   );
 }
 

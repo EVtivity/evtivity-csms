@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
-import { eq, and, inArray, isNotNull } from 'drizzle-orm';
+import { eq, and, inArray, isNotNull, isNull } from 'drizzle-orm';
 import {
   db,
   connectors,
@@ -30,12 +30,15 @@ import { evseDefaultViews, type UnboundLimitReason } from '@evtivity/load-rules/
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 import { buildEvseDefaultProfile } from '@evtivity/load-rules/evse-limit-profiles';
-import { stationChargingKind } from '@evtivity/lib/connector-power';
+import { hasKnownAcEvse } from '@evtivity/load-rules/load-management-rate-units';
 import {
   stationConnectedParts,
   type StationConnectedParts,
 } from '@evtivity/services/load-management-site-status';
-import { type HierarchyNode } from '@evtivity/load-rules/load-management-model';
+import {
+  type HierarchyNode,
+  type StationPowerInfo,
+} from '@evtivity/load-rules/load-management-model';
 import { continuousLoadItem } from './continuous-load-schema.js';
 import { config as apiConfig } from './config.js';
 import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
@@ -249,6 +252,11 @@ const liveSessionItem = z
     paused: z
       .boolean()
       .describe('Load management holds the session at 0 A (0 W on DC) because the cars do not fit'),
+    waiting: z
+      .boolean()
+      .describe(
+        'The session is held at 0 A (0 W on DC) until the stations on its supply confirm the limits sent to them; false for a paused session',
+      ),
     pauseHeldUntil: z
       .string()
       .nullable()
@@ -289,9 +297,18 @@ const loadStationItem = z
   .object({
     id: z.string().describe('Station identifier'),
     stationId: z.string().describe('OCPP station ID'),
+    circuitId: z
+      .string()
+      .nullable()
+      .describe(
+        'Circuit the station is on; null when it is on none, so load management does not limit it',
+      ),
     chargingKind: z
       .enum(['ac', 'dc'])
-      .describe('Charging kind of the station, from its in-service connectors'),
+      .nullable()
+      .describe(
+        'Charging kind of the station, from its in-service connectors; null while no connector has a type',
+      ),
     limitAppliedAt: z
       .string()
       .nullable()
@@ -754,29 +771,40 @@ function hierarchyStations(nodes: readonly HierarchyNode[]): HierarchyStation[] 
   return nodes.flatMap((node) => [...node.stations, ...hierarchyStations(node.children)]);
 }
 
+/** DC with a DC EVSE, else AC with a typed AC connector; null while no connector has a type. */
+export function shownChargingKind(
+  station: Pick<StationPowerInfo, 'hasDcEvse' | 'stationEvses'>,
+): 'ac' | 'dc' | null {
+  if (station.hasDcEvse === true) return 'dc';
+  return hasKnownAcEvse(station) ? 'ac' : null;
+}
+
 /** Connected kW of each station of the tree, its Station Units held to their budgets. */
 export async function connectedKwByStation(nodes: readonly HierarchyNode[]): Promise<{
   connected: Map<string, number>;
   parts: Map<string, StationConnectedParts>;
-  kinds: Map<string, 'ac' | 'dc'>;
 }> {
   const stations = new Map(hierarchyStations(nodes).map((s) => [s.id, s]));
   const connected = new Map<string, number>();
   const parts = new Map<string, StationConnectedParts>();
-  const kinds = new Map<string, 'ac' | 'dc'>();
-  if (stations.size === 0) return { connected, parts, kinds };
+  if (stations.size === 0) return { connected, parts };
   const rows = await db
     .select({
       stationId: evses.stationId,
       evseDbId: evses.id,
       evseNumber: evses.evseId,
       unitId: evses.unitId,
-      connectorType: connectors.connectorType,
       maxPowerKw: connectors.maxPowerKw,
     })
     .from(connectors)
     .innerJoin(evses, eq(connectors.evseId, evses.id))
-    .where(inArray(evses.stationId, [...stations.keys()]));
+    .where(
+      and(
+        inArray(evses.stationId, [...stations.keys()]),
+        isNull(evses.retiredAt),
+        isNull(connectors.retiredAt),
+      ),
+    );
   for (const [id, station] of stations) {
     const stationRows = rows.filter((r) => r.stationId === id);
     if (stationRows.length === 0) continue;
@@ -788,9 +816,8 @@ export async function connectedKwByStation(nodes: readonly HierarchyNode[]): Pro
     );
     connected.set(id, stationParts.totalKw);
     parts.set(id, stationParts);
-    kinds.set(id, stationChargingKind(stationRows));
   }
-  return { connected, parts, kinds };
+  return { connected, parts };
 }
 
 /**

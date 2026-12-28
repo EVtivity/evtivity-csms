@@ -851,7 +851,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/panels/:panelId/circuits',
     'loadManagement:write',
     (f) => `${sit(f)}/panels/${f.panel}/circuits`,
-    'PANEL_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Circuit X', breakerRatingAmps: 20 }),
       mixed: [
@@ -875,7 +875,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/panels/:panelId/circuits/:circuitId',
     'loadManagement:write',
     (f) => `${sit(f)}/panels/${f.panel}/circuits/${f.circuit}`,
-    'CIRCUIT_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Renamed' }),
       mixed: [
@@ -892,7 +892,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/panels/:panelId/circuits/:circuitId',
     'loadManagement:write',
     (f) => `${sit(f)}/panels/${f.panel}/circuits/${f.circuit}`,
-    'CIRCUIT_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       mixed: [
         {
@@ -907,7 +907,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/stations/:stationId/circuit',
     'loadManagement:write',
     (f) => `${sit(f)}/stations/${f.station}/circuit`,
-    'STATION_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: (f) => ({ circuitId: f.circuit }),
       mixed: [
@@ -2064,7 +2064,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/stations/:stationId/load-priority',
     'loadManagement:write',
     (f) => `${sit(f)}/stations/${f.station}/load-priority`,
-    'STATION_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ loadPriority: 2 }),
       mixed: [
@@ -2081,7 +2081,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/stations/:stationId/load-min-power',
     'loadManagement:write',
     (f) => `${sit(f)}/stations/${f.station}/load-min-power`,
-    'STATION_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ loadMinPowerKw: 4 }),
       mixed: [
@@ -2098,7 +2098,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/stations/:stationId/load-limit-method',
     'loadManagement:write',
     (f) => `${sit(f)}/stations/${f.station}/load-limit-method`,
-    'STATION_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ method: 'evse_defaults_l0' }),
       mixed: [
@@ -2115,7 +2115,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/stations/:stationId/load-balancing-mode',
     'loadManagement:write',
     (f) => `${sit(f)}/stations/${f.station}/load-balancing-mode`,
-    'STATION_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ mode: 'evse' }),
       mixed: [
@@ -2132,7 +2132,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/stations/:stationId/load-limit-settings',
     'loadManagement:write',
     (f) => `${sit(f)}/stations/${f.station}/load-limit-settings`,
-    'STATION_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ mode: 'evse', method: 'evse_defaults_l0' }),
       mixed: [
@@ -2701,7 +2701,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/panels/:panelId',
     'loadManagement:read',
     (f) => `${sit(f)}/panels/${f.panel}`,
-    'PANEL_NOT_FOUND',
+    'SITE_NOT_FOUND',
     { mixed: [{ url: (a, f) => `/sites/${a.site}/panels/${f.panel}`, code: 'PANEL_NOT_FOUND' }] },
   ),
   s(
@@ -2709,7 +2709,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/panels/:panelId',
     'loadManagement:write',
     (f) => `${sit(f)}/panels/${f.panel}`,
-    'PANEL_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Renamed' }),
       mixed: [
@@ -2726,7 +2726,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/panels/:panelId',
     'loadManagement:write',
     (f) => `${sit(f)}/panels/${f.panel}`,
-    'PANEL_NOT_FOUND',
+    'SITE_NOT_FOUND',
   ),
 
   // transformers
@@ -2750,7 +2750,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/transformers/:transformerId',
     'loadManagement:write',
     (f) => `${sit(f)}/transformers/${f.transformer}`,
-    'TRANSFORMER_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Renamed' }),
       mixed: [
@@ -2767,7 +2767,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/transformers/:transformerId',
     'loadManagement:write',
     (f) => `${sit(f)}/transformers/${f.transformer}`,
-    'TRANSFORMER_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       mixed: [
         {
@@ -2853,7 +2853,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/energy-assets/:assetId',
     'loadManagement:write',
     (f) => `${sit(f)}/energy-assets/${f.energyAsset}`,
-    'ENERGY_ASSET_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Renamed' }),
       mixed: [
@@ -2870,7 +2870,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/energy-assets/:assetId',
     'loadManagement:write',
     (f) => `${sit(f)}/energy-assets/${f.energyAsset}`,
-    'ENERGY_ASSET_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       mixed: [
         {
@@ -2885,7 +2885,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/energy-assets/:assetId/reading',
     'loadManagement:write',
     (f) => `${sit(f)}/energy-assets/${f.energyAsset}/reading`,
-    'ENERGY_ASSET_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ reportedAt: new Date().toISOString(), powerKw: 50 }),
       mixed: [
@@ -2904,14 +2904,14 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/payment-config',
     'payments:read',
     (f) => `${sit(f)}/payment-config`,
-    'PAYMENT_CONFIG_NOT_FOUND',
+    'SITE_NOT_FOUND',
   ),
   s(
     'PUT',
     '/sites/:id/payment-config',
     'payments:write',
     (f) => `${sit(f)}/payment-config`,
-    'PAYMENT_CONFIG_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ enabled: false }),
     },
@@ -2921,7 +2921,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/payment-config',
     'payments:write',
     (f) => `${sit(f)}/payment-config`,
-    'PAYMENT_CONFIG_NOT_FOUND',
+    'SITE_NOT_FOUND',
   ),
   l('/sites/payment-configs', 'payments:read'),
   s(
@@ -3682,7 +3682,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/electricity-rates/:periodId',
     'sites:write',
     (f) => `${sit(f)}/electricity-rates/${String(f.ratePeriod)}`,
-    'ELECTRICITY_RATE_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Peak', ratePerKwh: 0.4 }),
       mixed: [
@@ -3699,7 +3699,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:id/electricity-rates/:periodId',
     'sites:write',
     (f) => `${sit(f)}/electricity-rates/${String(f.ratePeriod)}`,
-    'ELECTRICITY_RATE_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       mixed: [
         {
@@ -5060,19 +5060,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       control: ctl(404, 'LIMIT_CHECK_NOT_FOUND', NO_LIMIT_CHECK),
     },
   ),
-  ...(['cancel', 'apply'] as const).map((action) =>
-    s(
-      'POST',
-      `/stations/:id/limit-checks/:checkId/${action}`,
-      'loadManagement:write',
-      (f) => `${st(f)}/limit-checks/slc_000000000000/${action}`,
-      'STATION_NOT_FOUND',
-      {
-        unsited: true,
-        ...(action === 'apply' ? { body: () => ({ method: 'station_max' }) } : {}),
-        control: ctl(404, 'LIMIT_CHECK_NOT_FOUND', NO_LIMIT_CHECK),
-      },
-    ),
+  s(
+    'POST',
+    '/stations/:id/limit-checks/:checkId/cancel',
+    'loadManagement:write',
+    (f) => `${st(f)}/limit-checks/slc_000000000000/cancel`,
+    'STATION_NOT_FOUND',
+    { unsited: true, control: ctl(404, 'LIMIT_CHECK_NOT_FOUND', NO_LIMIT_CHECK) },
   ),
   s('GET', '/stations/:id/units', 'stations:read', (f) => `${st(f)}/units`, 'STATION_NOT_FOUND', {
     unsited: true,
@@ -5886,7 +5880,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/unmanaged-loads/:id',
     'loadManagement:write',
     (f) => `${sit(f)}/unmanaged-loads/${f.load}`,
-    'LOAD_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       body: () => ({ name: 'Renamed' }),
       mixed: [
@@ -5903,7 +5897,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/sites/:siteId/unmanaged-loads/:id',
     'loadManagement:write',
     (f) => `${sit(f)}/unmanaged-loads/${f.load}`,
-    'LOAD_NOT_FOUND',
+    'SITE_NOT_FOUND',
     {
       control: { order: 990 },
       mixed: [
@@ -6644,6 +6638,7 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
       ['DELETE', '/drivers/:id/vehicles/:vehicleId'],
       ['POST', '/drivers/:id/vehicles/:vehicleId/block'],
       ['POST', '/drivers/:id/vehicles/:vehicleId/unblock'],
+      ['GET', '/vehicles/known-id'],
       ['GET', '/vehicles/lookup'],
       ['GET', '/drivers/:id/pricing-groups'],
       ['GET', '/drivers/:id/neighbors'],
@@ -6663,7 +6658,7 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
   ).map(([method, path]) => ({
     method,
     path,
-    reason: 'drivers are company-wide records (owner decision); per-site history is in the matrix',
+    reason: 'drivers are company-wide records; per-site history is in the matrix',
   })),
   ...(
     [

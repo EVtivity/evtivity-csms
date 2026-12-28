@@ -33,7 +33,13 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
   const [tab, setTab] = useTab('editor');
   const [confirmArchive, setConfirmArchive] = useState(false);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: [...INVOICE_TEMPLATES_KEY, id],
     queryFn: () => api.get<Detail>(`/v1/invoice-templates/${id}`),
     enabled: id !== '',
@@ -54,6 +60,7 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
   if (isError || data == null) {
     return (
       <ErrorState
+        error={error}
         onRetry={() => {
           void refetch();
         }}

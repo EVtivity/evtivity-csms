@@ -14,7 +14,7 @@ import { useUrlSearch } from '@/hooks/use-url-search';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
-import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/fleets` (`fleetListSort` in the API). */
 const FLEET_SORT_KEYS = [
@@ -45,6 +45,8 @@ export function Fleets(): React.JSX.Element {
     total: listTotal,
     data: fleets,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -106,6 +108,11 @@ export function Fleets(): React.JSX.Element {
               {isLoading && (
                 <TableStateRow colSpan={5}>
                   <LoadingState />
+                </TableStateRow>
+              )}
+              {isError && (
+                <TableStateRow colSpan={5}>
+                  <ErrorState onRetry={refetch} />
                 </TableStateRow>
               )}
               {fleets?.map((fleet) => (

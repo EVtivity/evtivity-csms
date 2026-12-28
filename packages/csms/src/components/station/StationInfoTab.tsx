@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { positionErrors } from '@/lib/position-errors';
+import { ocppVersionLabel } from '@/lib/ocpp-version';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
@@ -22,6 +24,7 @@ import { SiteCombobox } from '@/components/site-combobox';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { FileViewerDialog } from '@/components/FileViewerDialog';
 import { isValidIccid } from '@evtivity/lib/iccid';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -114,6 +117,20 @@ const SIM_NOT_ATTACHED_KEYS: Readonly<Record<string, ParseKeys>> = {
   attach_conflict: 'stations.sim.attachmentResult.attachConflict',
 };
 
+function stationForm(station: Station) {
+  return {
+    model: station.model ?? '',
+    serialNumber: station.serialNumber ?? '',
+    siteId: station.siteId ?? '',
+    isSimulator: station.isSimulator,
+    usesUnits: station.usesUnits ?? false,
+    latitude: station.latitude ?? '',
+    longitude: station.longitude ?? '',
+    iccid: station.iccid ?? '',
+    imsi: station.imsi ?? '',
+  };
+}
+
 export function StationInfoTab({
   station,
   stationId,
@@ -126,20 +143,26 @@ export function StationInfoTab({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
-  const [model, setModel] = useState('');
-  const [serialNumber, setSerialNumber] = useState('');
-  const [siteId, setSiteId] = useState('');
-  const [isSimulator, setIsSimulator] = useState(false);
-  const [usesUnits, setUsesUnits] = useState(false);
+  const [form, setForm, , base] = useLoadedValues(stationForm(station), undefined, {
+    recordId: editing ? station.id : 'closed',
+  });
+  const { model, serialNumber, siteId, isSimulator, usesUnits, latitude, longitude, iccid, imsi } =
+    form;
+  const setField = fieldSetter(setForm);
+  const setModel = setField('model');
+  const setSerialNumber = setField('serialNumber');
+  const setSiteId = setField('siteId');
+  const setIsSimulator = setField('isSimulator');
+  const setUsesUnits = setField('usesUnits');
+  const setLatitude = setField('latitude');
+  const setLongitude = setField('longitude');
+  const setIccid = setField('iccid');
+  const setImsi = setField('imsi');
   // Shown while Enable Station Units is on, and on a station that still uses units.
   const { stationUnitsEnabled } = useFeatureFlags().flags;
   const showUsesUnits = stationUnitsEnabled || station.usesUnits === true;
   // The station reports these at its boot, so the form keeps them read-only.
   const reportedNote = station.modelReported === true || station.serialNumberReported === true;
-  const [latitude, setLatitude] = useState('');
-  const [longitude, setLongitude] = useState('');
-  const [iccid, setIccid] = useState('');
-  const [imsi, setImsi] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const canWriteStations = useHasPermission('stations:write');
   const canEditSim = simEnabled && canWriteStations;
@@ -177,8 +200,8 @@ export function StationInfoTab({
       siteId?: string | null;
       isSimulator?: boolean;
       usesUnits?: boolean;
-      latitude?: string;
-      longitude?: string;
+      latitude?: string | null;
+      longitude?: string | null;
       iccid?: string | null;
       imsi?: string | null;
     }) => api.patch<Station & { simAttachment?: string }>(`/v1/stations/${stationId}`, body),
@@ -226,15 +249,6 @@ export function StationInfoTab({
   });
 
   function startEdit(): void {
-    setModel(station.model ?? '');
-    setSerialNumber(station.serialNumber ?? '');
-    setSiteId(station.siteId ?? '');
-    setIsSimulator(station.isSimulator);
-    setUsesUnits(station.usesUnits ?? false);
-    setLatitude(station.latitude ?? '');
-    setLongitude(station.longitude ?? '');
-    setIccid(station.iccid ?? '');
-    setImsi(station.imsi ?? '');
     setHasSubmitted(false);
     setEditing(true);
   }
@@ -247,21 +261,25 @@ export function StationInfoTab({
     simErrors.imsi = t('stations.sim.imsiInvalid');
   }
 
-  // Sent only when changed, so saving other fields never re-enters the ICCID.
-  function simChanges(): { iccid?: string | null; imsi?: string | null } {
-    if (!canEditSim) return {};
-    const changes: { iccid?: string | null; imsi?: string | null } = {};
-    if (iccid.trim() !== (station.iccid ?? ''))
-      changes.iccid = iccid.trim() === '' ? null : iccid.trim();
-    if (imsi.trim() !== (station.imsi ?? ''))
-      changes.imsi = imsi.trim() === '' ? null : imsi.trim();
-    return changes;
-  }
+  const placeErrors = positionErrors(t, latitude, longitude);
+
+  const stationBody = (values: typeof form) => ({
+    model: values.model,
+    serialNumber: values.serialNumber,
+    siteId: values.siteId !== '' ? values.siteId : null,
+    isSimulator: values.isSimulator,
+    usesUnits: values.usesUnits,
+    // An emptied position is cleared.
+    latitude: values.latitude.trim() === '' ? null : values.latitude.trim(),
+    longitude: values.longitude.trim() === '' ? null : values.longitude.trim(),
+    iccid: values.iccid.trim() === '' ? null : values.iccid.trim(),
+    imsi: values.imsi.trim() === '' ? null : values.imsi.trim(),
+  });
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(simErrors).length > 0) return;
+    if (Object.keys(simErrors).length > 0 || Object.keys(placeErrors).length > 0) return;
     // Marking a real station as a simulator hands its identity to the simulator:
     // the operator confirms it first.
     if (isSimulator && !station.isSimulator) {
@@ -272,15 +290,24 @@ export function StationInfoTab({
   }
 
   function saveStation(): void {
+    // Only the edited fields, so saving other fields never re-enters the ICCID.
+    const {
+      model: editedModel,
+      serialNumber: editedSerial,
+      iccid: editedIccid,
+      imsi: editedImsi,
+      ...edited
+    } = changedFields(stationBody(form), stationBody(base));
     updateMutation.mutate({
-      ...simChanges(),
-      ...(model !== '' && station.modelReported !== true ? { model } : {}),
-      ...(serialNumber !== '' && station.serialNumberReported !== true ? { serialNumber } : {}),
-      siteId: siteId !== '' ? siteId : null,
-      isSimulator,
-      ...(usesUnits !== (station.usesUnits ?? false) ? { usesUnits } : {}),
-      ...(latitude.trim() !== '' ? { latitude } : {}),
-      ...(longitude.trim() !== '' ? { longitude } : {}),
+      ...edited,
+      ...(canEditSim && editedIccid !== undefined ? { iccid: editedIccid } : {}),
+      ...(canEditSim && editedImsi !== undefined ? { imsi: editedImsi } : {}),
+      ...(editedModel != null && editedModel !== '' && station.modelReported !== true
+        ? { model: editedModel }
+        : {}),
+      ...(editedSerial != null && editedSerial !== '' && station.serialNumberReported !== true
+        ? { serialNumber: editedSerial }
+        : {}),
     });
   }
 
@@ -330,7 +357,7 @@ export function StationInfoTab({
         }
       >
         {editing ? (
-          <form onSubmit={handleSave} className="space-y-4">
+          <form noValidate onSubmit={handleSave} className="space-y-4">
             <FormField id="edit-model" label={t('stations.model')}>
               <Input
                 id="edit-model"
@@ -391,7 +418,11 @@ export function StationInfoTab({
               />
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="edit-latitude" label={t('stations.latitude')}>
+              <FormField
+                id="edit-latitude"
+                label={t('stations.latitude')}
+                error={hasSubmitted && placeErrors.latitude}
+              >
                 <DecimalInput
                   id="edit-latitude"
                   grouping={false}
@@ -401,7 +432,11 @@ export function StationInfoTab({
                   allowNegative
                 />
               </FormField>
-              <FormField id="edit-longitude" label={t('stations.longitude')}>
+              <FormField
+                id="edit-longitude"
+                label={t('stations.longitude')}
+                error={hasSubmitted && placeErrors.longitude}
+              >
                 <DecimalInput
                   id="edit-longitude"
                   grouping={false}
@@ -509,7 +544,7 @@ export function StationInfoTab({
               </DescriptionItem>
               {hardwareFields}
               <DescriptionItem label={t('stations.ocppProtocol')}>
-                {station.ocppProtocol ?? '-'}
+                {ocppVersionLabel(station.ocppProtocol) ?? '-'}
               </DescriptionItem>
               {simEnabled && (
                 <>

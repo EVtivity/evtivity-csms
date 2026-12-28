@@ -55,7 +55,7 @@ export function FirmwareCampaignsTab({ campaignId }: Props): React.JSX.Element {
   const {
     data: campaign,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['firmware-campaigns', campaignId, 'history'],

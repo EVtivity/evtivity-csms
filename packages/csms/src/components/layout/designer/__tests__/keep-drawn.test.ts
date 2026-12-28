@@ -239,6 +239,44 @@ describe('keepDrawn', () => {
     expect(lost.putBack).toMatchObject({ charger: 1 });
   });
 
+  it('puts a charger back whose post stands beside the paving when its spaces leave the lot', () => {
+    const was = drawn();
+    const f = first(was);
+    const q = f.equipment.find((x) => x.kind === 'station');
+    const spaces = new Set(
+      f.evseSpaces.flatMap((l) => (l.stationId === q?.refId ? [l.spaceId] : [])),
+    );
+    // Spaces at the far end of the edge row, the post just past the lot's edge.
+    const edge = maxZ(f);
+    const x = Math.max(
+      ...f.elements.flatMap((e) => (e.geometry.type === 'rect' ? [e.geometry.center.x] : [])),
+    );
+    const move = (at: { x: number; z: number }, own: DesignElement[] = []) => [
+      {
+        ...f,
+        equipment: f.equipment.map((o) => (o === q ? { ...o, at: { x, z: at.z + 6 } } : o)),
+        elements: [
+          ...f.elements.map((e) =>
+            spaces.has(e.id) && e.geometry.type === 'rect'
+              ? ({ ...e, geometry: { ...e.geometry, center: at } } as DesignElement)
+              : e,
+          ),
+          ...own,
+        ],
+      },
+      ...was.slice(1),
+    ];
+    const smaller = drawn({ spotsPerRow: 6, rows: 8 });
+    const lost = keepDrawn(move({ x, z: edge }), was, smaller, { sameType: true }).lost;
+    expect(lost.putBack).toEqual({ charger: 1 });
+    // On ground the person drew it stays.
+    const area = box('mine', 'planting_area', x - 3, edge - 3);
+    const ground = [{ ...area, kind: 'paved_area' } as DesignElement];
+    expect(
+      losesAnything(keepDrawn(move({ x, z: edge }, ground), was, smaller, { sameType: true }).lost),
+    ).toBe(false);
+  });
+
   it('leaves a deleted element away on other counts and brings it back on Regenerate', () => {
     const was = drawn();
     const gone = first(was).elements.find(

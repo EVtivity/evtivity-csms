@@ -1,6 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { roundedUtilization } from '@evtivity/lib/utilization';
+import {
+  REMOVAL_BLOCKING_STATUSES,
+  STATION_STATUSES,
+  isStatusIn,
+} from '@evtivity/lib/charger-status';
 import { stationStackLevelUnknown } from '../lib/station-stack-level.js';
 import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import {
@@ -88,6 +94,12 @@ import {
 import { auditStationChange } from '../lib/station-audit.js';
 import { stationUnitsFeatureOffError } from '../lib/station-units-feature.js';
 import {
+  offlineViaLocalControllerField,
+  stationBadgeSelect,
+  stationListShape,
+  stationUnitSummarySelect,
+} from '../lib/station-list-columns.js';
+import {
   ReportedFieldLockedError,
   reportedFieldChange,
   type ReportedStationField,
@@ -150,6 +162,7 @@ import {
   pricingAssignmentAuditLog,
 } from '@evtivity/database';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
+import { assertWholePosition, coordinateField } from '../lib/coordinate-field.js';
 import { sessionListSort } from '../lib/sorts/session-list-sort.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -218,6 +231,7 @@ import {
   removeCssConnectors,
 } from '../lib/css-pairing.js';
 import { sendAvailabilityCommand } from '@evtivity/services/availability-command';
+import { loadCoveredStations } from '@evtivity/services/maintenance-finish';
 import { publishStationStatusChanged } from '../lib/station-status-events.js';
 import { publishOcpiLocationPush, publishOcpiStationSiteMove } from '../lib/ocpi-location-push.js';
 import {
@@ -283,30 +297,16 @@ import {
   assertNoBootOwnedVariables,
   assertNoCredentialVariables,
 } from '../lib/station-credential-guard.js';
-import { setVariableTarget } from '../lib/config-push.js';
-import type { ConfigPushVariable } from '../lib/config-push.js';
+import { invalidateStationSiteCaches } from '../lib/station-site-invalidation.js';
+import { setVariableTarget } from '@evtivity/services/config-push';
+import type { ConfigPushVariable } from '@evtivity/services/config-push';
 import { templateRefusalDetails } from './config-templates.js';
 import { chargingProfileOcpp201Refusal } from '../lib/template-protocols.js';
 import { meterMinuteSeries } from '../lib/meter-minute-series.js';
 import type { JwtPayload } from '../plugins/auth.js';
 
-// Statuses that mean a connector is actively in use and blocks deletion
-// of the connector or its parent EVSE. Keeping a single source of truth
-// across the per-EVSE and per-connector DELETE handlers so the in-use
-// semantics can't drift between them.
 // Who entered a station's ICCID: kept for the SIM attach, never in a station reply.
 const ICCID_ORIGIN_KEYS = new Set(['iccidSource', 'iccidEnteredBy', 'iccidEnteredWithAllSites']);
-
-const CONNECTOR_IN_USE_STATUSES = [
-  'occupied',
-  'charging',
-  'preparing',
-  'ev_connected',
-  'suspended_ev',
-  'suspended_evse',
-  'idle',
-  'discharging',
-] as const;
 
 // A station can be placed in a site only when the site exists: an unknown id
 // would fail the foreign key with a 500. No site (null or undefined) is valid.
@@ -400,18 +400,7 @@ const stationMeterValueQuery = paginationQuery.extend({
 const stationListQuery = paginationQuery.extend(
   z.object({
     siteId: ID_PARAMS.siteId.optional().describe('Filter by site ID'),
-    status: z
-      .enum([
-        'charging',
-        'ev_connected',
-        'reserved',
-        'faulted',
-        'available',
-        'unavailable',
-        'unknown',
-      ])
-      .optional()
-      .describe('Filter by derived station status'),
+    status: z.enum(STATION_STATUSES).optional().describe('Filter by derived station status'),
     onboardingStatus: z
       .enum(['pending', 'accepted', 'blocked'])
       .optional()
@@ -439,6 +428,17 @@ const stationPassword = z
     'Basic Auth password: 16-40 characters (16-20 for OCPP 1.6) from a-z A-Z 0-9 * - _ = : + | @ .',
   );
 
+const stationCoordinate = (axis: 'latitude' | 'longitude') =>
+  coordinateField(axis)
+    .nullable()
+    .optional()
+    .transform((v) => (v === '' ? null : v))
+    .describe(`Station ${axis} in decimal degrees. Null or an empty string clears it`);
+const stationPosition = z.object({
+  latitude: stationCoordinate('latitude'),
+  longitude: stationCoordinate('longitude'),
+});
+
 const createStationBody = z.object({
   stationId: z
     .string()
@@ -465,8 +465,7 @@ const createStationBody = z.object({
     .describe('OCPP security profile (0=none, 1=basic auth, 2=TLS+basic auth, 3=mTLS)'),
   password: stationPassword.optional(),
   isSimulator: z.boolean().optional().describe('Whether this station is a simulator'),
-  latitude: z.string().max(20).optional().describe('Station latitude'),
-  longitude: z.string().max(20).optional().describe('Station longitude'),
+  ...stationPosition.shape,
   usesUnits: z
     .boolean()
     .optional()
@@ -512,8 +511,7 @@ const updateStationBody = z.object({
       'Network interface of the new network profile when an online OCPP 2.0.1 station moves to a higher security profile (required there, ignored otherwise)',
     ),
   isSimulator: z.boolean().optional().describe('Whether this station is a simulator'),
-  latitude: z.string().max(20).optional().describe('Station latitude'),
-  longitude: z.string().max(20).optional().describe('Station longitude'),
+  ...stationPosition.shape,
   reservationsEnabled: z
     .boolean()
     .optional()
@@ -575,49 +573,6 @@ const passwordChangeResponse = z
   })
   .loose();
 
-// Unit summary columns of the station list and detail: a station without
-// units reads unitCount 0 and null for the rest, so its reply is as before.
-const stationUnitSummarySelect = {
-  unitCount: sql<number>`(
-    SELECT count(*)::int FROM station_units su WHERE su.station_id = ${chargingStations.id}
-  )`,
-  units: sql<{ id: string; name: string; connectorTypes: string[] }[] | null>`(
-    SELECT json_agg(
-      json_build_object(
-        'id', su.id,
-        'name', su.name,
-        'connectorTypes', (
-          SELECT coalesce(array_agg(DISTINCT cu.connector_type), '{}')
-          FROM evses eu JOIN connectors cu ON cu.evse_id = eu.id
-          WHERE eu.unit_id = su.id AND cu.connector_type IS NOT NULL
-            AND eu.retired_at IS NULL AND cu.retired_at IS NULL
-        )
-      ) ORDER BY su.sort_order, su.name
-    )
-    FROM station_units su WHERE su.station_id = ${chargingStations.id}
-  )`,
-  unassignedConnectorTypes: sql<string[] | null>`(
-    SELECT CASE WHEN EXISTS (
-      SELECT 1 FROM station_units su WHERE su.station_id = ${chargingStations.id}
-    ) THEN coalesce((
-      SELECT array_agg(DISTINCT cn.connector_type)
-      FROM evses en JOIN connectors cn ON cn.evse_id = en.id
-      WHERE en.station_id = ${chargingStations.id} AND en.unit_id IS NULL
-        AND cn.connector_type IS NOT NULL
-        AND en.retired_at IS NULL AND cn.retired_at IS NULL
-    ), '{}') END
-  )`,
-};
-
-/** Offline while its Local Controller's own connection is offline (plan 8.5); false while Local Controllers are off. */
-function offlineViaLocalControllerField(localControllersOn: boolean) {
-  return localControllersOn
-    ? sql<boolean>`(NOT ${chargingStations.isOnline} AND EXISTS (
-        SELECT 1 FROM charging_stations lc
-        WHERE lc.id = ${chargingStations.localControllerId} AND NOT lc.is_online))`
-    : sql<boolean>`false`;
-}
-
 const stationItem = z
   .object({
     id: z.string().describe('Internal station identifier (nanoid)'),
@@ -669,14 +624,7 @@ const stationItem = z
       .nullable()
       .describe('Timestamp of the last OCPP Heartbeat received from the station'),
     isOnline: z.boolean().describe('Whether the station is currently connected via WebSocket'),
-    offlineViaLocalController: z
-      .boolean()
-      .describe(
-        'The station is offline while its Local Controller is offline (always false while Local Controllers are off)',
-      ),
-    isSimulator: z
-      .boolean()
-      .describe('Whether this station is backed by the built-in CSS simulator'),
+    ...stationListShape,
     loadPriority: z
       .number()
       .int()
@@ -725,38 +673,9 @@ const stationItem = z
       .max(20)
       .nullable()
       .describe('Distinct connector types present on this station'),
-    unitCount: z.number().int().min(0).describe('Number of units (physical boxes) of the station'),
-    units: z
-      .array(
-        z
-          .object({
-            id: z.string().describe('Unit ID'),
-            name: z.string().describe('Unit name'),
-            connectorTypes: z
-              .array(z.string())
-              .describe('Distinct connector types of the EVSEs of the unit'),
-          })
-          .loose(),
-      )
-      .nullable()
-      .describe('Units of the station in their order, null for a station without units'),
-    unassignedConnectorTypes: z
-      .array(z.string())
-      .nullable()
-      .describe(
-        'Distinct connector types of the EVSEs without a unit, on a station with units; null for a station without units',
-      ),
-    siteFreeVendEnabled: z
-      .boolean()
-      .describe("Whether the station's site has free vend mode enabled"),
     underMaintenance: z
       .boolean()
       .describe('Whether an active maintenance event currently covers this station'),
-    aiInsightsSuppressed: z
-      .boolean()
-      .describe(
-        'True while no AI insight is created for the station: an operator suppressed the station (until aiInsightsSuppressedUntil, or until resumed) or its site, or an active maintenance event covers it',
-      ),
   })
   .loose();
 
@@ -1223,7 +1142,7 @@ const stationMetricsResponse = z
     utilizationPercent: z
       .number()
       .describe(
-        'Percentage of available port-hours spent actively charging (0-100, can exceed 100 for overlapping sessions)',
+        'Percentage of available port-hours spent actively charging (0 to 100, two decimals)',
       ),
     totalSessions: z.number().describe('Total number of charging sessions in the period'),
     completedSessions: z
@@ -1584,7 +1503,21 @@ export function stationRoutes(app: FastifyInstance): void {
       }
       const where = and(...conditions);
 
-      const baseQuery = db
+      // The page is chosen first: LIMIT and OFFSET on the full query would compute the status,
+      // connector and unit columns of every station before the page too.
+      const pageIds = db
+        .select({ id: chargingStations.id })
+        .from(chargingStations)
+        .leftJoin(vendors, eq(vendors.id, chargingStations.vendorId))
+        .leftJoin(sites, eq(sites.id, chargingStations.siteId))
+        .where(where)
+        // Stable sort: the chosen column, then id as tiebreaker (default newest
+        // first) so rows with equal values never swap order between pages.
+        .orderBy(...stationListSort.orderBy(query))
+        .limit(limit)
+        .offset(offset);
+
+      const pageQuery = db
         .select({
           id: chargingStations.id,
           stationId: chargingStations.stationId,
@@ -1603,10 +1536,7 @@ export function stationRoutes(app: FastifyInstance): void {
           onboardingStatus: chargingStations.onboardingStatus,
           lastHeartbeat: chargingStations.lastHeartbeat,
           isOnline: chargingStations.isOnline,
-          offlineViaLocalController: offlineViaLocalControllerField(
-            await isLocalControllerEnabled(),
-          ),
-          isSimulator: chargingStations.isSimulator,
+          ...stationBadgeSelect(await isLocalControllerEnabled()),
           loadPriority: chargingStations.loadPriority,
           securityProfile: chargingStations.securityProfile,
           pendingSecurityProfile: chargingStations.pendingSecurityProfile,
@@ -1631,23 +1561,19 @@ export function stationRoutes(app: FastifyInstance): void {
             AND c4.connector_type IS NOT NULL
           )`,
           ...stationUnitSummarySelect,
-          siteFreeVendEnabled: sql<boolean>`coalesce(${sites.freeVendEnabled}, false)`,
           underMaintenance: buildUnderMaintenanceSubquery(
             chargingStations.id,
             chargingStations.siteId,
           ),
-          aiInsightsSuppressed: aiSuppressed,
         })
         .from(chargingStations)
         .leftJoin(vendors, eq(vendors.id, chargingStations.vendorId))
         .leftJoin(sites, eq(sites.id, chargingStations.siteId))
-        .where(where)
-        // Stable sort: the chosen column, then id as tiebreaker (default newest
-        // first) so rows with equal values never swap order between pages.
+        .where(inArray(chargingStations.id, pageIds))
         .orderBy(...stationListSort.orderBy(query));
 
       const [data, countResult] = await Promise.all([
-        baseQuery.limit(limit).offset(offset),
+        pageQuery,
         // The same one-to-one joins as the page: the search reads the site and
         // vendor names.
         db
@@ -1747,8 +1673,14 @@ export function stationRoutes(app: FastifyInstance): void {
           aiInsightsSuppressedSources: sql<
             StationInsightSuppressionSource[]
           >`${sql.raw(stationInsightSuppressionSourcesSql('charging_stations'))}`,
-          aiInsightsSuppressedAt: sql<Date | null>`CASE WHEN ${sql.raw(stationInsightsOperatorSuppressedSql('charging_stations'))} THEN ${chargingStations.aiInsightsSuppressedAt} END`,
-          aiInsightsSuppressedUntil: sql<Date | null>`CASE WHEN ${sql.raw(stationInsightsOperatorSuppressedSql('charging_stations'))} THEN ${chargingStations.aiInsightsSuppressedUntil} END`,
+          aiInsightsSuppressedAt:
+            sql<Date | null>`CASE WHEN ${sql.raw(stationInsightsOperatorSuppressedSql('charging_stations'))} THEN ${chargingStations.aiInsightsSuppressedAt} END`.mapWith(
+              chargingStations.aiInsightsSuppressedAt,
+            ),
+          aiInsightsSuppressedUntil:
+            sql<Date | null>`CASE WHEN ${sql.raw(stationInsightsOperatorSuppressedSql('charging_stations'))} THEN ${chargingStations.aiInsightsSuppressedUntil} END`.mapWith(
+              chargingStations.aiInsightsSuppressedUntil,
+            ),
           aiInsightsSuppressedBy: sql<
             string | null
           >`CASE WHEN ${sql.raw(stationInsightsOperatorSuppressedSql('charging_stations'))} THEN ${chargingStations.aiInsightsSuppressedBy} END`,
@@ -2035,7 +1967,11 @@ export function stationRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      const body = request.body as z.infer<typeof createStationBody>;
+      const body = {
+        ...(request.body as z.infer<typeof createStationBody>),
+        ...parseZodRequest(stationPosition, request.body),
+      };
+      assertWholePosition(body);
       const { userId } = request.user as JwtPayload;
       if (!(await userCanAccessSite(userId, body.siteId))) {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
@@ -2247,8 +2183,20 @@ export function stationRoutes(app: FastifyInstance): void {
         availability,
         dataPlan,
         usesUnits,
-        ...body
+        ...rest
       } = request.body as z.infer<typeof updateStationBody>;
+      const body = { ...rest, ...parseZodRequest(stationPosition, request.body) };
+      // Before the security changes below are sent to the station.
+      if (body.latitude !== undefined || body.longitude !== undefined) {
+        const [stored] = await db
+          .select({
+            latitude: chargingStations.latitude,
+            longitude: chargingStations.longitude,
+          })
+          .from(chargingStations)
+          .where(eq(chargingStations.id, id));
+        assertWholePosition(body, stored);
+      }
       // Check access to the new site when the station moves. A site-restricted
       // user cannot remove a station from its site (siteId null): only
       // all-site users manage stations without a site.
@@ -2361,11 +2309,17 @@ export function stationRoutes(app: FastifyInstance): void {
           afterInputs != null &&
           (afterInputs.disabledReason !== beforeStation.disabledReason ||
             afterInputs.firmwareState !== beforeStation.firmwareState);
-        void sendAvailabilityCommand(
-          beforeStation.stationId,
-          availability === 'unavailable' ? 'Inoperative' : 'Operative',
-          request.log,
-        );
+        // Read after the choice is stored: a running window that covers the station
+        // gives it back at its end, now that it is not disabled any more.
+        const heldByWindow =
+          availability === 'available' && (await loadCoveredStations([id])).has(id);
+        if (!heldByWindow) {
+          void sendAvailabilityCommand(
+            beforeStation.stationId,
+            availability === 'unavailable' ? 'Inoperative' : 'Operative',
+            request.log,
+          );
+        }
       }
 
       // An entered ICCID attaches its SIM, only while the SIM feature is on.
@@ -2539,6 +2493,8 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       const { updated: station, afterStation, simAttachment } = result;
+      // First of all: the next start follows the Free Vend and Autocharge of the new site.
+      if (body.siteId !== undefined) await invalidateStationSiteCaches(request.log);
 
       const actor = getAuditActor(request);
       // Determine the most specific action verb
@@ -3703,7 +3659,7 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       // Reject if any connector is in use. Source list:
-      // CONNECTOR_IN_USE_STATUSES at top of file.
+      // REMOVAL_BLOCKING_STATUSES.
       const [inUse] = await db
         .select({ id: connectors.id })
         .from(connectors)
@@ -3711,7 +3667,7 @@ export function stationRoutes(app: FastifyInstance): void {
           and(
             eq(connectors.evseId, evse.id),
             sql`${connectors.status} IN (${sql.join(
-              CONNECTOR_IN_USE_STATUSES.map((s) => sql`${s}`),
+              REMOVAL_BLOCKING_STATUSES.map((s) => sql`${s}`),
               sql`, `,
             )})`,
           ),
@@ -3829,8 +3785,8 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // Reject if in use. Source: CONNECTOR_IN_USE_STATUSES at top of file.
-      if ((CONNECTOR_IN_USE_STATUSES as readonly string[]).includes(connector.status)) {
+      // Reject if in use. Source: REMOVAL_BLOCKING_STATUSES.
+      if (isStatusIn(REMOVAL_BLOCKING_STATUSES, connector.status)) {
         await reply.status(409).send({
           error: 'Cannot delete occupied connector',
           code: 'CONNECTOR_OCCUPIED',
@@ -4134,7 +4090,7 @@ export function stationRoutes(app: FastifyInstance): void {
         .leftJoin(sites, eq(chargingStations.siteId, sites.id))
         .where(eq(chargingStations.id, id));
       const tz = stationRow?.siteTimezone ?? 'America/New_York';
-      const { since, until } = resolveCalendarRange(
+      const { since, until, dates } = resolveCalendarRange(
         request.query as { days?: string; from?: string; to?: string },
         tz,
       );
@@ -4142,7 +4098,10 @@ export function stationRoutes(app: FastifyInstance): void {
       const rows = await db
         .select({
           date: sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${tz})::date::text`,
-          energyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
+          energyWh:
+            sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`.mapWith(
+              Number,
+            ),
         })
         .from(chargingSessions)
         .where(
@@ -4156,7 +4115,7 @@ export function stationRoutes(app: FastifyInstance): void {
         .groupBy(sql`1`)
         .orderBy(sql`1`);
 
-      return rows.map((r) => ({ date: r.date, energyWh: r.energyWh }));
+      return fillDates(dates, rows, (date) => ({ date, energyWh: 0 }));
     },
   );
 
@@ -4511,10 +4470,7 @@ export function stationRoutes(app: FastifyInstance): void {
       });
 
       const totalPortHours = (utilizationStats?.portCount ?? 1) * (periodMinutes / 60);
-      const utilization =
-        totalPortHours > 0
-          ? Math.round(((utilizationStats?.sessionHours ?? 0) / totalPortHours) * 100)
-          : 0;
+      const utilization = roundedUtilization(utilizationStats?.sessionHours ?? 0, totalPortHours);
 
       const total = sessionStats?.totalSessions ?? 0;
       const completed = sessionStats?.completedSessions ?? 0;

@@ -14,6 +14,8 @@ const { state, writeAuditMock, assertDeleteMock } = vi.hoisted(() => ({
     index: 0,
     ops: [] as Array<{ op: string; table: unknown; calls: Array<[string, unknown[]]> }>,
     raw: [] as string[],
+    locks: 0,
+    opsBefore: 0,
     subtree: [] as Array<{ id: string }>,
     subtreeCircuits: [] as Array<{ id: string; panel_id: string }>,
     stepDowns: [] as Array<{ id: string }>,
@@ -29,6 +31,7 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
     'from',
     'innerJoin',
     'where',
+    'limit',
     'set',
     'values',
     'returning',
@@ -40,6 +43,14 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
       return chain;
     });
   }
+  // The site row lock: no result of its own and no write.
+  chain['for'] = vi.fn(() => {
+    state.ops.splice(state.ops.indexOf(entry), 1);
+    // Before anything is read: what a write checks must still be so when it is stored.
+    expect(state.ops.length).toBe(state.opsBefore);
+    state.locks++;
+    return Promise.resolve([]);
+  });
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
     const r = state.results[state.index] ?? [];
     state.index++;
@@ -58,15 +69,19 @@ function rawTx(strings: TemplateStringsArray): Promise<unknown[]> {
   return Promise.resolve([]);
 }
 
-vi.mock('../config.js', () => ({
-  client: { begin: (fn: (tx: typeof rawTx) => Promise<unknown>) => fn(rawTx) },
-  db: {
+vi.mock('../config.js', () => {
+  const db = {
     select: vi.fn(() => chainFor('select', null)),
     insert: vi.fn((t: unknown) => chainFor('insert', t)),
     update: vi.fn((t: unknown) => chainFor('update', t)),
     delete: vi.fn((t: unknown) => chainFor('delete', t)),
-  },
-}));
+    transaction: (fn: (tx: unknown) => Promise<unknown>) => {
+      state.opsBefore = state.ops.length;
+      return fn(db);
+    },
+  };
+  return { client: { begin: (fn: (tx: typeof rawTx) => Promise<unknown>) => fn(rawTx) }, db };
+});
 
 vi.mock('../lib/audit.js', () => ({ writeAudit: writeAuditMock }));
 
@@ -150,6 +165,7 @@ function auditArgs(n = 0): Record<string, unknown> {
 beforeEach(() => {
   state.ops = [];
   state.raw = [];
+  state.locks = 0;
   state.subtree = [];
   state.subtreeCircuits = [];
   state.stepDowns = [];
@@ -187,13 +203,13 @@ describe('panels', () => {
 
   it('updates a panel and audits only the changed fields', async () => {
     const updated = { ...PANEL, name: 'Main 2', updatedAt: new Date() };
-    results(COUNTRY, [updated]);
+    results([PANEL], COUNTRY, [updated]);
     const row = await updatePanel(
-      { siteId: SITE, panelId: PANEL.id, existing: PANEL, set: { name: 'Main 2' } },
+      { siteId: SITE, panelId: PANEL.id, set: { name: 'Main 2' } },
       CTX,
     );
     expect(row).toEqual(updated);
-    expect(state.ops).toHaveLength(2);
+    expect(state.ops).toHaveLength(3);
     expect(auditArgs()).toMatchObject({
       before: { panelId: PANEL.id, name: 'Main' },
       after: { panelId: PANEL.id, name: 'Main 2' },
@@ -203,12 +219,11 @@ describe('panels', () => {
 
   it('recomputes the circuits and clears sub-panel phases when asked', async () => {
     const updated = { ...PANEL, voltageV: 208, phases: 1 };
-    results(COUNTRY, [updated], [{ ...CIRCUIT, voltageV: 240 }], [], []);
+    results([PANEL], COUNTRY, [updated], [{ ...CIRCUIT, voltageV: 240 }], [], []);
     await updatePanel(
       {
         siteId: SITE,
         panelId: PANEL.id,
-        existing: PANEL,
         set: { voltageV: 208 },
         recomputeCircuits: true,
         clearSubPanelPhases: true,
@@ -230,12 +245,18 @@ describe('panels', () => {
       return update?.calls.find(([m]) => m === 'set')?.[1][0] as Record<string, unknown>;
     };
     const rotated = { ...CIRCUIT, phaseRotation: 'TRS' };
-    results(COUNTRY, [{ ...PANEL, voltageV: 230, phases: 1 }], [rotated], []);
+    results(
+      [{ ...PANEL, voltageV: 230, phases: 3 }],
+      [], // no three-phase asset connected
+      COUNTRY,
+      [{ ...PANEL, voltageV: 230, phases: 1 }],
+      [rotated],
+      [],
+    );
     await updatePanel(
       {
         siteId: SITE,
         panelId: PANEL.id,
-        existing: { ...PANEL, voltageV: 230, phases: 3 },
         set: { phases: 1 },
         recomputeCircuits: true,
       },
@@ -244,12 +265,17 @@ describe('panels', () => {
     expect(circuitSet()).toMatchObject({ phaseRotation: null });
 
     state.ops = [];
-    results(COUNTRY, [{ ...PANEL, voltageV: 230, phases: 3 }], [rotated], []);
+    results(
+      [{ ...PANEL, voltageV: 240, phases: 3 }],
+      COUNTRY,
+      [{ ...PANEL, voltageV: 230, phases: 3 }],
+      [rotated],
+      [],
+    );
     await updatePanel(
       {
         siteId: SITE,
         panelId: PANEL.id,
-        existing: { ...PANEL, voltageV: 240, phases: 3 },
         set: { voltageV: 230 },
         recomputeCircuits: true,
       },
@@ -298,6 +324,7 @@ describe('panels', () => {
     const writes = state.raw.filter((q) => /^(UPDATE|DELETE)/.test(q));
     expect(writes).toEqual([
       'UPDATE charging_stations SET circuit_id = NULL, updated_at = now() WHERE circuit_id = ANY(?) AND site_id = ?',
+      'UPDATE panels SET parent_panel_id = NULL, phase_connections = NULL, updated_at = now() WHERE parent_panel_id = ? AND site_id = ?',
       'DELETE FROM panels WHERE id = ?',
     ]);
     // The step-down units the panel fed go with it (foreign key cascade).
@@ -386,12 +413,12 @@ describe('Continuous Load (%) (R11)', () => {
       );
       expect(err.field).toBe('continuousLoadPercent');
       expect(state.ops).toHaveLength(0);
+      results([CIRCUIT]);
       const circuitErr = await refusal(
         updateCircuit(
           {
             siteId: SITE,
             circuitId: 'cir_1',
-            existing: CIRCUIT,
             set: { continuousLoadPercent: percent },
           },
           CTX,
@@ -404,12 +431,11 @@ describe('Continuous Load (%) (R11)', () => {
 
   it('audits a changed percent with the new capacity', async () => {
     const updated = { ...PANEL, continuousLoadPercent: 100, maxContinuousKw: '48' };
-    results(COUNTRY, [updated]);
+    results([PANEL], COUNTRY, [updated]);
     await updatePanel(
       {
         siteId: SITE,
         panelId: PANEL.id,
-        existing: PANEL,
         set: { continuousLoadPercent: 100 },
       },
       CTX,
@@ -485,11 +511,8 @@ describe('circuits', () => {
   });
 
   it('updates a circuit and audits the changed fields', async () => {
-    results(CIRCUIT_PANEL, [{ ...CIRCUIT, breakerRatingAmps: 50 }]);
-    await updateCircuit(
-      { siteId: SITE, circuitId: 'cir_1', existing: CIRCUIT, set: { breakerRatingAmps: 50 } },
-      CTX,
-    );
+    results([CIRCUIT], CIRCUIT_PANEL, [{ ...CIRCUIT, breakerRatingAmps: 50 }]);
+    await updateCircuit({ siteId: SITE, circuitId: 'cir_1', set: { breakerRatingAmps: 50 } }, CTX);
     expect(auditArgs()).toMatchObject({
       before: { circuitId: 'cir_1', breakerRatingAmps: 40 },
       after: { circuitId: 'cir_1', breakerRatingAmps: 50 },
@@ -647,12 +670,11 @@ describe('transformers', () => {
 
   it('recomputes the capacity when the loading limit changes', async () => {
     const updated = { ...SERVICE, loadingLimitPercent: 80, maxContinuousKw: '760' };
-    results([updated]);
+    results([SERVICE], [updated]);
     await updateTransformer(
       {
         siteId: SITE,
         transformerId: SERVICE.id,
-        existing: SERVICE,
         set: { loadingLimitPercent: 80 },
       },
       CTX,
@@ -669,31 +691,46 @@ describe('transformers', () => {
   });
 
   it('refuses to unrate a transformer that feeds a panel', async () => {
-    results([{ id: PANEL.id, parentPanelId: null }]);
+    results(
+      [SERVICE],
+      [
+        { name: 'Main', parentPanelId: null },
+        { name: 'Annex', parentPanelId: null },
+      ],
+    );
     const unrated = await refusal(
-      updateTransformer(
-        { siteId: SITE, transformerId: SERVICE.id, existing: SERVICE, set: { ratedKva: null } },
-        CTX,
-      ),
+      updateTransformer({ siteId: SITE, transformerId: SERVICE.id, set: { ratedKva: null } }, CTX),
     );
     expect(unrated.field).toBe('ratedKva');
+    // Every panel by its name, never by its internal id.
+    expect(unrated.refusal).toEqual({
+      code: 'TRANSFORMER_FEEDS_PANEL',
+      values: { panels: 'Main, Annex' },
+    });
+    expect(unrated.message).toBe(
+      'An unrated transformer cannot feed a panel (it feeds Main, Annex)',
+    );
     expect(state.ops.some((o) => o.op === 'update')).toBe(false);
   });
 
   it('refuses to make a transformer that feeds a top-level panel a step-down unit', async () => {
-    results([{ id: 'pnl_9', parentPanelId: null }], [{ id: PANEL.id, parentPanelId: null }]);
+    results(
+      [SERVICE],
+      [{ id: 'pnl_9', parentPanelId: null }],
+      [{ name: 'Main', parentPanelId: null }],
+    );
     const kind = await refusal(
       updateTransformer(
         {
           siteId: SITE,
           transformerId: SERVICE.id,
-          existing: SERVICE,
           set: { kind: 'step_down', fedFromPanelId: 'pnl_9' },
         },
         CTX,
       ),
     );
     expect(kind.field).toBe('kind');
+    expect(kind.refusal?.values).toEqual({ panels: 'Main' });
     expect(state.ops.some((o) => o.op === 'update')).toBe(false);
   });
 
@@ -724,12 +761,10 @@ describe('transformers', () => {
 describe('panel transformer links', () => {
   it('links a top-level panel to a rated service transformer of the site', async () => {
     const updated = { ...PANEL, transformerId: SERVICE.id };
-    results([SERVICE], COUNTRY, [updated]);
-    await updatePanel(
-      { siteId: SITE, panelId: PANEL.id, existing: PANEL, set: { transformerId: SERVICE.id } },
-      CTX,
-    );
+    results([PANEL], [SERVICE], COUNTRY, [updated]);
+    await updatePanel({ siteId: SITE, panelId: PANEL.id, set: { transformerId: SERVICE.id } }, CTX);
     expect(state.ops.map((o) => [o.op, o.table])).toEqual([
+      ['select', panels],
       ['select', transformers],
       ['select', sites],
       ['update', panels],
@@ -741,12 +776,11 @@ describe('panel transformer links', () => {
   });
 
   it('links a sub-panel to the step-down unit fed from its parent', async () => {
-    results([STEP_DOWN], COUNTRY, [{ ...SUB_PANEL, transformerId: STEP_DOWN.id }]);
+    results([SUB_PANEL], [STEP_DOWN], COUNTRY, [{ ...SUB_PANEL, transformerId: STEP_DOWN.id }]);
     const row = await updatePanel(
       {
         siteId: SITE,
         panelId: SUB_PANEL.id,
-        existing: SUB_PANEL,
         set: { transformerId: STEP_DOWN.id },
       },
       CTX,
@@ -756,13 +790,11 @@ describe('panel transformer links', () => {
 
   it('clears a link without a lookup', async () => {
     const linked = { ...PANEL, transformerId: SERVICE.id };
-    results(COUNTRY, [{ ...PANEL, transformerId: null }]);
-    await updatePanel(
-      { siteId: SITE, panelId: PANEL.id, existing: linked, set: { transformerId: null } },
-      CTX,
-    );
+    results([linked], COUNTRY, [{ ...PANEL, transformerId: null }]);
+    await updatePanel({ siteId: SITE, panelId: PANEL.id, set: { transformerId: null } }, CTX);
     // No transformer lookup: only the site country for the capacity.
     expect(state.ops.map((o) => [o.op, o.table])).toEqual([
+      ['select', panels],
       ['select', sites],
       ['update', panels],
     ]);
@@ -778,12 +810,9 @@ describe('panel transformer links', () => {
     ];
     for (const [lookup, panel] of cases) {
       state.ops = [];
-      results(lookup);
+      results([panel], lookup);
       const err = await refusal(
-        updatePanel(
-          { siteId: SITE, panelId: panel.id, existing: panel, set: { transformerId: 'tfm_any' } },
-          CTX,
-        ),
+        updatePanel({ siteId: SITE, panelId: panel.id, set: { transformerId: 'tfm_any' } }, CTX),
       );
       expect(err.field).toBe('transformerId');
       expect(state.ops.some((o) => o.op === 'update')).toBe(false);
@@ -793,18 +822,15 @@ describe('panel transformer links', () => {
 
   it('checks the link again when a linked sub-panel moves to another parent', async () => {
     const linked = { ...SUB_PANEL, transformerId: STEP_DOWN.id };
-    results([STEP_DOWN]);
+    results([linked], [PANEL, linked, { ...PANEL, id: 'pnl_3' }], [STEP_DOWN]);
     const err = await refusal(
-      updatePanel(
-        { siteId: SITE, panelId: linked.id, existing: linked, set: { parentPanelId: 'pnl_3' } },
-        CTX,
-      ),
+      updatePanel({ siteId: SITE, panelId: linked.id, set: { parentPanelId: 'pnl_3' } }, CTX),
     );
     expect(err.field).toBe('transformerId');
   });
 
   it('refuses a new panel linked to a transformer it cannot take', async () => {
-    results([SERVICE]);
+    results([PANEL], [SERVICE]);
     const err = await refusal(
       createPanel(
         { siteId: SITE, name: 'Sub', parentPanelId: 'pnl_1', transformerId: SERVICE.id } as never,
@@ -813,5 +839,153 @@ describe('panel transformer links', () => {
     );
     expect(err.field).toBe('transformerId');
     expect(state.ops.some((o) => o.op === 'insert')).toBe(false);
+  });
+
+  it('refuses a parent that is the panel itself, a panel at any depth below it, or not of the site', async () => {
+    const tree = [
+      { id: 'pnl_1', parentPanelId: null },
+      { id: 'pnl_2', parentPanelId: 'pnl_1' },
+      { id: 'pnl_3', parentPanelId: 'pnl_2' },
+    ];
+    for (const parentPanelId of ['pnl_1', 'pnl_2', 'pnl_3', 'pnl_other']) {
+      results([PANEL], tree);
+      const err = await refusal(
+        updatePanel({ siteId: SITE, panelId: 'pnl_1', set: { parentPanelId } }, CTX),
+      );
+      expect(err.field).toBe('parentPanelId');
+    }
+    results([PANEL]);
+    const foreign = await refusal(
+      createPanel({ siteId: SITE, name: 'Sub', parentPanelId: 'pnl_other' } as never, CTX),
+    );
+    expect(foreign.field).toBe('parentPanelId');
+    expect(state.ops.some((o) => o.op !== 'select')).toBe(false);
+  });
+
+  it('checks and stores every write under the site row lock, taken before anything is read', async () => {
+    state.ops = [];
+    results(COUNTRY, [PANEL]);
+    await createPanel({ siteId: SITE, name: 'Main' } as never, CTX);
+    state.ops = [];
+    results([PANEL], COUNTRY, [PANEL]);
+    await updatePanel({ siteId: SITE, panelId: PANEL.id, set: { name: 'Main' } }, CTX);
+    state.ops = [];
+    results([SERVICE]);
+    await createTransformer(transformerValues(SERVICE), CTX);
+    state.ops = [];
+    results([SERVICE], [SERVICE]);
+    await updateTransformer({ siteId: SITE, transformerId: SERVICE.id, set: { name: 'T' } }, CTX);
+    state.ops = [];
+    results([], []);
+    await deleteTransformer({ siteId: SITE, transformer: SERVICE }, CTX);
+    state.ops = [];
+    results(CIRCUIT_PANEL, [CIRCUIT]);
+    await createCircuit(SITE, CIRCUIT, CTX);
+    state.ops = [];
+    results([CIRCUIT], CIRCUIT_PANEL, [CIRCUIT]);
+    await updateCircuit({ siteId: SITE, circuitId: CIRCUIT.id, set: { name: 'C1' } }, CTX);
+    expect(state.locks).toBe(7);
+  });
+
+  it('checks the voltage and the feeding phases of a panel on the row it stores', async () => {
+    // Stored with three phases since the caller read it with one: 480 V would count 1.73 times too much.
+    results([{ ...PANEL, phases: 3, voltageV: 277 }]);
+    const voltage = await refusal(
+      updatePanel({ siteId: SITE, panelId: PANEL.id, set: { voltageV: 480 } }, CTX),
+    );
+    expect(voltage.field).toBe('voltageV');
+    results([{ ...PANEL, phases: 1, voltageV: 480 }]);
+    const phases = await refusal(
+      updatePanel({ siteId: SITE, panelId: PANEL.id, set: { phases: 3 } }, CTX),
+    );
+    expect(phases.field).toBe('voltageV');
+    results([SUB_PANEL], [{ phases: 1 }]);
+    const fed = await refusal(
+      updatePanel({ siteId: SITE, panelId: SUB_PANEL.id, set: { phaseConnections: 'L1' } }, CTX),
+    );
+    expect(fed.field).toBe('phaseConnections');
+    results([]);
+    const created = await refusal(
+      createPanel({ siteId: SITE, name: 'X', voltageV: 480, phases: 3 } as never, CTX),
+    );
+    expect(created.field).toBe('voltageV');
+    results([{ id: 'pnl_1', parentPanelId: null }], [{ phases: 1 }]);
+    const createdFed = await refusal(
+      createPanel(
+        { siteId: SITE, name: 'X', parentPanelId: 'pnl_1', phaseConnections: 'L1' } as never,
+        CTX,
+      ),
+    );
+    expect(createdFed.field).toBe('phaseConnections');
+    expect(state.ops.some((o) => o.op !== 'select')).toBe(false);
+  });
+
+  it('drops the feeding phases of a panel turned three-phase and the rotation of a circuit on fewer phases', async () => {
+    results([{ ...SUB_PANEL, phaseConnections: 'L1' }], COUNTRY, [SUB_PANEL]);
+    await updatePanel({ siteId: SITE, panelId: SUB_PANEL.id, set: { phases: 3 } }, CTX);
+    expect(updateSet(panels)).toMatchObject({ phaseConnections: null });
+    results([{ ...CIRCUIT, phaseRotation: 'TRS' }], CIRCUIT_PANEL, [CIRCUIT]);
+    await updateCircuit({ siteId: SITE, circuitId: CIRCUIT.id, set: { name: 'C2' } }, CTX);
+    expect(updateSet(circuits)).toMatchObject({ phaseRotation: null });
+  });
+
+  it('checks the voltage and the rotation of a circuit on the panel it reads itself', async () => {
+    const threePhase = [{ voltageV: 277, phases: 3, siteId: SITE, country: 'US' }];
+    const change = (set: Record<string, unknown>) =>
+      refusal(updateCircuit({ siteId: SITE, circuitId: CIRCUIT.id, set }, CTX));
+    results([CIRCUIT], threePhase);
+    expect((await change({ voltageV: 120 })).field).toBe('voltageV');
+    results([CIRCUIT], CIRCUIT_PANEL);
+    expect((await change({ phaseRotation: 'TRS' })).field).toBe('phaseRotation');
+    results(threePhase);
+    const created = await refusal(createCircuit(SITE, { ...CIRCUIT, voltageV: 120 }, CTX));
+    expect(created.field).toBe('voltageV');
+    expect(state.ops.some((o) => o.op !== 'select')).toBe(false);
+  });
+
+  it('keeps the three phases of a panel or transformer a three-phase asset is connected to', async () => {
+    const asset = [{ id: 'ena_1' }];
+    const panelPhases = () =>
+      updatePanel({ siteId: SITE, panelId: PANEL.id, set: { phases: 1 } }, CTX);
+    const transformerPhases = () =>
+      updateTransformer({ siteId: SITE, transformerId: SERVICE.id, set: { phases: 1 } }, CTX);
+    results([{ ...PANEL, phases: 3 }], asset);
+    const refusals = [await refusal(panelPhases())];
+    results([SERVICE], asset);
+    refusals.push(await refusal(transformerPhases()));
+    for (const err of refusals) {
+      expect(err.field).toBe('phases');
+      expect(err.refusal?.code).toBe('ENERGY_ASSET_NEEDS_THREE_PHASES');
+    }
+    expect(state.ops.some((o) => o.op === 'update')).toBe(false);
+    // None connected; and a point stored single-phase before this rule takes every other edit.
+    results([{ ...PANEL, phases: 3 }], [], COUNTRY, [PANEL]);
+    expect(await panelPhases()).toEqual(PANEL);
+    results([SERVICE], [], [{ ...SERVICE, phases: 1 }]);
+    expect((await transformerPhases())?.phases).toBe(1);
+    state.ops = [];
+    results([PANEL], COUNTRY, [PANEL]);
+    await updatePanel({ siteId: SITE, panelId: PANEL.id, set: { name: 'M', phases: 1 } }, CTX);
+    expect(state.ops.map((o) => o.table)).toEqual([panels, sites, panels]);
+  });
+
+  it('checks the secondary voltage of a transformer on the row it stores', async () => {
+    const values = { siteId: SITE, kind: 'service' as const, name: 'X', secondaryVoltageV: 480 };
+    // Three phases when none are given.
+    expect((await refusal(createTransformer(values, CTX))).field).toBe('secondaryVoltageV');
+    results([SERVICE]);
+    const voltage = await refusal(
+      updateTransformer(
+        { siteId: SITE, transformerId: SERVICE.id, set: { secondaryVoltageV: 480 } },
+        CTX,
+      ),
+    );
+    expect(voltage.field).toBe('secondaryVoltageV');
+    results([{ ...SERVICE, phases: 1, secondaryVoltageV: 480 }]);
+    const phases = await refusal(
+      updateTransformer({ siteId: SITE, transformerId: SERVICE.id, set: { phases: 3 } }, CTX),
+    );
+    expect(phases.field).toBe('secondaryVoltageV');
+    expect(state.ops.some((o) => o.op !== 'select')).toBe(false);
   });
 });

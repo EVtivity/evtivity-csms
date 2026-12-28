@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { reservationStatusLabel } from '@/lib/reservation-status-label';
+import { isOpenReservation, operatorTone } from '@evtivity/lib/record-status';
 import { useState, useMemo } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,6 +29,7 @@ import { Select } from '@/components/ui/select';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { StationCombobox } from '@/components/station-combobox';
 import { useToast } from '@/components/ui/toast';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
@@ -34,7 +37,6 @@ import { formatCents } from '@/lib/formatting';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
 import { reservationFeeLabel } from '@/lib/reservation-fee';
 import type { ReservationCancellationFee } from '@/lib/reservation-fee';
-import { reservationStatusVariant } from '@/lib/status-variants';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -42,25 +44,6 @@ import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useHasPermission } from '@/lib/auth';
-
-function getStatusLabel(status: string, t: (key: string) => string): string {
-  switch (status) {
-    case 'active':
-      return t('reservations.active');
-    case 'scheduled':
-      return t('reservations.scheduled');
-    case 'in_use':
-      return t('reservations.in_use');
-    case 'used':
-      return t('reservations.used');
-    case 'cancelled':
-      return t('reservations.cancelled');
-    case 'expired':
-      return t('reservations.expired');
-    default:
-      return status;
-  }
-}
 
 interface Connector {
   connectorId: number;
@@ -119,6 +102,21 @@ export interface ReservationDetailsTabProps {
   timezone: string;
 }
 
+function reservationForm(reservation: ReservationData, timezone: string) {
+  return {
+    editConnectorKey: reservation.evseOcppId != null ? `${String(reservation.evseOcppId)}-1` : '',
+    editStartsAt: toZonedInput(reservation.startsAt ?? reservation.createdAt, timezone),
+    editExpiresAt: toZonedInput(reservation.expiresAt, timezone),
+    editDriver:
+      reservation.driverId != null && reservation.driverFirstName
+        ? {
+            id: reservation.driverId,
+            name: `${reservation.driverFirstName} ${reservation.driverLastName ?? ''}`.trim(),
+          }
+        : null,
+  };
+}
+
 export function ReservationDetailsTab({
   reservation,
   timezone,
@@ -130,10 +128,19 @@ export function ReservationDetailsTab({
   const { toast } = useToast();
 
   const [editing, setEditing] = useState(false);
-  const [editConnectorKey, setEditConnectorKey] = useState('');
-  const [editStartsAt, setEditStartsAt] = useState('');
-  const [editExpiresAt, setEditExpiresAt] = useState('');
-  const [editDriver, setEditDriver] = useState<{ id: string; name: string } | null>(null);
+  const [form, setForm, , base] = useLoadedValues(
+    reservationForm(reservation, timezone),
+    undefined,
+    {
+      recordId: editing ? reservation.id : 'closed',
+    },
+  );
+  const { editConnectorKey, editStartsAt, editExpiresAt, editDriver } = form;
+  const setField = fieldSetter(setForm);
+  const setEditConnectorKey = setField('editConnectorKey');
+  const setEditStartsAt = setField('editStartsAt');
+  const setEditExpiresAt = setField('editExpiresAt');
+  const setEditDriver = setField('editDriver');
   const [editSubmitted, setEditSubmitted] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelChargeFee, setCancelChargeFee] = useState(false);
@@ -266,23 +273,18 @@ export function ReservationDetailsTab({
   const startFixed = reservation.status !== 'scheduled';
 
   function startEdit(): void {
-    setEditConnectorKey(
-      reservation.evseOcppId != null ? `${String(reservation.evseOcppId)}-1` : '',
-    );
-    setEditStartsAt(toZonedInput(startsAt, timezone));
-    setEditExpiresAt(toZonedInput(reservation.expiresAt, timezone));
-    setEditDriver(
-      reservation.driverId != null && reservation.driverFirstName
-        ? {
-            id: reservation.driverId,
-            name: `${reservation.driverFirstName} ${reservation.driverLastName ?? ''}`.trim(),
-          }
-        : null,
-    );
     editMutation.reset();
     setEditSubmitted(false);
     setEditing(true);
   }
+
+  const reservationBody = (values: typeof form) => ({
+    // Connector -> EVSE ID, from the key itself: the options may still load.
+    evseId: values.editConnectorKey === '' ? null : Number(values.editConnectorKey.split('-')[0]),
+    startsAt: zonedInputToIso(values.editStartsAt, timezone, startsAt),
+    expiresAt: zonedInputToIso(values.editExpiresAt, timezone, reservation.expiresAt),
+    driverId: values.editDriver?.id ?? null,
+  });
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
@@ -291,41 +293,14 @@ export function ReservationDetailsTab({
     if (!startFixed && editStartsAt.trim() === '') return;
     if (endNotAfterStart(editStartsAt, editExpiresAt, timezone)) return;
 
-    const body: {
-      driverId?: string | null;
-      evseId?: number | null;
-      expiresAt?: string;
-      startsAt?: string;
-    } = {};
-
-    // Connector -> EVSE ID, from the key itself: the options may still load.
-    const newEvseId = editConnectorKey === '' ? null : Number(editConnectorKey.split('-')[0]);
-    const originalEvseId = reservation.evseOcppId;
-    if (newEvseId !== originalEvseId) {
-      body.evseId = newEvseId;
-    }
-
-    // Starts At
-    if (!startFixed) {
-      const newStarts = zonedInputToIso(editStartsAt, timezone, startsAt);
-      if (newStarts !== new Date(startsAt).toISOString()) {
-        body.startsAt = newStarts;
-      }
-    }
-
-    // Expires At
-    const newExpires = zonedInputToIso(editExpiresAt, timezone, reservation.expiresAt);
-    if (newExpires !== new Date(reservation.expiresAt).toISOString()) {
-      body.expiresAt = newExpires;
-    }
-
-    // Driver
-    const newDriverId = editDriver?.id ?? null;
-    if (newDriverId !== reservation.driverId) {
-      body.driverId = newDriverId;
-    }
-
-    editMutation.mutate(body);
+    const { startsAt: editedStart, ...edited } = changedFields(
+      reservationBody(form),
+      reservationBody(base),
+    );
+    editMutation.mutate({
+      ...edited,
+      ...(!startFixed && editedStart !== undefined ? { startsAt: editedStart } : {}),
+    });
   }
 
   const driverName =
@@ -338,9 +313,7 @@ export function ReservationDetailsTab({
       <TabPanel
         title={t('reservations.detailsTab')}
         actions={
-          canWriteReservations &&
-          !editing &&
-          (reservation.status === 'active' || reservation.status === 'scheduled') ? (
+          canWriteReservations && !editing && isOpenReservation(reservation.status) ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
               <EditButton
                 access="reservations:write"
@@ -463,8 +436,8 @@ export function ReservationDetailsTab({
                 : '-'}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.statusLabel')}>
-              <Badge variant={reservationStatusVariant(reservation.status)}>
-                {getStatusLabel(reservation.status, t as (key: string) => string)}
+              <Badge variant={operatorTone('reservation', reservation.status)}>
+                {reservationStatusLabel(reservation.status, t)}
               </Badge>
             </DescriptionItem>
             <DescriptionItem label={t('reservations.startsAt')}>

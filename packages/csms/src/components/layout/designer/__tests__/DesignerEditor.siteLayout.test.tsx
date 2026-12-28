@@ -7,9 +7,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NO_POWER_EQUIPMENT } from '@evtivity/lib/site-layout';
 import { designToStored, type DesignFloor } from '@evtivity/lib/site-layout-design';
 import { DesignerEditor } from '../DesignerEditor';
-import { convertGenerated } from '@evtivity/lib/site-layout-generate';
+import { convertGenerated, layoutForType } from '@evtivity/lib/site-layout-generate';
 import { fixtureInputs, type FixtureSite } from './helpers/fixture-site';
 import { ownTypeOf } from '@evtivity/lib/site-layout-generate';
+import { PALETTE_DRAG } from '../PaletteStrip';
+import { SITE_TYPE_DRAG } from '../SiteTypeTiles';
 import type { DesignerSite } from '../designer-site';
 import harbor from './fixtures/harbor-point.json';
 import { siteRegion } from '@evtivity/lib/site-region';
@@ -139,6 +141,35 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('Gestures and Keys', () => {
+  it('is never wider than the drawing, as on a phone', async () => {
+    await opened();
+    fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.ribbon.help' }));
+    const help = document
+      .getElementById('layout-designer-help-title')
+      ?.closest('section') as HTMLElement;
+    // The box at the right edge, and the help in it.
+    expect(help.closest('.absolute')?.className).toContain('max-w-[calc(100%-1.5rem)]');
+    expect(help.parentElement?.className).toContain('max-w-full');
+    expect(help.className).toContain('max-w-full');
+  });
+});
+
+describe('a drag over the designer', () => {
+  it('is taken at every element it enters, a label or handle included', async () => {
+    await opened();
+    const enter = (type: string) =>
+      fireEvent.dragEnter(screen.getByTestId('site-layout-3d'), {
+        dataTransfer: { types: [type], dropEffect: 'none' },
+      });
+    // fireEvent returns false when the drag was accepted (default prevented).
+    expect(enter(PALETTE_DRAG)).toBe(false);
+    expect(enter(SITE_TYPE_DRAG)).toBe(false);
+    expect(enter('Files')).toBe(false);
+    expect(enter('text/plain')).toBe(true);
+  });
+});
+
 describe('DesignerEditor site layout values', () => {
   it('starts folded and stays as the user left it', async () => {
     localStorage.clear();
@@ -246,10 +277,14 @@ describe('DesignerEditor site layout values', () => {
     await waitFor(() => {
       expect(shown()).toBe('3');
     });
+    // Back at the saved drawing nothing is left to save.
+    expect(saveDisabled()).toBe(true);
+    expect(screen.queryByText('layoutDesigner.notSaved')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.ribbon.redo' }));
     await waitFor(() => {
       expect(shown()).toBe('4');
     });
+    expect(saveDisabled()).toBe(false);
     expect((await savedDocument())['settings']).toEqual({ rows: 4 });
   });
 
@@ -274,24 +309,55 @@ describe('DesignerEditor site layout values', () => {
     });
   });
 
-  it('refuses fewer spots than stations: the step is disabled and a typed count is refused', async () => {
+  it('refuses fewer spots than the stations need: the step is disabled and a typed count is refused', async () => {
     await opened();
-    // 11 stations on Lot Edge rows: 6 spots a row hold 12, 5 hold 10.
+    // 11 chargers with two EVSEs on two Lot Edge rows: 12 spots a row hold 12 of them, 11 hold 10.
+    expect((less('spotsPerRow') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(
       count('spotsPerRow').getByRole('button', { name: 'layoutDesigner.siteLayout.typeCount' }),
     );
     const input = count('spotsPerRow').getByRole('textbox');
-    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.change(input, { target: { value: '11' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
-    expect(await screen.findByText('layoutDesigner.siteLayout.tooFew')).not.toBeNull();
+    expect(input.closest('form')?.textContent).toMatch(
+      /tooFew layoutDesigner\.siteLayout\.sideBySide/,
+    );
+    // 22 spots in all would do for the 22 they need: only a lower total names the number.
+    fireEvent.change(input, { target: { value: '10' } });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+    expect(input.closest('form')?.textContent).toMatch(
+      /tooFew layoutDesigner\.siteLayout\.spotsNeeded layoutDesigner\.siteLayout\.sideBySide/,
+    );
     expect(saveDisabled()).toBe(true);
     // The field stays open with the reason, for another number.
-    fireEvent.change(input, { target: { value: '6' } });
+    fireEvent.change(input, { target: { value: '13' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
     await waitFor(() => {
-      expect((less('spotsPerRow') as HTMLButtonElement).disabled).toBe(true);
+      expect((less('spotsPerRow') as HTMLButtonElement).disabled).toBe(false);
     });
-    expect((await savedDocument())['settings']).toEqual({ spotsPerRow: 6 });
+    expect((await savedDocument())['settings']).toEqual({ spotsPerRow: 13 });
+  });
+
+  it('keeps the count of the other side when one side of a street changes', async () => {
+    const street = layoutForType(makeSite(), 'curbside').floors;
+    serveDesign(3, designToStored({ v: 1, siteType: 'curbside', floors: street }));
+    await opened();
+    const shown = (field: string) =>
+      Number(
+        count(field).getByRole('button', { name: 'layoutDesigner.siteLayout.typeCount' })
+          .textContent,
+      );
+    const [left, right] = [shown('chargersLeft'), shown('chargersRight')];
+    expect(left).toBeGreaterThan(0);
+    fireEvent.click(more('chargersRight'));
+    await waitFor(() => {
+      expect(shown('chargersRight')).toBe(right + 1);
+    });
+    expect(shown('chargersLeft')).toBe(left);
+    expect((await savedDocument())['settings']).toEqual({
+      chargersLeft: left,
+      chargersRight: right + 1,
+    });
   });
 
   it('undoes by keyboard after Save turned its own button off', async () => {
@@ -309,6 +375,8 @@ describe('DesignerEditor site layout values', () => {
     await waitFor(() => {
       expect(rows()).toBe('3');
     });
+    // The server holds the change that was undone.
+    expect(saveDisabled()).toBe(false);
   });
 
   it('moves a charger chosen in the list with the arrow keys, but never from a text field', async () => {

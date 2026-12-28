@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -63,11 +63,7 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
   const storedFooter =
     typeof settings?.[PDF_FOOTER_KEY] === 'string' ? settings[PDF_FOOTER_KEY] : '';
   const isDefaultLogo = storedLogo === '';
-  const [footer, setFooter] = useState(storedFooter);
-
-  useEffect(() => {
-    setFooter(storedFooter);
-  }, [storedFooter]);
+  const [{ footer }, setFooterValues, takeNextLoad] = useLoadedValues({ footer: storedFooter });
 
   const invalidate = async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -178,7 +174,11 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
           onSubmit={(e) => {
             e.preventDefault();
             if (normalizedFooter == null) return;
-            footerMutation.mutate(normalizedFooter);
+            footerMutation.mutate(normalizedFooter, {
+              onSuccess: () => {
+                takeNextLoad({ footer });
+              },
+            });
           }}
           noValidate
           className="space-y-4"
@@ -192,7 +192,7 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
               disabled={!canWrite}
               aria-invalid={footerInvalid}
               onChange={(e) => {
-                setFooter(e.target.value);
+                setFooterValues({ footer: e.target.value });
               }}
             />
             <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">

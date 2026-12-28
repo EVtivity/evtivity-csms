@@ -140,6 +140,7 @@ export function SiteDetail(): React.JSX.Element {
   const canReadAudit = useHasPermission('audit:read');
   const canReadSessions = useHasPermission('sessions:read');
   const canReadMaintenance = useHasPermission('maintenance:read');
+  const canReadReservations = useHasPermission('reservations:read');
   // The AI tab follows the card's own gates: usage readers, or users with
   // every site and sites:write who edit the budget and the insights switch.
   const canReadAiUsage = useHasPermission('aiUsage:read');
@@ -156,12 +157,6 @@ export function SiteDetail(): React.JSX.Element {
   // The budget field needs settings.ai:write too (SiteAiCard): without it and without
   // aiUsage:read the card has nothing to show.
   const showAiTab = canReadAiUsage || (allSites && canWriteSites && canWriteAiSettings);
-  // A ?tab=ai link opened by someone without the tab shows Details.
-  const shownTab =
-    (activeTab === 'ai' && !showAiTab) || (activeTab === 'ai-insights' && !showSiteInsights)
-      ? 'details'
-      : activeTab;
-
   const { data: site, isLoading } = useQuery({
     queryKey: ['sites', id],
     queryFn: () => api.get<Site>(`/v1/sites/${id ?? ''}`),
@@ -189,7 +184,7 @@ export function SiteDetail(): React.JSX.Element {
   const {
     data: stationsResponse,
     isLoading: stationsLoading,
-    isError: stationsError,
+    isLoadingError: stationsError,
     refetch: refetchStations,
   } = useQuery({
     queryKey: ['sites', id, 'stations', stationsPage, stationsLimit, stationsListSort.params],
@@ -199,7 +194,7 @@ export function SiteDetail(): React.JSX.Element {
       ),
     // Only while the Stations tab shows: the Stations and Sessions lists share the URL
     // sort, so a hidden list never refetches when the other one is sorted.
-    enabled: id != null && shownTab === 'stations',
+    enabled: id != null && activeTab === 'stations',
   });
   const stations = stationsResponse?.data;
   const stationsTotalPages = pageCount(stationsResponse?.total ?? 0);
@@ -223,7 +218,7 @@ export function SiteDetail(): React.JSX.Element {
   const {
     data: sessionsResponse,
     isLoading: sessionsLoading,
-    isError: sessionsError,
+    isLoadingError: sessionsError,
     refetch: refetchSessions,
   } = useQuery({
     queryKey: [
@@ -240,7 +235,7 @@ export function SiteDetail(): React.JSX.Element {
       api.get<{ data: Session[]; total: number }>(
         `/v1/sites/${id ?? ''}/sessions?${sessionsQueryParams.toString()}`,
       ),
-    enabled: id != null && shownTab === 'sessions',
+    enabled: id != null && canReadSessions && activeTab === 'sessions',
   });
   const sessionsData = sessionsResponse?.data;
   const sessionsTotalPages = pageCount(sessionsResponse?.total ?? 0);
@@ -273,6 +268,8 @@ export function SiteDetail(): React.JSX.Element {
   }
 
   // Depot sites only, with the planning setting on or off (the tab says what turns planning on).
+  // The tab also holds the reservations switch of the site.
+  const showReservations = reservationEnabled && (canReadReservations || canWriteSites);
   const showFleetReadiness = canReadLoadManagement && site.siteType === 'depot';
 
   return (
@@ -301,7 +298,7 @@ export function SiteDetail(): React.JSX.Element {
             }}
           />
         )}
-        <Tabs value={shownTab} onValueChange={setActiveTab}>
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList>
             <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
             <TabsTrigger value="metrics">{t('sites.metrics')}</TabsTrigger>
@@ -315,7 +312,7 @@ export function SiteDetail(): React.JSX.Element {
             <TabsTrigger value="qr-codes">{t('stations.qrCodes')}</TabsTrigger>
             <TabsTrigger value="pricing">{t('sites.pricing')}</TabsTrigger>
             <TabsTrigger value="electricity-rates">{t('sites.electricityRates')}</TabsTrigger>
-            {reservationEnabled && (
+            {showReservations && (
               <TabsTrigger value="reservations">{t('reservations.title')}</TabsTrigger>
             )}
             {showAiTab && <TabsTrigger value="ai">{t('sites.tabs.ai')}</TabsTrigger>}
@@ -338,6 +335,9 @@ export function SiteDetail(): React.JSX.Element {
             googleMapsApiKey={googleMapsApiKey}
             onDelete={() => {
               deleteMutation.mutate();
+            }}
+            onDeleteOpen={() => {
+              deleteMutation.reset();
             }}
             deleteIsPending={deleteMutation.isPending}
             deleteError={deleteMutation.error ?? undefined}
@@ -466,7 +466,7 @@ export function SiteDetail(): React.JSX.Element {
 
           <SitePricingTab siteId={id ?? ''} timezone={site.timezone} />
 
-          {reservationEnabled && (
+          {showReservations && (
             <TabsContent value="reservations">
               <TabPanel title={t('reservations.title')}>
                 <SettingToggleRow
@@ -488,7 +488,7 @@ export function SiteDetail(): React.JSX.Element {
                   <SaveError error={reservationToggleMutation.error} className="mt-3" />
                 )}
               </TabPanel>
-              <ReservationsTable siteId={id} timezone={site.timezone} />
+              {canReadReservations && <ReservationsTable siteId={id} timezone={site.timezone} />}
             </TabsContent>
           )}
 

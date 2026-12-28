@@ -17,7 +17,8 @@ import {
   type PlacedLayoutSettings,
   type SiteLayoutSettings,
 } from '@evtivity/lib/site-layout';
-import { resolveCssColor, stationStateColor } from '@/lib/station-display-state';
+import { stationStateColor } from '@evtivity/lib/charger-status';
+import { resolveCssColor } from '@/lib/css-color';
 import { LiveOcppButton, LiveOcppWindow, useCanViewLiveOcpp } from './LiveOcppCommands';
 import { LayoutLoadButton, LayoutLoadWindow } from './LayoutLoadWindow';
 import type { LoadManagementStation } from './site-layout-data';
@@ -45,6 +46,7 @@ import { layoutChargerName, layoutStationIdOf } from './site-layout-units';
 import { type ChargerStyleId } from './site-layout-charger-styles';
 import { useStageFullScreen } from './use-stage-full-screen';
 import { useLayoutKeyboardNav } from './use-layout-keyboard-nav';
+import { useTwoFingers } from './use-two-fingers';
 import { useLayoutWheelNav } from './use-layout-wheel-nav';
 import { LayoutKeyboardHelp } from './LayoutKeyboardHelp';
 import { cn } from '@/lib/utils';
@@ -101,6 +103,8 @@ export interface SiteLayout3DProps {
   active?: boolean;
   /** View only (the dashboard): the hint names what a click does not do. */
   viewOnly?: boolean;
+  /** A double click or double tap frames a charger or equipment (default); the site layout designer has its own. */
+  doubleClickFocus?: boolean;
   /** A click on a charger opens its popup (default); the site layout designer's Edit mode turns it off. */
   stationPopups?: boolean;
   /** Draws the state marker over each charger (default true; off while the site layout designer edits). */
@@ -135,6 +139,8 @@ export interface SiteLayout3DProps {
   insights?: ReadonlyMap<string, readonly LayoutInsight[]> | undefined;
   /** A replayed day shows (Layout tab): no insight markers of today; avatars and session popups follow the replayed sessions. */
   replaying?: boolean;
+  /** The replayed moment (ISO 8601), for the time a session has run; absent live. */
+  replayedAt?: string | undefined;
   /**
    * Shown at the bottom of the stage while it is full screen (the day replay
    * bar of the Layout tab, which otherwise sits above the stage).
@@ -146,6 +152,8 @@ export interface SiteLayout3DProps {
   liveOcppSiteId?: string | undefined;
   /** The load management station items; with load management on, the Load Management window shows them. */
   loadStations?: readonly LoadManagementStation[] | undefined;
+  /** The load management stations, for the most a charger can draw; not the window with their bars. */
+  powerStations?: readonly LoadManagementStation[] | undefined;
   /** A designed floor drawn in place of the generated ground (the site layout designer only). */
   designed?: SceneLayout['designed'] | undefined;
   /** The charger style picked per station id (the site layout designer only; absent: the automatic model). */
@@ -177,7 +185,9 @@ export interface SiteLayout3DProps {
 }
 
 /** The Live OCPP Commands and Load Management windows in the designer: left of the view cube and the live buttons. */
-const DESIGNER_WINDOW_CLASS = 'top-28 max-h-[calc(100%-14rem)] sm:left-auto sm:right-44';
+// Never so wide that the station details (17.5rem and their margins) find no room beside it.
+const DESIGNER_WINDOW_CLASS =
+  'top-28 max-h-[calc(100%-14rem)] sm:left-auto sm:right-44 sm:max-w-[max(24rem,calc(100%-30rem))]';
 
 function readTheme(signs: SignTexts, plateColors: { ac: string; dc: string }) {
   return {
@@ -238,6 +248,7 @@ export default function SiteLayout3D({
   stageClassName = STAGE_HEIGHT_CLASS,
   active = true,
   viewOnly = false,
+  doubleClickFocus = true,
   stationPopups = true,
   stationMarkers = true,
   panelPoints,
@@ -247,10 +258,12 @@ export default function SiteLayout3D({
   fullScreenButton = true,
   insights,
   replaying = false,
+  replayedAt,
   fullScreenFooter,
   onFullScreenChange,
   liveOcppSiteId,
   loadStations,
+  powerStations,
   designed,
   chargerStyles,
   stationPoses,
@@ -316,6 +329,7 @@ export default function SiteLayout3D({
 
   const sceneLayoutRef = useRef(sceneLayout);
   const cameraViewRef = useRef(cameraView);
+  const doubleClickFocusRef = useRef(doubleClickFocus);
 
   // Create the scene once; the effects below feed it.
   useEffect(() => {
@@ -325,7 +339,11 @@ export default function SiteLayout3D({
     try {
       scene = createSiteScene(
         stage,
-        { reducedMotion: prefersReducedMotion(), view: cameraViewRef.current },
+        {
+          reducedMotion: prefersReducedMotion(),
+          view: cameraViewRef.current,
+          doubleClickFocus: doubleClickFocusRef.current,
+        },
         {
           onPick: (id) => {
             setSelectedId(id);
@@ -387,7 +405,7 @@ export default function SiteLayout3D({
     placeOverhead(sceneRef.current, stage, overheadRef.current);
   }, [hoveredId]);
 
-  // The Browser's pick: once per request, on the floor that holds the station.
+  // The Browser's pick (a station or a Local Controller): once per request, on the floor that holds it.
   const focusId = focusRequest?.id ?? null;
   const focusN = focusRequest?.n ?? 0;
   const focusSizeM = focusRequest?.sizeM ?? null;
@@ -395,7 +413,8 @@ export default function SiteLayout3D({
     if (focusId == null) return;
     sceneRef.current?.focus(focusId, focusSizeM);
     setSessionStationId(null);
-    setSelectedId(focusId);
+    // A Local Controller has no details to open.
+    setSelectedId(sceneLayoutRef.current.stations.some((s) => s.id === focusId) ? focusId : null);
   }, [focusId, focusN, focusSizeM]);
 
   // Live power on the links: restyled in place, no rebuild.
@@ -449,6 +468,30 @@ export default function SiteLayout3D({
   // The load window shares the OCPP window's place: one open at a time.
   const [loadOpen, setLoadOpen] = useState(false);
   const loadShown = liveOcppSiteId != null && loadManaged && loadStations != null;
+  // An open popup makes room for a window that opens, and takes it back.
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (stage == null || sceneRef.current == null) return;
+    placeOverhead(sceneRef.current, stage, overheadRef.current);
+  }, [liveOcppOpen, loadOpen]);
+  // The details grow after they open (a reading, the reason of a fault), and a still scene
+  // draws no frame that would place them again.
+  const popupOpen = selectedId != null || sessionStationId != null;
+  useEffect(() => {
+    if (!popupOpen) return undefined;
+    const observer = new ResizeObserver(() => {
+      const stage = stageRef.current;
+      if (stage != null && sceneRef.current != null) {
+        placeOverhead(sceneRef.current, stage, overheadRef.current);
+      }
+    });
+    for (const popup of [overheadRef.current.popup, overheadRef.current.sessionPopup]) {
+      if (popup != null) observer.observe(popup);
+    }
+    return () => {
+      observer.disconnect();
+    };
+  }, [popupOpen, selectedId, sessionStationId]);
   // A station clicked in the view filters the live OCPP window to it.
   const selectedOcppId = selected?.stationId ?? null;
   const liveOcppFocus = useMemo(
@@ -514,6 +557,8 @@ export default function SiteLayout3D({
       [...overheadRef.current.chips.values()].some((chip) => chip === target),
   });
 
+  // Two fingers on the view move it, also when one began on a marker.
+  const fingers = useTwoFingers();
   // Two-finger swipe pans, pinch and a mouse wheel zoom (capture phase, so
   // the orbit controls' own wheel zoom never runs as well).
   useLayoutWheelNav(stageRef, sceneRef);
@@ -534,8 +579,12 @@ export default function SiteLayout3D({
       role="application"
       aria-label={t('sites.layoutView.keyboard.stageLabel')}
       aria-describedby={keyboardHelpId}
+      // The designer's own stage decides for all it holds.
+      {...(toolbarSlot ? {} : { ...fingers.follow, onPointerDownCapture: fingers.onPointerDown })}
       className={cn(
         'relative w-full overflow-clip bg-background outline-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        // Its own layers, except in the designer, whose bars its labels lie above.
+        !toolbarSlot && 'isolate',
         fullScreen.mode === 'off' && ['rounded-lg border-2 border-dashed', stageClassName],
         fullScreen.mode === 'native' && 'h-full',
         fullScreen.mode === 'overlay' && 'fixed inset-0 z-[1000] h-dvh w-screen',
@@ -547,6 +596,7 @@ export default function SiteLayout3D({
         region={region}
         loadManaged={loadManaged}
         stationMarkers={stationMarkers}
+        replaying={replaying}
         insights={replaying ? undefined : insights}
         avatars={avatars}
         hoveredId={hoveredId}
@@ -782,6 +832,7 @@ export default function SiteLayout3D({
           session={popupSession}
           stationLabel={layoutChargerName(sessionStation, t)}
           stationId={layoutStationIdOf(sessionStation.id)}
+          replayedAt={replayedAt}
           onClose={() => {
             setSessionStationId(null);
           }}
@@ -801,6 +852,7 @@ export default function SiteLayout3D({
           station={selected}
           currentDrawKw={unitLiveDrawKw(selected.id)}
           allocatedLimitKw={unitOf.has(selected.id) ? undefined : allocatedLimitKw(selected.id)}
+          loadStation={powerStations?.find((s) => s.id === layoutStationIdOf(selected.id))}
           terminals={terminals.get(selected.id)}
           onClose={() => {
             setSelectedId(null);

@@ -1,10 +1,18 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  PAYMENT_TERMINAL_PROVIDERS,
+  TERMINAL_TXN_STATES,
+  type TerminalTxnState,
+  type PaymentTerminalProviderSetting,
+} from '@evtivity/lib/payment-terminal-settings';
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+
+export { PAYMENT_TERMINAL_PROVIDERS, TERMINAL_TXN_STATES, type TerminalTxnState };
 
 /** One terminal of `GET /v1/payment-terminals` and `GET /v1/payment-terminals/:id`. */
 export interface PaymentTerminal {
@@ -36,24 +44,6 @@ export interface PaymentTerminal {
   createdAt: string;
   updatedAt: string;
 }
-
-export const TERMINAL_TXN_STATES = [
-  'requested',
-  'presenting',
-  'authorized',
-  'declined',
-  'expired',
-  'failed',
-  'void_requested',
-  'voided',
-  'capture_requested',
-  'captured',
-  'refund_pending',
-  'partially_refunded',
-  'refunded',
-] as const;
-
-export type TerminalTxnState = (typeof TERMINAL_TXN_STATES)[number];
 
 /** States in which the hold can still be released (`POST .../void`). */
 export const VOIDABLE_TXN_STATES: ReadonlySet<string> = new Set([
@@ -94,8 +84,7 @@ export interface PaymentTerminalFeature {
   terminalCount: number;
 }
 
-export const PAYMENT_TERMINAL_PROVIDERS = ['simulated', 'idtech'] as const;
-export type PaymentTerminalProvider = (typeof PAYMENT_TERMINAL_PROVIDERS)[number];
+export type PaymentTerminalProvider = PaymentTerminalProviderSetting;
 
 /** Every payment terminal query sits under this key, so a write refreshes them all. */
 export const PAYMENT_TERMINALS_KEY = ['payment-terminals'] as const;

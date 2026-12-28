@@ -1,6 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  FIRST_VEHICLE_YEAR,
+  isVehicleYear,
+  lastVehicleYear,
+  vehicleYearOptions,
+} from '@evtivity/lib/vehicle-year';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -12,6 +18,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { api, ApiError } from '@/lib/api';
+import { changedFields } from '@/hooks/use-loaded-values';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDate } from '@/lib/utils';
@@ -25,19 +32,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
-const CURRENT_YEAR = new Date().getFullYear();
-// Reasonable EV window: current model year + next year (manufacturers preview
-// next year's models), back to 2010 (Nissan Leaf release year).
-const YEAR_OPTIONS: string[] = Array.from({ length: CURRENT_YEAR + 1 - 2010 + 1 }, (_, i) =>
-  String(CURRENT_YEAR + 1 - i),
-);
-const FIRST_YEAR = 1990;
-
-function validYear(value: string): boolean {
-  const year = Number(value);
-  return /^\d{4}$/.test(value) && year >= FIRST_YEAR && year <= CURRENT_YEAR + 1;
-}
-
+const YEAR_OPTIONS = vehicleYearOptions();
 interface Vehicle {
   id: string;
   make: string | null;
@@ -55,6 +50,13 @@ interface Vehicle {
 interface VehicleLookup {
   makes: string[];
   models: { make: string; model: string }[];
+}
+
+function appearanceOf(vehicle: Vehicle): VehicleAppearance {
+  return {
+    color: isVehicleColor(vehicle.color) ? vehicle.color : null,
+    bodyType: isVehicleBodyType(vehicle.bodyType) ? vehicle.bodyType : null,
+  };
 }
 
 export function AccountVehicles(): React.JSX.Element {
@@ -76,7 +78,7 @@ export function AccountVehicles(): React.JSX.Element {
   const {
     data: vehicles,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['portal-vehicles'],
@@ -123,7 +125,7 @@ export function AccountVehicles(): React.JSX.Element {
     return lookup.models.filter((m) => m.make.toLowerCase() === trimmed).map((m) => m.model);
   }, [lookup, make]);
 
-  const yearError = year.trim() !== '' && !validYear(year.trim());
+  const yearError = year.trim() !== '' && !isVehicleYear(year.trim());
 
   const addMutation = useMutation({
     mutationFn: (body: {
@@ -147,7 +149,9 @@ export function AccountVehicles(): React.JSX.Element {
       if (error instanceof ApiError) {
         const body = error.body as { code?: string } | null;
         if (body?.code === 'VALIDATION_ERROR' && yearError) {
-          setSubmitError(t('vehicles.yearFormat', { from: FIRST_YEAR, to: CURRENT_YEAR + 1 }));
+          setSubmitError(
+            t('vehicles.yearFormat', { from: FIRST_VEHICLE_YEAR, to: lastVehicleYear() }),
+          );
           return;
         }
       }
@@ -236,12 +240,13 @@ export function AccountVehicles(): React.JSX.Element {
                 <VehicleAppearanceSelects
                   label={label}
                   disabled={appearanceMutation.isPending}
-                  value={{
-                    color: isVehicleColor(v.color) ? v.color : null,
-                    bodyType: isVehicleBodyType(v.bodyType) ? v.bodyType : null,
-                  }}
+                  value={appearanceOf(v)}
                   onChange={(next) => {
-                    appearanceMutation.mutate({ id: v.id, ...next });
+                    // Only the select that changed: the list may be older than the other one.
+                    appearanceMutation.mutate({
+                      id: v.id,
+                      ...changedFields(next, appearanceOf(v)),
+                    });
                   }}
                 />
                 {hasId && (
@@ -364,7 +369,7 @@ export function AccountVehicles(): React.JSX.Element {
 
         {hasSubmitted && yearError && (
           <FieldError>
-            {t('vehicles.yearFormat', { from: FIRST_YEAR, to: CURRENT_YEAR + 1 })}
+            {t('vehicles.yearFormat', { from: FIRST_VEHICLE_YEAR, to: lastVehicleYear() })}
           </FieldError>
         )}
         {submitError != null && <SaveError>{submitError}</SaveError>}

@@ -103,3 +103,22 @@ describe('FleetDetailsTab delete', () => {
     expect(screen.getByRole('dialog')).toBeDefined();
   });
 });
+
+describe('FleetDetailsTab metrics', () => {
+  it('says that the fleet is gone, with no invented zeros', async () => {
+    getMock.mockRejectedValue(
+      new ApiError(404, { code: 'FLEET_NOT_FOUND', error: 'Fleet not found' }),
+    );
+    renderTab();
+    expect((await screen.findByRole('alert')).textContent).toBe('Fleet not found');
+    expect(screen.queryByText('fleets.totalSessions')).toBeNull();
+    expect(screen.queryByText('0')).toBeNull();
+    expect(screen.queryByText('common.retry')).toBeNull();
+  });
+
+  it('offers to load the metrics again after another error', async () => {
+    getMock.mockRejectedValue(new Error('down'));
+    renderTab();
+    expect(await screen.findByText('common.retry')).toBeDefined();
+  });
+});

@@ -30,8 +30,8 @@ const MAX_TIMER_MS = 2_147_483_647;
  * - `pricing.changed`: pricing groups and tariffs are company-wide; a site or
  *   station pricing change carries its siteId and is filtered like any other.
  * - `token.changed`: driver tokens are company-wide (payload: tokenId).
- * - `roaming.session.changed`, `roaming.cdr.changed`: OCPI roaming refresh
- *   pings with no identifiers.
+ * - `roaming.session.changed`, `roaming.cdr.changed`, `roaming.partner.changed`: OCPI roaming
+ *   refresh pings with no identifiers.
  * Every other event without a siteId (an unsited station, access logs,
  * conformance runs, or a publisher that cannot resolve the site) reaches
  * all-site operators only.
@@ -42,6 +42,7 @@ export const SITELESS_EVENT_TYPES: ReadonlySet<string> = new Set([
   'token.changed',
   'roaming.session.changed',
   'roaming.cdr.changed',
+  'roaming.partner.changed',
 ]);
 
 /**

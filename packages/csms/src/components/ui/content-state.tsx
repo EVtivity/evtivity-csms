@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { getErrorMessage } from '@/lib/error-message';
 import * as React from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -19,6 +20,8 @@ interface ErrorStateProps {
   onRetry?: (() => void) | undefined;
   /** Replaces the standard "Failed to load data" text. */
   message?: React.ReactNode;
+  /** What the request failed with: a record that does not exist is named, with no Retry. */
+  error?: unknown;
   className?: string | undefined;
   /** Replaces the `error-state` test id (a page test that tells two errors apart). */
   testId?: string | undefined;
@@ -28,18 +31,23 @@ interface ErrorStateProps {
 export function ErrorState({
   onRetry,
   message,
+  error,
   className,
   testId = 'error-state',
 }: ErrorStateProps): React.JSX.Element {
   const { t } = useTranslation();
+  // `ApiError` carries the HTTP status.
+  const missing = (error as { status?: number } | null | undefined)?.status === 404;
   return (
     <div
       role="alert"
       data-testid={testId}
       className={cn('flex flex-col items-center gap-3 py-6 text-center', className)}
     >
-      <p className="text-sm text-destructive">{message ?? t('common.loadError')}</p>
-      {onRetry != null && (
+      <p className={cn('text-sm', missing ? 'text-muted-foreground' : 'text-destructive')}>
+        {missing ? getErrorMessage(error, t) : (message ?? t('common.loadError'))}
+      </p>
+      {onRetry != null && !missing && (
         <Button variant="outline" size="sm" onClick={onRetry}>
           {t('common.retry')}
         </Button>

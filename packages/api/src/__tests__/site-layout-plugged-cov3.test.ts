@@ -9,18 +9,11 @@ vi.mock('@evtivity/database', () => ({ client }));
 import {
   connectorPluggedIn,
   downConnectorKey,
-  isDownConnectorStatus,
   readStatusesBeforeDown,
   statusBeforeDown,
 } from '../lib/site-layout-plugged.js';
 
 describe('site layout plugged in (cov3)', () => {
-  it('names the down statuses', () => {
-    expect(isDownConnectorStatus('faulted')).toBe(true);
-    expect(isDownConnectorStatus('unavailable')).toBe(true);
-    expect(isDownConnectorStatus('charging')).toBe(false);
-  });
-
   it('steps over down rows to the status before the outage', () => {
     expect(
       statusBeforeDown([

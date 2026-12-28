@@ -219,7 +219,7 @@ describe('mightEnforceKw', () => {
     expect(mightEnforceKw(entry('a', done), { nowMs: NOW })).toBe(5);
   });
 
-  it('counts a lost send at the higher of sent and held through the next send (owner decision 2026-12-07)', () => {
+  it('counts a lost send at the higher of sent and held through the next send', () => {
     // 20 accepted, 8 sent and lost, then 10 sent: the station holds one of them.
     const lost = limitTransition(
       limitTransition(accepted(20), { type: 'send', commandId: 'n', kw: 8 }),
@@ -1328,6 +1328,49 @@ describe('stationLimitRecordView (the Check switch-over read)', () => {
       retired: [{ evseNumber: 4 }],
     });
     expect(stationLimitRecordView(entry('a', accepted(20))).retired).toEqual([]);
+  });
+
+  it('reads an accepted clear as no limit in force under the Whole-Station Limit', () => {
+    const cleared: LimitRecord = { state: 'accepted', commandId: 'c', mightKw: null };
+    const view = stationLimitRecordView(
+      entry('a', cleared, { retiredDefaults: [{ ...value, limit: accepted(11) }] }),
+    );
+    expect(view.records).toEqual([{ evseNumber: 0, status: 'unknown' }]);
+    expect(view.retired).toEqual([{ evseNumber: 1 }]);
+    // On EVSE defaults the accepted clear is what ends the switch-over.
+    const defaults = {
+      method: 'evse_defaults' as const,
+      evseDefaults: [{ ...value, limit: accepted(11) }],
+    };
+    expect(stationLimitRecordView(entry('a', cleared, defaults)).retired).toEqual([]);
+  });
+
+  it('counts a station limit of unknown state as old while its clear is owed', () => {
+    const e = entry('a', UNKNOWN_LIMIT, {
+      method: 'evse_defaults',
+      evseDefaults: [{ ...value, limit: accepted(11) }],
+    });
+    expect(stationLimitClearDue(e, NOW)).toBe(true);
+    expect(stationLimitRecordView(e).retired).toEqual([{ evseNumber: 0 }]);
+  });
+
+  it('counts retired defaults and retired TxProfiles as old limits in both methods', () => {
+    const tx = { ...value, evseNumber: 2, transactionId: 'tx-2', limit: accepted(11) } as never;
+    const retired = { retiredDefaults: [{ ...value, limit: accepted(11) }], retiredEvses: [tx] };
+    expect(stationLimitRecordView(entry('a', accepted(20), retired)).retired).toEqual([
+      { evseNumber: 1 },
+      { evseNumber: 2 },
+    ]);
+    const onDefaults = entry('a', accepted(20), {
+      ...retired,
+      method: 'evse_defaults',
+      evseDefaults: [{ ...value, limit: accepted(11) }],
+    });
+    expect(stationLimitRecordView(onDefaults).retired).toEqual([
+      { evseNumber: 0 },
+      { evseNumber: 1 },
+      { evseNumber: 2 },
+    ]);
   });
 });
 

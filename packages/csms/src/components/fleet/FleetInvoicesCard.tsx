@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Trans, useTranslation } from 'react-i18next';
@@ -27,10 +28,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
-import { INVOICE_STATUS_VARIANT } from '@/components/driver/DriverInvoicesTab';
 import type { DriverInvoice } from '@/components/driver/DriverInvoicesTab';
-import { api, ApiError } from '@/lib/api';
-import { API_BASE_URL } from '@/lib/config';
+import { api } from '@/lib/api';
+import { downloadApiFile } from '@/lib/csv-download';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents, formatNumber } from '@/lib/formatting';
@@ -158,19 +158,6 @@ const EMPTY_DRIVERS: FleetUnbilledDriverRow[] = [];
 const BATCH_POLL_MS = 5_000;
 const BATCH_POLL_WINDOW_MS = 120_000;
 
-async function downloadPdf(invoice: { id: string; invoiceNumber: string }): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/v1/invoices/${invoice.id}/pdf`, {
-    credentials: 'include',
-  });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-  const blob = await res.blob();
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `${invoice.invoiceNumber}.pdf`;
-  link.click();
-  URL.revokeObjectURL(link.href);
-}
-
 /** The drivers of the fleet's own preview rows (a row without a driver cannot move). */
 function fleetDriverIds(data: FleetUnbilledPreview): string[] {
   return data.drivers.flatMap((d) => (d.driverId != null ? [d.driverId] : []));
@@ -226,7 +213,12 @@ function FleetUnbilledCard({
   const [pollUntil, setPollUntil] = useState(0);
   const move = useBillingRecipientMove(fleetId, period);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['fleets', fleetId, 'unbilled', period],
     queryFn: () =>
       api.get<FleetUnbilledPreview>(`/v1/fleets/${fleetId}/billing/unbilled?period=${period}`),
@@ -642,7 +634,12 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   };
   const sortQuery = new URLSearchParams(urlSort.params).toString();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...fleetInvoicesKey(fleetId), page, pageSize, recipientFilter, urlSort.params],
     queryFn: () =>
       api.get<{ data: FleetInvoiceRow[]; total: number }>(
@@ -669,9 +666,11 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const totalPages = pageCount(data?.total ?? 0);
 
   function handleDownload(row: FleetInvoiceRow): void {
-    void downloadPdf(row).catch((err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
-    });
+    downloadApiFile(`/v1/invoices/${row.id}/pdf`, `${row.invoiceNumber}.pdf`).catch(
+      (err: unknown) => {
+        toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      },
+    );
   }
 
   return (
@@ -792,7 +791,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                       )}
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
-                          <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
+                          <Badge variant={operatorTone('invoice', row.status)}>
                             {t(`invoices.status.${row.status}`)}
                           </Badge>
                           {row.status === 'issued' && row.paymentState != null && (
@@ -801,12 +800,10 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {row.issuedAt != null ? formatDate(row.issuedAt, timezone) : '--'}
+                        {row.issuedAt != null ? formatDate(row.issuedAt, timezone) : '-'}
                       </TableCell>
                       <TableCell>
-                        {!isCreditNote && row.dueAt != null
-                          ? formatDate(row.dueAt, timezone)
-                          : '--'}
+                        {!isCreditNote && row.dueAt != null ? formatDate(row.dueAt, timezone) : '-'}
                       </TableCell>
                       <TableCell>
                         {row.sentAt != null
@@ -817,7 +814,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                         {formatCents(row.totalCents, row.currency)}
                       </TableCell>
                       <TableCell className="text-right">
-                        {isCreditNote ? '--' : formatCents(row.outstandingCents ?? 0, row.currency)}
+                        {isCreditNote ? '-' : formatCents(row.outstandingCents ?? 0, row.currency)}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">

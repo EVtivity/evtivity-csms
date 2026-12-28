@@ -29,13 +29,15 @@ import {
   stationAuditLog,
   siteLoadManagement,
 } from '@evtivity/database';
+import { connectorNeedsMaxPower, createLogger, csvEscape } from '@evtivity/lib';
 import {
-  CONNECTOR_MAX_POWER_REQUIRED_MESSAGE,
-  CONNECTOR_TYPES,
-  connectorNeedsMaxPower,
-  csvEscape,
-} from '@evtivity/lib';
+  readSiteImportRow,
+  siteImportProblemText,
+  type SiteImportCells,
+  type SiteImportProblem,
+} from '@evtivity/lib/site-import';
 import { sendAvailabilityCommand } from '@evtivity/services/availability-command';
+import { loadCoveredStations } from '@evtivity/services/maintenance-finish';
 import { requestStationMessageRepush } from '@evtivity/services/station-message.service';
 import {
   pushStationDataPlanChanges,
@@ -44,6 +46,7 @@ import {
 import { publishStationStatusChanged } from '../lib/station-status-events.js';
 import { publishOcpiStationSiteMove } from '../lib/ocpi-location-push.js';
 import { siteInScope } from '../lib/site-scope.js';
+import { invalidateStationSiteCaches } from '../lib/station-site-invalidation.js';
 import { circuitIdAfterSiteChange } from '../lib/station-circuit.js';
 import { createStationConfigTemplate } from '../lib/station-config-template.js';
 import { applyStationSiteMove } from '@evtivity/services/maintenance.service';
@@ -52,6 +55,8 @@ import { initialSiteAiInsightsSelected } from './ai-insight-scope.service.js';
 import { stationUnitsFeatureOffError } from '../lib/station-units-feature.js';
 import { reportedFieldChange } from '../lib/station-reported-fields.js';
 
+const moduleLogger = createLogger('site-import');
+
 interface ImportActor {
   actor: 'operator' | 'driver' | 'api_key' | 'system' | 'ocpp';
   actorUserId?: string | null;
@@ -59,8 +64,6 @@ interface ImportActor {
   actorApiKeyId?: string | null;
   actorLabel?: string | null;
 }
-
-const VALID_CONNECTOR_TYPES: readonly string[] = CONNECTOR_TYPES;
 
 const CSV_HEADER =
   'siteName,stationId,stationModel,stationSerialNumber,stationStatus,onboardingStatus,evseId,connectorId,connectorType,maxPowerKw,maxCurrentAmps,stationVendor,stationUsesUnits';
@@ -76,7 +79,7 @@ const TEMPLATE_ROWS = [
   'Airport Lot,,,,,,,,,,,,',
 ];
 
-export interface ImportRow {
+interface ImportRow {
   siteName: string;
   stationId?: string | undefined;
   stationModel?: string | undefined;
@@ -92,7 +95,7 @@ export interface ImportRow {
    * The cell text of Uses Station Units: `true` or `false` (any case), empty
    * means off for a new station and unchanged for an existing one.
    */
-  stationUsesUnits?: string | boolean | undefined;
+  stationUsesUnits?: string | undefined;
 }
 
 /** The Uses Station Units cell: a boolean, undefined when empty, 'invalid' otherwise. */
@@ -117,7 +120,10 @@ export interface ImportResult {
   evsesUpdated: number;
   connectorsCreated: number;
   connectorsUpdated: number;
+  /** The problems in English, one line each. */
   errors: string[];
+  /** The same problems, for a page that shows them in its own language. */
+  problems: SiteImportProblem[];
 }
 
 /** The site list filters the export applies, as `GET /v1/sites` does. */
@@ -200,7 +206,8 @@ export async function exportSitesCsv(
       csvEscape(row.onboardingStatus ?? ''),
       row.evseId != null ? String(row.evseId) : '',
       row.connectorId != null ? String(row.connectorId) : '',
-      csvEscape(row.connectorType ?? ''),
+      // A type the station never reported is no type, so the file imports again.
+      csvEscape(row.connectorType === 'Unknown' ? '' : (row.connectorType ?? '')),
       csvEscape(row.maxPowerKw ?? ''),
       row.maxCurrentAmps != null ? String(row.maxCurrentAmps) : '',
       csvEscape(row.vendorName ?? ''),
@@ -217,16 +224,16 @@ async function usesUnitsRefusal(
   previous: { id: string; usesUnits: boolean } | null,
   usesUnits: boolean | undefined,
   featureOn: boolean,
-): Promise<string | null> {
+): Promise<'unitsOff' | 'unitsInUse' | null> {
   if (usesUnits === true && !featureOn && previous?.usesUnits !== true) {
-    return 'station units are turned off (Enable Station Units in Settings > Integrations & Features)';
+    return 'unitsOff';
   }
   if (usesUnits === false && previous?.usesUnits === true) {
     const [row] = await tx
       .select({ n: sql<number>`count(*)::int` })
       .from(stationUnits)
       .where(eq(stationUnits.stationId, previous.id));
-    if ((row?.n ?? 0) > 0) return 'the station has units: delete them before turning it off';
+    if ((row?.n ?? 0) > 0) return 'unitsInUse';
   }
   return null;
 }
@@ -252,7 +259,7 @@ export function exportSitesTemplateCsv(): string {
 }
 
 export async function importSitesCsv(
-  rows: ImportRow[],
+  rows: SiteImportCells[],
   updateExisting: boolean,
   actor?: ImportActor,
   // null means full site access (admin). An array restricts the import to
@@ -270,45 +277,47 @@ export async function importSitesCsv(
     connectorsCreated: 0,
     connectorsUpdated: 0,
     errors: [],
+    problems: [],
+  };
+  const refuse = (problem: SiteImportProblem): void => {
+    result.problems.push(problem);
+    result.errors.push(siteImportProblemText(problem));
   };
 
   // Validate rows upfront
   const validRows: Array<{ index: number; row: ImportRow }> = [];
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    if (row == null) continue;
-
-    if (!row.siteName) {
-      result.errors.push(`Row ${String(i + 1)}: missing siteName`);
+  for (const [i, cells] of rows.entries()) {
+    const read = readSiteImportRow(cells);
+    if ('problem' in read) {
+      refuse({ row: i + 1, ...read.problem });
       continue;
     }
-
-    if (row.connectorType && !VALID_CONNECTOR_TYPES.includes(row.connectorType)) {
-      result.errors.push(`Row ${String(i + 1)}: invalid connectorType "${row.connectorType}"`);
-      continue;
-    }
+    const row = read.values as ImportRow;
 
     // A NACS, GB/T or Tesla connector needs its maximum power: it decides AC
     // or DC, and so the tariffs that price it.
     if (connectorNeedsMaxPower(row.connectorType) && row.maxPowerKw == null) {
-      result.errors.push(
-        `Row ${String(i + 1)}: maxPowerKw: ${CONNECTOR_MAX_POWER_REQUIRED_MESSAGE}`,
-      );
+      refuse({
+        row: i + 1,
+        reason: 'powerNeeded',
+        column: 'maxPowerKw',
+        value: row.connectorType ?? '',
+      });
       continue;
     }
 
     if (row.evseId != null && !row.stationId) {
-      result.errors.push(`Row ${String(i + 1)}: evseId provided without stationId`);
+      refuse({ row: i + 1, reason: 'evseWithoutStation', column: 'evseId' });
       continue;
     }
 
     if (row.connectorId != null && row.evseId == null) {
-      result.errors.push(`Row ${String(i + 1)}: connectorId provided without evseId`);
+      refuse({ row: i + 1, reason: 'connectorWithoutEvse', column: 'connectorId' });
       continue;
     }
 
     if (parseUsesUnitsCell(row.stationUsesUnits) === 'invalid') {
-      result.errors.push(`Row ${String(i + 1)}: stationUsesUnits must be true, false or empty`);
+      refuse({ row: i + 1, reason: 'usesUnitsValue', column: 'stationUsesUnits' });
       continue;
     }
 
@@ -345,7 +354,6 @@ export async function importSitesCsv(
     // Read under the setting lock (held to the commit), so the setting cannot
     // turn off while this import turns a station's switch on.
     const unitsFeatureOn = await stationUnitsFeatureOnInTx(tx);
-    const siteIdByName = new Map<string, string>();
     const evseUuidByKey = new Map<string, string>();
     const vendorIdByName = new Map<string, string>();
 
@@ -362,60 +370,75 @@ export async function importSitesCsv(
       // tell which site names exist.
       if (allowedSiteIds != null && (existing == null || !allowedSiteIds.includes(existing.id))) {
         for (const entry of siteRows) {
-          result.errors.push(`Row ${String(entry.index + 1)}: no access to site "${siteName}"`);
+          refuse({ row: entry.index + 1, reason: 'noSiteAccess', value: siteName });
         }
         continue;
       }
 
-      if (existing != null) {
-        siteIdByName.set(siteName, existing.id);
-        if (updateExisting) {
-          const [updated] = await tx
-            .update(sites)
-            .set({ updatedAt: new Date() })
-            .where(eq(sites.id, existing.id))
-            .returning();
-          result.sitesUpdated++;
-          if (actor != null && updated != null) {
-            await writeAudit(
-              { table: siteAuditLog, idColumn: 'site_id' },
-              {
-                entityId: existing.id,
-                entityIdSnapshot: existing.id,
-                action: 'updated',
-                ...actor,
-                before: existing,
-                after: updated,
-                notes: 'CSV import',
-              },
-              tx,
-            );
+      let siteId: string | null = existing?.id ?? null;
+      let siteWritten = false;
+      // The site is created, or marked as updated, with the first row of it that is accepted: a
+      // file whose rows are all refused leaves no empty site behind.
+      const writeSite = async (): Promise<string> => {
+        if (siteWritten && siteId != null) return siteId;
+        siteWritten = true;
+        if (existing != null) {
+          if (updateExisting) {
+            const [updated] = await tx
+              .update(sites)
+              .set({ updatedAt: new Date() })
+              .where(eq(sites.id, existing.id))
+              .returning();
+            result.sitesUpdated++;
+            if (actor != null && updated != null) {
+              await writeAudit(
+                { table: siteAuditLog, idColumn: 'site_id' },
+                {
+                  entityId: existing.id,
+                  entityIdSnapshot: existing.id,
+                  action: 'updated',
+                  ...actor,
+                  before: existing,
+                  after: updated,
+                  notes: 'CSV import',
+                },
+                tx,
+              );
+            }
           }
-        } else {
-          result.errors.push(`Site "${siteName}" already exists, skipped`);
+          return existing.id;
         }
-      } else {
         const [site] = await tx
           .insert(sites)
           .values({ name: siteName, aiInsightsEnabled: newSiteAiInsightsSelected })
           .returning();
-        if (site != null) {
-          siteIdByName.set(siteName, site.id);
-          result.sitesCreated++;
-          if (actor != null) {
-            await writeAudit(
-              { table: siteAuditLog, idColumn: 'site_id' },
-              {
-                entityId: site.id,
-                entityIdSnapshot: site.id,
-                action: 'created',
-                ...actor,
-                after: site,
-                notes: 'CSV import',
-              },
-              tx,
-            );
-          }
+        if (site == null) throw new Error(`the site ${siteName} was not created`);
+        siteId = site.id;
+        result.sitesCreated++;
+        if (actor != null) {
+          await writeAudit(
+            { table: siteAuditLog, idColumn: 'site_id' },
+            {
+              entityId: site.id,
+              entityIdSnapshot: site.id,
+              action: 'created',
+              ...actor,
+              after: site,
+              notes: 'CSV import',
+            },
+            tx,
+          );
+        }
+        return site.id;
+      };
+
+      // A row that names only the site: it creates or updates it, or the site is there already.
+      const siteOnly = siteRows.find((entry) => !entry.row.stationId);
+      if (siteOnly != null) {
+        if (existing != null && !updateExisting) {
+          refuse({ row: siteOnly.index + 1, reason: 'siteExists', value: siteName });
+        } else {
+          await writeSite();
         }
       }
 
@@ -429,9 +452,6 @@ export async function importSitesCsv(
       }
 
       for (const [stationId, stationRows] of stationGroups) {
-        const siteId = siteIdByName.get(siteName);
-        if (siteId == null) continue;
-
         const firstStationRow = stationRows[0];
         if (firstStationRow == null) continue;
 
@@ -453,22 +473,23 @@ export async function importSitesCsv(
               vendorId = vendor.id;
               vendorIdByName.set(vendorName, vendor.id);
             } else {
-              result.errors.push(
-                `Row ${String(firstStationRow.index + 1)}: vendor "${vendorName}" not found`,
-              );
+              refuse({
+                row: firstStationRow.index + 1,
+                reason: 'vendorUnknown',
+                column: 'stationVendor',
+                value: vendorName,
+              });
             }
           }
         }
 
         const stationValues: {
           stationId: string;
-          siteId: string;
           model?: string;
           serialNumber?: string;
           vendorId?: string;
         } = {
           stationId,
-          siteId,
         };
 
         if (firstStationRow.row.stationModel) {
@@ -496,9 +517,7 @@ export async function importSitesCsv(
           .for('update');
         if (previous != null && !siteInScope(allowedSiteIds ?? null, previous.siteId)) {
           for (const entry of stationRows) {
-            result.errors.push(
-              `Row ${String(entry.index + 1)}: station "${stationId}" cannot be imported`,
-            );
+            refuse({ row: entry.index + 1, reason: 'stationNotImportable', value: stationId });
           }
           continue;
         }
@@ -506,9 +525,12 @@ export async function importSitesCsv(
         // A new station needs a name it can connect under; one that exists keeps its name.
         if (previous == null && !STATION_IDENTITY.test(stationId)) {
           for (const entry of stationRows) {
-            result.errors.push(
-              `Row ${String(entry.index + 1)}: stationId "${stationId}": use 1 to 128 letters, digits and * - _ = : + | @ . so the station can connect`,
-            );
+            refuse({
+              row: entry.index + 1,
+              reason: 'stationIdSigns',
+              column: 'stationId',
+              value: stationId,
+            });
           }
           continue;
         }
@@ -522,9 +544,7 @@ export async function importSitesCsv(
           (previous.kind === 'local_controller' || previous.localControllerId != null)
         ) {
           for (const entry of stationRows) {
-            result.errors.push(
-              `Row ${String(entry.index + 1)}: station "${stationId}" belongs to a local controller; remove it from its controller before moving it to another site`,
-            );
+            refuse({ row: entry.index + 1, reason: 'stationInController', value: stationId });
           }
           continue;
         }
@@ -540,9 +560,11 @@ export async function importSitesCsv(
             : null;
         if (lockedField != null) {
           for (const entry of stationRows) {
-            result.errors.push(
-              `Row ${String(entry.index + 1)}: ${lockedField === 'model' ? 'stationModel' : 'stationSerialNumber'}: the station reports it when it boots, so it cannot be changed`,
-            );
+            refuse({
+              row: entry.index + 1,
+              reason: 'reportedByStation',
+              column: lockedField === 'model' ? 'stationModel' : 'stationSerialNumber',
+            });
           }
           continue;
         }
@@ -556,21 +578,23 @@ export async function importSitesCsv(
           const refusal = await usesUnitsRefusal(tx, previous ?? null, usesUnits, unitsFeatureOn);
           if (refusal != null) {
             for (const entry of stationRows) {
-              result.errors.push(`Row ${String(entry.index + 1)}: stationUsesUnits: ${refusal}`);
+              refuse({ row: entry.index + 1, reason: refusal, column: 'stationUsesUnits' });
             }
             continue;
           }
         }
 
         if (updateExisting) {
+          const siteId = await writeSite();
           const [station] = await tx
             .insert(chargingStations)
-            .values(stationValues)
+            .values({ ...stationValues, siteId })
             .onConflictDoUpdate({
               target: chargingStations.stationId,
               // A station that moves to another site leaves its circuit.
               set: {
                 ...stationValues,
+                siteId,
                 circuitId: circuitIdAfterSiteChange(siteId),
                 updatedAt: new Date(),
               },
@@ -620,9 +644,16 @@ export async function importSitesCsv(
         } else {
           if (previous != null) {
             stationUuidByStationId.set(stationId, previous.id);
-            result.errors.push(`Station "${stationId}" already exists, skipped`);
+            refuse({
+              row: firstStationRow.index + 1,
+              reason: 'stationExists',
+              value: stationId,
+            });
           } else {
-            const [station] = await tx.insert(chargingStations).values(stationValues).returning();
+            const [station] = await tx
+              .insert(chargingStations)
+              .values({ ...stationValues, siteId: await writeSite() })
+              .returning();
             if (station != null) {
               stationUuidByStationId.set(stationId, station.id);
               await applyImportedUsesUnits(tx, station, usesUnits);
@@ -678,9 +709,12 @@ export async function importSitesCsv(
               .where(and(eq(evses.stationId, stationUuid), eq(evses.evseId, evseId)));
             if (existing != null) {
               evseUuidByKey.set(`${stationId}:${String(evseId)}`, existing.id);
-              result.errors.push(
-                `EVSE ${String(evseId)} on station "${stationId}" already exists, skipped`,
-              );
+              refuse({
+                row: evseRows[0] == null ? null : evseRows[0].index + 1,
+                reason: 'evseExists',
+                value: stationId,
+                limit: evseId,
+              });
             } else {
               const [evse] = await tx
                 .insert(evses)
@@ -764,9 +798,12 @@ export async function importSitesCsv(
                   ),
                 );
               if (existing != null) {
-                result.errors.push(
-                  `Connector ${String(entry.row.connectorId)} on EVSE ${String(evseId)} of station "${stationId}" already exists, skipped`,
-                );
+                refuse({
+                  row: entry.index + 1,
+                  reason: 'connectorExists',
+                  value: `${stationId}, EVSE ${String(evseId)}`,
+                  limit: entry.row.connectorId,
+                });
               } else {
                 await tx.insert(connectors).values(connectorValues);
                 result.connectorsCreated++;
@@ -778,6 +815,8 @@ export async function importSitesCsv(
     }
   });
 
+  // First of all: the next start of a moved station follows its new site.
+  if (siteMoves.length > 0) await invalidateStationSiteCaches(logger ?? moduleLogger);
   await pushStationDataPlanChanges(planBefore, logger != null ? { log: logger } : {});
   await applyImportedAvailability(
     [...stationUuidByStationId.values()],
@@ -877,7 +916,9 @@ async function applyImportedAvailability(
 
     const nextReason = wantDisabled ? 'operator' : null;
     await setStationDisabled(client, station.id, nextReason);
-    if (station.isOnline) {
+    // A running window that covers the station gives it back at its end.
+    const heldByWindow = !wantDisabled && (await loadCoveredStations([station.id])).has(station.id);
+    if (station.isOnline && !heldByWindow) {
       void sendAvailabilityCommand(
         station.stationId,
         wantDisabled ? 'Inoperative' : 'Operative',

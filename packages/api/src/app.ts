@@ -46,6 +46,7 @@ import { WeakPasswordError } from './lib/password-validation.js';
 import { DataPlanSettingInTemplateError } from './lib/station-credential-guard.js';
 import { FleetInvitationRateLimitedError } from './services/fleet-invitation.service.js';
 import { registerOpenApi } from './plugins/openapi.js';
+import { existingRecordHook, existingSiteHook, limitNumericIds } from './lib/path-params.js';
 import { registerResponseCache, cacheRoutes } from './plugins/response-cache.js';
 import { healthRoutes } from './routes/health.js';
 import { wellKnownRoutes } from './routes/well-known.js';
@@ -222,6 +223,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // System Information reports whether the counters are shared (routes/system.ts).
   app.decorate('sharedRateLimit', rateLimitRedis != null);
   await registerAuth(app);
+  app.addHook('onRoute', limitNumericIds);
   await registerOpenApi(app);
   registerResponseCache(app);
 
@@ -317,6 +319,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(
     async function v1Routes(v1) {
       v1.addHook('preHandler', localControllerSwitchHook);
+      v1.addHook('preHandler', existingSiteHook);
+      v1.addHook('preHandler', existingRecordHook);
       await v1.register(siteRoutes);
       await v1.register(lookupRoutes);
       await v1.register(siteOcppMessageRoutes);

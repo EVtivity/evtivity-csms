@@ -207,7 +207,7 @@ export function NumberingFields({
           </DescriptionItem>
         </DescriptionList>
       )}
-      {checkable && check.isError && (
+      {checkable && check.isLoadingError && (
         <SaveError>
           {getErrorMessage(check.error, t, 'invoiceTemplates.numbering.checkFailed')}
         </SaveError>

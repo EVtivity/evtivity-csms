@@ -32,6 +32,8 @@ describe('buildCssConfigDefaults', () => {
     it('gets the 2.x device model with OcppVersion OCPP20', () => {
       const m = keyMap(buildCssConfigDefaults(baseInput({ ocppProtocol: 'ocpp2.0.1' })));
 
+      // Free vend sets it: a station without it refused free vend.
+      expect(m.get('TxCtrlr.TxStartPoint')).toBe('PowerPathClosed');
       expect(m.get('OCPPCommCtrlr.HeartbeatInterval')).toBe('300');
       expect(m.has('HeartbeatInterval')).toBe(false);
       expect(m.get('NetworkConfiguration.OcppVersion#1')).toBe('OCPP20');

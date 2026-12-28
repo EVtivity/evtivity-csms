@@ -221,6 +221,11 @@ export interface ZoneAllocation {
   pauses?: Map<string, AppliedPause[]>;
   /** Sessions to end this cycle (R4): their station kept them drawing after accepting the pause. */
   sessionEnds?: SessionEndChoice[];
+  /**
+   * The sessions at 0 A until limits already sent are confirmed (I5). They have no pause
+   * record: for the page that explains them, nothing decides by it.
+   */
+  waitingSessionIds?: string[];
   /** Nodes the charging stations no limit bounds put over their limit (I1 unavoidable breach). */
   unboundBreaches?: UnboundBreachNode[];
   /** The EVSE readings changed a record the cycle read: the cycle stores them (`withEvseReadings`). */
@@ -662,6 +667,7 @@ async function runAllocation(
       : {}),
     pauses,
     sessionEnds,
+    ...(decision.waiting.size > 0 ? { waitingSessionIds: [...decision.waiting] } : {}),
     ...(stored != null && previous != null && evseReadingsChanged(stored, previous)
       ? { readingsChanged: true as const }
       : {}),

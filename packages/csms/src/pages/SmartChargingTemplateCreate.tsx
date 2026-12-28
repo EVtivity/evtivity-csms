@@ -336,7 +336,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   min={0}
                   value={stackLevel}
                   onChange={(e) => {
-                    setStackLevel(parseInt(e.target.value, 10) || 0);
+                    setStackLevel(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                   }}
                 />
               </div>
@@ -351,7 +351,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   min={0}
                   value={evseId}
                   onChange={(e) => {
-                    setEvseId(parseInt(e.target.value, 10) || 0);
+                    setEvseId(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                   }}
                 />
               </div>

@@ -22,6 +22,7 @@ function frameworkErrorCode(status: number): string {
 
 interface FrameworkError {
   statusCode?: number;
+  code?: unknown;
   message?: string;
   validation?: Array<{
     instancePath?: string;
@@ -30,9 +31,15 @@ interface FrameworkError {
   }>;
 }
 
+/** The codes Fastify, its plugins and the JWT library give their errors. */
+const FRAMEWORK_ERROR_CODE = /^(FST_|FAST_JWT_)/;
+
 /**
  * The reply of a framework 4xx error, or null for anything else (5xx and
  * errors without a status, which the caller answers with a generic 500).
+ * A 401 tells the pages that the session is over, so it goes out only with a
+ * code of the framework: the 401 of a payment provider or another service the
+ * API called says nothing about the caller's session.
  */
 export function frameworkClientError(
   error: unknown,
@@ -40,6 +47,7 @@ export function frameworkClientError(
   const fastifyError = error as FrameworkError;
   const status = fastifyError.statusCode;
   if (status == null || status >= 500) return null;
+  if (status === 401 && !FRAMEWORK_ERROR_CODE.test(String(fastifyError.code))) return null;
   // Fastify's AJV validator hangs the failed field list on .validation.
   // Surface it as `details: { fieldName: message }` so frontend forms can
   // show server-side errors next to the offending input instead of a

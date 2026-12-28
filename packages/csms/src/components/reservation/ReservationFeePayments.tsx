@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { canRefundPayment } from '@evtivity/lib/payment-refundable';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { SessionPaymentTab, type PaymentRecord } from '@/components/session/SessionPaymentTab';
@@ -91,12 +92,7 @@ export function ReservationFeePayments({
                     settleRequestedAt: payment.settleRequestedAt ?? null,
                   },
           }}
-          // A capture the provider has not confirmed cannot be refunded yet (409 PAYMENT_OPERATION_PENDING).
-          canRefund={
-            canWrite &&
-            (payment.status === 'captured' || payment.status === 'partially_refunded') &&
-            payment.pendingOperation !== 'capture'
-          }
+          canRefund={canWrite && canRefundPayment(payment)}
           formatCents={formatCents}
           timezone={timezone}
           title={t(FEE_TITLE_I18N[payment.chargeType])}

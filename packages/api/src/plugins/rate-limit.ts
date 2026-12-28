@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import rateLimit from '@fastify/rate-limit';
 import { config } from '../lib/config.js';
+import { limitSessionRenewals } from '../lib/renewal-rate-limit.js';
 import { isAiToolRequest } from '../services/ai/tools/execute.js';
 import { routePath } from './encoded-path-guard.js';
 
@@ -43,4 +44,5 @@ export async function registerRateLimit(
     allowList: (request) =>
       routePath(request).startsWith('/v1/ocpp/commands/') || isAiToolRequest(),
   });
+  limitSessionRenewals(app);
 }

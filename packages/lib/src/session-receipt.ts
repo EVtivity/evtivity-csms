@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isCollectedPayment } from './record-status.js';
 import { notificationMoney, notificationTaxRate, TaxLinesValue } from './notification-values.js';
 import { costContainsTax } from './price-display.js';
 import type { CostDimension } from './price-display.js';
@@ -73,8 +74,6 @@ export function receiptBilling(
   };
 }
 
-const COLLECTED_STATUSES = new Set(['captured', 'partially_refunded', 'refunded']);
-
 /**
  * What a session's payment record collected, for `capturedCents`: its
  * captured_amount_cents once the payment was captured (a later refund does
@@ -82,7 +81,7 @@ const COLLECTED_STATUSES = new Set(['captured', 'partially_refunded', 'refunded'
  * collected nothing (open, cancelled, failed) and without a record.
  */
 export function receiptCapturedCents(status: unknown, capturedAmountCents: unknown): number | null {
-  if (typeof status !== 'string' || !COLLECTED_STATUSES.has(status)) return null;
+  if (typeof status !== 'string' || !isCollectedPayment(status)) return null;
   if (capturedAmountCents == null) return null;
   const cents = Number(capturedAmountCents);
   return Number.isFinite(cents) ? cents : null;

@@ -151,6 +151,7 @@ function route(text: string, values: unknown[]): unknown[] {
       ? [
           {
             id: 'res-1',
+            station_id: 'sta-1',
             reservation_id: 7,
             driver_id: 'drv-1',
             token_id: 'tok-0',
@@ -167,13 +168,11 @@ function route(text: string, values: unknown[]): unknown[] {
         ]
       : [];
   }
-  if (text.includes('UPDATE charging_sessions SET reservation_id')) {
-    db.sessionReservationId = 'res-1';
-    return [];
-  }
   if (text.includes("UPDATE reservations SET status = 'in_use'")) {
+    // One statement: it also links the session.
     if (db.reservationStatus !== 'active') return [];
     db.reservationStatus = 'in_use';
+    db.sessionReservationId = 'res-1';
     return [{ id: 'res-1' }];
   }
   if (text.includes('SELECT reservation_id FROM charging_sessions')) {
@@ -267,6 +266,7 @@ const sql = ((strings: TemplateStringsArray, ...values: unknown[]): Promise<unkn
   return Promise.resolve(route(text, values));
 }) as unknown as postgres.Sql;
 (sql as unknown as { json: (v: unknown) => unknown }).json = (v) => v;
+(sql as unknown as { unsafe: (v: unknown) => unknown }).unsafe = (v) => v;
 (sql as unknown as { begin: (fn: (tx: unknown) => unknown) => unknown }).begin = (fn) => fn(sql);
 
 const TARIFF = {
@@ -346,6 +346,8 @@ vi.mock('../../authorization/station-token-match.js', () => ({
 }));
 
 vi.mock('@evtivity/database', async () => ({
+  // The Buffer Time before a reservation (integration 72-reservation).
+  getReservationSettings: vi.fn().mockResolvedValue({ bufferMinutes: 0 }),
   CEILING_TOLERANCE_CENTS: 10,
   // A token without a monthly limit (card-monthly-limit.test.ts covers it).
   startUnderLimits: vi.fn().mockResolvedValue(null),
@@ -392,7 +394,7 @@ vi.mock('@evtivity/database', async () => ({
       components: null,
     }),
   ),
-  getElectricityRatePeriodsForSite: (...args: unknown[]) =>
+  loadElectricityRatePeriodsForSite: (...args: unknown[]) =>
     mockElectricityPeriods(...args) as unknown,
   sessionElectricityCost: (
     await vi.importActual<typeof import('@evtivity/database')>('@evtivity/database')

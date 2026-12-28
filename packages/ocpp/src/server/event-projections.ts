@@ -18,6 +18,13 @@ const asJson = (v: unknown): JSONValue =>
 const sessionChargingKind = (v: unknown): 'ac' | 'dc' | null =>
   v === 'ac' || v === 'dc' ? v : null;
 import {
+  BOOT_TRANSACTION_RUNNING_STATUSES,
+  NOT_IDLE_BY_CAR_STATUSES,
+  isStatusIn,
+  statusOfOcpp,
+} from '@evtivity/lib/charger-status';
+import { statusListSql } from '@evtivity/lib/charger-status/sql';
+import {
   energyLimitReached,
   client,
   isSplitBillingEnabled,
@@ -35,7 +42,6 @@ import {
   dispatchPendingFirmwareCampaigns,
   stationAuditLog,
   isAutoDisableOnCriticalEnabled,
-  isSiteFreeVendEnabledByStation,
   applyConnectorStatus,
   clearStationFirmwareInstalling,
   setStationDisabled,
@@ -108,7 +114,6 @@ import {
 import type { SessionLifecycleState } from './session-lifecycle/state.js';
 import { TransactionProjector } from './session-lifecycle/transaction-projector.js';
 import {
-  BOOT_TRANSACTION_RUNNING_STATUSES,
   clearBootCheck,
   markSessionsForBootCheck,
   startBootLostWait,
@@ -127,8 +132,6 @@ import {
   buildDataPlanCommands,
   createLogger,
   DEFAULT_DATA_PLAN,
-  FREE_VEND_OCPP_21_VARIABLES,
-  FREE_VEND_OCPP_16_KEYS,
   iccidChanged,
   isOcpp21,
   isOcpp2x,
@@ -143,6 +146,7 @@ import {
 } from '@evtivity/lib';
 import { enqueueMaintenanceFanout } from '@evtivity/services/maintenance.service';
 import { enqueueStationRefresh } from '@evtivity/services/station-message.service';
+import { pushFreeVendOnReady } from '@evtivity/services/free-vend-push';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { markStationLimitChecksOutOfDate } from '@evtivity/services/station-limit-check-marks';
 import {
@@ -186,7 +190,7 @@ import {
 } from './projection-retry.js';
 import type { ProjectionAttempt } from './projection-retry.js';
 import { SERVER_SHUTDOWN_DISCONNECT_REASON } from './graceful-shutdown.js';
-import { drainOfflineCommandQueue } from './offline-queue-drain.js';
+import { drainOfflineCommandQueue, returnRefusedCommand } from './offline-queue-drain.js';
 import {
   InventoryReportRequester,
   recordInventoryReportAnswer,
@@ -211,24 +215,6 @@ import {
   sampledNumber,
 } from './meter-units.js';
 import type { PhaseSample, RegisterSample } from './meter-units.js';
-
-const OCPP_STATUS_MAP: Record<string, string> = {
-  // OCPP 2.1 connector statuses
-  Available: 'available',
-  Occupied: 'occupied',
-  Reserved: 'reserved',
-  Unavailable: 'unavailable',
-  Faulted: 'faulted',
-  // OCPP 1.6 connector statuses (stored as raw OCPP terms)
-  Charging: 'charging',
-  Preparing: 'preparing',
-  SuspendedEV: 'suspended_ev',
-  SuspendedEVSE: 'suspended_evse',
-  Finishing: 'finishing',
-  EVConnected: 'ev_connected',
-  Idle: 'idle',
-  Discharging: 'discharging',
-};
 
 // OCPP 2.1 ConnectorType variable values (Connector component) to the
 // canonical UI labels used in connectors.connector_type. Values not in this
@@ -332,9 +318,8 @@ export function registerProjections(
   // storm (server restart, crash loop) re-boots the whole fleet within
   // seconds; re-pushing 5-7 config commands per station each time multiplies
   // the storm. A station that legitimately reboots twice inside the window
-  // skips the second push; the free-vend enforcement is multi-layered
-  // (authorize handler + payment gate), so the worst case is tap-to-start
-  // until the next push, not a billing hole.
+  // skips the second push. The Free Vend template is not part of it: it goes
+  // out once per switch on station.Ready (free-vend-push.ts).
   const BOOT_CONFIG_DEBOUNCE_MS = 10 * 60_000;
   const bootConfigDebounceStore = new Map<string, number>();
   function bootConfigRecentlyPushed(stationOcppId: string): boolean {
@@ -670,21 +655,9 @@ export function registerProjections(
     await notify.notifyChange('ocpp.message', stationUuid, siteId);
   }
 
-  // The station may now receive CSMS calls (BootNotification Accepted, or its
-  // first message after a reconnect without a reboot).
-  safeSubscribe('station.Ready', async (event: DomainEvent) => {
-    const stationUuid = await lookups.getStationUuid(event);
-    if (stationUuid == null) return;
-    const ocppProtocol = (event.payload as { ocppProtocol?: string }).ocppProtocol ?? null;
-
-    // After a boot, ask again for the inventory report while it is still needed.
-    if ((event.payload as { afterBoot?: boolean }).afterBoot === true) {
-      inventoryReports.request(stationUuid, 'boot');
-    }
-
-    // Drain offline command queue for this station: each command claimed
-    // before it is published, so it is sent at most once.
-    const stationOcppId = event.aggregateId;
+  // Drains the offline command queue of a station: each command claimed before it
+  // is published, so it is sent at most once.
+  async function drainQueue(stationUuid: string, stationOcppId: string): Promise<void> {
     try {
       const drained = await drainOfflineCommandQueue(sql, pubsub, stationOcppId, logger);
       if (drained.superseded > 0 || drained.sent > 0) {
@@ -697,6 +670,22 @@ export function registerProjections(
     } catch (err) {
       logger.debug({ err, stationOcppId }, 'Offline command queue drain failed; continuing');
     }
+  }
+
+  // The station may now receive CSMS calls (BootNotification Accepted, or its
+  // first message after a reconnect without a reboot).
+  safeSubscribe('station.Ready', async (event: DomainEvent) => {
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid == null) return;
+    const ocppProtocol = (event.payload as { ocppProtocol?: string }).ocppProtocol ?? null;
+
+    // After a boot, ask again for the inventory report while it is still needed.
+    if ((event.payload as { afterBoot?: boolean }).afterBoot === true) {
+      inventoryReports.request(stationUuid, 'boot');
+    }
+
+    const stationOcppId = event.aggregateId;
+    await drainQueue(stationUuid, stationOcppId);
 
     // Firmware campaigns that started while the station was offline send it
     // their update now (each campaign station claimed once).
@@ -774,6 +763,40 @@ export function registerProjections(
     } catch (err) {
       logger.warn({ err, stationOcppId }, 'Maintenance re-assert not queued; continuing');
     }
+  });
+
+  // A station of a Free Vend site that connects without a boot, or whose boot
+  // was accepted, gets the site's template when it still needs it
+  // (free-vend-push.ts). Its own subscriptions after the queue drain above, so a
+  // restore template held in the queue goes out before it. Not awaited: the
+  // answer of the station must not hold its projection lane.
+  const giveFreeVendTemplate = async (event: DomainEvent, booted: boolean): Promise<void> => {
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid == null) return;
+    const at = event.occurredAt ?? new Date();
+    const connectedAt = getString(event.payload, 'connectedAt');
+    const moment = {
+      connectedAt: connectedAt != null ? new Date(connectedAt) : at,
+      bootAt: booted ? at : null,
+    };
+    void pushFreeVendOnReady(stationUuid, moment, pubsub).catch((err: unknown) => {
+      // fail-open: drivers still charge free with any card; the next connection tries again.
+      logger.warn(
+        { err, stationId: event.aggregateId },
+        'Free Vend template not sent after the station connected',
+      );
+    });
+  };
+  safeSubscribe('station.Ready', async (event: DomainEvent) => {
+    // An accepted boot comes as station.BootAccepted.
+    if ((event.payload as { afterBoot?: boolean }).afterBoot === true) return;
+    await giveFreeVendTemplate(event, false);
+  });
+  safeSubscribe('station.BootAccepted', async (event: DomainEvent) => {
+    // What a station that had not booted yet refused is due now (command.Queued).
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid != null) await drainQueue(stationUuid, event.aggregateId);
+    await giveFreeVendTemplate(event, true);
   });
 
   // Retried on a lost connection: the UPDATE is idempotent, each log INSERT is
@@ -1070,40 +1093,6 @@ export function registerProjections(
         }
       }
 
-      // Re-apply free-vend OCPP variables on every boot when the site has
-      // free-vend enabled. Free-vend depends on station-side config
-      // (AuthCtrlr.Enabled=false, TxCtrlr.TxStartPoint=EVConnected for 2.1;
-      // analogous keys for 1.6) that some firmware does not persist across
-      // reboots. Without this re-push, a station that reboots after free-vend
-      // was enabled forces drivers to tap-to-start until the operator
-      // manually re-pushes the config template.
-      const siteFreeVendEnabled = await isSiteFreeVendEnabledByStation(stationOcppId);
-      if (siteFreeVendEnabled) {
-        if (isOcpp2x(protocol)) {
-          await publishCmd(
-            'SetVariables',
-            {
-              setVariableData: FREE_VEND_OCPP_21_VARIABLES.map((v) => ({
-                component: { name: v.component },
-                variable: { name: v.variable },
-                attributeValue: v.value,
-              })),
-            },
-            protocol,
-          );
-        } else if (protocol === 'ocpp1.6') {
-          // OCPP 1.6 has no standard "disable auth" key. The closest
-          // standard keys that ease offline/autostart behavior:
-          for (const cfg of FREE_VEND_OCPP_16_KEYS) {
-            await publishCmd('ChangeConfiguration', { key: cfg.key, value: cfg.value }, 'ocpp1.6');
-          }
-        }
-        logger.info(
-          { stationId: stationOcppId, protocol },
-          'Re-pushed free-vend OCPP variables on boot',
-        );
-      }
-
       logger.info(
         {
           stationId: stationOcppId,
@@ -1216,7 +1205,7 @@ export function registerProjections(
       const evseIdNum = payload.evseId as number;
       const connectorIdNum = payload.connectorId as number;
       const ocppStatus = payload.connectorStatus as string;
-      const dbStatus = OCPP_STATUS_MAP[ocppStatus] ?? 'unavailable';
+      const dbStatus = statusOfOcpp(ocppStatus);
       // The station's own timestamp orders status reports; null when a 1.6
       // station sent none (see statusReportedAt in station-status.ts).
       const reportedTimestamp = typeof payload.timestamp === 'string' ? payload.timestamp : null;
@@ -1364,7 +1353,7 @@ export function registerProjections(
             'Connector available after a boot without the transaction; ending the session after the wait',
           );
         }
-      } else if (BOOT_TRANSACTION_RUNNING_STATUSES.has(dbStatus)) {
+      } else if (isStatusIn(BOOT_TRANSACTION_RUNNING_STATUSES, dbStatus)) {
         await attempt.memo('boot-check-clear', () => clearBootCheck(sql, bootCheckTarget));
       }
 
@@ -1865,7 +1854,7 @@ export function registerProjections(
                     SELECT 1 FROM connectors c
                     WHERE (c.id = charging_sessions.connector_id
                       OR (charging_sessions.connector_id IS NULL AND c.evse_id = charging_sessions.evse_id))
-                      AND c.status IN ('faulted', 'suspended_evse', 'finishing', 'ev_connected', 'idle')
+                      AND c.status IN (${sql.unsafe(statusListSql(NOT_IDLE_BY_CAR_STATUSES))})
                   )
                   AND NOT EXISTS (
                     SELECT 1 FROM connectors c
@@ -1943,7 +1932,7 @@ export function registerProjections(
                 SELECT 1 FROM connectors c
                 WHERE (c.id = charging_sessions.connector_id
                   OR (charging_sessions.connector_id IS NULL AND c.evse_id = charging_sessions.evse_id))
-                  AND c.status IN ('faulted', 'suspended_evse', 'finishing', 'ev_connected', 'idle')
+                  AND c.status IN (${sql.unsafe(statusListSql(NOT_IDLE_BY_CAR_STATUSES))})
               )
               AND NOT EXISTS (
                 SELECT 1 FROM connectors c
@@ -4428,6 +4417,13 @@ export function registerProjections(
     const action = payload.action as string;
     const cmdPayload = payload.payload as Record<string, unknown>;
     const version = (payload.version as string | undefined) ?? null;
+
+    if (payload.refused === true) {
+      if (await returnRefusedCommand(sql, commandId, cmdPayload)) {
+        await notifyMessageLogChanged(stationId);
+      }
+      return;
+    }
 
     const ttlHours = await getOfflineCommandTtlHours();
 

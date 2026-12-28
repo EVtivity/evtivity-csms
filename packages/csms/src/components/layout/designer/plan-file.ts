@@ -11,6 +11,8 @@ import { loadPdfjs, previewDocumentParams } from '@/components/invoice-template/
 
 /** The largest file read. */
 export const MAX_PLAN_FILE_BYTES = 50 * 1024 * 1024;
+/** The largest picture the server keeps with a layout (`SITE_FLOOR_PLAN_MAX_BYTES`). */
+export const MAX_PLAN_PICTURE_BYTES = 25 * 1024 * 1024;
 /** The longest side of the stored image: 4096 px is the texture size WebGL devices commonly draw. */
 export const MAX_PLAN_SIDE_PX = 4096;
 /** The longest side of a PDF page picture in the page picker. */
@@ -47,21 +49,38 @@ export function fitSize(
   };
 }
 
-function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((b) => {
-      if (b == null) reject(new Error('The plan picture could not be written'));
-      else resolve(b);
-    }, 'image/png');
+    canvas.toBlob(
+      (b) => {
+        if (b == null) reject(new Error('The plan picture could not be written'));
+        else resolve(b);
+      },
+      type,
+      quality,
+    );
   });
 }
 
-/** An image file as a plan, scaled down to `MAX_PLAN_SIDE_PX` when larger. */
+/** A drawn plan as the picture to keep: a PNG, or a JPEG on white where the PNG is larger than the server keeps. */
+async function pictureOf(canvas: HTMLCanvasElement): Promise<Blob> {
+  const png = await canvasBlob(canvas, 'image/png');
+  if (png.size <= MAX_PLAN_PICTURE_BYTES) return png;
+  const ctx = canvas.getContext('2d');
+  if (ctx != null) {
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  return canvasBlob(canvas, 'image/jpeg', 0.9);
+}
+
+/** An image file as a plan, made smaller when it has more pixels or bytes than the server keeps. */
 export async function readPlanImage(file: Blob): Promise<PlanImage> {
   const bitmap = await createImageBitmap(file);
   try {
     const { width, height } = fitSize(bitmap.width, bitmap.height, MAX_PLAN_SIDE_PX);
-    if (width === bitmap.width && height === bitmap.height) {
+    if (width === bitmap.width && height === bitmap.height && file.size <= MAX_PLAN_PICTURE_BYTES) {
       return { blob: file, widthPx: width, heightPx: height };
     }
     const canvas = document.createElement('canvas');
@@ -70,7 +89,7 @@ export async function readPlanImage(file: Blob): Promise<PlanImage> {
     const ctx = canvas.getContext('2d');
     if (ctx == null) throw new Error('The plan picture could not be drawn');
     ctx.drawImage(bitmap, 0, 0, width, height);
-    return { blob: await canvasBlob(canvas), widthPx: width, heightPx: height };
+    return { blob: await pictureOf(canvas), widthPx: width, heightPx: height };
   } finally {
     bitmap.close();
   }
@@ -117,7 +136,7 @@ export async function openPlanPdf(file: Blob): Promise<PlanPdf> {
     thumbnail: async (n) => (await drawPage(doc, n, PAGE_THUMB_PX)).toDataURL('image/png'),
     page: async (n) => {
       const canvas = await drawPage(doc, n, MAX_PLAN_SIDE_PX);
-      return { blob: await canvasBlob(canvas), widthPx: canvas.width, heightPx: canvas.height };
+      return { blob: await pictureOf(canvas), widthPx: canvas.width, heightPx: canvas.height };
     },
     close: () => {
       void task.destroy();

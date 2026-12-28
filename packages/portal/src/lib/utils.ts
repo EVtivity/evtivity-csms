@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { minutesBetween, minutesText } from '@evtivity/lib/duration-text';
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -26,7 +27,7 @@ export function cn(...inputs: ClassValue[]): string {
  * from the global i18next instance that @/i18n initializes; falls back to "en"
  * before initialization (e.g. in unit tests).
  */
-function uiLocale(): string {
+export function uiLocale(): string {
   return i18next.isInitialized ? i18next.language : 'en';
 }
 
@@ -138,14 +139,8 @@ export function formatDuration(
   startedAt: string | Date | null | undefined,
   endedAt: string | Date | null | undefined,
 ): string {
-  if (startedAt == null || endedAt == null) return '-';
-  const ms = new Date(endedAt).getTime() - new Date(startedAt).getTime();
-  if (ms < 0) return '-';
-  const totalMinutes = Math.round(ms / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) return `${String(hours)}h ${String(minutes)}m`;
-  return `${String(minutes)}m`;
+  const minutes = minutesBetween(startedAt, endedAt);
+  return minutes == null ? '-' : minutesText(minutes, uiLocale());
 }
 
 export const KM_PER_MILE = 1.60934;

@@ -3,22 +3,12 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  connectorStatusClassName,
-  reservationStatusVariant,
   insightStatusVariant,
   fleetReservationStatusVariant,
-  sessionStatusVariant,
-  simpleSessionStatusVariant,
   roamingSessionStatusVariant,
-  paymentStatusVariant,
   eventTypeVariant,
-  supportCaseStatusVariant,
   supportCasePriorityVariant,
   roamingPartnerStatusVariant,
-  stationStatusVariant,
-  stationStatusClassName,
-  stationCardConnectorStatusVariant,
-  connectorStatusVariant,
   httpMethodVariant,
   httpStatusVariant,
   workerStatusVariant,
@@ -28,6 +18,12 @@ import {
   cdrPushStatusVariant,
   notificationStatusBadgeClass,
 } from '../status-variants';
+import {
+  connectorStatusClassName,
+  stationStatusVariant,
+  stationStatusClassName,
+  connectorStatusVariant,
+} from '@evtivity/lib/charger-status';
 
 type Fn = (s: string) => string | undefined;
 
@@ -39,16 +35,6 @@ function table(name: string, fn: Fn, cases: Array<[string, string | undefined]>)
   });
 }
 
-table('reservationStatusVariant', reservationStatusVariant, [
-  ['active', 'default'],
-  ['scheduled', 'info'],
-  ['in_use', 'success'],
-  ['used', 'secondary'],
-  ['cancelled', 'destructive'],
-  ['expired', 'outline'],
-  ['unknown', 'outline'],
-]);
-
 table('fleetReservationStatusVariant', fleetReservationStatusVariant, [
   ['scheduled', 'info'],
   ['active', 'success'],
@@ -59,36 +45,6 @@ table('fleetReservationStatusVariant', fleetReservationStatusVariant, [
   ['unknown', 'outline'],
 ]);
 
-describe('sessionStatusVariant', () => {
-  it.each([
-    ['active', 'success'],
-    ['completed', 'secondary'],
-    ['faulted', 'destructive'],
-    ['failed', 'destructive'],
-    ['invalid', 'warning'],
-    ['other', 'outline'],
-  ])('%s -> %s', (status, expected) => {
-    expect(sessionStatusVariant(status)).toBe(expected);
-  });
-
-  it('shows an idling active session as warning', () => {
-    expect(sessionStatusVariant('active', true)).toBe('warning');
-  });
-
-  it('ignores the idling flag for a non-active session', () => {
-    expect(sessionStatusVariant('completed', true)).toBe('secondary');
-    expect(sessionStatusVariant('faulted', true)).toBe('destructive');
-  });
-});
-
-table('simpleSessionStatusVariant', simpleSessionStatusVariant, [
-  ['active', 'success'],
-  ['completed', 'secondary'],
-  ['failed', 'destructive'],
-  ['pending', 'warning'],
-  ['faulted', 'outline'],
-]);
-
 table('roamingSessionStatusVariant', roamingSessionStatusVariant, [
   ['ACTIVE', 'default'],
   ['COMPLETED', 'secondary'],
@@ -97,31 +53,10 @@ table('roamingSessionStatusVariant', roamingSessionStatusVariant, [
   ['PENDING', 'outline'],
 ]);
 
-table('paymentStatusVariant', paymentStatusVariant, [
-  ['captured', 'success'],
-  ['failed', 'destructive'],
-  ['pre_authorized', 'warning'],
-  ['pending', 'warning'],
-  ['cancelled', 'secondary'],
-  ['refunded', 'outline'],
-  ['partially_refunded', 'outline'],
-  ['mystery', 'outline'],
-]);
-
 table('eventTypeVariant', eventTypeVariant, [
   ['started', 'default'],
   ['ended', 'secondary'],
   ['updated', 'outline'],
-  ['other', 'outline'],
-]);
-
-table('supportCaseStatusVariant', supportCaseStatusVariant, [
-  ['open', 'default'],
-  ['in_progress', 'secondary'],
-  ['waiting_on_driver', 'outline'],
-  ['resolved', 'secondary'],
-  ['closed', 'outline'],
-  ['ai_assist', 'info'],
   ['other', 'outline'],
 ]);
 
@@ -172,13 +107,6 @@ describe('stationStatusClassName', () => {
     expect(stationStatusClassName('faulted')).toBeUndefined();
   });
 });
-
-table('stationCardConnectorStatusVariant', stationCardConnectorStatusVariant, [
-  ['available', 'default'],
-  ['occupied', 'secondary'],
-  ['faulted', 'destructive'],
-  ['charging', 'outline'],
-]);
 
 describe('connectorStatusVariant', () => {
   it('is warning only for an idling occupied connector', () => {

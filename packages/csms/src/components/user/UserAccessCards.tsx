@@ -60,7 +60,7 @@ export function UserAccessCards({
   const {
     data: keys,
     isLoading: keysLoading,
-    isError: keysError,
+    isLoadingError: keysError,
     refetch: refetchKeys,
   } = useQuery({
     queryKey: ['users', userId, 'api-keys'],

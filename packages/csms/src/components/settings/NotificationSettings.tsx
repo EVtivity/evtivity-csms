@@ -21,7 +21,7 @@ import { api, getApiErrorCode, getApiErrorFieldDetails, type ApiError } from '@/
 import { getErrorMessage } from '@/lib/error-message';
 import { emailPreviewDocument } from '@/lib/email-preview';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
-import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useSettingsSave } from '@/hooks/use-settings-save';
 import {
   NumberSettingField,
@@ -134,11 +134,11 @@ function notificationValuesFrom(settings: Record<string, unknown> | undefined): 
 
 /** The body of `PUT /v1/settings/smtp`. */
 export interface SmtpSaveBody {
-  host: string;
-  port: number;
-  username: string;
+  host?: string;
+  port?: number;
+  username?: string;
   password?: string;
-  from: string;
+  from?: string;
   proof?: FactorProof;
 }
 
@@ -153,7 +153,9 @@ export function smtpDestinationChanged(values: SmtpValues, stored: SmtpValues): 
 }
 
 /**
- * The save body of the SMTP card. The GET never returns the stored password
+ * The save body of the SMTP card: the edited fields. The host and the port are
+ * one address and go together, and with a new password, which is for that
+ * server only. The GET never returns the stored password
  * (case 759): it goes when typed or removed (`secretChange`), and with a new
  * host or port it always goes, empty when not typed (the server clears a
  * stored password that is not sent with a destination change, case 709).
@@ -170,14 +172,18 @@ export function smtpSaveBody(
 ): SmtpSaveBody {
   const body: SmtpSaveBody = {
     ...(proof != null ? { proof } : {}),
-    host: values.host.trim(),
-    port: Number(values.port),
-    username: values.username,
-    from: values.from.trim(),
+    ...changedFields(
+      { username: values.username, from: values.from.trim() },
+      { username: base.username, from: base.from.trim() },
+    ),
   };
   const password = secretChange(values.password, secret, removing, base.password);
   if (password !== undefined) body.password = password;
   else if (smtpDestinationChanged(values, stored)) body.password = '';
+  if (body.password !== undefined || smtpDestinationChanged(values, base)) {
+    body.host = values.host.trim();
+    body.port = Number(values.port);
+  }
   return body;
 }
 
@@ -341,7 +347,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
     staleTime: 60_000,
     retry: false,
   });
-  const previewError = preview.isError
+  const previewError = preview.isLoadingError
     ? (getApiErrorFieldDetails(preview.error)['wrapperTemplate'] ??
       getErrorMessage(preview.error, t))
     : null;

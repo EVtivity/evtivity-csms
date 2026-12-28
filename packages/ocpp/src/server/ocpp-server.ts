@@ -140,6 +140,9 @@ export interface TlsOptions {
   port?: number | undefined;
 }
 
+/** How long a reconnected station may stay silent before it counts as ready. */
+const SILENT_RECONNECT_READY_MS = 30_000;
+
 export interface OcppServerOptions {
   port: number;
   host?: string | undefined;
@@ -153,6 +156,8 @@ export interface OcppServerOptions {
   // Fixed idle timeout (tests). By default it follows the heartbeat of each
   // station's data plan.
   idleTimeoutMs?: number | undefined;
+  /** When a reconnected station that sends nothing counts as ready (tests shorten it). */
+  silentReconnectReadyMs?: number | undefined;
   // Link watch ping interval of Local Controller and member connections (tests).
   linkWatchIntervalMs?: number | undefined;
   // WebSocket permessage-deflate (RFC 7692) on both listeners
@@ -229,6 +234,7 @@ export class OcppServer {
   private readonly sql: postgres.Sql | null;
   private readonly trustedProxies: ReturnType<typeof parseTrustedProxies>;
   private readonly fixedIdleTimeoutMs: number | null;
+  private readonly silentReconnectReadyMs: number;
   private readonly authLimiter: ConnectionAuthLimiter;
   private readonly passwordVerifier: StationPasswordVerifier;
   private readonly maxPendingAuthPerIp: number;
@@ -279,6 +285,7 @@ export class OcppServer {
     this.sql = options?.sql ?? null;
     this.trustedProxies = parseTrustedProxies(options?.trustedProxyCidrs ?? '');
     this.fixedIdleTimeoutMs = options?.idleTimeoutMs ?? null;
+    this.silentReconnectReadyMs = options?.silentReconnectReadyMs ?? SILENT_RECONNECT_READY_MS;
     this.wsCompression = options?.wsCompression ?? true;
     const limits = options?.connectionAuthLimits;
     this.authLimiter = new ConnectionAuthLimiter({
@@ -652,8 +659,9 @@ export class OcppServer {
   // The CSMS sends a station queued commands and screen messages only once it
   // may: after a BootNotification it answered Accepted, or, for a station that
   // reconnected without rebooting (no BootNotification), after its first other
-  // message. Before that the station answers every CSMS call with SecurityError.
-  private announceReady(session: SessionState, action: string): void {
+  // message, or after a short silence (watchSilentReconnect). Before that the
+  // station answers every CSMS call with SecurityError.
+  private announceReady(session: SessionState, action: string | null): void {
     if (session.readyAnnounced) return;
     const bootAccepted = session.bootStatus === 'Accepted';
     const reconnectedWithoutBoot = session.bootStatus === null && action !== 'BootNotification';
@@ -670,7 +678,40 @@ export class OcppServer {
         // The station booted (it may have lost its display messages), not a
         // reconnect without a reboot.
         afterBoot: bootAccepted,
+        connectedAt: session.connectedAt.toISOString(),
       },
+    });
+  }
+
+  // Every boot the CSMS answered Accepted, also a second one or one after other
+  // messages of the connection (station.Ready comes once per connection): from
+  // here on the station takes commands, and it may have lost its configuration.
+  private announceBootAccepted(session: SessionState): void {
+    if (session.bootStatus !== 'Accepted') return;
+    void this.eventBus.publish({
+      eventType: 'station.BootAccepted',
+      aggregateType: 'ChargingStation',
+      aggregateId: session.stationId,
+      payload: {
+        stationId: session.stationId,
+        stationDbId: session.stationDbId,
+        connectedAt: session.connectedAt.toISOString(),
+      },
+    });
+  }
+
+  /**
+   * A station that reconnects without a reboot need not send anything (OCPP 2.1 B04) until its
+   * next heartbeat, up to 15 minutes later. A station that rebooted sends its BootNotification at
+   * once, so one that stays silent for a moment did not: it gets what waits for it.
+   */
+  private watchSilentReconnect(ws: WebSocket, session: SessionState): void {
+    const timer = setTimeout(() => {
+      this.announceReady(session, null);
+    }, this.silentReconnectReadyMs);
+    timer.unref();
+    ws.on('close', () => {
+      clearTimeout(timer);
     });
   }
 
@@ -759,6 +800,7 @@ export class OcppServer {
       session.stationDbId = auth.stationDbId;
     }
     this.connectionManager.add(stationId, ws, session);
+    this.watchSilentReconnect(ws, session);
 
     // The station's data plan sets its ping, idle and heartbeat timeouts.
     // Fallback for when auth did not resolve DB ID (e.g. no sql connection).
@@ -1035,6 +1077,7 @@ export class OcppServer {
       ws.send(JSON.stringify(result));
       this.lifecycle.responded(messageId);
       this.announceReady(session, action);
+      if (action === 'BootNotification') this.announceBootAccepted(session);
 
       // Log outbound CALLRESULT to station
       publishMessageLog(this.eventBus, {

@@ -63,7 +63,7 @@ function CardSetupForm({
   }
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       {error !== '' && <SaveError>{error}</SaveError>}
       <div className="rounded-lg border border-input p-3">
         <CardElement options={cardElementOptions()} />

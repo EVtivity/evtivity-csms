@@ -48,8 +48,16 @@ const { projectReserveNowResult, projectReservationStatusUpdate, projectStationO
 
 const sqlCalls: Array<{ text: string; values: unknown[] }> = [];
 let route: (text: string) => unknown[] = () => [];
-const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
-  const text = strings.join('?');
+const sql = ((strings: TemplateStringsArray | string[], ...values: unknown[]) => {
+  // `sql([...])` is the list of an IN.
+  if (!('raw' in strings)) return { list: `(${strings.map((v) => `'${v}'`).join(', ')})` };
+  const isList = (v: unknown): v is { list: string } =>
+    typeof v === 'object' && v != null && 'list' in v;
+  const text = strings.reduce((all, part, i) => {
+    const v = values[i - 1];
+    return all + (isList(v) ? v.list : '?') + part;
+  });
+  values = values.filter((v) => !isList(v));
   sqlCalls.push({ text, values });
   return Promise.resolve(route(text));
 }) as unknown as postgres.Sql;

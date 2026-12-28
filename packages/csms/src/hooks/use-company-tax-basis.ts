@@ -12,7 +12,7 @@ import { api } from '@/lib/api';
  * an unset or invalid value resolves to the default, as on the server.
  */
 export function useCompanyTaxBasis(): TaxBasis | undefined {
-  const { data: branding, isError } = useQuery({
+  const { data: branding, isLoadingError: isError } = useQuery({
     queryKey: ['branding'],
     queryFn: () => api.get<Record<string, string>>('/v1/portal/branding'),
   });

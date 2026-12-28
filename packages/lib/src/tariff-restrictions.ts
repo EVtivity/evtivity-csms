@@ -3,6 +3,7 @@
 
 import { z } from 'zod';
 
+import { MONTH_DAY_PATTERN } from './calendar-date.js';
 import { getZonedComponents, isInDateRange, isInTimeRange, timeToMinutes } from './time-window.js';
 
 export { timeToMinutes };
@@ -16,7 +17,6 @@ export interface TariffRestrictions {
 }
 
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
-const datePattern = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 export const tariffRestrictionsSchema = z
   .object({
@@ -38,8 +38,8 @@ export const tariffRestrictionsSchema = z
       .optional(),
     dateRange: z
       .object({
-        startDate: z.string().regex(datePattern, 'Must be MM-DD format'),
-        endDate: z.string().regex(datePattern, 'Must be MM-DD format'),
+        startDate: z.string().regex(MONTH_DAY_PATTERN, 'Must be a calendar day as MM-DD'),
+        endDate: z.string().regex(MONTH_DAY_PATTERN, 'Must be a calendar day as MM-DD'),
       })
       .optional(),
     holidays: z.literal(true).optional(),

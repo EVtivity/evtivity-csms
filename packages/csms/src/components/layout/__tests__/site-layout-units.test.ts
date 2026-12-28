@@ -88,6 +88,24 @@ describe('expandUnitStations', () => {
     expect(layoutViewStations(list, lot)).toBe(list);
   });
 
+  it('draws no port for a retired EVSE or connector', () => {
+    const plain = em4({ units: [], evses: em4().evses.slice(0, 3) });
+    const [first, second, third] = plain.evses;
+    if (first == null || second == null || third == null) throw new Error('three EVSEs');
+    const [old] = third.connectors;
+    if (old == null) throw new Error('a connector');
+    const evses = [
+      first,
+      { ...second, retired: true },
+      { ...third, connectors: [old, { ...old, connectorId: 2, retired: true }] },
+    ];
+    const [view] = layoutViewStations([{ ...plain, evses }], lot);
+    expect(view?.evses.map((e) => [e.evseId, e.connectors.length])).toEqual([
+      [first.evseId, 1],
+      [third.evseId, 1],
+    ]);
+  });
+
   it('draws the 8 boxes as 8 chargers in one run of 16 spots, each with its own EVSEs', () => {
     const views = expandUnitStations([em4()], lot);
     expect(views.map((v) => v.id)).toEqual([

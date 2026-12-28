@@ -35,7 +35,7 @@ import {
   CHARGER_BEHIND_STALL_HEAD_M,
   WHEEL_STOP,
 } from '@evtivity/lib/site-layout';
-import type { StationDisplayState } from '@/lib/station-display-state';
+import type { StationDisplayState } from '@evtivity/lib/charger-status';
 import {
   BAY_STATION_Z,
   CURB_M,
@@ -713,6 +713,7 @@ export function logoFit(
 /** Every charger model the 3D view builds: the standard DC dispenser, AC pedestal and wall box, and the large models of depots and custom sites. */
 export type ChargerLogoModel =
   | 'dc'
+  | 'satellite'
   | 'ac'
   | 'ac_socket'
   | 'truck_mcs'
@@ -751,6 +752,9 @@ export const CHARGER_LOGO_PANELS: Readonly<Record<ChargerLogoModel, LogoPanelSpe
   // between the 20 mm rounded edges): a plate in its upper part, inside the
   // back door seam.
   dc: { width: 0.52, height: 0.4, x: 0, y: 1.6, z: -0.382, facing: -1 },
+  // The slim dispenser of a split system (`SPLIT_SATELLITE`): the logo area of its back,
+  // above the service door, in its own frame.
+  satellite: { width: 0.18, height: 0.24, x: 0, y: 1.1, z: -0.16, facing: -1 },
   // The pedestal head's flat back (CHARGER_LOGO_FACES.ac, the head 346 mm
   // wide): 0.2 of its 0.287 m flat width, so the plate never reaches the rounded corners.
   ac: { width: 0.2, height: 0.24, x: 0, y: 1.3, z: -0.1285, facing: -1 },
@@ -802,6 +806,8 @@ export const CHARGER_LOGO_FACES: Readonly<
   >
 > = {
   dc: { width: 0.732, flatWidth: 0.692, minY: 0.08, maxY: 2.03, z: -0.374 },
+  // `SPLIT_SATELLITE`: 0.04 m rounded edges, the logo area above the door (its lock ends at 0.83 m), under the cap.
+  satellite: { width: 0.3, flatWidth: 0.22, minY: 0.91, maxY: 1.67, z: -0.154 },
   ac: { width: 0.346, flatWidth: 0.286, minY: 0.9, maxY: 1.47, z: -0.1225 },
   // The socket pedestal body (`AC_SOCKET_PEDESTAL`, 0.03 m rounded edges) from its foot to its back top.
   ac_socket: { width: 0.353, flatWidth: 0.293, minY: 0.04, maxY: 1.43, z: -0.105 },

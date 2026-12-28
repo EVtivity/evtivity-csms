@@ -33,7 +33,7 @@ import { useUserTimezone } from '@/lib/timezone';
 import { emailPreviewDocument } from '@/lib/email-preview';
 import { PlainName } from '@/components/ui/plain-name';
 import { eventName } from '@/lib/plain-names';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
 
 const EVENT_CATEGORIES: Record<string, readonly string[]> = {
   driver: DRIVER_EVENT_TYPES,
@@ -65,6 +65,8 @@ export function EmailLogTab(): React.JSX.Element {
     data: emails,
     total,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -165,6 +167,11 @@ export function EmailLogTab(): React.JSX.Element {
                   <LoadingLogo size="inline" />
                 </TableCell>
               </TableRow>
+            )}
+            {isError && (
+              <TableStateRow colSpan={5}>
+                <ErrorState onRetry={refetch} />
+              </TableStateRow>
             )}
             {emails?.map((email) => (
               <TableRow

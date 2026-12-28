@@ -127,7 +127,7 @@ afterEach(() => {
   permissions.clear();
 });
 
-describe('EnergyAssetForm solar carport row (owner decision 2026-11-04)', () => {
+describe('EnergyAssetForm solar carport row', () => {
   it('stores a new row with the asset, in one request', async () => {
     mockSite(LOT);
     apiMock.patch.mockResolvedValue({});

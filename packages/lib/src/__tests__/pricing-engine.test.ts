@@ -167,7 +167,7 @@ describe('TC-T1-04..06 dimensions, net and gross basis', () => {
   });
 });
 
-describe('TC-T1-07..09 idle grace: the first idle minutes of the session (owner decision)', () => {
+describe('TC-T1-07..09 idle grace: the first idle minutes of the session', () => {
   const a = T({ idleFeePricePerMinute: '0.50' });
   const b = T({ idleFeePricePerMinute: '0.10' });
   const split = (grace: number): SessionPricingInput =>

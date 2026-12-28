@@ -33,6 +33,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
+import { ApiError } from '@/lib/api';
 import { InfrastructureDetail, type InfrastructureSelection } from '../InfrastructureDetail';
 import type { DetailNode } from '../infrastructure-detail-tree';
 import { TransformerFacts } from '../TransformerFacts';
@@ -136,7 +137,7 @@ const STEP_DOWN: TransformerItem = {
 
 function renderDetail(
   selection: InfrastructureSelection,
-  options: { canWrite?: boolean; station?: typeof STATION } = {},
+  options: { canWrite?: boolean; station?: typeof STATION; panel?: typeof PANEL } = {},
 ): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -145,7 +146,7 @@ function renderDetail(
         <InfrastructureDetail
           siteId="site1"
           selection={selection}
-          hierarchy={[PANEL]}
+          hierarchy={[options.panel ?? PANEL]}
           stations={[options.station ?? STATION]}
           transformers={[SERVICE, STEP_DOWN]}
           canWrite={options.canWrite ?? true}
@@ -359,7 +360,15 @@ describe('InfrastructureDetail station', () => {
     const input = screen.getByLabelText('loadManagement.minPowerFor:{"stationId":"CS-ON"}');
     fireEvent.change(input, { target: { value: '2000' } });
     fireEvent.blur(input);
-    expect((input as HTMLInputElement).value).toBe('2');
+    // The value stays as typed, with the reason at the field.
+    expect((input as HTMLInputElement).value).toBe('2000');
+    expect(screen.getByText('validation.max:{"max":1000}').id).toBe(
+      input.getAttribute('aria-describedby'),
+    );
+    fireEvent.change(input, { target: { value: '-1' } });
+    expect(screen.queryByText('validation.max:{"max":1000}')).toBeNull();
+    fireEvent.blur(input);
+    expect(screen.getByText('validation.numberNegative')).toBeTruthy();
     expect(apiMock.patch).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '3.5' } });
     fireEvent.blur(input);
@@ -375,6 +384,62 @@ describe('InfrastructureDetail station', () => {
     });
     fireEvent.change(input, { target: { value: '4' } });
     expect(screen.queryByTestId('min-power-auto-saved')).toBeNull();
+  });
+
+  it.each(['5e', '7,,5', '-'])(
+    'never clears Min Power for a text that is no number: %s',
+    (text) => {
+      renderDetail({ kind: 'station', id: 'sta_on' });
+      const input = screen.getByLabelText<HTMLInputElement>(
+        'loadManagement.minPowerFor:{"stationId":"CS-ON"}',
+      );
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.blur(input);
+      expect(input.value).toBe(text);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(apiMock.patch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('takes a decimal comma in Min Power', async () => {
+    apiMock.patch.mockResolvedValue({});
+    renderDetail({ kind: 'station', id: 'sta_on' });
+    const input = screen.getByLabelText('loadManagement.minPowerFor:{"stationId":"CS-ON"}');
+    fireEvent.change(input, { target: { value: '7,5' } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/sites/site1/stations/sta_on/load-min-power', {
+        loadMinPowerKw: 7.5,
+      });
+    });
+  });
+
+  it('shows a refused Min Power at the field until it changes, and saves 0 as no minimum', async () => {
+    apiMock.patch.mockRejectedValueOnce(
+      new ApiError(400, { error: 'above the station', code: 'LOAD_MIN_POWER_EXCEEDS_STATION' }),
+    );
+    renderDetail({ kind: 'station', id: 'sta_on' });
+    const input = screen.getByLabelText<HTMLInputElement>(
+      'loadManagement.minPowerFor:{"stationId":"CS-ON"}',
+    );
+    fireEvent.change(input, { target: { value: '99' } });
+    fireEvent.blur(input);
+    const message = await screen.findByText('above the station');
+    expect(message.id).toBe(input.getAttribute('aria-describedby'));
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    apiMock.patch.mockResolvedValue({});
+    fireEvent.change(input, { target: { value: '0' } });
+    await waitFor(() => {
+      expect(screen.queryByText('above the station')).toBeNull();
+    });
+    fireEvent.blur(input);
+    expect(input.value).toBe('');
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenLastCalledWith(
+        '/v1/sites/site1/stations/sta_on/load-min-power',
+        { loadMinPowerKw: null },
+      );
+    });
   });
 
   it('hides Min Power on a station without a DC EVSE: AC sessions keep their 6 A floor', () => {
@@ -400,6 +465,27 @@ describe('InfrastructureDetail station', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
+  });
+
+  it('shows a station on no circuit without Remove and the load management fields', () => {
+    const off = {
+      ...PANEL,
+      circuits: PANEL.circuits.map((c) => ({ ...c, stations: [] as typeof c.stations })),
+    };
+    const at = { kind: 'station', id: 'sta_on' } as const;
+    renderDetail(at);
+    expect(screen.getByTestId('balancing-method-row')).toBeTruthy();
+    cleanup();
+    // The reply after the removal: the station is still selected, its circuit has no station.
+    renderDetail(at, { panel: off });
+    expect(screen.getByText('loadManagement.stationNotOnCircuit')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'loadManagement.removeStation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /common.save/ })).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByTestId('min-power-field')).toBeNull();
+    // What still holds for it: its facts, and the check to run before it is added.
+    expect(screen.getByTestId('station-type-row')).toBeTruthy();
+    expect(screen.getByTestId('circuit-station-run-limit-check')).toBeTruthy();
   });
 
   it('is read only without loadManagement:write', () => {
@@ -464,6 +550,25 @@ describe('InfrastructureDetail nodes', () => {
     expect(document.body.textContent).toContain('loadManagement.barLocalSupply50.0 kW');
     // No actions without loadManagement:write.
     expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
+  });
+
+  it('says before a panel is deleted that its sub-panels stay', () => {
+    const ask = (panel: typeof PANEL): void => {
+      renderDetail({ kind: 'panel', id: 'pnl_main' }, { panel });
+      fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    };
+    ask(PANEL);
+    expect(screen.getByText('loadManagement.confirmDeletePanel')).toBeTruthy();
+    cleanup();
+    const sub = { ...PANEL, id: 'pnl_sub', name: 'Sub' };
+    ask({ ...PANEL, childPanels: [sub] });
+    expect(screen.getByText('loadManagement.confirmDeletePanelWithSubPanels')).toBeTruthy();
+  });
+
+  it('shows the capacity of a rated transformer that feeds no panel', () => {
+    renderDetail({ kind: 'transformer', id: 'tfm_sd' });
+    expect(screen.getByText('loadManagement.capacity')).toBeTruthy();
+    expect(screen.getByText(/^71\.3 kW$/)).toBeTruthy();
   });
 
   it('deletes a transformer only after the confirmation', async () => {

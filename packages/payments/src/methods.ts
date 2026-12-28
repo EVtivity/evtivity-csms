@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import {
@@ -616,7 +617,7 @@ async function removalBlockedBy(
       and(
         eq(reservations.driverId, method.driverId),
         or(
-          inArray(reservations.status, ['scheduled', 'active', 'in_use']),
+          inArray(reservations.status, [...LIVE_RESERVATION_STATUSES]),
           eq(reservations.noShowFeeState, 'due'),
         ),
       ),

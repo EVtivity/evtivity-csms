@@ -23,7 +23,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/smart-charging/templates` (the API list sort definition in `lib/sorts/`). */
@@ -67,7 +67,7 @@ export function SmartChargingTemplates({
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['smart-charging-templates', page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: SmartChargingTemplate[]; total: number }>(
@@ -107,6 +107,12 @@ export function SmartChargingTemplates({
         <CardContent className={embedded ? '' : 'pt-6'}>
           {isLoading ? (
             <LoadingLogo size="inline" />
+          ) : isLoadingError ? (
+            <ErrorState
+              onRetry={() => {
+                void refetch();
+              }}
+            />
           ) : data == null || data.data.length === 0 ? (
             <EmptyState>{t('smartCharging.noTemplates')}</EmptyState>
           ) : (

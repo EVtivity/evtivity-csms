@@ -5,11 +5,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, inject, it } from 'vitest';
 import {
   checkDesignForWrite,
+  skippedToStore,
   designToStored,
   readDesign,
   MAX_DESIGN_POINTS,
   type KeptElement,
 } from '../../site-layout-design/design.js';
+import { MAX_COORD_M, MAX_POINTS, MAX_SIZE_M } from '../../site-layout-design/geometry.js';
 import { readDraft } from '../../site-layout-design/draft.js';
 import { CURRENT_VERSION, type UpgraderChains } from '../../site-layout-design/versions.js';
 
@@ -94,7 +96,7 @@ describe('checkDesignForWrite: document shape', () => {
   });
 
   it('refuses two floors with the same id', () => {
-    expect(checkDesignForWrite(design([floor('f1'), floor('f2'), floor('f1')]))).toEqual({
+    expect(checkDesignForWrite(design([floor('f1'), floor('f2'), floor('f1')]))).toMatchObject({
       ok: false,
       field: 'floors[2].id',
       detail: 'two floors share an id',
@@ -164,7 +166,7 @@ describe('checkDesignForWrite: elements', () => {
   });
 
   it('refuses an older element without an upgrader', () => {
-    expect(checkDesignForWrite(design([floor('f1', [space(), V0_SPACE])]))).toEqual({
+    expect(checkDesignForWrite(design([floor('f1', [space(), V0_SPACE])]))).toMatchObject({
       ok: false,
       field: 'floors[0].elements[1]',
       detail: 'parking_space has no upgrader from v0',
@@ -180,7 +182,7 @@ describe('checkDesignForWrite: elements', () => {
   });
 
   it('refuses a newer element or an unknown kind that was not stored before', () => {
-    expect(checkDesignForWrite(design([floor('f1', [NEWER])]))).toEqual({
+    expect(checkDesignForWrite(design([floor('f1', [NEWER])]))).toMatchObject({
       ok: false,
       field: 'floors[0].elements[0]',
       detail: 'parking_space v2 is newer than v1',
@@ -231,7 +233,7 @@ describe('checkDesignForWrite: elements', () => {
 describe('checkDesignForWrite: element ids and kept copies', () => {
   it('refuses two elements of one floor with the same id, and allows it on two floors', () => {
     const a = space();
-    expect(checkDesignForWrite(design([floor('f1', [a, { ...a }])]))).toEqual({
+    expect(checkDesignForWrite(design([floor('f1', [a, { ...a }])]))).toMatchObject({
       ok: false,
       field: 'floors[0].elements[1].id',
       detail: 'two elements of the floor share an id',
@@ -298,7 +300,7 @@ describe('checkDesignForWrite: shape point cap', () => {
       ),
     ]);
     const started = performance.now();
-    expect(checkDesignForWrite(doc)).toEqual({
+    expect(checkDesignForWrite(doc)).toMatchObject({
       ok: false,
       field: 'floors',
       detail: `the design holds more than ${String(MAX_DESIGN_POINTS)} shape points`,
@@ -392,5 +394,102 @@ describe('readDraft', () => {
 
   it('refuses a draft without its browser fields', () => {
     expect(readDraft(design([floor('f1')])).ok).toBe(false);
+  });
+});
+
+describe('checkDesignForWrite: why it refuses, for the page', () => {
+  const area = (points: Array<[number, number]>) => ({
+    id: 'a-1',
+    kind: 'paved_area',
+    v: 1,
+    geometry: { type: 'polygon', points: points.map(([x, z]) => ({ x, z })) },
+  });
+  const wall = (points: Array<[number, number]>, widthM = 0.2) => ({
+    id: 'w-1',
+    kind: 'wall',
+    v: 1,
+    heightM: 2,
+    geometry: { type: 'polyline', widthM, points: points.map(([x, z]) => ({ x, z })) },
+  });
+  const ring = Array.from({ length: MAX_POINTS + 1 }, (_, i): [number, number] => {
+    const a = (i / (MAX_POINTS + 1)) * 2 * Math.PI;
+    return [100 * Math.cos(a), 100 * Math.sin(a)];
+  });
+
+  it.each([
+    [
+      'crosses',
+      area([
+        [0, 0],
+        [10, 10],
+        [10, 0],
+        [0, 10],
+      ]),
+    ],
+    [
+      'noArea',
+      area([
+        [0, 0],
+        [5, 0],
+        [10, 0],
+      ]),
+    ],
+    [
+      'noLength',
+      wall([
+        [3, 3],
+        [3, 3],
+      ]),
+    ],
+    [
+      'tooFar',
+      wall([
+        [0, 0],
+        [MAX_COORD_M + 1, 0],
+      ]),
+    ],
+    [
+      'tooLarge',
+      wall(
+        [
+          [0, 0],
+          [5, 0],
+        ],
+        MAX_SIZE_M + 1,
+      ),
+    ],
+    ['tooManyCorners', area(ring)],
+    ['other', { ...space(), id: 'p-1', kind: 'parking_space', stallAngle: 33 }],
+  ])('names the item and the reason: %s', (reason, el) => {
+    const r = checkDesignForWrite(
+      design([floor('f0'), floor('f1', [{ ...space(), id: 'ok' }, el])]),
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: { reason, floorId: 'f1', elementId: el.id, kind: el.kind },
+    });
+  });
+
+  it('tells a drawing that is too large from one it cannot read', () => {
+    const many = Array.from({ length: 201 }, (_, i) => floor(`f${String(i)}`));
+    expect(checkDesignForWrite(design(many))).toMatchObject({ refusal: { reason: 'tooMuch' } });
+    expect(checkDesignForWrite(design([]))).toMatchObject({ refusal: { reason: 'unknown' } });
+  });
+
+  it('sends back only the unreadable elements the server holds', () => {
+    const crossed = area([
+      [0, 0],
+      [10, 10],
+      [10, 0],
+      [0, 10],
+    ]);
+    const skippedOf = (els: unknown[]) => {
+      const r = readDesign(design([floor('f1', els)]));
+      return r.ok ? r.skipped : [];
+    };
+    const opened = skippedOf([NEWER, UNKNOWN_KIND, crossed]);
+    expect(opened).toHaveLength(3);
+    // The kind was in an imported file only, and the server never stores a crossed area.
+    expect(skippedToStore(opened, skippedOf([NEWER, crossed])).map((s) => s.raw)).toEqual([NEWER]);
   });
 });

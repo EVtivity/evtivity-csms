@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorSessionLabel } from '@/lib/session-status-label';
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useTranslation } from 'react-i18next';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
@@ -9,7 +11,6 @@ import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { api } from '@/lib/api';
 import { formatCents, formatDuration, formatNumber } from '@/lib/formatting';
-import { simpleSessionStatusVariant } from '@/lib/status-variants';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 function formatSessionEnergy(wh: string | null): string {
@@ -49,8 +50,8 @@ export function ReservationSessionTab({
     <TabPanel title={t('reservations.sessionTab')}>
       <DescriptionList layout="grid">
         <DescriptionItem label={t('common.status')}>
-          <Badge variant={simpleSessionStatusVariant(sessionStatus ?? '')}>
-            {sessionStatus ?? '-'}
+          <Badge variant={operatorTone('session', sessionStatus ?? '')}>
+            {sessionStatus != null ? operatorSessionLabel(t, { status: sessionStatus }) : '-'}
           </Badge>
         </DescriptionItem>
         <DescriptionItem label={t('sessions.energy')}>

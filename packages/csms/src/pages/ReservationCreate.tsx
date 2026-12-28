@@ -141,7 +141,7 @@ export function ReservationCreate(): React.JSX.Element {
     driverPaymentMethodsQuery.data != null &&
     driverPaymentMethodsQuery.data.some((pm) => pm.isDefault);
   const driverPaymentMissing =
-    selectedDriver != null && driverPaymentMethodsQuery.isSuccess && !driverHasDefaultPm;
+    selectedDriver != null && driverPaymentMethodsQuery.data != null && !driverHasDefaultPm;
 
   const createMutation = useMutation({
     mutationFn: (body: {

@@ -188,7 +188,7 @@ describe('Legal Documents list', () => {
     expect(within(terms).getByText('legalDocuments.requirement.options.none')).toBeTruthy();
   });
 
-  it('sends the full key list when a document moves up or down', async () => {
+  it('moves one document up or down in the order stored now', async () => {
     serve([TERMS, PRIVACY, RULES]);
     api.put.mockResolvedValue({ changed: true });
     renderAt('?tab=content');
@@ -196,7 +196,7 @@ describe('Legal Documents list', () => {
     fireEvent.click(within(rules).getByRole('button', { name: 'legalDocuments.documents.moveUp' }));
     await waitFor(() => {
       expect(api.put).toHaveBeenCalledWith('/v1/legal-documents/order', {
-        keys: ['terms_of_service', 'charging-rules', 'privacy_policy'],
+        move: { key: 'charging-rules', by: -1 },
       });
     });
     const terms = screen.getByTestId('legal-document-row-terms_of_service');
@@ -210,7 +210,7 @@ describe('Legal Documents list', () => {
     );
     await waitFor(() => {
       expect(api.put).toHaveBeenLastCalledWith('/v1/legal-documents/order', {
-        keys: ['privacy_policy', 'terms_of_service', 'charging-rules'],
+        move: { key: 'terms_of_service', by: 1 },
       });
     });
   });
@@ -577,6 +577,7 @@ describe('Document editor', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith('/v1/legal-documents/charging-rules', {
         names: { en: 'Station Rules', de: 'Laderegeln' },
+        base: { names: { en: 'Charging Rules', de: 'Laderegeln' } },
       });
     });
     cleanup();
@@ -600,6 +601,7 @@ describe('Document editor', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith('/v1/legal-documents/charging-rules', {
         names: { es: 'Reglas' },
+        base: { names: { en: 'Charging Rules', de: 'Laderegeln' } },
       });
     });
     cleanup();

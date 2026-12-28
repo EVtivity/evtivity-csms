@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { normalizeRfidCardNumber, rfidCardNumberProblem } from '@evtivity/lib/rfid-card-number';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -57,26 +58,27 @@ function maskToken(value: string): string {
   return `${'•'.repeat(Math.min(8, value.length - 4))}${value.slice(-4)}`;
 }
 
+const NUMBER_PROBLEM_I18N = {
+  required: 'rfid.numberRequired',
+  length: 'rfid.numberLength',
+  characters: 'rfid.numberCharacters',
+} as const;
+
 export function AccountRfidCards(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  // A driver knows no ISO number.
+  const typeName = (type: string): string => t(`rfid.typesShort.${type}`, { defaultValue: type });
   const [addOpen, setAddOpen] = useState(false);
   const [newToken, setNewToken] = useState('');
   const [newTokenType, setNewTokenType] = useState<RfidCardType>('ISO14443');
   const [newLabel, setNewLabel] = useState('');
   const [addError, setAddError] = useState('');
   const [addSubmitted, setAddSubmitted] = useState(false);
-  // Printed numbers often come in groups ("04 A2 B3"): spaces are not part of the number.
-  const cardNumber = newToken.replace(/\s/g, '');
-  const cardNumberError =
-    cardNumber === ''
-      ? t('rfid.numberRequired')
-      : cardNumber.length < 4 || cardNumber.length > 64
-        ? t('rfid.numberLength')
-        : /^[a-zA-Z0-9-]+$/.test(cardNumber)
-          ? null
-          : t('rfid.numberCharacters');
+  const cardNumber = normalizeRfidCardNumber(newToken);
+  const problem = rfidCardNumberProblem(newToken);
+  const cardNumberError = problem == null ? null : t(NUMBER_PROBLEM_I18N[problem]);
   const [confirmDeactivate, setConfirmDeactivate] = useState<DriverToken | null>(null);
   const [renameToken, setRenameToken] = useState<DriverToken | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -84,7 +86,7 @@ export function AccountRfidCards(): React.JSX.Element {
   const {
     data: tokens,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['portal-tokens'],
@@ -219,13 +221,13 @@ export function AccountRfidCards(): React.JSX.Element {
                   <>
                     <p className="truncate text-sm font-medium">{token.label}</p>
                     <p className="truncate text-xs text-muted-foreground">
-                      {maskToken(token.idToken)} · {token.tokenType}
+                      {maskToken(token.idToken)} · {typeName(token.tokenType)}
                     </p>
                   </>
                 ) : (
                   <>
                     <p className="truncate text-sm font-medium">{maskToken(token.idToken)}</p>
-                    <p className="text-xs text-muted-foreground">{token.tokenType}</p>
+                    <p className="text-xs text-muted-foreground">{typeName(token.tokenType)}</p>
                   </>
                 )}
                 {token.managedByFleet === true &&
@@ -315,7 +317,7 @@ export function AccountRfidCards(): React.JSX.Element {
           >
             {RFID_CARD_TYPES.map((tt) => (
               <option key={tt} value={tt}>
-                {tt}
+                {t(`rfid.types.${tt}`)}
               </option>
             ))}
           </Select>

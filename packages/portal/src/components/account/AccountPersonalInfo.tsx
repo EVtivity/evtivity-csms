@@ -1,22 +1,23 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { focusManager, useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { LANGUAGES } from '@/components/ui/language-select';
-import { useAuth } from '@/lib/auth';
+import { useAuth, type Driver } from '@/lib/auth';
 import { api, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { usePhoneInput } from '@/hooks/use-phone-input';
 import { getErrorMessage } from '@/lib/error-message';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { useCompanyPriceDisplay } from '@/hooks/use-price-display';
 import { isPriceDisplay, type PriceDisplay } from '@evtivity/lib/price-display';
-import { UI_THEMES, type UiTheme } from '@evtivity/lib/ui-theme';
+import { isUiTheme, UI_THEMES, type UiTheme } from '@evtivity/lib/ui-theme';
 import { proofRejection, type ProofRejection } from '@/components/FactorProofField';
 import { MFA_STATUS_KEY, type PortalMfaStatus } from '@/lib/mfa-status';
 import { useDriverAvatar } from '@/lib/avatar';
@@ -41,10 +42,33 @@ const THEME_KEY: Record<UiTheme, 'Default' | 'Soft' | 'HighContrast'> = {
 /** The longest name the API takes. */
 const NAME_MAX_LENGTH = 100;
 
-/** A phone number as the API compares it: trimmed, empty is none. */
-function comparablePhone(phone: string | null | undefined): string | null {
-  const trimmed = (phone ?? '').trim();
-  return trimmed === '' ? null : trimmed;
+interface ProfileForm {
+  firstName: string;
+  lastName: string;
+  language: string;
+  timezone: string;
+  themePreference: 'light' | 'dark';
+  uiTheme: UiTheme;
+  distanceUnit: 'miles' | 'km';
+  /** Null follows the company setting. */
+  priceDisplay: PriceDisplay | null;
+}
+
+function toForm(
+  driver: Driver | null,
+  theme: ProfileForm['themePreference'],
+  uiTheme: UiTheme,
+): ProfileForm {
+  return {
+    firstName: driver?.firstName ?? '',
+    lastName: driver?.lastName ?? '',
+    language: driver?.language ?? 'en',
+    timezone: driver?.timezone ?? 'America/New_York',
+    themePreference: driver?.themePreference ?? theme,
+    uiTheme: isUiTheme(driver?.uiTheme) ? driver.uiTheme : uiTheme,
+    distanceUnit: driver?.distanceUnit ?? 'miles',
+    priceDisplay: driver?.priceDisplay ?? null,
+  };
 }
 
 export function AccountPersonalInfo(): React.JSX.Element {
@@ -60,22 +84,25 @@ export function AccountPersonalInfo(): React.JSX.Element {
   const applyUiThemeLocal = useAuth((s) => s.applyUiThemeLocal);
   const authUiTheme = useAuth((s) => s.uiTheme);
 
-  const [firstName, setFirstName] = useState(driver?.firstName ?? '');
-  const [lastName, setLastName] = useState(driver?.lastName ?? '');
+  // The app and an operator change the same profile: read it when the form opens and when the
+  // driver comes back to the page.
+  const refreshDriver = useAuth((s) => s.refreshDriver);
+  useEffect(() => {
+    void refreshDriver();
+    return focusManager.subscribe((focused) => {
+      if (focused) void refreshDriver();
+    });
+  }, [refreshDriver]);
+
+  const [form, setForm, takeNextLoad, base] = useLoadedValues(
+    toForm(driver, authTheme, authUiTheme),
+    undefined,
+    { recordId: driver?.id ?? '' },
+  );
+  const setField = fieldSetter(setForm);
   const phone = usePhoneInput(driver?.phone);
   // A refusal of the number by the server, shown under the field until an edit.
   const [phoneServerError, setPhoneServerError] = useState(false);
-  const [selectedLanguage, setSelectedLanguage] = useState(driver?.language ?? 'en');
-  const [selectedTimezone, setSelectedTimezone] = useState(driver?.timezone ?? 'America/New_York');
-  const [selectedTheme, setSelectedTheme] = useState<'light' | 'dark'>(authTheme);
-  const [selectedUiTheme, setSelectedUiTheme] = useState<UiTheme>(authUiTheme);
-  const [selectedDistanceUnit, setSelectedDistanceUnit] = useState<'miles' | 'km'>(
-    driver?.distanceUnit ?? 'miles',
-  );
-  // Null follows the company setting.
-  const [selectedPriceDisplay, setSelectedPriceDisplay] = useState<PriceDisplay | null>(
-    driver?.priceDisplay ?? null,
-  );
   const companyPriceDisplay = useCompanyPriceDisplay();
   const [profileMsg, setProfileMsg] = useState('');
   const [profileSaved, setProfileSaved] = useState(false);
@@ -92,9 +119,7 @@ export function AccountPersonalInfo(): React.JSX.Element {
   }, []);
 
   // SMS codes go to this number: changing it with a factor on the account needs a confirmation.
-  const phoneNeedsProof =
-    comparablePhone(phone.toSend) !== comparablePhone(driver?.phone) &&
-    phoneChangeNeedsProof(mfaStatus);
+  const phoneNeedsProof = phone.edited && phoneChangeNeedsProof(mfaStatus);
 
   const nameError = (name: string): string | undefined =>
     name.trim() === ''
@@ -102,7 +127,7 @@ export function AccountPersonalInfo(): React.JSX.Element {
       : name.length > NAME_MAX_LENGTH
         ? t('validation.maxLength', { max: NAME_MAX_LENGTH })
         : undefined;
-  const nameErrors = { first: nameError(firstName), last: nameError(lastName) };
+  const nameErrors = { first: nameError(form.firstName), last: nameError(form.lastName) };
 
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   async function handleProfileUpdate(e: React.FormEvent): Promise<void> {
@@ -119,32 +144,27 @@ export function AccountPersonalInfo(): React.JSX.Element {
       // client-side side effects (i18n bundle load, theme class swap) without
       // additional round-trips.
       await api.patch('/v1/portal/driver/profile', {
-        firstName,
-        lastName,
-        phone: phone.toSend,
-        language: selectedLanguage,
-        timezone: selectedTimezone,
-        themePreference: selectedTheme,
-        uiTheme: selectedUiTheme,
-        distanceUnit: selectedDistanceUnit,
-        priceDisplay: selectedPriceDisplay,
+        // Only the edited fields: one an operator changed meanwhile stays.
+        ...changedFields(form, base),
+        ...(phone.edited ? { phone: phone.toSend } : {}),
         ...extras,
       });
-      if (selectedLanguage !== driver?.language) {
-        await applyLanguageLocal(selectedLanguage);
+      if (form.language !== driver?.language) {
+        await applyLanguageLocal(form.language);
       }
-      if (selectedTimezone !== driver?.timezone) {
-        applyTimezoneLocal(selectedTimezone);
+      if (form.timezone !== driver?.timezone) {
+        applyTimezoneLocal(form.timezone);
       }
-      if (selectedTheme !== authTheme) {
-        applyThemeLocal(selectedTheme);
+      if (form.themePreference !== authTheme) {
+        applyThemeLocal(form.themePreference);
       }
-      if (selectedUiTheme !== authUiTheme) {
-        applyUiThemeLocal(selectedUiTheme);
+      if (form.uiTheme !== authUiTheme) {
+        applyUiThemeLocal(form.uiTheme);
       }
-      if (selectedDistanceUnit !== driver?.distanceUnit) {
-        applyDistanceUnitLocal(selectedDistanceUnit);
+      if (form.distanceUnit !== driver?.distanceUnit) {
+        applyDistanceUnitLocal(form.distanceUnit);
       }
+      takeNextLoad(form);
       hydrate();
       setHasSubmitted(false);
       setPhoneExtras(null);
@@ -168,7 +188,7 @@ export function AccountPersonalInfo(): React.JSX.Element {
   const phoneError = (hasSubmitted && phone.invalid) || phoneServerError;
 
   return (
-    <form onSubmit={(e) => void handleProfileUpdate(e)} className="space-y-4">
+    <form noValidate onSubmit={(e) => void handleProfileUpdate(e)} className="space-y-4">
       <AvatarField
         avatar={avatar}
         firstName={driver?.firstName}
@@ -186,9 +206,9 @@ export function AccountPersonalInfo(): React.JSX.Element {
         >
           <Input
             id="acctFirst"
-            value={firstName}
+            value={form.firstName}
             onChange={(e) => {
-              setFirstName(e.target.value);
+              setField('firstName')(e.target.value);
             }}
           />
         </FormField>
@@ -199,9 +219,9 @@ export function AccountPersonalInfo(): React.JSX.Element {
         >
           <Input
             id="acctLast"
-            value={lastName}
+            value={form.lastName}
             onChange={(e) => {
-              setLastName(e.target.value);
+              setField('lastName')(e.target.value);
             }}
           />
         </FormField>
@@ -236,9 +256,9 @@ export function AccountPersonalInfo(): React.JSX.Element {
       <FormField id="acctLang" label={t('profile.language')}>
         <Select
           id="acctLang"
-          value={selectedLanguage}
+          value={form.language}
           onChange={(e) => {
-            setSelectedLanguage(e.target.value);
+            setField('language')(e.target.value);
           }}
         >
           {LANGUAGES.map((lang) => (
@@ -249,15 +269,15 @@ export function AccountPersonalInfo(): React.JSX.Element {
         </Select>
       </FormField>
       <FormField id="acctTz" label={t('profile.timezone')}>
-        <TimezoneSelect id="acctTz" value={selectedTimezone} onChange={setSelectedTimezone} />
+        <TimezoneSelect id="acctTz" value={form.timezone} onChange={setField('timezone')} />
       </FormField>
       <FormField id="acctUiTheme" label={t('profile.uiTheme')} as="custom">
         <Select
           id="acctUiTheme"
-          value={selectedUiTheme}
+          value={form.uiTheme}
           aria-describedby="acctUiThemeDescription"
           onChange={(e) => {
-            setSelectedUiTheme(e.target.value as UiTheme);
+            setField('uiTheme')(e.target.value as UiTheme);
           }}
         >
           {UI_THEMES.map((theme) => (
@@ -267,15 +287,15 @@ export function AccountPersonalInfo(): React.JSX.Element {
           ))}
         </Select>
         <p id="acctUiThemeDescription" className="text-sm text-muted-foreground">
-          {t(`profile.uiTheme${THEME_KEY[selectedUiTheme]}Description`)}
+          {t(`profile.uiTheme${THEME_KEY[form.uiTheme]}Description`)}
         </p>
       </FormField>
       <FormField id="acctTheme" label={t('profile.theme')}>
         <Select
           id="acctTheme"
-          value={selectedTheme}
+          value={form.themePreference}
           onChange={(e) => {
-            setSelectedTheme(e.target.value as 'light' | 'dark');
+            setField('themePreference')(e.target.value as 'light' | 'dark');
           }}
         >
           <option value="light">{t('profile.themeLight')}</option>
@@ -285,8 +305,8 @@ export function AccountPersonalInfo(): React.JSX.Element {
       <FormField id="acctDistance" label={t('profile.distanceUnit')}>
         <DistanceUnitSelect
           id="acctDistance"
-          value={selectedDistanceUnit}
-          onChange={setSelectedDistanceUnit}
+          value={form.distanceUnit}
+          onChange={setField('distanceUnit')}
         />
       </FormField>
       <FormField
@@ -296,9 +316,9 @@ export function AccountPersonalInfo(): React.JSX.Element {
       >
         <Select
           id="acctPriceDisplay"
-          value={selectedPriceDisplay ?? ''}
+          value={form.priceDisplay ?? ''}
           onChange={(e) => {
-            setSelectedPriceDisplay(isPriceDisplay(e.target.value) ? e.target.value : null);
+            setField('priceDisplay')(isPriceDisplay(e.target.value) ? e.target.value : null);
           }}
         >
           <option value="">

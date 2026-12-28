@@ -289,7 +289,7 @@ describe('clearStationMessage', () => {
 });
 
 describe('dispatchOneShotStationMessage', () => {
-  it('sends nothing to a 2.x station that answered NotImplemented since its boot (owner decision 2026-12-19)', async () => {
+  it('sends nothing to a 2.x station that answered NotImplemented since its boot', async () => {
     const sqlMock = createSqlMock();
     sqlMock.setProtocol('ocpp2.1', null, true);
     mockRenderStationMessage.mockResolvedValue('Payment failed');

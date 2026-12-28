@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { useAuthBranding } from './AuthBranding';
 import { NotificationDrawer } from './NotificationDrawer';
+import { OfflineBanner } from './offline-banner';
 import { DriverAvatar } from './account/DriverAvatar';
 import { useDriverAvatar } from '@/lib/avatar';
 import { useAuth } from '@/lib/auth';
@@ -45,26 +46,10 @@ export function Layout(): React.JSX.Element {
   const onAccountPage = ACCOUNT_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const { companyName, companyLogo } = useAuthBranding();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const driver = useAuth((s) => s.driver);
   // The API refuses every driver route until the email address is verified.
   const verified = driver?.emailVerified === true;
   usePortalEvents(verified);
-
-  useEffect(() => {
-    const handleOnline = (): void => {
-      setIsOffline(false);
-    };
-    const handleOffline = (): void => {
-      setIsOffline(true);
-    };
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
 
   const { data: unreadData } = useQuery({
     queryKey: ['portal-notifications-unread'],
@@ -160,12 +145,7 @@ export function Layout(): React.JSX.Element {
         </div>
       </header>
 
-      {/* Offline banner */}
-      {isOffline && (
-        <div className="bg-warning text-warning-foreground px-4 py-2 text-center text-sm font-medium">
-          {t('common.offline')}
-        </div>
-      )}
+      <OfflineBanner />
 
       {/* Main content */}
       <main className="flex flex-1 flex-col overflow-auto px-4 py-4 pb-20">

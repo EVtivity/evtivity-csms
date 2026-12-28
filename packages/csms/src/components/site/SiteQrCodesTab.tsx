@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SiteDynamicQrPanel } from '@/components/site/SiteDynamicQrPanel';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
-import { EmptyState } from '@/components/ui/content-state';
+import { InfoNote } from '@/components/ui/info-note';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { useTab } from '@/hooks/use-tab';
 
 interface Station {
@@ -45,12 +46,26 @@ function StationQrSection({
   guestChargingEnabled: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const { data: connectors } = useQuery({
+  const {
+    data: connectors,
+    isLoading,
+    refetch,
+  } = useQuery({
     queryKey: ['stations', station.id, 'connectors'],
     queryFn: () => api.get<Evse[]>(`/v1/stations/${station.id}/connectors`),
   });
 
-  if (connectors == null || connectors.length === 0) {
+  if (isLoading) return <LoadingState />;
+  if (connectors == null) {
+    return (
+      <ErrorState
+        onRetry={() => {
+          void refetch();
+        }}
+      />
+    );
+  }
+  if (connectors.length === 0) {
     return <EmptyState>{t('charts.noEvsesConfigured')}</EmptyState>;
   }
 
@@ -140,8 +155,14 @@ function SiteQrCodesList({ siteId, guestChargingEnabled }: SiteQrCodesTabProps):
         onRetry={refetch}
         isEmpty={stations == null || stations.length === 0}
         emptyMessage={t('sites.noStationsAtSite')}
-        bodyClassName="p-0"
-      />
+        bodyClassName={guestChargingEnabled ? 'p-0' : undefined}
+      >
+        {!guestChargingEnabled && (
+          <InfoNote tone="warning">
+            {t('sites.qrCodesGuestOff', { setting: t('settings.guestChargingEnabled') })}
+          </InfoNote>
+        )}
+      </TabPanel>
       {(stations ?? []).map((s) => (
         <TabPanel key={s.id} title={s.stationId}>
           <StationQrSection station={s} guestChargingEnabled={guestChargingEnabled} />

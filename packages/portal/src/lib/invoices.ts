@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
-import { API_BASE_URL } from './config';
-import { ApiError } from './api';
+import { downloadApiFile } from './download-file';
 
 export type InvoiceStatus = 'draft' | 'issued' | 'paid' | 'void' | 'credited';
 
@@ -59,22 +58,6 @@ export interface PortalInvoiceDetail extends PortalInvoice {
   creditNote: { id: string; invoiceNumber: string } | null;
 }
 
-/** Badge variant of an invoice status. */
-export function invoiceStatusVariant(
-  status: InvoiceStatus,
-): 'success' | 'secondary' | 'outline' | 'info' {
-  switch (status) {
-    case 'paid':
-      return 'success';
-    case 'issued':
-      return 'info';
-    case 'credited':
-      return 'secondary';
-    default:
-      return 'outline';
-  }
-}
-
 /** The printable lines of a bill-to snapshot (name, street, city line, country, email). */
 export function billToLines(billTo: Record<string, unknown> | null): string[] {
   if (billTo == null) return [];
@@ -88,24 +71,12 @@ export function billToLines(billTo: Record<string, unknown> | null): string[] {
   );
 }
 
-/**
- * Downloads the invoice PDF (GET /v1/portal/invoices/:id/pdf) as a file. The
- * session cookie authenticates it; the JSON client cannot return bytes.
- */
+/** Downloads the invoice PDF (GET /v1/portal/invoices/:id/pdf) as a file. */
 export async function downloadInvoicePdf(invoice: {
   id: string;
   invoiceNumber: string;
 }): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/v1/portal/invoices/${invoice.id}/pdf`, {
-    credentials: 'include',
-  });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-  const blob = await res.blob();
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `${invoice.invoiceNumber}.pdf`;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  await downloadApiFile(`/v1/portal/invoices/${invoice.id}/pdf`, `${invoice.invoiceNumber}.pdf`);
 }
 
 /**
@@ -116,17 +87,12 @@ export async function downloadInvoiceEInvoice(invoice: {
   id: string;
   invoiceNumber: string;
 }): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/v1/portal/invoices/${invoice.id}/einvoice`, {
-    credentials: 'include',
-  });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-  const blob = await res.blob();
-  const named = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1];
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = named ?? `${invoice.invoiceNumber}-einvoice`;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  await downloadApiFile(
+    `/v1/portal/invoices/${invoice.id}/einvoice`,
+    (headers) =>
+      /filename="([^"]+)"/.exec(headers.get('content-disposition') ?? '')?.[1] ??
+      `${invoice.invoiceNumber}-einvoice`,
+  );
 }
 
 /** A line with a fleet discount (negative on a credit note). */

@@ -4,17 +4,9 @@
 import { and, inArray, type SQL } from 'drizzle-orm';
 import { chargingStations, isOperatorStation } from '@evtivity/database';
 import { ocpp201ChargingProfileRefusal } from '@evtivity/lib';
-import { OCPP_PROTOCOLS, isOcpp2x } from '@evtivity/lib/ocpp-version';
+import { templateStationProtocols } from '@evtivity/services/config-push';
+import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
-
-/**
- * The station protocols a configuration or charging profile template of an
- * OCPP version reaches. A 2.1 template holds the OCPP 2.x model, so it also
- * reaches OCPP 2.0.1 stations.
- */
-export function templateStationProtocols(ocppVersion: string): OcppProtocol[] {
-  return OCPP_PROTOCOLS.filter((p) => (ocppVersion === '1.6' ? !isOcpp2x(p) : isOcpp2x(p)));
-}
 
 /** Whether a template of an OCPP version reaches a station of a protocol. */
 export function templateReachesProtocol(
@@ -22,15 +14,6 @@ export function templateReachesProtocol(
   protocol: string | null | undefined,
 ): boolean {
   return ocppVersion === '1.6' ? protocol === 'ocpp1.6' : isOcpp2x(protocol);
-}
-
-/**
- * The station condition of a template's OCPP version. Conformance test
- * stations are never a template target, so the condition leaves them out.
- */
-export function templateProtocolCondition(ocppVersion: string): SQL {
-  const protocols = inArray(chargingStations.ocppProtocol, templateStationProtocols(ocppVersion));
-  return and(protocols, isOperatorStation()) ?? protocols;
 }
 
 interface ChargingProfileTemplateShape {

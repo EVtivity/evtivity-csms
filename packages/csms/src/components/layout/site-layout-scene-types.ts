@@ -270,6 +270,8 @@ export interface SceneLayout {
    */
   designed?: {
     elements: readonly DesignElement[];
+    /** The elements of the hidden layers too: what the ground holds, drawn or not. */
+    allElements?: readonly DesignElement[];
     /** The spaces that hold an EVSE and their station view id: they take the region's charging stall marking. */
     chargingSpaces?: readonly { spaceId: string; stationId: string }[];
     /** The turn of each transformer by id, in degrees clockwise from above (absent: unturned). */
@@ -304,6 +306,13 @@ export interface ScreenPoint {
   /** On-screen pixels per world meter at that distance (`pixelsPerMeter`). */
   pxPerMeter: number;
   visible: boolean;
+}
+
+export interface SceneOptions {
+  reducedMotion: boolean;
+  view?: SceneCameraView;
+  /** The scene frames what a double click or double tap hits; false: its stage does. */
+  doubleClickFocus?: boolean;
 }
 
 export interface SceneCallbacks {
@@ -439,6 +448,8 @@ export interface LinkMeshes {
   kind: LinkKind;
   /** The load it carries (`LinkSegment.flowId`). */
   flowId: string;
+  /** A battery or solar run whose asset gives nothing now: a dim line without a moving light. */
+  still: boolean;
   /** The flow step it is drawn at (0 to 10), -1 before the first style. */
   step: number;
 }

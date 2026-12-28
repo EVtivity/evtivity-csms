@@ -12,6 +12,16 @@ export type PositionResult =
   | { ok: true; value: { latitude: string; longitude: string } | null }
   | { ok: false; field: 'latitude' | 'longitude'; problem: PositionProblem };
 
+/** The highest value of each coordinate; the lowest is its negative. */
+export const COORDINATE_LIMIT = { latitude: 90, longitude: 180 } as const;
+
+export type CoordinateAxis = keyof typeof COORDINATE_LIMIT;
+
+/** Whether a text is a latitude or longitude in decimal degrees, as a site or station stores it. */
+export function isCoordinate(axis: CoordinateAxis, text: string): boolean {
+  return coordinateProblem(text, COORDINATE_LIMIT[axis]) == null;
+}
+
 function coordinateProblem(text: string, limit: number): PositionProblem | null {
   if (text.length > COORDINATE_MAX_LENGTH || !DECIMAL.test(text)) return 'invalid';
   const n = Number(text);
@@ -33,9 +43,9 @@ export function parsePosition(
   if (lat === '' && lng === '') return { ok: true, value: null };
   if (lat === '') return { ok: false, field: 'latitude', problem: 'missing' };
   if (lng === '') return { ok: false, field: 'longitude', problem: 'missing' };
-  const latProblem = coordinateProblem(lat, 90);
+  const latProblem = coordinateProblem(lat, COORDINATE_LIMIT.latitude);
   if (latProblem != null) return { ok: false, field: 'latitude', problem: latProblem };
-  const lngProblem = coordinateProblem(lng, 180);
+  const lngProblem = coordinateProblem(lng, COORDINATE_LIMIT.longitude);
   if (lngProblem != null) return { ok: false, field: 'longitude', problem: lngProblem };
   return { ok: true, value: { latitude: lat, longitude: lng } };
 }

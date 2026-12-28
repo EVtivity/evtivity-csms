@@ -22,7 +22,7 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
-import { StationLayoutPopup } from '../StationLayoutPopup';
+import { chargerMaxPowerKw, StationLayoutPopup } from '../StationLayoutPopup';
 import type { LayoutStation } from '../StationCard';
 
 function station(overrides: Partial<LayoutStation> = {}): LayoutStation {
@@ -96,5 +96,46 @@ describe('layout popup charger screen', () => {
   it('shows no screen block without a screen message (older replies, the day replay)', () => {
     renderPopup(station());
     expect(screen.queryByTestId('layout-screen-message')).toBeNull();
+  });
+});
+
+describe('the most a charger can draw', () => {
+  const evse = (evseId: number, ratings: (number | null)[], more = {}) => ({
+    evseId,
+    status: 'available',
+    connectors: ratings.map((maxPowerKw, i) => ({
+      connectorId: i + 1,
+      connectorType: 'Type2',
+      maxPowerKw,
+      status: 'available',
+      isPluggedIn: false,
+      energyDeliveredWh: null,
+    })),
+    ...more,
+  });
+  const load = (stationMaxKw: number, capKw: number | null = null) => ({
+    stationMaxKw,
+    maxPowerParts: { units: [{ unitId: 'unt_1', capKw }] },
+  });
+
+  it('adds the highest connector of each EVSE in service', () => {
+    const evses = [evse(1, [11, 22]), evse(2, [22]), evse(3, [350], { retired: true })];
+    expect(chargerMaxPowerKw({ evses })).toBe(44);
+    renderPopup(station({ evses }));
+    expect(screen.getByTestId('station-layout-popup').textContent).toContain('0.0 / 44 kW');
+  });
+
+  it('is unknown while an EVSE has no rating, as load management counts it', () => {
+    expect(chargerMaxPowerKw({ evses: [evse(1, [22]), evse(2, [null])] })).toBeNull();
+    expect(chargerMaxPowerKw({ evses: [evse(1, [22])] }, load(0))).toBeNull();
+    expect(chargerMaxPowerKw({ evses: [] })).toBeNull();
+  });
+
+  it('takes the figure of load management, and holds a unit to its box', () => {
+    const evses = [evse(1, [22]), evse(2, [22])];
+    expect(chargerMaxPowerKw({ evses }, load(35.3))).toBe(35.3);
+    const unitCharger = { unitId: 'unt_1' } as NonNullable<LayoutStation['unitCharger']>;
+    expect(chargerMaxPowerKw({ evses, unitCharger }, load(70, 17.7))).toBe(17.7);
+    expect(chargerMaxPowerKw({ evses, unitCharger }, load(70))).toBe(44);
   });
 });

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { desc } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import { maintenanceEventStations, maintenanceEvents } from '@evtivity/database';
 import { defineListSort } from '../list-sort.js';
 
@@ -9,7 +9,8 @@ import { defineListSort } from '../list-sort.js';
 export const maintenanceEventListSort = defineListSort(
   {
     plannedStartAt: maintenanceEvents.plannedStartAt,
-    plannedEndAt: maintenanceEvents.plannedEndAt,
+    // The End column: a window that ran shows when it really ended.
+    plannedEndAt: sql`CASE WHEN ${maintenanceEvents.startedAt} IS NOT NULL THEN COALESCE(${maintenanceEvents.endedAt}, ${maintenanceEvents.plannedEndAt}) ELSE ${maintenanceEvents.plannedEndAt} END`,
     status: maintenanceEvents.status,
     eventType: maintenanceEvents.eventType,
     reason: maintenanceEvents.reason,

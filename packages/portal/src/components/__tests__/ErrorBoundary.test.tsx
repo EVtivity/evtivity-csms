@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
 import { ErrorBoundary } from '../ErrorBoundary';
 
 function ThrowingComponent(): React.JSX.Element {
@@ -38,4 +38,24 @@ describe('ErrorBoundary', () => {
 
     spy.mockRestore();
   });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+it('says that a page could not be loaded and offers to load it again', () => {
+  function NotLoaded(): React.JSX.Element {
+    throw new TypeError('Failed to fetch dynamically imported module: https://x/assets/Sites-1.js');
+  }
+  render(
+    <ErrorBoundary>
+      <NotLoaded />
+    </ErrorBoundary>,
+  );
+  expect(screen.getByRole('heading').textContent).toMatch(/could not be loaded/i);
+  expect(screen.getByRole('button', { name: /load again/i })).toBeTruthy();
+  // The technical text and the way home help nobody here.
+  expect(screen.queryByText(/dynamically imported/)).toBeNull();
+  expect(screen.getAllByRole('button')).toHaveLength(1);
 });

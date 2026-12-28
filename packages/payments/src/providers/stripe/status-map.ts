@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES } from '@evtivity/lib/record-status';
 import type { PaymentStatus } from '../../types.js';
 
 /**
@@ -14,7 +15,7 @@ const ACCEPTABLE: Record<string, ReadonlySet<PaymentStatus>> = {
   requires_action: new Set(['pending']),
   processing: new Set(['pending']),
   requires_capture: new Set(['pre_authorized']),
-  succeeded: new Set(['captured', 'partially_refunded', 'refunded']),
+  succeeded: new Set(COLLECTED_PAYMENT_STATUSES),
   canceled: new Set(['cancelled', 'failed']),
 };
 

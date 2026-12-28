@@ -29,6 +29,9 @@ const DialogContext = React.createContext<DialogContextValue>({
   isTopmost: () => true,
 });
 
+/** What a person fills in; a search field of a picker counts too. */
+const FIELDS = '[role="dialog"] :is(input, textarea, select)';
+
 interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -46,7 +49,8 @@ interface DialogProps {
   modal?: boolean;
   /**
    * False while the dialog must not be dismissed (an action is running): Escape
-   * and a click on the backdrop then leave it open. Default true.
+   * and a click on the backdrop then leave it open. Default true. A click on the backdrop
+   * never closes a centered dialog with fields.
    */
   dismissible?: boolean;
 }
@@ -117,6 +121,7 @@ function OpenDialog({
       setDescriptionCount((n) => n - 1);
     };
   }, []);
+  const pressedBeside = React.useRef(false);
   const isTopmost = useDialogDismiss(() => {
     onOpenChange(false);
   }, dismissible);
@@ -140,8 +145,9 @@ function OpenDialog({
       <div
         className={cn(
           'fixed inset-0 z-50 whitespace-normal text-start text-base font-normal',
-          // A non-modal sheet lets presses through to the page around it.
-          !modal && 'pointer-events-none',
+          // A non-modal sheet lets presses through to the page around it; every other dialog
+          // takes them, also one opened from a layer that lets them through itself.
+          modal ? 'pointer-events-auto' : 'pointer-events-none',
         )}
       >
         {/* Black in every theme: a `foreground` tint is near white in dark mode. */}
@@ -157,7 +163,24 @@ function OpenDialog({
         {variant === 'sheet' ? (
           children
         ) : (
-          <div className="fixed inset-0 flex items-center justify-center p-4">{children}</div>
+          // A dialog taller than the window scrolls as a whole, so its title and buttons
+          // stay in reach.
+          // It lies over the backdrop, so a click beside the dialog lands here.
+          <div
+            className="fixed inset-0 overflow-y-auto overscroll-contain"
+            onPointerDown={(e) => {
+              pressedBeside.current = (e.target as HTMLElement).closest('[role="dialog"]') == null;
+            }}
+            onClick={(e) => {
+              // A text marked in the dialog and let go beside it is no click beside it, and a
+              // stray click never throws away what was typed in a dialog with fields.
+              const holdsFields = e.currentTarget.querySelector(FIELDS) != null;
+              if (dismissible && pressedBeside.current && !holdsFields) onOpenChange(false);
+              pressedBeside.current = false;
+            }}
+          >
+            <div className="flex min-h-full items-center justify-center p-4">{children}</div>
+          </div>
         )}
       </div>
     </DialogContext.Provider>
@@ -358,12 +381,36 @@ function DialogBody({
   );
 }
 
-/** A form that fills a `scrollable` dialog: a `DialogBody`, then its `DialogFooter`. */
+/** Brings the first field with an error into view: it may sit outside the scrolled part. */
+function showFirstInvalid(form: HTMLFormElement): void {
+  const field = form.querySelector('[aria-invalid="true"]');
+  if (typeof field?.scrollIntoView === 'function') field.scrollIntoView({ block: 'center' });
+}
+
+/**
+ * A form that fills a `scrollable` dialog: a `DialogBody`, then its `DialogFooter`. After a
+ * submit the form refuses itself, its first field with an error scrolls into view.
+ */
 function DialogForm({
   className,
+  onSubmit,
   ...props
 }: React.FormHTMLAttributes<HTMLFormElement>): React.JSX.Element {
-  return <form className={cn('flex min-h-0 flex-1 flex-col gap-6', className)} {...props} />;
+  return (
+    <form
+      noValidate
+      className={cn('flex min-h-0 flex-1 flex-col gap-6', className)}
+      onSubmit={(e) => {
+        const form = e.currentTarget;
+        onSubmit?.(e);
+        // The errors show with the render this submit causes.
+        requestAnimationFrame(() => {
+          showFirstInvalid(form);
+        });
+      }}
+      {...props}
+    />
+  );
 }
 
 function DialogFooter({

@@ -4,6 +4,7 @@
 // The details of a station on the site Layout tab, the same in the 2D and the
 // 3D view: the view places it beside the station (layout-popup-position.ts).
 
+import { ocppVersionLabel } from '@/lib/ocpp-version';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
@@ -17,9 +18,10 @@ import { useHasPermission } from '@/lib/auth';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 import { formatEnergy, formatNumber } from '@/lib/formatting';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
-import { stationDisplayState } from '@/lib/station-display-state';
+import { stationDisplayState } from '@evtivity/lib/charger-status';
 import type { LayoutStation } from './StationCard';
 import type { LayoutTerminal } from './layout-terminals';
+import type { LoadManagementStation } from './site-layout-data';
 import { LayoutSimulatePanel } from './LayoutSimulatePanel';
 import { layoutChargerName, layoutStationIdOf } from './site-layout-units';
 import { screenPlainText } from './site-layout-screen-text';
@@ -32,7 +34,7 @@ import {
 import { CloseIconButton } from '@/components/close-icon-button';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
-/** The top connector power of a station in kW (null: no connector states one). */
+/** The highest connector rating of a station in kW, for its kind (null: no connector states one). */
 export function stationMaxPowerKw(station: Pick<LayoutStation, 'evses'>): number | null {
   let max: number | null = null;
   for (const evse of station.evses) {
@@ -41,6 +43,33 @@ export function stationMaxPowerKw(station: Pick<LayoutStation, 'evses'>): number
     }
   }
   return max;
+}
+
+/**
+ * The most a charger can draw in kW, as load management counts it: the reply's own figure when the
+ * viewer may read it, a unit's EVSEs held to the budget of its box; else the highest connector of
+ * each EVSE in service, added up. Null while an EVSE has no rating.
+ */
+export function chargerMaxPowerKw(
+  charger: Pick<LayoutStation, 'evses' | 'unitCharger'>,
+  load?: Pick<LoadManagementStation, 'stationMaxKw' | 'maxPowerParts'>,
+): number | null {
+  if (charger.unitCharger == null && load?.stationMaxKw != null) {
+    return load.stationMaxKw > 0 ? load.stationMaxKw : null;
+  }
+  let sum = 0;
+  for (const evse of charger.evses) {
+    if (evse.retired === true) continue;
+    const connectors = evse.connectors.filter((c) => c.retired !== true);
+    if (connectors.length === 0) continue;
+    const top = Math.max(...connectors.map((c) => c.maxPowerKw ?? 0));
+    if (top <= 0) return null;
+    sum += top;
+  }
+  if (sum === 0) return null;
+  const unitId = charger.unitCharger?.unitId;
+  const box = load?.maxPowerParts?.units.find((u) => u.unitId === unitId);
+  return box?.capKw == null ? sum : Math.min(sum, box.capKw);
 }
 
 function sessionEnergyWh(station: LayoutStation): number | null {
@@ -79,6 +108,8 @@ interface StationLayoutPopupProps {
   station: LayoutStation;
   currentDrawKw?: number | undefined;
   allocatedLimitKw?: number | null | undefined;
+  /** What load management knows of the station's maximum (only with loadManagement:read). */
+  loadStation?: LoadManagementStation | undefined;
   /** Payment terminals paired to the station (only with paymentTerminals:read). */
   terminals?: readonly LayoutTerminal[] | undefined;
   onClose: () => void;
@@ -91,7 +122,7 @@ interface StationLayoutPopupProps {
  */
 export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupProps>(
   function StationLayoutPopup(
-    { station, currentDrawKw, allocatedLimitKw, terminals = [], onClose },
+    { station, currentDrawKw, allocatedLimitKw, loadStation, terminals = [], onClose },
     ref,
   ) {
     const { t } = useTranslation();
@@ -132,7 +163,7 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
     }, [station.id]);
 
     const state = stationDisplayState(station);
-    const max = stationMaxPowerKw(station);
+    const max = chargerMaxPowerKw(station, loadStation);
     const energy = sessionEnergyWh(station);
     const reason =
       station.statusReason != null && (state === 'faulted' || state === 'unavailable')
@@ -217,14 +248,25 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
                 <DescriptionItem
                   label={t('sites.layoutView.connection')}
                   align="end"
-                  valueClassName="flex items-center justify-end gap-1.5"
+                  // A line breaks between the type and its signal or between words, never inside one.
+                  valueClassName="flex flex-wrap items-center justify-end gap-x-1.5 wrap-normal break-keep"
                   valueTestId="layout-connection"
                 >
-                  <ConnectionTypeIcon type={connectionType} className="text-muted-foreground" />
-                  <span>{station.networkType ?? t(connectionTypeLabelKey(connectionType))}</span>
+                  <span className="flex items-center gap-1.5">
+                    <ConnectionTypeIcon
+                      type={connectionType}
+                      className="shrink-0 text-muted-foreground"
+                    />
+                    {station.networkType != null ? (
+                      // A short code such as LTE Cat-M1: its hyphen is no place to break.
+                      <span className="whitespace-nowrap">{station.networkType}</span>
+                    ) : (
+                      <span>{t(connectionTypeLabelKey(connectionType))}</span>
+                    )}
+                  </span>
                   {signal != null && (
                     <span
-                      className="flex items-center gap-1 tabular-nums text-muted-foreground"
+                      className="flex items-center gap-1 whitespace-nowrap tabular-nums text-muted-foreground"
                       data-testid="layout-signal"
                       aria-label={t('sites.layoutView.connectionWithSignal', {
                         type: t(connectionTypeLabelKey(connectionType)),
@@ -243,7 +285,7 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
                   align="end"
                   valueTestId="layout-ocpp-version"
                 >
-                  {station.ocppVersion}
+                  {ocppVersionLabel(station.ocppVersion)}
                 </DescriptionItem>
               )}
             </DescriptionList>

@@ -46,6 +46,7 @@ vi.mock('@evtivity/database', () => ({
     model: 'chargingStations.model',
   },
   configTemplates: {},
+  configTemplateInForce: () => 'IN_FORCE',
   effectiveDataPlanSql: 'EFFECTIVE_DATA_PLAN',
   isOperatorStation: () => 'OPERATOR_STATION',
   stationConfigurations: {

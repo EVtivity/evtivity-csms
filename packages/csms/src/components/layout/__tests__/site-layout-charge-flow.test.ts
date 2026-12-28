@@ -9,7 +9,7 @@ import { dcGuardParts } from '../site-layout-dc-guards';
 import { BOW_GUARD, BOW_GUARD_LEG_X } from '../regions/de/site-layout-model-bow-guard';
 import { selfClearance } from './site-layout-cable-self-clearance.test';
 import * as THREE from 'three';
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { STATUS_COLORS } from '@evtivity/lib/charger-status';
 import {
   CAR_PORTS,
   CHARGE_FLOW,
@@ -70,7 +70,7 @@ function lotOf(overrides: Partial<Lot> = {}): Lot {
 
 /** The scene context the station builder needs, without a renderer or a DOM canvas. */
 function sceneCtx(lot: Lot, region: SceneLayout['region'] = 'us'): SceneCtx {
-  const color = STATUS_COLORS['charging'] ?? '#22c55e';
+  const color = STATUS_COLORS.charging;
   const scn = {} as SceneCtx;
   scn.theme = {
     dark: false,
@@ -236,7 +236,7 @@ function stationOf(c: Case, flowing: boolean[]): SceneStation {
   return {
     id: `flow:${c.name}`,
     bay: { col: 1, row: 0 },
-    lightColor: STATUS_COLORS['charging'] ?? '#22c55e',
+    lightColor: STATUS_COLORS.charging,
     lit: true,
     pulsing: flowing.some(Boolean),
     glow: false,
@@ -394,7 +394,7 @@ describe('dual-port pedestal cables', () => {
     id: `dual:${port}`,
     kind: 'ac',
     bay: { col: 1, row: 0 },
-    lightColor: STATUS_COLORS['charging'] ?? '#22c55e',
+    lightColor: STATUS_COLORS.charging,
     lit: true,
     pulsing: true,
     glow: false,

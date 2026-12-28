@@ -1,10 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { sessionPausedBy } from '@evtivity/lib/record-status';
+import { sessionState } from '@/lib/session-state';
 import { PageHeader } from '@/components/PageHeader';
 import { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useElapsedTime } from '@/hooks/use-elapsed-time';
 import { useTranslation } from 'react-i18next';
 import {
   Zap,
@@ -41,6 +44,7 @@ import {
   formatDistance,
   formatNumber,
   formatTaxPercent,
+  formatDuration,
 } from '@/lib/utils';
 import { usePriceDisplay } from '@/hooks/use-price-display';
 import { useAuth } from '@/lib/auth';
@@ -143,29 +147,13 @@ interface EnergyHistoryResponse {
   data: Array<{ timestamp: string; energyWh: number }>;
 }
 
-function useElapsedTime(startedAt: string | null | undefined, isActive: boolean): string {
-  const [now, setNow] = useState(Date.now());
-
-  useEffect(() => {
-    if (!isActive || startedAt == null) return;
-    const interval = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(interval);
-    };
-  }, [isActive, startedAt]);
-
-  if (startedAt == null) return 'n/a';
-  const ms = (isActive ? now : Date.now()) - new Date(startedAt).getTime();
-  if (ms < 0) return 'n/a';
-  const totalSeconds = Math.floor(ms / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) return `${String(hours)}h ${String(minutes)}m`;
-  return `${String(minutes)}m ${String(seconds)}s`;
-}
+const STATUS_CLASS = {
+  success: 'bg-success text-success-foreground',
+  warning: 'bg-warning text-warning-foreground',
+  destructive: 'bg-destructive text-destructive-foreground',
+  info: 'bg-info text-info-foreground',
+  secondary: 'bg-secondary text-secondary-foreground',
+} as const;
 
 export function SessionDetail(): React.JSX.Element {
   const { t } = useTranslation();
@@ -199,7 +187,7 @@ export function SessionDetail(): React.JSX.Element {
   });
 
   const isActive = session?.status === 'active';
-  const isIdle = isActive && (session.idleStartedAt != null || session.pausedBy != null);
+  const isIdle = session != null && sessionPausedBy(session) != null;
 
   const { data: powerHistory } = useQuery({
     queryKey: ['portal-session-power', id],
@@ -328,23 +316,11 @@ export function SessionDetail(): React.JSX.Element {
           : '')
       : null;
 
-  const isFaulted = session.status === 'faulted' || session.status === 'failed';
-
-  const statusClass = isIdle
-    ? 'bg-warning text-warning-foreground'
-    : isActive
-      ? 'bg-success text-success-foreground'
-      : isFaulted
-        ? 'bg-destructive text-destructive-foreground'
-        : 'bg-primary text-primary-foreground';
+  const shown = sessionState(t, session);
+  const isFaulted = shown.tone === 'destructive';
+  const statusClass = STATUS_CLASS[shown.tone];
 
   const StatusIcon = isActive && !isIdle ? Zap : isIdle ? Pause : isFaulted ? AlertCircle : Check;
-
-  const statusLabel = isIdle
-    ? t(session.pausedBy === 'charger' ? 'status.suspended_evse' : 'sessionDetail.idle')
-    : isActive
-      ? t('sessionDetail.charging')
-      : t(`sessionStatus.${session.status}`, { defaultValue: session.status });
 
   return (
     <div className="space-y-4">
@@ -366,7 +342,7 @@ export function SessionDetail(): React.JSX.Element {
           className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xl font-bold ${statusClass}${isActive ? ' animate-status-pulse' : isFaulted ? ' animate-flash' : ''}`}
         >
           <StatusIcon className="h-5 w-5" />
-          {statusLabel}
+          {shown.label}
         </div>
         <SessionNotes
           active={isActive}
@@ -406,7 +382,7 @@ export function SessionDetail(): React.JSX.Element {
         <StatTile
           icon={Clock}
           label={t('sessionDetail.timeElapsed')}
-          value={isActive ? elapsed : formatStaticDuration(session.startedAt, session.endedAt)}
+          value={isActive ? elapsed : formatDuration(session.startedAt, session.endedAt)}
         />
         <StatTile icon={ReceiptText} label={costLabel} value={cost} testId="session-cost" />
         <StatTile icon={Zap} label={t('sessionDetail.energyAdded')} value={energy} />
@@ -736,15 +712,4 @@ export function SessionDetail(): React.JSX.Element {
       />
     </div>
   );
-}
-
-function formatStaticDuration(startedAt: string | null, endedAt: string | null): string {
-  if (startedAt == null || endedAt == null) return 'n/a';
-  const ms = new Date(endedAt).getTime() - new Date(startedAt).getTime();
-  if (ms < 0) return 'n/a';
-  const totalMinutes = Math.round(ms / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) return `${String(hours)}h ${String(minutes)}m`;
-  return `${String(minutes)}m`;
 }

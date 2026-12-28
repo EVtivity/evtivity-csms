@@ -35,15 +35,15 @@ function capacityText(
   const value = computeMaxContinuousKw(amps, voltageV, phases, cl.percent);
   return {
     formula,
-    calculation: `${withUnit(amps, 'A')} x ${withUnit(voltageV, 'V')} x ${phaseFactorText(
+    calculation: `${withUnit(amps, 'A')} × ${withUnit(voltageV, 'V')} × ${phaseFactorText(
       phases,
-    )} x ${continuousLoadTerm(t, cl)} = ${kw(value)}`,
+    )} × ${continuousLoadTerm(t, cl)} = ${kw(value)}`,
     value,
   };
 }
 
 /**
- * Panel capacity: breaker x voltage x phase factor x Continuous Load (%)
+ * Panel capacity: breaker × voltage × phase factor × Continuous Load (%)
  * (`computeMaxContinuousKw`), the percent set on the panel or the site
  * country default.
  */
@@ -67,8 +67,8 @@ export function panelCapacityFormula(
 }
 
 /**
- * Circuit capacity: breaker x circuit voltage x phase factor of its conductor
- * phases x Continuous Load (%), the circuit voltage its own when its panel
+ * Circuit capacity: breaker × circuit voltage × phase factor of its conductor
+ * phases × Continuous Load (%), the circuit voltage its own when its panel
  * allows it, else the panel voltage (`effectiveCircuitVoltageV`,
  * `circuitConductorPhases`).
  */
@@ -92,7 +92,7 @@ export function circuitCapacityFormula(
   );
 }
 
-/** Transformer capacity: kVA x power factor x loading limit (`computeTransformerCapacityKw`). */
+/** Transformer capacity: kVA × power factor × loading limit (`computeTransformerCapacityKw`). */
 export function transformerCapacityFormula(
   t: TFunction,
   transformer: { ratedKva: number | null; powerFactor: number; loadingLimitPercent: number },
@@ -105,10 +105,10 @@ export function transformerCapacityFormula(
   if (value == null || transformer.ratedKva == null) return null;
   return {
     formula: t('loadManagement.formula.capacityTransformer'),
-    calculation: `${withUnit(transformer.ratedKva, 'kVA')} x ${plain(
+    calculation: `${withUnit(transformer.ratedKva, 'kVA')} × ${plain(
       transformer.powerFactor,
       2,
-    )} x ${plain(transformer.loadingLimitPercent, 0)}% = ${kw(value)}`,
+    )} × ${plain(transformer.loadingLimitPercent, 0)}% = ${kw(value)}`,
     value,
   };
 }
@@ -118,7 +118,7 @@ export function drawPercentFormula(t: TFunction, drawKw: number, capacityKw: num
   const value = drawPercent(drawKw, capacityKw);
   return {
     formula: t('loadManagement.formula.drawPercent'),
-    calculation: `${kw(drawKw)} / ${kw(capacityKw)} x 100 = ${String(value)}%`,
+    calculation: `${kw(drawKw)} / ${kw(capacityKw)} × 100 = ${String(value)}%`,
     value,
   };
 }

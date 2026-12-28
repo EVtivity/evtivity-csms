@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 import type { FastifyInstance } from 'fastify';
 import { UI_THEMES } from '@evtivity/lib/ui-theme';
 import { z } from 'zod';
@@ -197,7 +198,7 @@ const updateProfileBody = z.object({
   // Restrict to the locales the portal/CSMS bundle ships translations for
   // (frontend/i18n.md). An arbitrary string would persist and then break
   // the i18n loader on the next session.
-  language: z.enum(['en', 'de', 'es', 'zh', 'zh-TW']).optional(),
+  language: z.enum(UI_LANGUAGES).optional(),
   timezone: z.string().max(50).optional().describe('IANA timezone (e.g. Europe/Berlin)'),
   themePreference: z.enum(['light', 'dark']).optional().describe('Mode: light or dark'),
   uiTheme: z.enum(UI_THEMES).optional().describe('Theme: default, soft or high-contrast'),

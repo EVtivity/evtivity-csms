@@ -22,7 +22,9 @@ export interface OfflineQueueDrainResult {
  * claim cannot publish it again on the next reconnect (at most once: a station
  * command such as a reset or a remote start must not run twice). A claimed
  * command whose publish fails goes back to `pending` for the next drain,
- * unless it expired meanwhile, when it is left to the expiry cleanup.
+ * unless it expired meanwhile, when it is left to the expiry cleanup. So does
+ * one the station refused with SecurityError because it had not booted yet
+ * (`returnRefusedCommand`).
  *
  * A row that leaves `pending` (sent, superseded) keeps its payload with every
  * URL password masked (`evtivity_mask_url_passwords_jsonb`, the rule of
@@ -93,6 +95,7 @@ export async function drainOfflineCommandQueue(
         action: cmd.action as string,
         payload: cmd.payload as Record<string, unknown>,
         version: cmd.version as string | null,
+        fromQueue: true,
       });
       sent++;
     } catch (publishErr) {
@@ -118,4 +121,23 @@ export async function drainOfflineCommandQueue(
     }
   }
   return { superseded: superseded.count, sent };
+}
+
+/**
+ * Returns a sent command to `pending` that the station refused with SecurityError before its
+ * boot was accepted: it did not run, and the drain after the accepted boot sends it. `payload`
+ * is the one with the real URLs. An expired one is left to the expiry cleanup.
+ */
+export async function returnRefusedCommand(
+  sql: postgres.Sql,
+  commandId: string,
+  payload: Record<string, unknown>,
+): Promise<boolean> {
+  const rows = await sql`
+    UPDATE offline_command_queue
+    SET status = 'pending', sent_at = NULL, payload = ${sql.json(payload)}
+    WHERE command_id = ${commandId} AND status = 'sent' AND expires_at > now()
+    RETURNING id
+  `;
+  return rows.length > 0;
 }

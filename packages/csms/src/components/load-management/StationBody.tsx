@@ -30,7 +30,8 @@ const DEFAULT_PRIORITY = 5;
 /**
  * The station detail: the allocation bar, the control rows and the unit or
  * EVSE limit rows. Remove sits in the card header; the check opens from the
- * third column of the Balancing and Limit Method row.
+ * third column of the Balancing and Limit Method row. A station on no circuit is not load
+ * managed: it shows its facts, the check and a limit it may still hold.
  */
 export function StationBody({
   siteId,
@@ -42,7 +43,7 @@ export function StationBody({
 }: {
   siteId: string;
   station: CircuitStationStatus;
-  /** The station's circuit and the panels and transformers above it, for the Allocated calculation. */
+  /** The station's circuit and the panels and transformers above it, for the Allocated calculation; null on no circuit. */
   path: StationPath | null;
   strategy: LoadAllocationStrategy | undefined;
   canWrite: boolean;
@@ -71,6 +72,8 @@ export function StationBody({
   const maxTip = maxPowerFormula(t, station.maxPowerParts, unitNames);
   const allocatedTip = allocatedFormula(t, station, path, unitNames);
   const limitSend = useLimitSendWait(siteId, station);
+  const onCircuit = path != null;
+  const holdsLimit = station.stationLimit != null || (station.evseLimits ?? []).length > 0;
 
   return (
     <div className="space-y-4">
@@ -113,7 +116,10 @@ export function StationBody({
           <AllocationBar value={station.currentDrawKw} limit={barLimitKw} limitTip={maxTip} />
         )
       )}
-      {strategy === 'priority_based' && (
+      {!onCircuit && (
+        <p className="text-sm text-muted-foreground">{t('loadManagement.stationNotOnCircuit')}</p>
+      )}
+      {onCircuit && strategy === 'priority_based' && (
         <div className="grid gap-2">
           <HintedLabel
             label={t('loadManagement.priority')}
@@ -146,10 +152,13 @@ export function StationBody({
         siteId={siteId}
         station={station}
         canWrite={canWrite}
+        onCircuit={onCircuit}
         initialCheckOpen={initialCheckOpen}
         onLimitsSaved={limitSend.start}
       />
-      <StationLimitProfiles siteId={siteId} station={station} sendState={limitSend.state} />
+      {(onCircuit || holdsLimit) && (
+        <StationLimitProfiles siteId={siteId} station={station} sendState={limitSend.state} />
+      )}
     </div>
   );
 }

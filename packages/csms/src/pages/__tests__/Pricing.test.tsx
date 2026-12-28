@@ -76,4 +76,10 @@ describe('Pricing', () => {
       expect(calls()).toContain('/v1/pricing-groups?page=1&limit=10&search=fleet');
     });
   });
+
+  it('says that no pricing group was found, not no tariff', async () => {
+    getMock.mockResolvedValue({ data: [], total: 0 });
+    renderPage();
+    expect(await screen.findByText('pricing.noGroupsFound')).toBeTruthy();
+  });
 });

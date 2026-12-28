@@ -52,12 +52,17 @@ describe('limit method labels', () => {
     expect(limitMethodStackLevel('evse_defaults_l1')).toBe(1);
     expect(limitMethodStackLevel('evse_defaults_l0')).toBe(0);
     expect(limitMethodStackLevel('station_max')).toBeNull();
-    expect(limitMethodScheduleHint(t, 'evse_defaults_l1')).toBe(
+    expect(limitMethodScheduleHint(t, 'evse_defaults_l1', true)).toBe(
       'loadManagement.limitMethodAbsoluteHint',
     );
-    expect(limitMethodScheduleHint(t, 'evse_defaults_l0')).toBe(
+    expect(limitMethodScheduleHint(t, 'evse_defaults_l0', true)).toBe(
       'loadManagement.limitMethodRelativeHint',
     );
-    expect(limitMethodScheduleHint(t, 'station_max')).toBe('loadManagement.limitMethodStationHint');
+    expect(limitMethodScheduleHint(t, 'station_max', false)).toBe(
+      'loadManagement.limitMethodStationHint',
+    );
+    expect(limitMethodScheduleHint(t, 'station_max', true)).toBe(
+      'loadManagement.limitMethodStationPerEvseHint',
+    );
   });
 });

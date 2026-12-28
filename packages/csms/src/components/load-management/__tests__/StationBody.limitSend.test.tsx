@@ -36,6 +36,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import { InfrastructureDetail } from '../InfrastructureDetail';
+import { hierarchyWithStation } from '@/__tests__/helpers/load-management-tree';
 import { LIMIT_SEND_POLL_MS, LIMIT_SEND_TIMEOUT_MS, limitsSettled } from '../use-limit-send-wait';
 
 const BEFORE = '2026-12-01T10:00:00.000Z';
@@ -66,7 +67,7 @@ function Harness(): React.JSX.Element {
     <InfrastructureDetail
       siteId="sit_one"
       selection={{ kind: 'station', id: station.id }}
-      hierarchy={[]}
+      hierarchy={hierarchyWithStation(station)}
       stations={[station]}
       transformers={[]}
       canWrite

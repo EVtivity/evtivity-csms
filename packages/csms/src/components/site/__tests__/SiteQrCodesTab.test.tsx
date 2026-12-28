@@ -61,7 +61,7 @@ function Search(): React.JSX.Element {
   return <div data-testid="search">{useLocation().search}</div>;
 }
 
-function renderTab(url = '/'): void {
+function renderTab(url = '/', guestChargingEnabled = false): void {
   window.history.replaceState(null, '', url);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -69,7 +69,7 @@ function renderTab(url = '/'): void {
       <Search />
       <QueryClientProvider client={client}>
         <Tabs value="qr-codes" onValueChange={() => undefined}>
-          <SiteQrCodesTab siteId="site-1" guestChargingEnabled={false} />
+          <SiteQrCodesTab siteId="site-1" guestChargingEnabled={guestChargingEnabled} />
         </Tabs>
       </QueryClientProvider>
     </BrowserRouter>,
@@ -131,5 +131,42 @@ describe('SiteQrCodesTab', () => {
     renderTab();
     expect(await screen.findByText('sites.noStationsAtSite')).toBeTruthy();
     expect(screen.queryByText('common.next')).toBeNull();
+  });
+
+  it('says that the EVSEs load or could not be loaded, and no EVSEs only when there are none', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    getMock.mockImplementation((url: string) =>
+      url.includes('/connectors')
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve({ data: [station(1)], total: 1 }),
+    );
+    renderTab();
+    expect(await screen.findByText('CS-1')).toBeTruthy();
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.queryByText('charts.noEvsesConfigured')).toBeNull();
+    answer([]);
+    expect(await screen.findByText('charts.noEvsesConfigured')).toBeTruthy();
+    cleanup();
+
+    getMock.mockImplementation((url: string) =>
+      url.includes('/connectors')
+        ? Promise.reject(new Error('down'))
+        : Promise.resolve({ data: [station(1)], total: 1 }),
+    );
+    renderTab();
+    expect(await screen.findByRole('button', { name: 'common.retry' })).toBeTruthy();
+    expect(screen.queryByText('charts.noEvsesConfigured')).toBeNull();
+  });
+
+  it('says on the Static tab that guests cannot charge while guest charging is off', async () => {
+    serve(1);
+    renderTab();
+    expect(await screen.findByText('sites.qrCodesGuestOff')).toBeTruthy();
+    cleanup();
+    renderTab('/', true);
+    expect(await screen.findByText('CS-1-1')).toBeTruthy();
+    expect(screen.queryByText('sites.qrCodesGuestOff')).toBeNull();
   });
 });

@@ -1,10 +1,16 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  IN_SESSION_STATUSES,
+  isStatusIn,
+  portDisplayStatus,
+  evseDisplayStatus,
+} from '@evtivity/lib/charger-status';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation, Link } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatCardBrand } from '@/lib/card-brand';
+import { formatCardBrand } from '@evtivity/lib/card-brand';
 import { useTranslation } from 'react-i18next';
 import { localTimeText } from '@/lib/local-time-text';
 import {
@@ -56,12 +62,11 @@ import { getErrorMessage } from '@/lib/error-message';
 import { useAuth } from '@/lib/auth';
 import { accountBillingAt, useDriverBilling } from '@/lib/fleet-billing';
 import { cn, formatDate } from '@/lib/utils';
-import { isEvseSelectable, isFreeNow, portDisplayStatus } from '@/lib/connector-status';
+import { isEvseSelectable, isFreeNow } from '@/lib/connector-status';
 import { changedQuote, ReservationCosts, useReservationQuote } from '@/components/ReservationCosts';
 import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { useCableCheck } from '@/hooks/use-cable-check';
-import { evseDisplayStatus } from '@evtivity/lib/evse-status';
 import { StatusDot } from '@/components/ui/status-dot';
 import { FieldError } from '@/components/ui/field-error';
 
@@ -118,15 +123,6 @@ interface PaymentMethod {
   cardLast4: string | null;
   isDefault: boolean;
 }
-
-/** The port has a session: it is in use, not broken. */
-const BUSY_STATUSES = new Set([
-  'charging',
-  'discharging',
-  'suspended_ev',
-  'suspended_evse',
-  'idle',
-]);
 
 interface ChargerDetailProps {
   /**
@@ -207,6 +203,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   const {
     data: pricing,
     error: pricingError,
+    isLoadingError: pricingFailed,
     refetch: refetchPricing,
   } = useQuery({
     queryKey: ['charger-pricing', stationId],
@@ -277,7 +274,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   const {
     data: activeSessions,
     isPlaceholderData: sessionsOutdated,
-    isError: sessionsUnknown,
+    isLoadingError: sessionsUnknown,
   } = useQuery({
     queryKey: ['portal-active-sessions', stationId, pickedStatus],
     queryFn: fetchActiveSessions,
@@ -286,7 +283,9 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     // A state the port was in before is asked about again, never answered from memory.
     gcTime: 0,
     refetchInterval:
-      pickedStatus != null && BUSY_STATUSES.has(pickedStatus) ? STATION_POLL_FALLBACK_MS : false,
+      pickedStatus != null && isStatusIn(IN_SESSION_STATUSES, pickedStatus)
+        ? STATION_POLL_FALLBACK_MS
+        : false,
   });
   const sessionsKnown = !isAuthenticated || (activeSessions != null && !sessionsOutdated);
 
@@ -574,7 +573,10 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     !isEvseSelectable(selectedEvse, selectOptions)
       ? selectedEvse.reserved && !selectedEvse.reservedByMe
         ? 'charger.connectorReserved'
-        : BUSY_STATUSES.has(evseDisplayStatus(selectedEvse.connectors.map((c) => c.status)))
+        : isStatusIn(
+              IN_SESSION_STATUSES,
+              evseDisplayStatus(selectedEvse.connectors.map((c) => c.status)),
+            )
           ? // Said only with a fresh answer: the port may be busy with the driver's own session.
             sessionsKnown
             ? 'errors.EVSE_IN_USE'
@@ -824,7 +826,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         />
       ) : (
         // A charger without any price answers 404 and charges nothing.
-        pricingError != null &&
+        pricingFailed &&
         !(pricingError instanceof ApiError && pricingError.status === 404) && (
           <ErrorState
             className="py-2"

@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { INVOICE_PAYMENT_TERMS_MAX_DAYS } from '@evtivity/lib/number-settings';
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { Textarea } from '@/components/ui/textarea';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,10 +17,10 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { LanguageSelect, LANGUAGES } from '@/components/ui/language-select';
 import { useToast } from '@/components/ui/toast';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
-import { focusFirstInvalid } from '@/lib/focus-invalid';
 import { formatCents } from '@/lib/formatting';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { discountFormFrom, discountRuleFromForm, storedDiscountRule } from '@/lib/invoice-discount';
@@ -75,9 +77,6 @@ export interface FleetBillingProfileCardProps {
 }
 
 export const MAX_BILLING_CONTACTS = 10;
-const MAX_PAYMENT_TERMS_DAYS = 365;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 interface FormState {
   contacts: string;
   legalName: string;
@@ -131,6 +130,30 @@ function toForm(fleet: FleetBillingProfileCardProps['fleet']): FormState {
 
 const textOrNull = (value: string): string | null => (value.trim() === '' ? null : value.trim());
 
+function profileBody(form: FormState) {
+  const terms = form.paymentTerms.trim();
+  return {
+    billingContactEmails: parseContactEmails(form.contacts),
+    billingLegalName: textOrNull(form.legalName),
+    billingStreet: textOrNull(form.street),
+    billingCity: textOrNull(form.city),
+    billingState: textOrNull(form.state),
+    billingZip: textOrNull(form.zip),
+    billingCountry: textOrNull(form.country),
+    billingTaxId: textOrNull(form.taxId),
+    invoiceLanguage: form.language,
+    einvoiceBuyerReference: textOrNull(form.einvoice.buyerReference),
+    einvoiceEndpointScheme: textOrNull(form.einvoice.endpointScheme),
+    einvoiceEndpointId: textOrNull(form.einvoice.endpointId),
+    paymentTermsDays: terms === '' ? null : Number(terms),
+    autoInvoice: form.autoInvoice,
+    invoiceDateMode: form.invoiceDateMode,
+    invoiceTemplateId: form.templateId === '' ? null : form.templateId,
+    invoiceDiscount: discountRuleFromForm(form.discount).rule,
+    reverseCharge: form.einvoice.reverseCharge,
+  };
+}
+
 /** Fleet billing profile: who the fleet invoice goes to and how it is issued. */
 export function FleetBillingProfileCard({
   fleet,
@@ -146,7 +169,9 @@ export function FleetBillingProfileCard({
   const canWrite = managerMode ? canWriteProfile : canWriteFleets && canWritePayments;
   const [editing, setEditing] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [form, setForm] = useState<FormState>(() => toForm(fleet));
+  const [form, setForm, , base] = useLoadedValues<FormState>(toForm(fleet), undefined, {
+    recordId: editing ? fleet.id : 'closed',
+  });
   const { canAssign, templates } = useTemplateOptions();
   const { currency = 'EUR' } = useCompanyCurrency();
 
@@ -171,7 +196,7 @@ export function FleetBillingProfileCard({
   const contacts = parseContactEmails(form.contacts);
   const errors: Partial<Record<'contacts' | 'paymentTerms' | 'reverseCharge' | 'taxId', string>> =
     {};
-  if (contacts.some((e) => !EMAIL_PATTERN.test(e))) {
+  if (contacts.some((e) => !isEmailAddress(e))) {
     errors.contacts = t('fleets.billingProfile.contactsInvalid');
   } else if (contacts.length > MAX_BILLING_CONTACTS) {
     errors.contacts = t('fleets.billingProfile.contactsTooMany', { max: MAX_BILLING_CONTACTS });
@@ -183,10 +208,10 @@ export function FleetBillingProfileCard({
   if (
     !managerMode &&
     terms !== '' &&
-    (!/^\d+$/.test(terms) || Number(terms) > MAX_PAYMENT_TERMS_DAYS)
+    (!/^\d+$/.test(terms) || Number(terms) > INVOICE_PAYMENT_TERMS_MAX_DAYS)
   ) {
     errors.paymentTerms = t('fleets.billingProfile.paymentTermsInvalid', {
-      max: MAX_PAYMENT_TERMS_DAYS,
+      max: INVOICE_PAYMENT_TERMS_MAX_DAYS,
     });
   }
 
@@ -214,7 +239,6 @@ export function FleetBillingProfileCard({
   }
 
   function startEdit(): void {
-    setForm(toForm(fleet));
     setHasSubmitted(false);
     setEditing(true);
   }
@@ -222,46 +246,29 @@ export function FleetBillingProfileCard({
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0 || discountInvalid) {
-      focusFirstInvalid(e.currentTarget as HTMLElement);
-      return;
-    }
-    const profile = {
-      billingContactEmails: contacts,
-      billingLegalName: textOrNull(form.legalName),
-      billingStreet: textOrNull(form.street),
-      billingCity: textOrNull(form.city),
-      billingState: textOrNull(form.state),
-      billingZip: textOrNull(form.zip),
-      billingCountry: textOrNull(form.country),
-      billingTaxId: textOrNull(form.taxId),
-      invoiceLanguage: form.language,
-      einvoiceBuyerReference: textOrNull(form.einvoice.buyerReference),
-      einvoiceEndpointScheme: textOrNull(form.einvoice.endpointScheme),
-      einvoiceEndpointId: textOrNull(form.einvoice.endpointId),
-    };
+    if (Object.keys(errors).length > 0 || discountInvalid) return;
+    const {
+      paymentTermsDays,
+      autoInvoice,
+      invoiceDateMode,
+      invoiceTemplateId,
+      invoiceDiscount,
+      reverseCharge,
+      ...profile
+    } = changedFields(profileBody(form), profileBody(base));
     if (managerMode) {
       mutation.mutate(profile);
       return;
     }
-    const body: Record<string, unknown> = {
+    mutation.mutate({
       ...profile,
-      paymentTermsDays: terms === '' ? null : Number(terms),
-      autoInvoice: form.autoInvoice,
-      invoiceDateMode: form.invoiceDateMode,
-    };
-    // Sent only when changed: each needs its own permission or release check on the server.
-    const templateId = form.templateId === '' ? null : form.templateId;
-    if (canAssign && templateId !== (fleet.invoiceTemplateId ?? null)) {
-      body.invoiceTemplateId = templateId;
-    }
-    if (JSON.stringify(discount.rule) !== JSON.stringify(storedDiscountRule(fleet))) {
-      body.invoiceDiscount = discount.rule;
-    }
-    if (form.einvoice.reverseCharge !== (fleet.reverseCharge === true)) {
-      body.reverseCharge = form.einvoice.reverseCharge;
-    }
-    mutation.mutate(body);
+      ...(paymentTermsDays !== undefined ? { paymentTermsDays } : {}),
+      ...(autoInvoice !== undefined ? { autoInvoice } : {}),
+      ...(invoiceDateMode !== undefined ? { invoiceDateMode } : {}),
+      ...(canAssign && invoiceTemplateId !== undefined ? { invoiceTemplateId } : {}),
+      ...(invoiceDiscount !== undefined ? { invoiceDiscount } : {}),
+      ...(reverseCharge !== undefined ? { reverseCharge } : {}),
+    });
   }
 
   const textField = (

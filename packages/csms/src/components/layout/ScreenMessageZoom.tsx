@@ -9,6 +9,7 @@
 
 import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { HOVER_LABEL_LAYER } from './site-layout-overhead';
 import { cn } from '@/lib/utils';
 import { SCREEN_MESSAGE } from './site-layout-grid';
 import { placeLayoutPopup, type PopupBounds } from './layout-popup-position';
@@ -73,7 +74,10 @@ export function ScreenMessageZoom({
       ref={ref}
       role="tooltip"
       data-testid="screen-message-zoom"
-      className="pointer-events-none absolute left-0 top-0 z-20 w-72 rounded-lg border bg-card p-3 text-card-foreground shadow-lg"
+      className={cn(
+        HOVER_LABEL_LAYER,
+        'absolute left-0 top-0 w-72 rounded-lg border bg-card p-3 text-card-foreground shadow-lg',
+      )}
     >
       <p className="truncate text-sm font-medium">{stationName}</p>
       <p className="mb-2 text-xs text-muted-foreground">{t('sites.layoutView.screenZoomLabel')}</p>

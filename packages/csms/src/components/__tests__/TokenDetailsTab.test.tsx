@@ -250,10 +250,9 @@ describe('TokenDetailsTab expiry and deactivation', () => {
     fireEvent.change(reason, { target: { value: 'Lost' } });
     fireEvent.submit(reason.closest('form') as HTMLFormElement);
     await waitFor(() => {
-      expect(patchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/v1/tokens/'),
-        expect.objectContaining({ isActive: false, revokedReason: 'Lost' }),
-      );
+      expect(patchMock).toHaveBeenCalledWith(expect.stringContaining('/v1/tokens/'), {
+        revokedReason: 'Lost',
+      });
     });
   });
 
@@ -465,10 +464,8 @@ describe('TokenDetailsTab driver without drivers:read', () => {
     });
     submitForm('tokens.prepaidBalance (USD)');
     await waitFor(() => {
-      expect(patchMock).toHaveBeenCalledWith(
-        '/v1/tokens/dtk_1',
-        expect.objectContaining({ driverId: 'drv_hidden' }),
-      );
+      expect(patchMock).toHaveBeenCalledTimes(1);
     });
+    expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('driverId');
   });
 });

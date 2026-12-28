@@ -23,7 +23,6 @@ import {
   formatDate,
   formatDateTime,
   formatRelativeTime,
-  TIMEZONE_OPTIONS,
   useUserTimezone,
 } from '../timezone';
 
@@ -91,17 +90,6 @@ describe('formatRelativeTime', () => {
   it('falls back to the full date and time after a day', () => {
     at('2026-03-02T12:00:00Z');
     expect(formatRelativeTime('2026-03-01T12:00:00Z', 'UTC')).toBe('Mar 1, 2026, 12:00:00 PM');
-  });
-});
-
-describe('TIMEZONE_OPTIONS', () => {
-  it('lists only time zones Intl accepts, without duplicates', () => {
-    const values = TIMEZONE_OPTIONS.map((o) => o.value);
-    expect(new Set(values).size).toBe(values.length);
-    for (const tz of values) {
-      expect(() => new Intl.DateTimeFormat('en-US', { timeZone: tz })).not.toThrow();
-    }
-    expect(values[0]).toBe('UTC');
   });
 });
 

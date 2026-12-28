@@ -28,6 +28,7 @@ import {
   DEFAULT_INVOICE_DOCUMENTS,
   parseInvoiceTemplateDocument,
 } from '@evtivity/lib/invoice-template-document';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import {
   invoiceNumberingProblems,
@@ -543,18 +544,56 @@ export interface SaveTemplateInput {
   name?: string;
   document: unknown;
   letterheadSha256: string | null;
+  /** What the caller loaded: only the differences from it are saved. */
+  base?: { name?: string | undefined; document: unknown; letterheadSha256: string | null };
+}
+
+/**
+ * The edits of the caller on top of the current revision, read under the lock
+ * of the template. Without `base` the input as it is.
+ */
+async function onCurrentRevision(
+  tx: InvoiceTx,
+  template: { name: string; currentRevisionId: string | null },
+  input: SaveTemplateInput,
+): Promise<SaveTemplateInput> {
+  const { base, ...edited } = input;
+  if (base == null || template.currentRevisionId == null) return edited;
+  const [current] = await tx
+    .select({
+      document: invoiceTemplateRevisions.document,
+      letterheadSha256: invoiceTemplateRevisions.letterheadSha256,
+    })
+    .from(invoiceTemplateRevisions)
+    .where(eq(invoiceTemplateRevisions.id, template.currentRevisionId));
+  if (current == null) return edited;
+  return {
+    ...(edited.name != null
+      ? { name: mergeEdits(edited.name.trim(), base.name ?? template.name, template.name) }
+      : {}),
+    // A removed field leaves no key behind.
+    document: JSON.parse(
+      JSON.stringify(mergeEdits(edited.document, base.document, current.document)),
+    ) as unknown,
+    letterheadSha256: mergeEdits(
+      edited.letterheadSha256,
+      base.letterheadSha256,
+      current.letterheadSha256,
+    ),
+  };
 }
 
 /** Appends the next revision (locks the template) and makes it current. */
 export async function saveTemplate(
   templateId: string,
-  input: SaveTemplateInput,
+  sent: SaveTemplateInput,
   actor: InvoiceTemplateActor,
 ): Promise<InvoiceTemplateDetail> {
   await uniqueName(() =>
     db.transaction(async (tx) => {
       const template = await lockTemplate(tx, templateId);
       if (template.archivedAt != null) throw archivedError();
+      const input = await onCurrentRevision(tx, template, sent);
       await assertLetterhead(tx, input.letterheadSha256);
       const { document } = checkTemplateDocument(
         input.document,

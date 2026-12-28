@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -18,7 +19,8 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
+import { wholeNumberError } from '@/lib/field-checks';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import {
   ENERGY_ASSET_RATING_RANGE,
   ENERGY_ASSET_READING_TTL_RANGE,
@@ -27,7 +29,6 @@ import {
 } from '@evtivity/load-rules/energy-supply';
 import {
   flattenPanelNodes,
-  refusedField,
   type EnergyAssetItem,
   type TransformerItem,
   type TreeNode,
@@ -37,7 +38,7 @@ import { useSavedToast } from '@/components/saved-message';
 import { useSolarCarportRow } from './use-solar-carport-row';
 import { InfoNote } from '@/components/ui/info-note';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError, FieldHint, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 type AssetType = EnergyAssetItem['type'];
@@ -66,12 +67,6 @@ export function connectionFields(value: string): {
   return { connectionTransformerId: null, connectionPanelId: null };
 }
 
-/** Maps an API `field` of a refused write to the form field it names. */
-const FIELD_OF: Record<string, string> = {
-  connectionTransformerId: 'connection',
-  connectionPanelId: 'connection',
-};
-
 interface EnergyAssetFormProps {
   siteId: string;
   asset?: EnergyAssetItem | undefined;
@@ -85,6 +80,44 @@ interface EnergyAssetFormProps {
 }
 
 const text = (value: number | null | undefined): string => (value == null ? '' : String(value));
+
+/** The fields as typed. */
+interface EnergyAssetValues {
+  type: AssetType;
+  name: string;
+  capacityKwh: string;
+  peakKwp: string;
+  inverterKw: string;
+  maxDischargeKw: string;
+  maxChargeKw: string;
+  phases: number;
+  connection: string;
+  gridCharging: 'never' | 'possible';
+  reservePercent: string;
+  telemetry: Telemetry;
+  ttl: string;
+}
+
+function assetBody(values: EnergyAssetValues) {
+  const num = (value: string): number | null => (value.trim() === '' ? null : Number(value));
+  return {
+    name: values.name.trim(),
+    inverterKw: num(values.inverterKw),
+    phases: values.phases,
+    ...connectionFields(values.connection),
+    telemetry: values.telemetry,
+    ...(values.telemetry !== 'none' ? { readingTtlSeconds: Number(values.ttl) } : {}),
+    ...(values.type === 'battery'
+      ? {
+          capacityKwh: num(values.capacityKwh),
+          maxDischargeKw: num(values.maxDischargeKw),
+          maxChargeKw: num(values.maxChargeKw),
+          gridCharging: values.gridCharging,
+          reservePercent: Number(values.reservePercent),
+        }
+      : { peakKwp: num(values.peakKwp) }),
+  };
+}
 
 export function EnergyAssetForm({
   siteId,
@@ -100,47 +133,57 @@ export function EnergyAssetForm({
   const savedToast = useSavedToast();
   const isEdit = asset != null;
 
-  const [type, setType] = useState<AssetType>('battery');
-  const [name, setName] = useState('');
-  const [capacityKwh, setCapacityKwh] = useState('');
-  const [peakKwp, setPeakKwp] = useState('');
-  const [inverterKw, setInverterKw] = useState('');
-  const [maxDischargeKw, setMaxDischargeKw] = useState('');
-  const [maxChargeKw, setMaxChargeKw] = useState('');
-  const [phases, setPhases] = useState(3);
-  const [connection, setConnection] = useState('');
-  const [gridCharging, setGridCharging] = useState<'never' | 'possible'>('possible');
-  const [reservePercent, setReservePercent] = useState(String(ENERGY_ASSET_RESERVE_RANGE.default));
-  const [telemetry, setTelemetry] = useState<Telemetry>('none');
-  const [ttl, setTtl] = useState(String(ENERGY_ASSET_READING_TTL_RANGE.default));
+  // The tab reads its records again every 5 seconds: an edited field stays.
+  const [form, setForm, , base] = useLoadedValues<EnergyAssetValues>(
+    {
+      type: asset?.type ?? 'battery',
+      name: asset?.name ?? '',
+      capacityKwh: text(asset?.capacityKwh),
+      peakKwp: text(asset?.peakKwp),
+      inverterKw: text(asset?.inverterKw),
+      maxDischargeKw: text(asset?.maxDischargeKw),
+      maxChargeKw: text(asset?.maxChargeKw),
+      phases: asset?.phases ?? 3,
+      connection: asset != null ? connectionValue(asset) : '',
+      gridCharging: asset?.gridCharging ?? 'possible',
+      reservePercent: String(asset?.reservePercent ?? ENERGY_ASSET_RESERVE_RANGE.default),
+      telemetry: asset?.telemetry ?? 'none',
+      ttl: String(asset?.readingTtlSeconds ?? ENERGY_ASSET_READING_TTL_RANGE.default),
+    },
+    undefined,
+    { recordId: open ? (asset?.id ?? 'new') : 'closed' },
+  );
+  const { type, name, capacityKwh, peakKwp, inverterKw, maxDischargeKw, maxChargeKw } = form;
+  const { phases, connection, gridCharging, reservePercent, telemetry, ttl } = form;
+  const set = fieldSetter(setForm);
+  const setType = set('type');
+  const setName = set('name');
+  const setCapacityKwh = set('capacityKwh');
+  const setPeakKwp = set('peakKwp');
+  const setInverterKw = set('inverterKw');
+  const setMaxDischargeKw = set('maxDischargeKw');
+  const setMaxChargeKw = set('maxChargeKw');
+  const setPhases = set('phases');
+  const setConnection = set('connection');
+  const setGridCharging = set('gridCharging');
+  const setReservePercent = set('reservePercent');
+  const setTelemetry = set('telemetry');
+  const setTtl = set('ttl');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // The lot row a solar carport covers (a parking lot without a saved layout).
   const carport = useSolarCarportRow(siteId, open);
-  const [solarRow, setSolarRow] = useState(0);
+  const [pickedSolarRow, setPickedSolarRow] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setType(asset?.type ?? 'battery');
-    setName(asset?.name ?? '');
-    setCapacityKwh(text(asset?.capacityKwh));
-    setPeakKwp(text(asset?.peakKwp));
-    setInverterKw(text(asset?.inverterKw));
-    setMaxDischargeKw(text(asset?.maxDischargeKw));
-    setMaxChargeKw(text(asset?.maxChargeKw));
-    setPhases(asset?.phases ?? 3);
-    setConnection(asset != null ? connectionValue(asset) : '');
-    setGridCharging(asset?.gridCharging ?? 'possible');
-    setReservePercent(String(asset?.reservePercent ?? ENERGY_ASSET_RESERVE_RANGE.default));
-    setTelemetry(asset?.telemetry ?? 'none');
-    setTtl(String(asset?.readingTtlSeconds ?? ENERGY_ASSET_READING_TTL_RANGE.default));
+    setPickedSolarRow(null);
     setHasSubmitted(false);
-  }, [open, asset]);
+    mutation.reset();
+  }, [open, asset?.id]);
 
-  // The canopy's row, once the layout is loaded.
-  const { rowOf } = carport;
-  useEffect(() => {
-    if (open) setSolarRow(rowOf(asset?.id));
-  }, [open, asset, rowOf]);
+  // The canopy's row until the user picks one; the layout may load after the
+  // form opened.
+  const solarRow = pickedSolarRow ?? carport.rowOf(asset?.id);
   const showsCarportRow = type === 'solar' && carport.available;
 
   const panelOptions = useMemo(() => flattenPanelNodes(panels), [panels]);
@@ -150,21 +193,18 @@ export function EnergyAssetForm({
 
   function ratingError(value: string, integer: boolean): string | null {
     if (value.trim() === '') return null;
+    const { min, max } = ENERGY_ASSET_RATING_RANGE;
+    if (integer) return wholeNumberError(t, value, min, max) ?? null;
     const n = Number(value);
-    if (!Number.isFinite(n) || (integer && !Number.isInteger(n))) {
-      return t('validation.invalidNumber');
-    }
-    const min = integer ? ENERGY_ASSET_RATING_RANGE.min : 0.1;
-    if (n < min) return t('validation.min', { min });
-    if (n > ENERGY_ASSET_RATING_RANGE.max) {
-      return t('validation.max', { max: ENERGY_ASSET_RATING_RANGE.max });
-    }
+    if (!Number.isFinite(n)) return t('validation.invalidNumber');
+    if (n < 0.1) return t('validation.min', { min: 0.1 });
+    if (n > max) return t('validation.max', { max });
     return null;
   }
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
-    const put = (field: string, message: string | null): void => {
+    const put = (field: string, message: string | null | undefined): void => {
       if (message != null) errors[field] = message;
     };
     if (name.trim() === '') errors.name = t('validation.required');
@@ -174,57 +214,43 @@ export function EnergyAssetForm({
       put('capacityKwh', ratingError(capacityKwh, true));
       put('maxDischargeKw', ratingError(maxDischargeKw, false));
       put('maxChargeKw', ratingError(maxChargeKw, false));
-      const reserve = Number(reservePercent);
-      if (reservePercent.trim() === '') errors.reservePercent = t('validation.required');
-      else if (!Number.isInteger(reserve)) errors.reservePercent = t('validation.invalidNumber');
-      else if (reserve < ENERGY_ASSET_RESERVE_RANGE.min || reserve > ENERGY_ASSET_RESERVE_RANGE.max)
-        errors.reservePercent = t('loadManagement.reserveRange');
+      const { min, max } = ENERGY_ASSET_RESERVE_RANGE;
+      put('reservePercent', wholeNumberError(t, reservePercent, min, max));
     } else {
       put('peakKwp', ratingError(peakKwp, true));
     }
     if (telemetry !== 'none') {
-      const seconds = Number(ttl);
-      if (ttl.trim() === '') errors.readingTtlSeconds = t('validation.required');
-      else if (
-        !Number.isInteger(seconds) ||
-        seconds < ENERGY_ASSET_READING_TTL_RANGE.min ||
-        seconds > ENERGY_ASSET_READING_TTL_RANGE.max
-      )
-        errors.readingTtlSeconds = t('loadManagement.readingTtlHelp');
+      const { min, max } = ENERGY_ASSET_READING_TTL_RANGE;
+      put('readingTtlSeconds', wholeNumberError(t, ttl, min, max));
     }
     return errors;
   }
 
-  const errors = getValidationErrors();
-
   const mutation = useMutation({
     mutationFn: async () => {
-      const num = (value: string): number | null => (value.trim() === '' ? null : Number(value));
-      const body: Record<string, unknown> = {
-        ...(asset == null ? { type } : {}),
-        name: name.trim(),
-        inverterKw: num(inverterKw),
-        phases,
-        ...connectionFields(connection),
-        telemetry,
-        ...(telemetry !== 'none' ? { readingTtlSeconds: Number(ttl) } : {}),
-      };
-      if (type === 'battery') {
-        body.capacityKwh = num(capacityKwh);
-        body.maxDischargeKw = num(maxDischargeKw);
-        body.maxChargeKw = num(maxChargeKw);
-        body.gridCharging = gridCharging;
-        body.reservePercent = Number(reservePercent);
-      } else {
-        body.peakKwp = num(peakKwp);
-        if (showsCarportRow && (asset == null || solarRow !== carport.rowOf(asset.id))) {
-          body.carportRow = solarRow;
-        }
-      }
+      const carportRow =
+        showsCarportRow && (asset == null || solarRow !== carport.rowOf(asset.id))
+          ? { carportRow: solarRow }
+          : {};
       if (asset != null) {
-        await api.patch(`/v1/sites/${siteId}/energy-assets/${asset.id}`, body);
+        const { connectionPanelId, connectionTransformerId, ...edited } = changedFields(
+          assetBody(form),
+          assetBody(base),
+        );
+        await api.patch(`/v1/sites/${siteId}/energy-assets/${asset.id}`, {
+          ...edited,
+          // The connection is one choice: both of its fields go together.
+          ...(connectionPanelId !== undefined || connectionTransformerId !== undefined
+            ? connectionFields(connection)
+            : {}),
+          ...carportRow,
+        });
       } else {
-        await api.post(`/v1/sites/${siteId}/energy-assets`, body);
+        await api.post(`/v1/sites/${siteId}/energy-assets`, {
+          type,
+          ...assetBody(form),
+          ...carportRow,
+        });
       }
     },
     onSuccess: () => {
@@ -234,21 +260,33 @@ export function EnergyAssetForm({
     },
   });
 
-  const apiField = refusedField(mutation.error);
-  const serverField = apiField == null ? null : (FIELD_OF[apiField] ?? apiField);
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(mutation, clientErrors, {
+    type,
+    name,
+    inverterKw,
+    phases,
+    connectionTransformerId: connection,
+    connectionPanelId: connection,
+    telemetry,
+    readingTtlSeconds: ttl,
+    capacityKwh,
+    maxDischargeKw,
+    maxChargeKw,
+    gridCharging,
+    reservePercent,
+    peakKwp,
+    carportRow: solarRow,
+  });
 
   function fieldError(field: string): string | null {
     return hasSubmitted ? (errors[field] ?? null) : null;
   }
 
-  function isInvalid(field: string): boolean {
-    return fieldError(field) != null || serverField === field;
-  }
-
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     mutation.mutate();
   }
 
@@ -263,7 +301,7 @@ export function EnergyAssetForm({
     const error = fieldError(field);
     return (
       <FormField id={id} label={label} error={error} help={error == null ? help : undefined}>
-        <DecimalInput id={id} value={value} onChange={onChange} invalid={isInvalid(field)} />
+        <DecimalInput id={id} value={value} onChange={onChange} />
       </FormField>
     );
   }
@@ -284,7 +322,11 @@ export function EnergyAssetForm({
         <DialogForm onSubmit={handleSubmit} noValidate>
           <DialogBody className="grid grid-cols-1 gap-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="asset-type" label={t('loadManagement.assetType')}>
+              <FormField
+                id="asset-type"
+                label={t('loadManagement.assetType')}
+                error={fieldError('type')}
+              >
                 <Select
                   id="asset-type"
                   value={type}
@@ -300,7 +342,7 @@ export function EnergyAssetForm({
               <FormField
                 id="asset-name"
                 label={t('loadManagement.assetName')}
-                error={fieldError('name') != null ? fieldError('name') : undefined}
+                error={fieldError('name')}
               >
                 <Input
                   id="asset-name"
@@ -309,7 +351,6 @@ export function EnergyAssetForm({
                   onChange={(e) => {
                     setName(e.target.value);
                   }}
-                  invalid={isInvalid('name')}
                 />
               </FormField>
             </div>
@@ -345,12 +386,13 @@ export function EnergyAssetForm({
                 id="asset-solar-row"
                 label={t('sites.layoutSettings.solarRow')}
                 help={t('loadManagement.solarRowHelp')}
+                error={fieldError('carportRow')}
               >
                 <Select
                   id="asset-solar-row"
                   value={String(solarRow)}
                   onChange={(e) => {
-                    setSolarRow(Number(e.target.value));
+                    setPickedSolarRow(Number(e.target.value));
                   }}
                 >
                   {Array.from({ length: carport.rows }, (_, r) => (
@@ -382,7 +424,11 @@ export function EnergyAssetForm({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="asset-phases" label={t('loadManagement.phases')}>
+              <FormField
+                id="asset-phases"
+                label={t('loadManagement.phases')}
+                error={fieldError('phases')}
+              >
                 <Select
                   id="asset-phases"
                   value={phases}
@@ -394,14 +440,17 @@ export function EnergyAssetForm({
                   <option value={3}>3</option>
                 </Select>
               </FormField>
-              <FormField id="asset-connection" label={t('loadManagement.connectionPoint')}>
+              <FormField
+                id="asset-connection"
+                label={t('loadManagement.connectionPoint')}
+                error={fieldError('connectionTransformerId') ?? fieldError('connectionPanelId')}
+              >
                 <Select
                   id="asset-connection"
                   value={connection}
                   onChange={(e) => {
                     setConnection(e.target.value);
                   }}
-                  invalid={isInvalid('connection')}
                 >
                   <option value="">{t('loadManagement.connectionNone')}</option>
                   {transformers.length > 0 && (
@@ -435,6 +484,7 @@ export function EnergyAssetForm({
                   id="asset-grid-charging"
                   label={t('loadManagement.gridCharging')}
                   help={t('loadManagement.gridChargingHelp')}
+                  error={fieldError('gridCharging')}
                 >
                   <Select
                     id="asset-grid-charging"
@@ -450,7 +500,12 @@ export function EnergyAssetForm({
                 <FormField
                   id="asset-reserve"
                   label={t('loadManagement.reservePercent')}
-                  as="custom"
+                  help={
+                    fieldError('reservePercent') == null
+                      ? t('loadManagement.reserveHelp')
+                      : undefined
+                  }
+                  error={fieldError('reservePercent')}
                 >
                   <Input
                     id="asset-reserve"
@@ -460,15 +515,7 @@ export function EnergyAssetForm({
                     onChange={(e) => {
                       setReservePercent(e.target.value);
                     }}
-                    invalid={isInvalid('reservePercent')}
                   />
-                  {fieldError('reservePercent') != null ? (
-                    <FieldError>{fieldError('reservePercent')}</FieldError>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {t('loadManagement.reserveHelp')}
-                    </p>
-                  )}
                 </FormField>
               </div>
             )}
@@ -478,6 +525,7 @@ export function EnergyAssetForm({
                 id="asset-telemetry"
                 label={t('loadManagement.telemetry')}
                 help={t('loadManagement.telemetryHelp')}
+                error={fieldError('telemetry')}
               >
                 <Select
                   id="asset-telemetry"
@@ -485,7 +533,6 @@ export function EnergyAssetForm({
                   onChange={(e) => {
                     setTelemetry(e.target.value as Telemetry);
                   }}
-                  invalid={isInvalid('telemetry')}
                 >
                   <option value="none">{t('loadManagement.telemetryNone')}</option>
                   <option value="api">{t('loadManagement.telemetryApi')}</option>
@@ -495,20 +542,23 @@ export function EnergyAssetForm({
                 </Select>
               </FormField>
               {telemetry !== 'none' && (
-                <FormField id="asset-ttl" label={t('loadManagement.readingTtl')} as="custom">
-                  <Input
+                <div className="space-y-2">
+                  <FormField
                     id="asset-ttl"
-                    type="number"
-                    inputMode="numeric"
-                    value={ttl}
-                    onChange={(e) => {
-                      setTtl(e.target.value);
-                    }}
-                    invalid={isInvalid('readingTtlSeconds')}
-                  />
-                  <FieldHint invalid={fieldError('readingTtlSeconds') != null}>
-                    {t('loadManagement.readingTtlHelp')}
-                  </FieldHint>
+                    label={t('loadManagement.readingTtl')}
+                    help={t('loadManagement.readingTtlHelp')}
+                    error={fieldError('readingTtlSeconds')}
+                  >
+                    <Input
+                      id="asset-ttl"
+                      type="number"
+                      inputMode="numeric"
+                      value={ttl}
+                      onChange={(e) => {
+                        setTtl(e.target.value);
+                      }}
+                    />
+                  </FormField>
                   {readingTtlGivesNoCredit(telemetry, Number(ttl)) && (
                     <InfoNote tone="warning">
                       {t('loadManagement.readingTtlNoCredit', {
@@ -516,14 +566,12 @@ export function EnergyAssetForm({
                       })}
                     </InfoNote>
                   )}
-                </FormField>
+                </div>
               )}
             </div>
           </DialogBody>
 
-          {mutation.isError && (
-            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
-          )}
+          {mutation.isError && <SaveError error={saveError} />}
 
           <DialogFooter>
             <CancelButton onClick={onClose} />

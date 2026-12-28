@@ -122,7 +122,12 @@ export function useInsights(
 } {
   const canRead = useHasPermission('aiInsights:read');
   const language = useInsightLanguage();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'list', filter, language],
     queryFn: () => api.get<InsightList>(listPath(filter, language)),
     enabled: canRead && enabled,
@@ -157,7 +162,12 @@ export function useInsightPage(
 } {
   const canRead = useHasPermission('aiInsights:read');
   const language = useInsightLanguage();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'page', filter, page, pageSize, language],
     queryFn: () =>
       api.get<InsightList>(
@@ -191,7 +201,12 @@ export function useInsight(id: string | null): {
 } {
   const canRead = useHasPermission('aiInsights:read');
   const language = useInsightLanguage();
-  const { data, isLoading, isError, error } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    error,
+  } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'detail', id, language],
     queryFn: () =>
       api.get<AiInsightView>(
@@ -363,7 +378,12 @@ export function useInsightWrongVotes(
   refetch: () => void;
 } {
   const canRead = useHasPermission('aiInsights:read');
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'wrong-votes', insightId, page, pageSize],
     queryFn: () =>
       api.get<{ data: InsightWrongVote[]; total: number }>(
@@ -435,7 +455,12 @@ export function useInsightFeedbackSummary(): {
   refetch: () => void;
 } {
   const canRead = useHasPermission('aiInsights:read');
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'feedback-summary'],
     queryFn: () =>
       api.get<{ days: number; data: InsightFeedbackRate[] }>('/v1/ai/insights/feedback-summary'),

@@ -80,7 +80,7 @@ export function serverFieldMessage(message: string, t: TFunction): string {
   return t('validation.invalidValue');
 }
 
-const GATEWAY_STATUSES = new Set([502, 503, 504]);
+export const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
 // The string and number fields of a reply's details fill the placeholders of its translated
 // message, numbers in the UI language (19,2 in German).

@@ -62,3 +62,22 @@ describe('writes without a connection', () => {
     await expect(api.post('/v1/x', {})).rejects.toBeInstanceOf(TypeError);
   });
 });
+
+describe('reads without a connection', () => {
+  it('fail with a message instead of waiting unseen, and run again after the reconnect', async () => {
+    expect(queryClient.getDefaultOptions().queries).toMatchObject({
+      networkMode: 'always',
+      refetchOnReconnect: true,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onlineManager.setOnline(false);
+    const failure: unknown = await queryClient
+      .query({ queryKey: ['offline'], queryFn: () => api.get('/v1/x'), retry: false })
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(Error);
+  });
+});

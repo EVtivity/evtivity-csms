@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { SUPPORT_CASE_CATEGORIES } from '@evtivity/lib/support-case-options';
 import { useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { isVisitStart, useBackToParent } from '@/hooks/use-back-to-parent';
@@ -24,16 +25,6 @@ import { AiConsentStep } from '@/components/support/AiConsentStep';
 import { consentLanguage, useDriverAiFeature } from '@/components/support/driver-ai';
 import { Label } from '@/components/ui/label';
 import { FieldError, SaveError } from '@/components/ui/field-error';
-
-const CATEGORY_OPTIONS = [
-  'billing_dispute',
-  'charging_failure',
-  'connector_damage',
-  'account_issue',
-  'payment_problem',
-  'reservation_issue',
-  'general_inquiry',
-] as const;
 
 export function NewSupportCase(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -149,7 +140,7 @@ export function NewSupportCase(): React.JSX.Element {
     <div className="space-y-4">
       <PageHeader title={t('supportCases.newCase')} onBack={backToList} />
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form noValidate onSubmit={handleSubmit} className="space-y-4">
         {driverAi.available && aiDecision != null && (
           <div className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
             <div className="min-w-0">
@@ -180,7 +171,7 @@ export function NewSupportCase(): React.JSX.Element {
             }}
             className="mt-1"
           >
-            {CATEGORY_OPTIONS.map((c) => (
+            {SUPPORT_CASE_CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {t(`supportCases.categories.${c}`)}
               </option>

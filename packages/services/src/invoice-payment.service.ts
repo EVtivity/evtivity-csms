@@ -7,6 +7,7 @@
 // then the payment, FOR UPDATE, so concurrent writers see each other's sums. Audit rows
 // are written after the commit and never undo a money change.
 
+import { PAYMENT_MAX_CENTS } from '@evtivity/lib/finance-lists';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
   db,
@@ -37,7 +38,6 @@ type Allocation = typeof receivedPaymentAllocations.$inferSelect;
 /** The transaction a ledger write runs in. */
 export type LedgerTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-const MAX_CENTS = 2_147_483_647;
 const MAX_REASON_LENGTH = 500;
 const MAX_REFERENCE_LENGTH = 200;
 const LOCK_RETRIES = 5;
@@ -127,7 +127,7 @@ export async function writeLedgerAudit(
 }
 
 function assertCents(value: number, field: string): void {
-  if (!Number.isInteger(value) || value <= 0 || value > MAX_CENTS) {
+  if (!Number.isInteger(value) || value <= 0 || value > PAYMENT_MAX_CENTS) {
     refuse('validation', 400, `${field} must be a whole number of cents above 0`);
   }
 }

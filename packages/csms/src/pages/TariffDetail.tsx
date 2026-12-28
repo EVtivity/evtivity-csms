@@ -38,6 +38,7 @@ import { TariffRestrictionFields } from '@/components/pricing/TariffRestrictionF
 import { TariffSaveQuestion, useTariffQuestions } from '@/components/pricing/TariffSaveQuestion';
 import { TaxRateInput } from '@/components/ui/tax-rate-input';
 import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -53,12 +54,9 @@ import {
   buildRestrictions,
   deriveRestrictionType,
   formatRestrictionSummary,
-  EMPTY_RESTRICTION_FIELDS,
   restrictionErrors,
   restrictionFieldsOf,
-  type RestrictionFields,
   useRestrictionLabels,
-  type RestrictionType,
   type TariffRestrictions,
 } from '@/lib/tariff-restrictions';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -89,6 +87,49 @@ interface Tariff {
   updatedAt: string;
 }
 
+function tariffForm(tariff: Tariff | undefined) {
+  const scope: TariffScopeValue = {
+    chargingType: tariff?.chargingType ?? 'both',
+    siteIds: tariff?.siteIds ?? null,
+  };
+  return {
+    name: tariff?.name ?? '',
+    pricePerKwh: tariff?.pricePerKwh ?? '',
+    pricePerMinute: tariff?.pricePerMinute ?? '',
+    pricePerSession: tariff?.pricePerSession ?? '',
+    idleFeePricePerMinute: tariff?.idleFeePricePerMinute ?? '',
+    reservationFeePerMinute: tariff?.reservationFeePerMinute ?? '',
+    taxRate: tariff?.taxRate ?? '',
+    maxCurrent: tariff?.maxCurrentA != null ? String(tariff.maxCurrentA) : '',
+    loadPriority: tariffLoadPriorityInput(tariff?.loadPriority),
+    isActive: tariff?.isActive ?? true,
+    scope,
+    restrictionType: deriveRestrictionType(tariff?.restrictions ?? null),
+    restrictionFields: restrictionFieldsOf(tariff?.restrictions ?? null),
+  };
+}
+
+function tariffBody(form: ReturnType<typeof tariffForm>) {
+  const orNull = (value: string): string | null => (value.trim() !== '' ? value : null);
+  return {
+    name: form.name,
+    pricePerKwh: orNull(form.pricePerKwh),
+    pricePerMinute: orNull(form.pricePerMinute),
+    pricePerSession: orNull(form.pricePerSession),
+    idleFeePricePerMinute: orNull(form.idleFeePricePerMinute),
+    reservationFeePerMinute: orNull(form.reservationFeePerMinute),
+    taxRate: orNull(form.taxRate),
+    isActive: form.isActive,
+    restrictions: buildRestrictions(form.restrictionType, form.restrictionFields),
+    chargingType: form.scope.chargingType,
+    // A site-restricted reader sees only part of the sites and cannot save
+    // (pricing writes are all-site).
+    siteIds: form.scope.siteIds,
+    maxCurrentA: tariffCurrentLimitBody(form.maxCurrent, form.scope.chargingType),
+    loadPriority: Number(form.loadPriority),
+  };
+}
+
 export function TariffDetail(): React.JSX.Element {
   const { id, tariffId } = useParams<{ id: string; tariffId: string }>();
   const navigate = useNavigate();
@@ -103,24 +144,9 @@ export function TariffDetail(): React.JSX.Element {
   const restrictionLabels = useRestrictionLabels();
 
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState('');
-  const [pricePerKwh, setPricePerKwh] = useState('');
-  const [pricePerMinute, setPricePerMinute] = useState('');
-  const [pricePerSession, setPricePerSession] = useState('');
-  const [idleFeePricePerMinute, setIdleFeePricePerMinute] = useState('');
-  const [reservationFeePerMinute, setReservationFeePerMinute] = useState('');
-  const [taxRate, setTaxRate] = useState('');
-  const [maxCurrent, setMaxCurrent] = useState('');
-  const [loadPriority, setLoadPriority] = useState(tariffLoadPriorityInput(null));
-  const [isActive, setIsActive] = useState(true);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  // Restriction edit state
-  const [restrictionType, setRestrictionType] = useState<RestrictionType>('default');
-  const [restrictionFields, setRestrictionFields] =
-    useState<RestrictionFields>(EMPTY_RESTRICTION_FIELDS);
-  const [scope, setScope] = useState<TariffScopeValue>({ chargingType: 'both', siteIds: null });
   const chargingTypeLabel = useChargingTypeLabel();
 
   // Site Availability only for a driver or fleet group.
@@ -135,6 +161,39 @@ export function TariffDetail(): React.JSX.Element {
     queryFn: () => api.get<Tariff>(`/v1/pricing-groups/${id ?? ''}/tariffs/${tariffId ?? ''}`),
     enabled: id != null && tariffId != null,
   });
+
+  const [form, setForm, , base] = useLoadedValues(tariffForm(tariff), undefined, {
+    recordId: editing ? (tariffId ?? '') : 'closed',
+  });
+  const {
+    name,
+    pricePerKwh,
+    pricePerMinute,
+    pricePerSession,
+    idleFeePricePerMinute,
+    reservationFeePerMinute,
+    taxRate,
+    maxCurrent,
+    loadPriority,
+    isActive,
+    scope,
+    restrictionType,
+    restrictionFields,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setName = setField('name');
+  const setPricePerKwh = setField('pricePerKwh');
+  const setPricePerMinute = setField('pricePerMinute');
+  const setPricePerSession = setField('pricePerSession');
+  const setIdleFeePricePerMinute = setField('idleFeePricePerMinute');
+  const setReservationFeePerMinute = setField('reservationFeePerMinute');
+  const setTaxRate = setField('taxRate');
+  const setMaxCurrent = setField('maxCurrent');
+  const setLoadPriority = setField('loadPriority');
+  const setIsActive = setField('isActive');
+  const setScope = setField('scope');
+  const setRestrictionType = setField('restrictionType');
+  const setRestrictionFields = setField('restrictionFields');
 
   const updateMutation = useMutation({
     mutationFn: (body: {
@@ -172,22 +231,6 @@ export function TariffDetail(): React.JSX.Element {
 
   function startEdit(): void {
     if (tariff == null) return;
-    setName(tariff.name);
-    setPricePerKwh(tariff.pricePerKwh ?? '');
-    setPricePerMinute(tariff.pricePerMinute ?? '');
-    setPricePerSession(tariff.pricePerSession ?? '');
-    setIdleFeePricePerMinute(tariff.idleFeePricePerMinute ?? '');
-    setReservationFeePerMinute(tariff.reservationFeePerMinute ?? '');
-    setTaxRate(tariff.taxRate ?? '');
-    setMaxCurrent(tariff.maxCurrentA != null ? String(tariff.maxCurrentA) : '');
-    setLoadPriority(tariffLoadPriorityInput(tariff.loadPriority));
-    setIsActive(tariff.isActive);
-    setScope({ chargingType: tariff.chargingType ?? 'both', siteIds: tariff.siteIds ?? null });
-
-    const type = deriveRestrictionType(tariff.restrictions);
-    setRestrictionType(type);
-    setRestrictionFields(restrictionFieldsOf(tariff.restrictions));
-
     setHasSubmitted(false);
     setEditing(true);
   }
@@ -248,26 +291,12 @@ export function TariffDetail(): React.JSX.Element {
   }
 
   function save(): void {
-    const restrictions = buildRestrictions(restrictionType, restrictionFields);
+    // Only the edited fields: the price another user changed meanwhile stays.
+    const edited = changedFields(tariffBody(form), tariffBody(base));
     updateMutation.mutate({
-      name,
-      pricePerKwh: pricePerKwh.trim() !== '' ? pricePerKwh : null,
-      pricePerMinute: pricePerMinute.trim() !== '' ? pricePerMinute : null,
-      pricePerSession: pricePerSession.trim() !== '' ? pricePerSession : null,
-      idleFeePricePerMinute: idleFeePricePerMinute.trim() !== '' ? idleFeePricePerMinute : null,
-      reservationFeePerMinute:
-        reservationFeePerMinute.trim() !== '' ? reservationFeePerMinute : null,
-      taxRate: taxRate.trim() !== '' ? taxRate : null,
-      isActive,
-      restrictions,
-      // A site-restricted reader sees only part of the sites and cannot save
-      // (pricing writes are all-site); the sites are sent only when changed.
-      chargingType: scope.chargingType,
-      maxCurrentA: tariffCurrentLimitBody(maxCurrent, scope.chargingType),
-      loadPriority: Number(loadPriority),
-      ...(JSON.stringify(scope.siteIds) !== JSON.stringify(tariff?.siteIds ?? null)
-        ? { siteIds: scope.siteIds }
-        : {}),
+      ...edited,
+      // A DC tariff takes no current limit, so the change to DC clears one set meanwhile.
+      ...(edited.chargingType === 'dc' ? { maxCurrentA: null } : {}),
     });
   }
 

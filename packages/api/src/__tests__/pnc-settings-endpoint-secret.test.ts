@@ -28,24 +28,35 @@ vi.mock('../lib/hubject-url.js', () => ({
   validateHubjectUrl: (url: string) => url,
 }));
 
-const { store, writes, failAt } = vi.hoisted(() => ({
-  store: new Map<string, unknown>(),
-  writes: [] as Array<{ key: string; value: unknown }>,
-  // The write number (1-based) that throws inside the transaction, or 0.
-  failAt: { n: 0 },
-}));
+const { store, writes, failAt, onLock, storedRows } = vi.hoisted(() => {
+  const rows = new Map<string, unknown>();
+  return {
+    store: rows,
+    writes: [] as Array<{ key: string; value: unknown }>,
+    // The write number (1-based) that throws inside the transaction, or 0.
+    failAt: { n: 0 },
+    onLock: { run: () => {} },
+    storedRows: () => ({
+      from: () => ({
+        where: () => Promise.resolve([...rows.entries()].map(([key, value]) => ({ key, value }))),
+      }),
+    }),
+  };
+});
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/database')>()),
   db: {
-    select: () => ({
-      from: () => ({
-        where: () => Promise.resolve([...store.entries()].map(([key, value]) => ({ key, value }))),
-      }),
-    }),
+    select: storedRows,
     // A transaction stages its writes and applies them only when it commits.
-    transaction: async (fn: (tx: unknown) => Promise<void>) => {
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
       const staged: Array<{ key: string; value: unknown }> = [];
       const tx = {
+        select: storedRows,
+        // What another save commits before this one gets the lock.
+        execute: () => {
+          onLock.run();
+          return Promise.resolve([]);
+        },
         insert: () => ({
           values: (row: { key: string; value: unknown }) => ({
             onConflictDoUpdate: () => {
@@ -59,8 +70,9 @@ vi.mock('@evtivity/database', async (importOriginal) => ({
           }),
         }),
       };
-      await fn(tx);
+      const result = await fn(tx);
       for (const row of staged) store.set(row.key, row.value);
+      return result;
     },
   },
   writeAudit: vi.fn(() => Promise.resolve()),
@@ -149,8 +161,29 @@ describe('PUT /pnc/settings endpoint and secret', () => {
     expect(writes.some((w) => w.key === 'pnc.hubject.clientSecretEnc')).toBe(false);
   });
 
+  it('clears a secret that was stored first while the URL change waited', async () => {
+    store.set('pnc.hubject.clientSecretEnc', '');
+    onLock.run = () => {
+      store.set('pnc.hubject.clientSecretEnc', 'first-secret');
+      onLock.run = () => {};
+    };
+    const res = await put({ hubjectTokenUrl: 'https://attacker.example/token' });
+    expect(res.statusCode).toBe(200);
+    expect(store.get('pnc.hubject.clientSecretEnc')).toBe('');
+  });
+
+  it('refuses a new secret without the URLs it is for', async () => {
+    for (const urls of [{}, { hubjectBaseUrl: BASE }, { hubjectTokenUrl: TOKEN }]) {
+      const res = await put({ ...urls, hubjectClientSecret: 'new-secret' });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    }
+    expect(store.get('pnc.hubject.clientSecretEnc')).toBe('stored-ciphertext');
+  });
+
   it('stores the new secret sent with a new URL', async () => {
     const res = await put({
+      hubjectBaseUrl: BASE,
       hubjectTokenUrl: 'https://auth.other.hubject.com/token',
       hubjectClientSecret: 'new-secret',
     });

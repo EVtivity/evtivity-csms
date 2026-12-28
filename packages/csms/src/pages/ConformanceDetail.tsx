@@ -148,7 +148,7 @@ export function ConformanceDetail(): React.JSX.Element {
   const {
     data: moduleSummary,
     isLoading: moduleSummaryLoading,
-    isError: moduleSummaryError,
+    isLoadingError: moduleSummaryError,
     refetch: refetchModuleSummary,
   } = useQuery({
     queryKey: ['octt-runs', runId, 'summary'],

@@ -28,8 +28,9 @@ import {
   SESSION_LIFETIME_LIMITS,
 } from '@evtivity/lib';
 import { readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
+import { saveCheckedSettings, type SettingWrite } from '../lib/checked-settings.js';
 import { mfaSwitchImpact } from '../lib/mfa-switch-impact.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
@@ -193,7 +194,15 @@ const webauthnSwitches = {
 };
 
 const mfaBody = z.object({
-  ...mfaSwitches,
+  emailEnabled: mfaSwitches.emailEnabled
+    .optional()
+    .describe('Allow MFA via email code. Omitted keeps the stored value'),
+  totpEnabled: mfaSwitches.totpEnabled
+    .optional()
+    .describe('Allow MFA via authenticator app (TOTP). Omitted keeps the stored value'),
+  smsEnabled: mfaSwitches.smsEnabled
+    .optional()
+    .describe('Allow MFA via SMS code. Omitted keeps the stored value'),
   webauthnEnabled: webauthnSwitches.webauthnEnabled
     .optional()
     .describe(
@@ -288,6 +297,17 @@ const SESSION_KEYS: Record<keyof z.infer<typeof sessionLifetimesBody>, string> =
   driverRefreshDays: 'security.session.driverRefreshDays',
 };
 
+/** Every field may be left out: it keeps its stored value. */
+const passwordPolicyChange = passwordPolicyBody.partial();
+const sessionLifetimesChange = sessionLifetimesBody.partial();
+
+/** The settings of the fields a save names. */
+function writesOf(keys: Record<string, string>, body: Record<string, unknown>): SettingWrite[] {
+  return Object.entries(keys).flatMap(([field, key]) =>
+    body[field] === undefined ? [] : [{ key, value: body[field] }],
+  );
+}
+
 function withPrefix(rows: Array<{ key: string; value: unknown }>, prefix: string) {
   const result: Record<string, unknown> = {};
   for (const row of rows) {
@@ -306,20 +326,25 @@ function upsertSetting(executor: Pick<typeof db, 'insert'>, key: string, value: 
     });
 }
 
-// One transaction per save: a failed write leaves every key of the form as it was.
-async function writeSettings(written: Array<{ key: string; value: unknown }>): Promise<void> {
-  await db.transaction(async (tx) => {
-    for (const w of written) await upsertSetting(tx, w.key, w.value);
-  });
-}
+const RECAPTCHA_KEYS = {
+  enabled: 'security.recaptcha.enabled',
+  siteKey: 'security.recaptcha.siteKey',
+  threshold: 'security.recaptcha.threshold',
+};
+const RECAPTCHA_VALUE_KEYS = Object.values(RECAPTCHA_KEYS);
 
 const recaptchaBody = z.object({
   enabled: z
     .boolean()
+    .optional()
     .describe(
-      'Enable or disable reCAPTCHA v3. Enabling needs both keys and a checkToken that Google accepts for them; disabling needs neither',
+      'Enable or disable reCAPTCHA v3. Enabling needs both keys and a checkToken that Google accepts for them; disabling needs neither. Omitted keeps the stored value',
     ),
-  siteKey: z.string().max(255).describe('Google reCAPTCHA v3 site key'),
+  siteKey: z
+    .string()
+    .max(255)
+    .optional()
+    .describe('Google reCAPTCHA v3 site key. Omitted keeps the stored one'),
   secretKey: z
     .string()
     .max(255)
@@ -330,13 +355,16 @@ const recaptchaBody = z.object({
     .max(10_000)
     .optional()
     .describe(
-      'A token of the action settings_check, made with siteKey in a browser on a page of the CSMS. Required with enabled: the API verifies it with the secret key and the threshold before anything is stored',
+      'A token of the action settings_check, made with siteKey in a browser on a page of the CSMS. Required while the result is enabled: the API verifies it with the secret key and the threshold before anything is stored',
     ),
   threshold: z
     .number()
     .min(0)
     .max(1)
-    .describe('Score threshold (0.0 to 1.0). Requests below this score are rejected.'),
+    .optional()
+    .describe(
+      'Score threshold (0.0 to 1.0). Requests below this score are rejected. Omitted keeps the stored value',
+    ),
 });
 
 function getEncryptionKey(): string {
@@ -355,13 +383,33 @@ const RECAPTCHA_CHECK_ERRORS: Record<RecaptchaCheckReason, string> = {
   keys: 'Google refused the reCAPTCHA check: the site key and the secret key do not belong together',
 };
 
+interface RecaptchaValues {
+  enabled: boolean;
+  siteKey: string;
+  threshold: number;
+}
+
+/** The reCAPTCHA settings a save leaves: the stored values and the sent ones. */
+function recaptchaAfter(
+  stored: Map<string, unknown>,
+  sent: { [K in keyof RecaptchaValues]?: RecaptchaValues[K] | undefined },
+): RecaptchaValues {
+  const siteKey = stored.get('security.recaptcha.siteKey');
+  const threshold = stored.get('security.recaptcha.threshold');
+  return {
+    enabled: sent.enabled ?? stored.get('security.recaptcha.enabled') === true,
+    siteKey: sent.siteKey ?? (typeof siteKey === 'string' ? siteKey : ''),
+    threshold: sent.threshold ?? (typeof threshold === 'number' ? threshold : 0.5),
+  };
+}
+
 /**
  * Refuses to switch reCAPTCHA on without both keys and one passed check. The Secret Key that
  * passed, or null when refused.
  */
 async function requireRecaptchaCheck(
   reply: FastifyReply,
-  body: z.infer<typeof recaptchaBody>,
+  body: RecaptchaValues & { secretKey: string; checkToken?: string | undefined },
 ): Promise<string | null> {
   if (body.siteKey === '') {
     await reply.status(400).send({
@@ -372,7 +420,7 @@ async function requireRecaptchaCheck(
   }
   const storedKey = 'security.recaptcha.secretKeyEnc';
   const secretKey =
-    body.secretKey != null && body.secretKey !== ''
+    body.secretKey !== ''
       ? body.secretKey
       : decryptSettingOrNull(
           (await loadCurrentValues([storedKey])).get(storedKey),
@@ -414,19 +462,25 @@ async function requireRecaptchaCheck(
  * One save of the reCAPTCHA settings at a time, also against the deployment values
  * (`scripts/lib/apply-config-settings.mjs` takes the same lock). Google answers between the
  * check and the write, so the Secret Key that was checked must still be the stored one: a pair
- * nobody checked refuses every sign-in. Null when it is another one, and nothing is stored.
+ * nobody checked refuses every sign-in. The same holds for what another save changed
+ * meanwhile: reCAPTCHA stays on only with the values that were checked. Null when one
+ * is another, and nothing is stored.
  */
 async function writeRecaptchaSettings(
   written: Array<{ key: string; value: unknown }>,
-  checkedStoredSecret: string | null,
+  sent: Parameters<typeof recaptchaAfter>[1],
+  checked: { values: RecaptchaValues; storedSecret: string | null } | null,
 ): Promise<Map<string, unknown> | null> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('security.recaptcha'))`);
     const secretRow = 'security.recaptcha.secretKeyEnc';
-    const before = await loadCurrentValues([secretRow, ...written.map((w) => w.key)], tx);
+    const before = await loadCurrentValues([secretRow, ...RECAPTCHA_VALUE_KEYS], tx);
+    const after = recaptchaAfter(before, sent);
+    if (after.enabled && !isDeepStrictEqual(after, checked?.values)) return null;
     if (
-      checkedStoredSecret != null &&
-      decryptSettingOrNull(before.get(secretRow), getEncryptionKey()) !== checkedStoredSecret
+      after.enabled &&
+      checked?.storedSecret != null &&
+      decryptSettingOrNull(before.get(secretRow), getEncryptionKey()) !== checked.storedSecret
     ) {
       return null;
     }
@@ -456,10 +510,16 @@ function recaptchaStatus(
     : 'incomplete';
 }
 
-function pickMethodSwitches(body: z.infer<typeof mfaBody>) {
-  const { emailEnabled, totpEnabled, smsEnabled } = body;
-  return { emailEnabled, totpEnabled, smsEnabled };
-}
+const MFA_KEYS = {
+  emailEnabled: 'security.mfa.emailEnabled',
+  totpEnabled: 'security.mfa.totpEnabled',
+  smsEnabled: 'security.mfa.smsEnabled',
+  required: 'security.mfa.required',
+  requiredRoles: 'security.mfa.requiredRoles',
+  webauthnEnabled: 'security.mfa.webauthnEnabled',
+  passkeyLoginEnabled: 'security.mfa.passkeyLoginEnabled',
+  requireDrivers: 'security.mfa.requireDrivers',
+};
 
 /**
  * Why the required MFA settings cannot be saved, or null: roles needs at
@@ -535,14 +595,15 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     '/security/password-policy',
     {
       onRequest: [authorize('settings.security:write')],
+      preValidation: [refuseUnmeantFields(passwordPolicyChange)],
       schema: {
         tags: ['Settings'],
         summary: 'Update the password policy',
         description:
-          'Applies at the next password set. Sign-in never checks the policy, so a stricter policy locks nobody out.',
+          'A field left out keeps its stored value. Applies at the next password set. Sign-in never checks the policy, so a stricter policy locks nobody out.',
         operationId: 'updatePasswordPolicySettings',
         security: [{ bearerAuth: [] }],
-        body: zodSchema(passwordPolicyBody),
+        body: zodSchema(passwordPolicyChange),
         response: {
           200: successResponse,
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
@@ -551,13 +612,16 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof passwordPolicyBody>;
-      const written = (Object.keys(PASSWORD_KEYS) as Array<keyof typeof PASSWORD_KEYS>).map(
-        (field) => ({ key: PASSWORD_KEYS[field], value: body[field] }),
-      );
+      const body = request.body as z.infer<typeof passwordPolicyChange>;
+      const written = writesOf(PASSWORD_KEYS, body);
 
-      const before = await loadCurrentValues(written.map((w) => w.key));
-      await writeSettings(written);
+      // The values before are those the write replaced: the audit names no
+      // change of somebody else.
+      const saved = await saveCheckedSettings('security.password.', () =>
+        Promise.resolve({ written }),
+      );
+      if (saved == null) return;
+      const { before } = saved;
       await invalidateSecuritySettings();
       await auditSettingChanges(request, before, written);
       return { success: true };
@@ -568,14 +632,15 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     '/security/sessions',
     {
       onRequest: [authorize('settings.security:write')],
+      preValidation: [refuseUnmeantFields(sessionLifetimesChange)],
       schema: {
         tags: ['Settings'],
         summary: 'Update the operator and driver session lifetimes',
         description:
-          'Applies to tokens issued after the change, renewals included, so active sessions take on the new lifetimes at their next background renewal.',
+          'A field left out keeps its stored value. Applies to tokens issued after the change, renewals included, so active sessions take on the new lifetimes at their next background renewal.',
         operationId: 'updateSessionLifetimeSettings',
         security: [{ bearerAuth: [] }],
-        body: zodSchema(sessionLifetimesBody),
+        body: zodSchema(sessionLifetimesChange),
         response: {
           200: successResponse,
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
@@ -584,13 +649,16 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof sessionLifetimesBody>;
-      const written = (Object.keys(SESSION_KEYS) as Array<keyof typeof SESSION_KEYS>).map(
-        (field) => ({ key: SESSION_KEYS[field], value: body[field] }),
-      );
+      const body = request.body as z.infer<typeof sessionLifetimesChange>;
+      const written = writesOf(SESSION_KEYS, body);
 
-      const before = await loadCurrentValues(written.map((w) => w.key));
-      await writeSettings(written);
+      // The values before are those the write replaced: the audit names no
+      // change of somebody else.
+      const saved = await saveCheckedSettings('security.session.', () =>
+        Promise.resolve({ written }),
+      );
+      if (saved == null) return;
+      const { before } = saved;
       await invalidateSecuritySettings();
       await auditSettingChanges(request, before, written);
       return { success: true };
@@ -601,9 +669,12 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     '/security/recaptcha',
     {
       onRequest: [authorize('settings.security:write')],
+      preValidation: [refuseUnmeantFields(recaptchaBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Update reCAPTCHA v3 settings',
+        description:
+          'A field left out keeps its stored value. While reCAPTCHA is on after the save, the check runs with the resulting values.',
         operationId: 'updateRecaptchaSettings',
         security: [{ bearerAuth: [] }],
         body: zodSchema(recaptchaBody),
@@ -619,7 +690,7 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
             ],
           ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
-          409: errorWith('The secret key changed while the check ran, nothing is saved', [
+          409: errorWith('The settings changed while the check ran, nothing is saved', [
             ERROR_CODES.RECAPTCHA_CHECK_OUTDATED,
           ]),
           500: errorWith('Encryption key missing', [ERROR_CODES.ENCRYPTION_KEY_MISSING]),
@@ -628,21 +699,28 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const sent = request.body as z.infer<typeof recaptchaBody>;
-      const secretKey = sent.secretKey?.trim() ?? '';
-      const body = { ...sent, siteKey: sent.siteKey.trim(), secretKey };
+      const body = request.body as z.infer<typeof recaptchaBody>;
+      const secretKey = body.secretKey?.trim() ?? '';
       const secretSent = secretKey !== '';
+      const sent = {
+        enabled: body.enabled,
+        siteKey: body.siteKey?.trim(),
+        threshold: body.threshold,
+      };
+      const values = recaptchaAfter(await loadCurrentValues([...RECAPTCHA_VALUE_KEYS]), sent);
 
       // Wrong keys refuse every sign-in, the administrators' included. So on is stored
       // only with both keys and one real check that passed with exactly these values.
-      const checkedSecret = body.enabled ? await requireRecaptchaCheck(reply, body) : null;
-      if (body.enabled && checkedSecret == null) return;
+      const checkedSecret = values.enabled
+        ? await requireRecaptchaCheck(reply, {
+            ...values,
+            secretKey,
+            checkToken: body.checkToken,
+          })
+        : null;
+      if (values.enabled && checkedSecret == null) return;
 
-      const written: Array<{ key: string; value: unknown }> = [
-        { key: 'security.recaptcha.enabled', value: body.enabled },
-        { key: 'security.recaptcha.siteKey', value: body.siteKey },
-        { key: 'security.recaptcha.threshold', value: body.threshold },
-      ];
+      const written: Array<{ key: string; value: unknown }> = writesOf(RECAPTCHA_KEYS, sent);
 
       if (secretSent) {
         try {
@@ -661,10 +739,14 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
         }
       }
 
-      const before = await writeRecaptchaSettings(written, secretSent ? null : checkedSecret);
+      const before = await writeRecaptchaSettings(
+        written,
+        sent,
+        values.enabled ? { values, storedSecret: secretSent ? null : checkedSecret } : null,
+      );
       if (before == null) {
         await reply.status(409).send({
-          error: 'The reCAPTCHA secret key changed while the check ran, nothing is saved',
+          error: 'The reCAPTCHA settings changed while the check ran, nothing is saved',
           code: 'RECAPTCHA_CHECK_OUTDATED',
         });
         return;
@@ -679,11 +761,12 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     '/security/mfa',
     {
       onRequest: [authorize('settings.security:write')],
+      preValidation: [refuseUnmeantFields(mfaBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Update MFA method availability, passkeys and required MFA',
         description:
-          'Required MFA applies at the next sign-in: an operator it covers (required, requiredRoles) or a driver (requireDrivers) without MFA must set it up before a session is issued. Signed-in accounts are reached at their next session renewal. API keys keep working.',
+          'A field left out keeps its stored value, and the rules check the result. Required MFA applies at the next sign-in: an operator it covers (required, requiredRoles) or a driver (requireDrivers) without MFA must set it up before a session is issued. Signed-in accounts are reached at their next session renewal. API keys keep working.',
         operationId: 'updateMfaSettings',
         security: [{ bearerAuth: [] }],
         body: zodSchema(mfaBody),
@@ -712,87 +795,85 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof mfaBody>;
-
-      const stored = normalizeMfaConfig(
-        withPrefix(
-          await db.select().from(settings).where(like(settings.key, 'security.mfa.%')),
-          'security.mfa.',
-        ),
-      );
-      const required = body.required ?? stored.required;
-      const requiredRoles =
-        body.requiredRoles != null
-          ? normalizeMfaRequiredRoles(body.requiredRoles)
-          : stored.requiredRoles;
-      const webauthnEnabled = body.webauthnEnabled ?? stored.webauthnEnabled;
-      const passkeyLoginEnabled = body.passkeyLoginEnabled ?? stored.passkeyLoginEnabled;
-      const requireDrivers = body.requireDrivers ?? stored.requireDrivers;
-      if (passkeyLoginEnabled && !webauthnEnabled) {
-        await reply.status(400).send({
-          error: 'Passkey sign-in needs passkeys and security keys switched on',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
-      const invalid = await mfaRequirementProblem(
-        body,
-        required,
-        requiredRoles,
-        body.requiredRoles != null ? requiredRoles : [],
-        requireDrivers,
-      );
-      if (invalid != null) {
-        await reply.status(400).send({ error: invalid, code: 'VALIDATION_ERROR' });
-        return;
-      }
+      const { acceptAffected, ...sent } = request.body as z.infer<typeof mfaBody>;
       const { userId } = request.user as { userId: string };
-      const { includesCaller, ...affected } = await mfaSwitchImpact(
-        stored,
-        { ...stored, ...pickMethodSwitches(body), webauthnEnabled },
-        userId,
-      );
-      // Whoever switches a method off keeps a way in that works afterwards, so one
-      // administrator can always sign in and reset the MFA of the others.
-      if (includesCaller) {
-        await reply.status(409).send({
-          error:
-            'You would lose your own two-factor method. Set up another one that stays switched on, or a passkey, in your profile first',
-          code: 'MFA_OWN_METHOD_REQUIRED',
-        });
-        return;
-      }
-      if (body.acceptAffected !== true && affected.operators + affected.drivers > 0) {
-        await reply.status(409).send({
-          error:
-            'Accounts have only the methods this switches off. At their next sign-in they use a recovery code, or the old method once more when they have none, and then set up another one',
-          code: 'MFA_METHOD_IN_USE',
-          ...affected,
-        });
-        return;
-      }
 
-      const written: Array<{ key: string; value: unknown }> = [
-        { key: 'security.mfa.emailEnabled', value: body.emailEnabled },
-        { key: 'security.mfa.totpEnabled', value: body.totpEnabled },
-        { key: 'security.mfa.smsEnabled', value: body.smsEnabled },
-        ...(body.required != null ? [{ key: 'security.mfa.required', value: required }] : []),
-        ...(body.requiredRoles != null
-          ? [{ key: 'security.mfa.requiredRoles', value: requiredRoles }]
-          : []),
-        ...(body.webauthnEnabled != null
-          ? [{ key: 'security.mfa.webauthnEnabled', value: webauthnEnabled }]
-          : []),
-        ...(body.passkeyLoginEnabled != null
-          ? [{ key: 'security.mfa.passkeyLoginEnabled', value: passkeyLoginEnabled }]
-          : []),
-        ...(body.requireDrivers != null
-          ? [{ key: 'security.mfa.requireDrivers', value: requireDrivers }]
-          : []),
-      ];
-
-      const before = await loadCurrentValues(written.map((w) => w.key));
-      await writeSettings(written);
+      // The rules check the resulting whole: the stored values and the sent ones.
+      const saved = await saveCheckedSettings('security.mfa.', async (rows) => {
+        const stored = normalizeMfaConfig(
+          withPrefix(
+            [...rows].map(([key, value]) => ({ key, value })),
+            'security.mfa.',
+          ),
+        );
+        const change = {
+          ...sent,
+          ...(sent.requiredRoles !== undefined
+            ? { requiredRoles: normalizeMfaRequiredRoles(sent.requiredRoles) }
+            : {}),
+        };
+        const next = {
+          emailEnabled: change.emailEnabled ?? stored.emailEnabled,
+          totpEnabled: change.totpEnabled ?? stored.totpEnabled,
+          smsEnabled: change.smsEnabled ?? stored.smsEnabled,
+          required: change.required ?? stored.required,
+          requiredRoles: change.requiredRoles ?? stored.requiredRoles,
+          webauthnEnabled: change.webauthnEnabled ?? stored.webauthnEnabled,
+          passkeyLoginEnabled: change.passkeyLoginEnabled ?? stored.passkeyLoginEnabled,
+          requireDrivers: change.requireDrivers ?? stored.requireDrivers,
+        };
+        if (next.passkeyLoginEnabled && !next.webauthnEnabled) {
+          await reply.status(400).send({
+            error: 'Passkey sign-in needs passkeys and security keys switched on',
+            code: 'VALIDATION_ERROR',
+          });
+          return null;
+        }
+        const invalid = await mfaRequirementProblem(
+          next,
+          next.required,
+          next.requiredRoles,
+          change.requiredRoles ?? [],
+          next.requireDrivers,
+        );
+        if (invalid != null) {
+          await reply.status(400).send({ error: invalid, code: 'VALIDATION_ERROR' });
+          return null;
+        }
+        const { includesCaller, ...affected } = await mfaSwitchImpact(
+          stored,
+          {
+            ...stored,
+            emailEnabled: next.emailEnabled,
+            totpEnabled: next.totpEnabled,
+            smsEnabled: next.smsEnabled,
+            webauthnEnabled: next.webauthnEnabled,
+          },
+          userId,
+        );
+        // Whoever switches a method off keeps a way in that works afterwards, so one
+        // administrator can always sign in and reset the MFA of the others.
+        if (includesCaller) {
+          await reply.status(409).send({
+            error:
+              'You would lose your own two-factor method. Set up another one that stays switched on, or a passkey, in your profile first',
+            code: 'MFA_OWN_METHOD_REQUIRED',
+          });
+          return null;
+        }
+        if (acceptAffected !== true && affected.operators + affected.drivers > 0) {
+          await reply.status(409).send({
+            error:
+              'Accounts have only the methods this switches off. At their next sign-in they use a recovery code, or the old method once more when they have none, and then set up another one',
+            code: 'MFA_METHOD_IN_USE',
+            ...affected,
+          });
+          return null;
+        }
+        return { written: writesOf(MFA_KEYS, change) };
+      });
+      if (saved == null) return;
+      const { before, written } = saved;
       await invalidateSecuritySettings();
       await auditSettingChanges(request, before, written);
       return { success: true };

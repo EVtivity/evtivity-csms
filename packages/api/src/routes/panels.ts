@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { BREAKER_RATING_MAX_AMPS } from '@evtivity/lib/electrical-limits';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, sql } from 'drizzle-orm';
@@ -53,7 +54,12 @@ const panelIdParam = z.object({
 const createPanelBody = z.object({
   name: z.string().min(1).max(255),
   parentPanelId: z.string().nullable().optional(),
-  breakerRatingAmps: z.number().int().min(1).max(10000).describe('Breaker rating in amps'),
+  breakerRatingAmps: z
+    .number()
+    .int()
+    .min(1)
+    .max(BREAKER_RATING_MAX_AMPS)
+    .describe('Breaker rating in amps'),
   voltageV: z
     .number()
     .int()
@@ -85,7 +91,7 @@ const createPanelBody = z.object({
 
 const updatePanelBody = z.object({
   name: z.string().min(1).max(255).optional(),
-  breakerRatingAmps: z.number().int().min(1).max(10000).optional(),
+  breakerRatingAmps: z.number().int().min(1).max(BREAKER_RATING_MAX_AMPS).optional(),
   voltageV: z
     .number()
     .int()
@@ -127,7 +133,12 @@ const panelItem = z
       .nullable()
       .describe('Parent panel identifier when nested under a sub-panel'),
     name: z.string().max(255).describe('Display name'),
-    breakerRatingAmps: z.number().int().min(1).max(10000).describe('Main breaker rating in amps'),
+    breakerRatingAmps: z
+      .number()
+      .int()
+      .min(1)
+      .max(BREAKER_RATING_MAX_AMPS)
+      .describe('Main breaker rating in amps'),
     voltageV: z.number().int().min(0).max(1000).describe('Service voltage in volts'),
     phases: z.number().int().min(1).max(3).describe('Number of phases (1 or 3)'),
     maxContinuousKw: z
@@ -168,7 +179,7 @@ const panelCircuitItem = z
       .number()
       .int()
       .min(1)
-      .max(10000)
+      .max(BREAKER_RATING_MAX_AMPS)
       .describe('Circuit breaker rating in amps'),
     maxContinuousKw: z
       .number()
@@ -211,7 +222,12 @@ const panelDetailItem = z
       .nullable()
       .describe('Parent panel identifier when nested under a sub-panel'),
     name: z.string().max(255).describe('Display name'),
-    breakerRatingAmps: z.number().int().min(1).max(10000).describe('Main breaker rating in amps'),
+    breakerRatingAmps: z
+      .number()
+      .int()
+      .min(1)
+      .max(BREAKER_RATING_MAX_AMPS)
+      .describe('Main breaker rating in amps'),
     voltageV: z.number().int().min(0).max(1000).describe('Service voltage in volts'),
     phases: z.number().int().min(1).max(3).describe('Number of phases (1 or 3)'),
     maxContinuousKw: z
@@ -248,12 +264,16 @@ const panelDetailItem = z
 
 // --- Helpers ---
 
-const panelValidationError = errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR], {
-  field: z
-    .string()
-    .optional()
-    .describe('The input to fix, such as transformerId for a link the tree refuses'),
-});
+const panelValidationError = errorWith(
+  'Validation error',
+  [ERROR_CODES.VALIDATION_ERROR, ERROR_CODES.ENERGY_ASSET_NEEDS_THREE_PHASES],
+  {
+    field: z
+      .string()
+      .optional()
+      .describe('The input to fix, such as transformerId for a link the tree refuses'),
+  },
+);
 
 const SUB_PANEL_PHASE_ERROR = {
   error: 'Phase connections apply only to a single-phase sub-panel of a three-phase panel',
@@ -596,8 +616,6 @@ export function panelRoutes(app: FastifyInstance): void {
       if (body.transformerId !== undefined) updateData.transformerId = body.transformerId;
       if (body.phaseConnections !== undefined) {
         updateData.phaseConnections = body.phaseConnections;
-      } else if (newPhases === 3 && existing.phaseConnections != null) {
-        updateData.phaseConnections = null;
       }
       if (body.continuousLoadPercent !== undefined) {
         updateData.continuousLoadPercent = body.continuousLoadPercent;
@@ -611,7 +629,6 @@ export function panelRoutes(app: FastifyInstance): void {
           {
             siteId,
             panelId,
-            existing,
             set: updateData,
             recomputeCircuits: body.voltageV != null || body.phases != null,
             clearSubPanelPhases: body.phases != null,

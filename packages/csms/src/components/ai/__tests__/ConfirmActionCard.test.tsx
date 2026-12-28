@@ -107,6 +107,43 @@ describe('ConfirmActionCard', () => {
     expect(screen.getByText(`${'x'.repeat(60)}...`)).toBeTruthy();
   });
 
+  it.each([
+    ['create_site_maintenance_event', {}, 'ai.confirmScope.site'],
+    ['create_site_maintenance_event', { affectedStationIds: null }, 'ai.confirmScope.site'],
+    ['create_site_maintenance_event', { affectedStationIds: [] }, 'ai.confirmScope.site'],
+    ['create_site_maintenance_event', { affectedStationIds: ['sta_1'] }, null],
+    ['update_site_maintenance_event', { affectedStationIds: null }, 'ai.confirmScope.site'],
+    // A field left out of an update changes nothing.
+    ['update_site_maintenance_event', { reason: 'x' }, null],
+    ['push_config_template', { id: 'cft_1' }, 'ai.confirmScope.template'],
+    ['push_config_template', { id: 'cft_1', stationId: 'sta_1' }, null],
+    ['update_station', {}, null],
+  ])('names what a change reaches without its scope: %s %o', (name, args, text) => {
+    render(
+      <ConfirmActionCard
+        confirmation={{
+          state: 'pending',
+          event: {
+            type: 'confirmation_required',
+            actionId: 'act1',
+            toolCallId: 't1',
+            name,
+            nonce: 'n'.repeat(32),
+            method: 'POST',
+            path: '/v1/x',
+            summary: 'POST /v1/x',
+            arguments: args,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+        }}
+        canDecide
+        onConfirm={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('ai-confirm-scope')?.textContent ?? null).toBe(text);
+  });
+
   it('says how many values the card hides, and nothing when none are', () => {
     const event = {
       type: 'confirmation_required' as const,

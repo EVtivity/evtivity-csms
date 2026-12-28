@@ -6,12 +6,14 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 const { state } = vi.hoisted(() => ({
-  state: { isAuthenticated: false, isHydrating: false, signedOut: false },
+  state: { isAuthenticated: false, isHydrating: false, signedOut: false, apiDown: false },
 }));
 
 vi.mock('@/lib/auth', () => ({
   useAuth: (selector: (s: typeof state) => unknown) => selector(state),
 }));
+
+vi.mock('@/components/ServerDown', () => ({ ServerDown: () => null }));
 
 import { ProtectedRoute } from '../ProtectedRoute';
 

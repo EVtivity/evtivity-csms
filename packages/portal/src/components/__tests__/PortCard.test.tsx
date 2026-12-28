@@ -34,7 +34,7 @@ describe('PortCard', () => {
     const [line] = lines();
     expect(lines()).toHaveLength(1);
     expect(within(line as HTMLElement).getByText('Type 2')).toBeTruthy();
-    expect(within(line as HTMLElement).getByText('22 kW / 32A')).toBeTruthy();
+    expect(within(line as HTMLElement).getByText('22 kW / 32 A')).toBeTruthy();
     expect(
       within(line as HTMLElement)
         .getByTestId('connector-face-icon')
@@ -58,7 +58,7 @@ describe('PortCard', () => {
     );
     const [first, second] = lines();
     expect(within(first as HTMLElement).getByText('CCS1')).toBeTruthy();
-    expect(within(first as HTMLElement).getByText('150 kW / 200A')).toBeTruthy();
+    expect(within(first as HTMLElement).getByText('150 kW / 200 A')).toBeTruthy();
     expect(within(second as HTMLElement).getByText('CHAdeMO')).toBeTruthy();
     expect(within(second as HTMLElement).getByText('50 kW')).toBeTruthy();
     expect(

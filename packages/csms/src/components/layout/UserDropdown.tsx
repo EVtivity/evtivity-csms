@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LANGUAGE_NAMES } from '@evtivity/lib/languages';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -27,11 +28,11 @@ import type { UserMe } from '@/pages/Profile';
 import { cn } from '@/lib/utils';
 
 const languages = [
-  { code: 'en', label: 'English', flag: '\u{1F1FA}\u{1F1F8}' },
-  { code: 'de', label: 'Deutsch', flag: '\u{1F1E9}\u{1F1EA}' },
-  { code: 'es', label: 'Español', flag: '\u{1F1EA}\u{1F1F8}' },
-  { code: 'zh', label: '\u7B80\u4F53\u4E2D\u6587', flag: '\u{1F1E8}\u{1F1F3}' },
-  { code: 'zh-TW', label: '\u7E41\u9AD4\u4E2D\u6587', flag: '\u{1F1F9}\u{1F1FC}' },
+  { code: 'en', label: LANGUAGE_NAMES.en, flag: '\u{1F1FA}\u{1F1F8}' },
+  { code: 'de', label: LANGUAGE_NAMES.de, flag: '\u{1F1E9}\u{1F1EA}' },
+  { code: 'es', label: LANGUAGE_NAMES.es, flag: '\u{1F1EA}\u{1F1F8}' },
+  { code: 'zh', label: LANGUAGE_NAMES.zh, flag: '\u{1F1E8}\u{1F1F3}' },
+  { code: 'zh-TW', label: LANGUAGE_NAMES['zh-TW'], flag: '\u{1F1F9}\u{1F1FC}' },
 ];
 
 /** The icon of each theme in the collapsed sidebar, where the menu shows icons only. */

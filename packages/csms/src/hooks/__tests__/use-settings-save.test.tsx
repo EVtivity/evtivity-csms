@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), toast: vi.fn() }));
@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({ api: { get: h.get, put: h.put } }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
+import { useLoadedValues } from '../use-loaded-values';
 import { useSettingsSave } from '../use-settings-save';
 
 const PHONE = 'company.supportPhone';
@@ -127,5 +128,39 @@ describe('useSettingsSave', () => {
       value: '3',
       proof: { code: '1' },
     });
+  });
+});
+
+describe('useSettingsSave with a form that was read again', () => {
+  it('still tells that another person changed the same field, and never writes back the others', async () => {
+    const client = new QueryClient();
+    client.setQueryData(['settings'], LOADED);
+    const { result, rerender } = renderHook(
+      ({ loaded }: { loaded: Record<string, string> }) => {
+        const [values, setValues, , taken] = useLoadedValues(loaded);
+        return { values, setValues, taken, save: useSettingsSave(taken) };
+      },
+      {
+        initialProps: { loaded: LOADED },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    act(() => {
+      result.current.setValues((v) => ({ ...v, [PHONE]: '3' }));
+    });
+    const theirs = { [PHONE]: '2', [KEYWORDS]: 'theirs' };
+    client.setQueryData(['settings'], theirs);
+    h.get.mockResolvedValue(theirs);
+    rerender({ loaded: theirs });
+    expect(result.current.values).toEqual({ [PHONE]: '3', [KEYWORDS]: 'theirs' });
+    const { values, taken, save } = result.current;
+    await expect(save(values, taken)).rejects.toThrow(
+      'settings.changedByOther(settings.companySupportPhone)',
+    );
+    expect(h.put).not.toHaveBeenCalled();
+    await save(values, taken);
+    expect(h.put.mock.calls).toEqual([[`/v1/settings/${PHONE}`, { value: '3' }]]);
   });
 });

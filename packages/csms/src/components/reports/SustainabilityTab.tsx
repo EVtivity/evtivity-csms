@@ -21,8 +21,10 @@ import {
 } from '@/components/ui/table';
 import { ListFilterBar } from '@/components/FilterBar';
 import { api } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { downloadApiFile } from '@/lib/csv-download';
+import { getErrorMessage } from '@/lib/error-message';
 import { SiteCombobox } from '@/components/site-combobox';
-import { API_BASE_URL } from '@/lib/config';
 import { useAuth } from '@/lib/auth';
 import { presetRange } from '@/lib/date-range';
 import { useUserTimezone } from '@/lib/timezone';
@@ -59,6 +61,7 @@ interface SustainabilityReportData {
 
 export function SustainabilityTab(): React.JSX.Element {
   const { t, i18n } = useTranslation();
+  const { toast } = useToast();
   const isDark = useAuth((s) => s.theme) === 'dark';
   const canPickSites = useCanPickSites();
 
@@ -150,18 +153,12 @@ export function SustainabilityTab(): React.JSX.Element {
     if (toDate !== '') params.set('to', toDate);
     if (siteId !== '') params.set('siteId', siteId);
 
-    const url = `${API_BASE_URL}/v1/carbon/report/export?${params.toString()}`;
-    void fetch(url, {
-      credentials: 'include',
-    })
-      .then((res) => res.blob())
-      .then((blob) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `sustainability-report-${fromDate}-${toDate}.csv`;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      });
+    downloadApiFile(
+      `/v1/carbon/report/export?${params.toString()}`,
+      `sustainability-report-${fromDate}-${toDate}.csv`,
+    ).catch((err: unknown) => {
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+    });
   }
 
   return (

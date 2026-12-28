@@ -24,7 +24,12 @@ import {
 export function LegalDocumentsSettings(): React.JSX.Element {
   const canWrite = useHasPermission('legalDocuments:write');
   const [sub] = useTab('', 'sub');
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, 'list'],
     queryFn: () => api.get<{ data: LegalDocumentSummary[] }>('/v1/legal-documents'),
   });

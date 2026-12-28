@@ -268,7 +268,8 @@ describe('station status entry point', () => {
       );
 
       expect(changed).toBe(true);
-      expect(calls[0]?.text).toContain("status NOT IN ('faulted', 'unavailable')");
+      expect(calls[0]?.text).toContain('status NOT IN (?)');
+      expect([...(calls[0]?.values ?? [])].map(String)).toContain("'unavailable', 'faulted'");
       expect(calls[0]?.text).toContain('?::timestamptz >= status_reported_at');
       expect(calls[0]?.values).toContainEqual(new Date('2026-10-04T10:00:00Z'));
     });

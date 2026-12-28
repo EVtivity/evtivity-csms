@@ -53,3 +53,10 @@ export const providerRefundsSchema = z
   )
   .optional()
   .describe('Refunds of this payment at the provider, oldest first');
+
+export const refundableCentsField = z
+  .number()
+  .int()
+  .describe(
+    'What can still be refunded, in cents: captured, minus refunded, minus refunds that are pending or have no answer yet',
+  );

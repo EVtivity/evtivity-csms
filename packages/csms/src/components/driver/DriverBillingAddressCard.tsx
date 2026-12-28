@@ -11,6 +11,7 @@ import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/toast';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -46,6 +47,15 @@ function toForm(address: DriverBillingAddress | undefined): FormState {
   return form;
 }
 
+function toBody(form: FormState): Record<FieldKey, string | null> {
+  const body = {} as Record<FieldKey, string | null>;
+  for (const { key } of FIELDS) {
+    const value = form[key].trim();
+    body[key] = value === '' ? null : value;
+  }
+  return body;
+}
+
 export interface DriverBillingAddressCardProps {
   driver: { id: string; firstName: string; lastName: string; erasedAt?: string | null };
 }
@@ -60,7 +70,6 @@ export function DriverBillingAddressCard({
   // An erased driver is an anonymized stub that cannot be re-addressed.
   const canWrite = useHasPermission('drivers:write') && driver.erasedAt == null;
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState<FormState>(() => toForm(undefined));
   const queryKey = ['drivers', driver.id, 'billing-address'];
 
   const { data: address } = useQuery({
@@ -69,8 +78,12 @@ export function DriverBillingAddressCard({
     staleTime: 60_000,
   });
 
+  const [form, setForm, , base] = useLoadedValues<FormState>(toForm(address), undefined, {
+    recordId: editing ? driver.id : 'closed',
+  });
+
   const mutation = useMutation({
-    mutationFn: (body: Record<FieldKey, string | null>) =>
+    mutationFn: (body: Partial<Record<FieldKey, string | null>>) =>
       api.patch<DriverBillingAddress>(`/v1/drivers/${driver.id}/billing-address`, body),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKey, updated);
@@ -87,18 +100,12 @@ export function DriverBillingAddressCard({
   });
 
   function startEdit(): void {
-    setForm(toForm(address));
     setEditing(true);
   }
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
-    const body = {} as Record<FieldKey, string | null>;
-    for (const { key } of FIELDS) {
-      const value = form[key].trim();
-      body[key] = value === '' ? null : value;
-    }
-    mutation.mutate(body);
+    mutation.mutate(changedFields(toBody(form), toBody(base)));
   }
 
   const lines = [

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import tailwindTheme from 'tailwindcss/theme.css?raw';
 import { tailwindClassContrast } from '@evtivity/lib/testing/tailwind-contrast';
-import { connectorStatusClassName, stationStatusClassName } from '../status-variants';
+import { connectorStatusClassName, stationStatusClassName } from '@evtivity/lib/charger-status';
 
 // Status badges are UI components: their label meets 3:1 on the badge fill
 // (WCAG 2.2 SC 1.4.11).

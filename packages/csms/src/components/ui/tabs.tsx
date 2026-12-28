@@ -38,6 +38,20 @@ function shownTab(value: string, triggers: readonly string[]): string {
   return triggers[0] ?? value;
 }
 
+/**
+ * The values of the triggers among the children. They are known in the first render, before the
+ * triggers register, so the panel of a tab that is not offered (no permission) never mounts and
+ * never asks for its data. A trigger inside a component of its own registers a moment later.
+ */
+function offeredValues(children: React.ReactNode): string[] {
+  return React.Children.toArray(children).flatMap((child) => {
+    if (!React.isValidElement<{ value?: string; children?: React.ReactNode }>(child)) return [];
+    if (child.type === TabsContent) return [];
+    if (child.type === TabsTrigger) return child.props.value != null ? [child.props.value] : [];
+    return offeredValues(child.props.children);
+  });
+}
+
 const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(
   ({ value, onValueChange, className, ...props }, ref) => {
     const [triggers, setTriggers] = useState<string[]>([]);
@@ -47,7 +61,7 @@ const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(
         setTriggers((prev) => prev.filter((v) => v !== trigger));
       };
     }, []);
-    const shown = shownTab(value, triggers);
+    const shown = shownTab(value, triggers.length > 0 ? triggers : offeredValues(props.children));
     const ctx = React.useMemo(
       () => ({ value: shown, onValueChange, register }),
       [shown, onValueChange, register],

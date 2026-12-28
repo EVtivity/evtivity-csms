@@ -1,12 +1,17 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  ENERGY_STATUSES,
+  PAUSED_STATUSES,
+  isStatusIn,
+  driverStatusClassName,
+} from '@evtivity/lib/charger-status';
 import { useTranslation } from 'react-i18next';
 import { Zap } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatConnectorCurrentAmps, formatConnectorPowerKw, formatDate } from '@/lib/utils';
-import { connectorStatusVariant, connectorStatusClassName } from '@/lib/connector-status';
 import { ConnectorFaceIcon } from '@/components/ConnectorFaceIcon';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 
@@ -60,8 +65,8 @@ export function PortCard({
     .map((c, index) => ({ c, index }))
     .sort((a, b) => (a.c.connectorId ?? a.index) - (b.c.connectorId ?? b.index))
     .map(({ c }) => c);
-  const isCharging = ['charging', 'discharging'].includes(status);
-  const isIdleState = ['suspended_ev', 'suspended_evse', 'idle'].includes(status);
+  const isCharging = isStatusIn(ENERGY_STATUSES, status);
+  const isIdleState = isStatusIn(PAUSED_STATUSES, status);
   // A selectable card is a button for keyboard and screen reader users:
   // Tab reaches it, Enter or Space selects it, and its pressed state is
   // announced (WCAG 2.1.1, 4.1.2). A card that cannot be picked stays
@@ -114,8 +119,8 @@ export function PortCard({
       <CardContent className="p-3 space-y-2">
         <div className="flex items-center justify-between">
           <Badge
-            variant={connectorStatusVariant()}
-            className={cn('max-w-full whitespace-normal text-xs', connectorStatusClassName(status))}
+            variant="secondary"
+            className={cn('max-w-full whitespace-normal text-xs', driverStatusClassName(status))}
           >
             {t(`status.${status}`)}
           </Badge>
@@ -154,7 +159,7 @@ export function PortCard({
                     <p className="text-xs text-muted-foreground">
                       {kw > 0 ? `${formatConnectorPowerKw(kw)} kW` : ''}
                       {kw > 0 && amps > 0 ? ' / ' : ''}
-                      {amps > 0 ? `${formatConnectorCurrentAmps(amps)}A` : ''}
+                      {amps > 0 ? `${formatConnectorCurrentAmps(amps)} A` : ''}
                     </p>
                   )}
                 </div>

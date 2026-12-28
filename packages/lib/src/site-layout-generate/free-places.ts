@@ -22,6 +22,7 @@ import {
   layoutKindOfStation,
   layoutStationFreeSpots,
   layoutUnitChargers,
+  withoutRetired,
 } from './unit-chargers.js';
 
 /**
@@ -130,12 +131,15 @@ export function freeCarStalls(place: FreeStationPlace): Array<{ x: number; width
  * units as one view station per unit charger. On a custom site each station
  * with units first takes its resolved free position (`freeStationPlaces`
  * over the stations), so its unit chargers stand together across its car
- * spots. A site without a station with units returns the list as given.
+ * spots. A retired EVSE or connector is no port of the charger, so no view has it. A site
+ * without a station with units and without a retired port returns the list as given.
  */
 export function layoutViewStations(
-  stations: readonly LayoutStation[],
+  all: readonly LayoutStation[],
   settings: LayoutShape,
 ): readonly LayoutStation[] {
+  const inService = all.map(withoutRetired);
+  const stations = inService.some((s, i) => s !== all[i]) ? inService : all;
   if (!stations.some((s) => layoutUnitChargers(s) != null)) return stations;
   let base = stations;
   if (usesFreePositions(settings)) {

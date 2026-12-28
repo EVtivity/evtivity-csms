@@ -240,6 +240,8 @@ describe('Local controller functions', () => {
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith('/v1/local-controllers/sta_lc0000000001/functions', {
         functions: ['AuthorizationCache'],
+        // The API applies the difference, so a function a delegation adds stays.
+        base: { functions: ['AuthorizationCache', 'LocalAuthorizationList'] },
       });
     });
     await waitFor(() => {

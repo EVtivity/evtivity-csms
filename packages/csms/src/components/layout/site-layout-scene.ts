@@ -90,7 +90,7 @@ import { installTemplates } from './site-layout-scene-templates';
 import {
   type LinkMeshes,
   type SceneCallbacks,
-  type SceneCameraView,
+  type SceneOptions,
   type SceneStation,
   type SiteScene,
   type StationObject,
@@ -111,7 +111,7 @@ const TOUCH_SHADOW_MAP_PX = 1024;
 
 export function createSiteScene(
   container: HTMLElement,
-  options: { reducedMotion: boolean; view?: SceneCameraView },
+  options: SceneOptions,
   callbacks: SceneCallbacks,
 ): SiteScene {
   const scn = {} as SceneCtx;

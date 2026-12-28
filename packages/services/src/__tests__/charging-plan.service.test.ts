@@ -6,7 +6,7 @@ import type { ServiceLogger } from '@evtivity/lib';
 
 const dbMock = vi.hoisted(() => ({
   bindDepartureSessions: vi.fn(),
-  getElectricityRatePeriodsForSite: vi.fn(),
+  loadElectricityRatePeriodsForSite: vi.fn(),
   getSitePlan: vi.fn(),
   getSitePlanSettings: vi.fn(),
   isFleetChargingEnabled: vi.fn(),
@@ -175,7 +175,7 @@ function makeLogger(): ServiceLogger {
 
 beforeEach(() => {
   dbMock.isFleetChargingEnabled.mockResolvedValue(true);
-  dbMock.getElectricityRatePeriodsForSite.mockResolvedValue([]);
+  dbMock.loadElectricityRatePeriodsForSite.mockResolvedValue([]);
   dbMock.getSitePlanSettings.mockResolvedValue({ timezone: 'UTC', bufferMinutes: 30 });
   dbMock.getSitePlan.mockResolvedValue(null);
   dbMock.listPlanDepartures.mockResolvedValue([]);

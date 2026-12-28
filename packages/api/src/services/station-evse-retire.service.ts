@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
+import { REMOVAL_BLOCKING_STATUSES } from '@evtivity/lib/charger-status';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { AppError } from '@evtivity/lib';
@@ -32,17 +34,6 @@ import type { AuditChange } from '@evtivity/database';
 // The station is told the EVSE or connector is Inoperative (fail-open). A
 // station report for it is still stored, and it stays retired until an
 // operator restores it.
-
-const IN_USE_STATUSES = [
-  'occupied',
-  'charging',
-  'preparing',
-  'ev_connected',
-  'suspended_ev',
-  'suspended_evse',
-  'idle',
-  'discharging',
-] as const;
 
 export interface RetireContext {
   actor: AuditActorInfo;
@@ -102,7 +93,7 @@ async function assertRetirable(evseDbId: string, connectorDbId?: string): Promis
     .where(
       and(
         connectorDbId != null ? eq(connectors.id, connectorDbId) : eq(connectors.evseId, evseDbId),
-        inArray(connectors.status, [...IN_USE_STATUSES]),
+        inArray(connectors.status, [...REMOVAL_BLOCKING_STATUSES]),
       ),
     )
     .limit(1);
@@ -131,7 +122,7 @@ async function assertRetirable(evseDbId: string, connectorDbId?: string): Promis
     .where(
       and(
         eq(reservations.evseId, evseDbId),
-        inArray(reservations.status, ['active', 'scheduled', 'in_use']),
+        inArray(reservations.status, [...LIVE_RESERVATION_STATUSES]),
         sql`${reservations.expiresAt} > now()`,
       ),
     )

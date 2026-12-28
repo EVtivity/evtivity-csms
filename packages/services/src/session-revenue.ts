@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES, statusGroupSql } from '@evtivity/lib/record-status';
 import { sql, type SQL } from 'drizzle-orm';
 import { db, paymentRecords, operatorStationIdSql, standingPaymentSql } from '@evtivity/database';
 import { revenueFromGrossGroups } from '@evtivity/lib';
@@ -188,7 +189,7 @@ function revenueItemsSql(companyCurrency: string, occurredSince?: Date): SQL {
     LEFT JOIN reservations r ON r.id = pr.reservation_id
     LEFT JOIN charging_stations st ON st.id = r.station_id
     WHERE pr.charge_type <> 'session'
-      AND pr.status IN ('captured', 'partially_refunded', 'refunded')
+      AND pr.status IN (${sql.raw(statusGroupSql(COLLECTED_PAYMENT_STATUSES))})
       AND upper(pr.currency) = ${companyCurrency}
       AND ${sql.raw(operatorStationIdSql('r.station_id'))}
       ${since == null ? sql`` : sql`AND pr.created_at >= ${since}::timestamptz`}

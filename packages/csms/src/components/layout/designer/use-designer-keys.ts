@@ -4,8 +4,8 @@
 // The one rule for the designer's keys: while the editor is open they work
 // wherever the focus is, also after a button that went away or was disabled
 // (Save, a list entry), except where the keys are typed or belong to
-// something else: a text field, an open dialog, Delete and Escape in the
-// history bar, and the arrow keys of a widget that moves by them.
+// something else: a text field, an open dialog, Escape while a menu is open,
+// Delete and Escape in the history bar, and the arrow keys of a widget that moves by them.
 
 import { useEffect, useRef } from 'react';
 
@@ -22,6 +22,8 @@ export function keyIsForDesigner(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.isComposing) return false;
   // A dialog over the page keeps the keys, also when its focused button went away.
   if (document.querySelector('[aria-modal="true"]') != null) return false;
+  // An open menu closes first (`useMenuDismiss`); the next Escape is the editor's.
+  if (e.key === 'Escape' && document.querySelector('[data-designer-menu]') != null) return false;
   const target = e.target instanceof Element ? e.target : null;
   if (target == null) return true;
   if (target.closest(OWN_KEYS) != null) return false;

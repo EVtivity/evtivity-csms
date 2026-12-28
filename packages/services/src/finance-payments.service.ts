@@ -7,6 +7,11 @@
 // checkout, and refund rows the refund history of `refundRowsSql` (the one refund rule).
 // Each row keeps its own currency; the list has no totals. Read only.
 
+import {
+  LEDGER_PAYMENT_STATUSES,
+  PROVIDER_PAYMENT_STATUSES,
+  REFUND_STATUSES,
+} from '@evtivity/lib/finance-lists';
 import { sql, type SQL } from 'drizzle-orm';
 import { db, operatorStationIdSql } from '@evtivity/database';
 import { RECEIVED_PAYMENT_METHODS } from '@evtivity/lib/invoice-payment-state';
@@ -15,33 +20,13 @@ import type { PaymentAttentionReason } from './payment-attention.js';
 import { paymentOwedSql, paymentWaitingSql } from './payment-owed.js';
 import { RP_ALLOCATED, RP_REMAINDER, refundRowsSql, toCents } from './finance-summary.service.js';
 
+export { LEDGER_PAYMENT_STATUSES, PROVIDER_PAYMENT_STATUSES, REFUND_STATUSES };
+
 export const FINANCE_PAYMENT_SOURCES = ['ledger', 'provider', 'prepaid', 'refund'] as const;
 export type FinancePaymentSource = (typeof FINANCE_PAYMENT_SOURCES)[number];
 
 /** Every method of the list: the ledger's, and money debited from a prepaid RFID card. */
 export const FINANCE_PAYMENT_METHODS = [...RECEIVED_PAYMENT_METHODS, 'prepaid'] as const;
-
-/** The state of a received payment from its allocations, refund and reversal. */
-export const LEDGER_PAYMENT_STATUSES = [
-  'held',
-  'unallocated',
-  'partially_allocated',
-  'allocated',
-  'refunded',
-  'reversed',
-] as const;
-/** The status of a payment record (`payment_status`). */
-export const PROVIDER_PAYMENT_STATUSES = [
-  'pending',
-  'pre_authorized',
-  'captured',
-  'partially_refunded',
-  'refunded',
-  'failed',
-  'cancelled',
-] as const;
-/** The state of a refund row. */
-export const REFUND_STATUSES = ['pending', 'succeeded', 'failed'] as const;
 
 /** Every status value of the list, each source's values together. */
 export const FINANCE_PAYMENT_STATUSES = [

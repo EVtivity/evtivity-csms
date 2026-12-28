@@ -38,6 +38,8 @@ export const LIMIT_CHECK_INCOMPLETE_REASONS = [
   'station_not_idle',
   'station_offline',
   'abandoned',
+  'interrupted',
+  'controller_zone',
   'command_failed',
 ] as const;
 export type LimitCheckIncompleteReason = (typeof LIMIT_CHECK_INCOMPLETE_REASONS)[number];
@@ -277,7 +279,8 @@ interface EvseRating {
 /**
  * The test limit of an EVSE: its own rating. AC in A per phase when the current
  * is known (the connector rating, else the power on the circuit's supply), else
- * in W; DC always in W. Null when nothing rates the EVSE.
+ * null, never W (decision 2026-11-27); DC always in W. Null when nothing rates the EVSE: the
+ * check then sends nothing and asks for the rating.
  */
 export function evseTestLimit(rating: EvseRating): { unit: LimitCheckUnit; limit: number } | null {
   if (rating.ac && rating.maxCurrentA != null && rating.maxCurrentA > 0) {
@@ -509,6 +512,43 @@ export function shapePassed(steps: readonly LimitCheckStep[], shape: LimitCheckS
     (update?.state === 'passed' ||
       (update?.state === 'skipped' && update.summary.code === 'skipped_lm_holds_slot'))
   );
+}
+
+/**
+ * The steps of a run that ended before its last step (incomplete, cancelled,
+ * abandoned): a step still open did not finish, and nothing will run it.
+ */
+export function closeOpenSteps(
+  steps: readonly LimitCheckStep[],
+  finishedAt: string | null,
+): LimitCheckStep[] {
+  return steps.map((s) =>
+    s.id !== 'follows_change' && (s.state === 'pending' || s.state === 'running')
+      ? { ...s, state: 'skipped', summary: { code: 'skipped_check_ended', params: {} }, finishedAt }
+      : s,
+  );
+}
+
+/**
+ * How a shape did as a whole: its acceptance, and once accepted its update in
+ * place, the two steps `shapePassed` asks for (the pause step decides nothing).
+ * The result line is the one of the step that decided. Null when the run holds
+ * no step of the shape.
+ */
+export function shapeOutcome(
+  steps: readonly LimitCheckStep[],
+  shape: LimitCheckShape,
+): Pick<LimitCheckStep, 'state' | 'summary'> | null {
+  const ids = shapeStepIds(shape);
+  const accepted = steps.find((s) => s.id === ids.shape);
+  if (accepted == null) return null;
+  const update = steps.find((s) => s.id === ids.update);
+  if (accepted.state !== 'passed' || update == null || shapePassed(steps, shape)) {
+    return { state: accepted.state, summary: accepted.summary };
+  }
+  // Accepted, but the limit change has not run yet: the method is still being tested.
+  const state = update.state === 'pending' ? 'running' : update.state;
+  return { state, summary: update.summary };
 }
 
 /** The method a finished run passed, or null. */

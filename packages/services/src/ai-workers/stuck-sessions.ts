@@ -21,7 +21,7 @@ import {
   stationInsightsSuppressedSql,
   toDate,
   toDateOrNull,
-  STALE_CLEANUP_IN_TRANSACTION_STATUSES,
+  IN_TRANSACTION_STATUSES,
 } from '@evtivity/database';
 import type { RawTimestamp } from '@evtivity/database';
 
@@ -116,7 +116,7 @@ export async function findStuckSessions(input: {
             EXISTS (
               SELECT 1 FROM connectors sc
               WHERE (sc.id = s.connector_id OR (s.connector_id IS NULL AND sc.evse_id = s.evse_id))
-                AND sc.status::text IN ${client([...STALE_CLEANUP_IN_TRANSACTION_STATUSES])}
+                AND sc.status::text IN ${client([...IN_TRANSACTION_STATUSES])}
             )
             OR EXISTS (
               SELECT 1 FROM transaction_events te

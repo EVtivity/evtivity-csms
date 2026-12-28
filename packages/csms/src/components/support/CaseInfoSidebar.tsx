@@ -1,6 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  SUPPORT_CASE_CATEGORIES,
+  SUPPORT_CASE_PRIORITIES,
+  SUPPORT_CASE_STATUSES,
+} from '@evtivity/lib/support-case-options';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -54,20 +59,22 @@ interface CaseDetail {
   attachments: Attachment[];
 }
 
-const STATUS_OPTIONS = ['open', 'in_progress', 'waiting_on_driver', 'resolved', 'closed'] as const;
-const PRIORITY_OPTIONS = ['low', 'medium', 'high', 'urgent'] as const;
-const CATEGORY_OPTIONS = [
-  'billing_dispute',
-  'charging_failure',
-  'connector_damage',
-  'account_issue',
-  'payment_problem',
-  'reservation_issue',
-  'general_inquiry',
-] as const;
-
 interface CaseInfoSidebarProps {
   caseDetail: CaseDetail;
+}
+
+/** The fields an agent changes beside the thread; an empty assignee is nobody. */
+interface CaseFields {
+  status: string;
+  priority: string;
+  category: string;
+  assignedTo: string;
+}
+
+function withoutStored(picks: Partial<CaseFields>, stored: CaseFields): Partial<CaseFields> {
+  return Object.fromEntries(
+    Object.entries(picks).filter(([key, value]) => stored[key as keyof CaseFields] !== value),
+  );
 }
 
 export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX.Element {
@@ -75,19 +82,26 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
   const canWriteSupport = useHasPermission('support:write');
   const queryClient = useQueryClient();
 
-  const [editStatus, setEditStatus] = useState('');
-  const [editPriority, setEditPriority] = useState('');
-  const [editCategory, setEditCategory] = useState('');
-  const [editAssignedTo, setEditAssignedTo] = useState('');
+  // Only the picks not saved yet: a new message or a change of another agent
+  // reads the case again, which must neither drop a pick nor, on Save, put
+  // back a field this agent did not touch.
+  const stored: CaseFields = {
+    status: caseDetail.status,
+    priority: caseDetail.priority,
+    category: caseDetail.category,
+    assignedTo: caseDetail.assignedTo ?? '',
+  };
+  const [picks, setPicks] = useState<Partial<CaseFields>>({});
+  const values: CaseFields = { ...stored, ...picks };
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [deleteAttachment, setDeleteAttachment] = useState<Attachment | null>(null);
 
+  // A pick the case now holds is saved: from here the field follows the case.
+  const storedKey = JSON.stringify(stored);
   useEffect(() => {
-    setEditStatus(caseDetail.status);
-    setEditPriority(caseDetail.priority);
-    setEditCategory(caseDetail.category);
-    setEditAssignedTo(caseDetail.assignedTo ?? '');
-  }, [caseDetail]);
+    const now = JSON.parse(storedKey) as CaseFields;
+    setPicks((current) => withoutStored(current, now));
+  }, [storedKey]);
 
   // Every file of the thread, also on messages older than the page loaded.
   const allAttachments = caseDetail.attachments;
@@ -119,6 +133,11 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
     onError: (err) => {
       // The driver closed or reopened the case meanwhile: load its current status.
       if (getApiErrorCode(err) === 'SUPPORT_CASE_CHANGED') {
+        setPicks((current) => {
+          const rest = { ...current };
+          delete rest.status;
+          return rest;
+        });
         void queryClient.invalidateQueries({ queryKey: ['support-cases', caseDetail.id] });
       }
     },
@@ -136,14 +155,14 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
     },
   });
 
+  function pick(field: keyof CaseFields, value: string): void {
+    updateMutation.reset();
+    setPicks((current) => ({ ...current, [field]: value }));
+  }
+
   function handleSidebarUpdate(): void {
-    const patch: Record<string, unknown> = {};
-    if (editStatus !== caseDetail.status) patch.status = editStatus;
-    if (editPriority !== caseDetail.priority) patch.priority = editPriority;
-    if (editCategory !== caseDetail.category) patch.category = editCategory;
-    if (editAssignedTo !== (caseDetail.assignedTo ?? '')) {
-      patch.assignedTo = editAssignedTo === '' ? null : editAssignedTo;
-    }
+    const patch: Record<string, unknown> = withoutStored(picks, stored);
+    if (patch.assignedTo === '') patch.assignedTo = null;
     if (Object.keys(patch).length > 0) {
       updateMutation.mutate(patch);
     }
@@ -156,10 +175,9 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
           <FormField id="case-status-select" label={t('common.status')}>
             <Select
               id="case-status-select"
-              value={editStatus}
+              value={values.status}
               onChange={(e) => {
-                updateMutation.reset();
-                setEditStatus(e.target.value);
+                pick('status', e.target.value);
               }}
             >
               {/* ai_assist is set by the driver AI only: shown, never chosen. */}
@@ -168,7 +186,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                   {t('supportCases.statuses.ai_assist')}
                 </option>
               )}
-              {STATUS_OPTIONS.map((s) => (
+              {SUPPORT_CASE_STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {t(`supportCases.statuses.${s}`)}
                 </option>
@@ -178,13 +196,12 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
           <FormField id="case-priority-edit" label={t('supportCases.priority')}>
             <Select
               id="case-priority-edit"
-              value={editPriority}
+              value={values.priority}
               onChange={(e) => {
-                updateMutation.reset();
-                setEditPriority(e.target.value);
+                pick('priority', e.target.value);
               }}
             >
-              {PRIORITY_OPTIONS.map((p) => (
+              {SUPPORT_CASE_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
                   {t(`supportCases.priorities.${p}`)}
                 </option>
@@ -194,13 +211,12 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
           <FormField id="case-category-edit" label={t('supportCases.category')}>
             <Select
               id="case-category-edit"
-              value={editCategory}
+              value={values.category}
               onChange={(e) => {
-                updateMutation.reset();
-                setEditCategory(e.target.value);
+                pick('category', e.target.value);
               }}
             >
-              {CATEGORY_OPTIONS.map((c) => (
+              {SUPPORT_CASE_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {t(`supportCases.categories.${c}`)}
                 </option>
@@ -210,15 +226,14 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
           <FormField id="case-assigned-to-edit" label={t('supportCases.assignedTo')}>
             <UserCombobox
               id="case-assigned-to-edit"
-              value={editAssignedTo}
+              value={values.assignedTo}
               valueLabel={
-                editAssignedTo !== '' && editAssignedTo === caseDetail.assignedTo
+                values.assignedTo !== '' && values.assignedTo === caseDetail.assignedTo
                   ? caseDetail.assignedToName
                   : undefined
               }
               onChange={(id) => {
-                updateMutation.reset();
-                setEditAssignedTo(id);
+                pick('assignedTo', id);
               }}
             />
           </FormField>

@@ -308,12 +308,10 @@ describe('password policy and session lifetime routes', () => {
       expect(mockClearCache).not.toHaveBeenCalled();
     });
 
-    it('refuses a body without every field with 400', async () => {
-      const partial: Partial<typeof POLICY> = { ...POLICY };
-      delete partial.requireSymbol;
-      const res = await put('/security/password-policy', partial);
-      expect(res.statusCode).toBe(400);
-      expect(upserts).toHaveLength(0);
+    it('writes only the fields it names', async () => {
+      const res = await put('/security/password-policy', { requireSymbol: POLICY.requireSymbol });
+      expect(res.statusCode).toBe(200);
+      expect(upserts).toHaveLength(1);
     });
 
     it('answers 404 SETTING_NOT_FOUND to a site-restricted user and writes nothing', async () => {

@@ -28,7 +28,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { useUserTimezone } from '@/lib/timezone';
 import { PlainName } from '@/components/ui/plain-name';
 import { eventName } from '@/lib/plain-names';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
 
 const EVENT_CATEGORIES: Record<string, readonly string[]> = {
   driver: DRIVER_EVENT_TYPES,
@@ -60,6 +60,8 @@ export function SmsLogTab(): React.JSX.Element {
     data: messages,
     total,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -157,6 +159,11 @@ export function SmsLogTab(): React.JSX.Element {
                   <LoadingLogo size="inline" />
                 </TableCell>
               </TableRow>
+            )}
+            {isError && (
+              <TableStateRow colSpan={4}>
+                <ErrorState onRetry={refetch} />
+              </TableStateRow>
             )}
             {messages?.map((msg) => (
               <Fragment key={msg.id}>

@@ -50,6 +50,9 @@ import { itemResponse, errorResponse } from '../lib/response-schemas.js';
 import { requireSimFeature, simVisibleWhere } from '../lib/sim-site-scope.js';
 
 const neighborParams = z.object({ id: z.string().describe('Entity ID') });
+const numericNeighborParams = z.object({
+  id: z.coerce.number().int().min(1).describe('Entity ID'),
+});
 
 const neighborsItem = z
   .object({
@@ -72,7 +75,7 @@ interface NeighborTarget {
   notFoundCode: ErrorCode;
   idColumn: PgColumn;
   createdAtColumn: PgColumn;
-  parseId?: (raw: string) => string | number;
+  numericId?: boolean;
   // Returns the site-access condition for the user's allowed sites, or
   // undefined when the resource is not site-scoped. `siteIds` is non-null
   // only for restricted users.
@@ -347,7 +350,7 @@ const TARGETS: NeighborTarget[] = [
     notFoundCode: 'OCTT_RUN_NOT_FOUND',
     idColumn: octtRuns.id,
     createdAtColumn: octtRuns.createdAt,
-    parseId: (raw) => Number(raw),
+    numericId: true,
   },
 ];
 
@@ -424,7 +427,7 @@ export function entityNeighborRoutes(app: FastifyInstance): void {
           summary: 'Get previous and next entity IDs in default list order',
           operationId: target.operationId,
           security: [{ bearerAuth: [] }],
-          params: zodSchema(neighborParams),
+          params: zodSchema(target.numericId === true ? numericNeighborParams : neighborParams),
           response: {
             200: itemResponse(neighborsItem),
             ...(target.featureGate != null ? { 400: errorResponse } : {}),
@@ -433,8 +436,7 @@ export function entityNeighborRoutes(app: FastifyInstance): void {
         },
       },
       async (request, reply) => {
-        const { id: rawId } = request.params as z.infer<typeof neighborParams>;
-        const id = target.parseId ? target.parseId(rawId) : rawId;
+        const { id } = request.params as { id: string | number };
 
         let scope: SQL | undefined;
         if (

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { permissionCatalog } from '@evtivity/lib/permissions';
@@ -43,9 +43,24 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/components/PermissionEditor', () => ({
-  PermissionEditor: ({ value }: { value: string[] }) => {
+  PermissionEditor: ({
+    value,
+    onChange,
+  }: {
+    value: string[];
+    onChange: (next: string[]) => void;
+  }) => {
     editorValues.push(value);
-    return null;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          onChange(['sites:read']);
+        }}
+      >
+        pick-sites-only
+      </button>
+    );
   },
 }));
 
@@ -72,7 +87,7 @@ const ROLES = [
   { id: 'rol_viewer', name: 'viewer' },
 ];
 
-function renderCreate(proofKinds: string[] = []): void {
+function renderCreate(proofKinds: string[] = []): QueryClient {
   getMock.mockImplementation((path: string) =>
     Promise.resolve(
       path === '/v1/roles'
@@ -90,6 +105,7 @@ function renderCreate(proofKinds: string[] = []): void {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 async function selectRole(roleId: string): Promise<string[]> {
@@ -224,5 +240,29 @@ describe('UserCreate fresh proof', () => {
       expect(postMock).toHaveBeenCalledTimes(1);
     });
     expect((postMock.mock.calls[0]?.[1] as Record<string, unknown>)['proof']).toBeUndefined();
+  });
+});
+
+describe('UserCreate while the roles are read again', () => {
+  afterEach(() => {
+    cleanup();
+    getMock.mockReset();
+    editorValues.length = 0;
+  });
+
+  it('keeps the permissions the user picked', async () => {
+    const client = renderCreate();
+    await selectRole('rol_operator');
+    fireEvent.click(screen.getByRole('button', { name: 'pick-sites-only' }));
+    expect(editorValues.at(-1)).toEqual(['sites:read']);
+    // Fleets was switched on meanwhile: the list of roles differs.
+    getMock.mockResolvedValue([...ROLES, { id: 'rol_fleet', name: 'fleet_manager' }]);
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['roles'] });
+      // The query tells the page in a timer of its own, set before this one.
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(client.getQueryData<unknown[]>(['roles'])).toHaveLength(4);
+    expect(editorValues.at(-1)).toEqual(['sites:read']);
   });
 });

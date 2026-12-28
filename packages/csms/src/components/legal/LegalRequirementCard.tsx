@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
@@ -40,18 +41,16 @@ export function LegalRequirementCard({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [value, setValue] = useState<LegalRequirement>(requirement);
+  const [{ value }, setForm, takeNextLoad] = useLoadedValues({ value: requirement }, undefined, {
+    recordId: documentKey,
+  });
   const [confirming, setConfirming] = useState(false);
-  const [loaded, setLoaded] = useState(requirement);
-  if (loaded !== requirement) {
-    setLoaded(requirement);
-    setValue(requirement);
-  }
 
   const mutation = useMutation({
     mutationFn: (next: LegalRequirement) =>
       api.patch(`/v1/legal-documents/${encodeURIComponent(documentKey)}`, { requirement: next }),
-    onSuccess: () => {
+    onSuccess: (_saved, next) => {
+      takeNextLoad({ value: next });
       setConfirming(false);
       void queryClient.invalidateQueries({ queryKey: LEGAL_DOCUMENTS_KEY });
       void queryClient.invalidateQueries({ queryKey: ['audit', 'setting'] });
@@ -90,7 +89,7 @@ export function LegalRequirementCard({
               disabled={!canWrite}
               aria-describedby={`${helpId} ${defaultHelpId}`}
               onChange={(e) => {
-                setValue(e.target.value as LegalRequirement);
+                setForm({ value: e.target.value as LegalRequirement });
                 mutation.reset();
               }}
             >

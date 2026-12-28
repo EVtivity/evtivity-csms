@@ -15,7 +15,7 @@ import {
   sessionIdleMinutesAt,
   publishOcpiSessionPush,
   writeCsmsSessionAudit,
-  STALE_CLEANUP_IN_TRANSACTION_STATUSES,
+  IN_TRANSACTION_STATUSES,
 } from '@evtivity/database';
 import { publishOcppCommand } from '@evtivity/lib';
 import { cancelOpenSessionHold, failGuestSessionOfFaultedSession } from '@evtivity/payments';
@@ -33,7 +33,7 @@ export async function staleSessionCleanupHandler(log: Logger): Promise<void> {
   const cutoff = new Date(Date.now() - timeoutHours * 60 * 60 * 1000);
   const cutoffIso = cutoff.toISOString();
   const inTransactionStatuses = sql.join(
-    STALE_CLEANUP_IN_TRANSACTION_STATUSES.map((status) => sql`${status}`),
+    IN_TRANSACTION_STATUSES.map((status) => sql`${status}`),
     sql`, `,
   );
 

@@ -141,7 +141,7 @@ export function StripeWebhookCard({
             <p className="text-sm text-muted-foreground">
               {t('settings.stripeWebhookNotConfigured')}
             </p>
-          ) : setup.isError ? (
+          ) : setup.isLoadingError ? (
             <FieldError>
               {t('settings.stripeWebhookLoadFailed')}
               {providerErrorMessage(setup.error, t)}

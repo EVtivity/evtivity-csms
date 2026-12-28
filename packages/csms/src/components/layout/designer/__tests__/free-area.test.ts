@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { freeAreaOf } from '../../site-layout-scene-camera';
-import { insetsOf } from '../use-free-area';
+import { freeMiddle, insetsOf } from '../use-free-area';
 
 const box = (left: number, top: number, right: number, bottom: number) => ({
   left,
@@ -39,5 +39,36 @@ describe('the free area of the stage', () => {
     );
     expect(free.width).toBeCloseTo(120);
     expect(free.height).toBe(400);
+  });
+
+  /** A stage of the window with panels at its edges, each with its box on the screen. */
+  function stageWith(at: DOMRect, panels: [edge: string, box: DOMRect][]): HTMLElement {
+    const stage = document.createElement('div');
+    stage.dataset['designerStage'] = '';
+    stage.getBoundingClientRect = () => at;
+    for (const [edge, rect] of panels) {
+      const panel = document.createElement('div');
+      panel.dataset['stageEdge'] = edge;
+      panel.getBoundingClientRect = () => rect;
+      stage.append(panel);
+    }
+    return stage;
+  }
+
+  it('puts a new item into the middle of what the panels leave, whatever is open', () => {
+    Object.assign(window, { innerWidth: 1440, innerHeight: 900 });
+    const stage = new DOMRect(280, 100, 1140, 700);
+    const items: [string, DOMRect] = ['left', new DOMRect(292, 200, 300, 500)];
+    const style: [string, DOMRect] = ['right', new DOMRect(1108, 200, 300, 500)];
+    expect(freeMiddle(stageWith(stage, []))).toEqual({ clientX: 850, clientY: 450 });
+    expect(freeMiddle(stageWith(stage, [items]))).toEqual({ clientX: 1006, clientY: 450 });
+    expect(freeMiddle(stageWith(stage, [items, style]))).toEqual({ clientX: 850, clientY: 450 });
+    // A window lower than the stage shows only its upper part.
+    Object.assign(window, { innerWidth: 1280, innerHeight: 600 });
+    expect(freeMiddle(stageWith(stage, [items]))).toEqual({ clientX: 936, clientY: 350 });
+    // A phone whose drawer covers the whole stage: the middle of the stage.
+    Object.assign(window, { innerWidth: 390, innerHeight: 700 });
+    const phone = new DOMRect(40, 100, 310, 500);
+    expect(freeMiddle(stageWith(phone, [['left', phone]]))).toEqual({ clientX: 195, clientY: 350 });
   });
 });

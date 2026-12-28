@@ -39,8 +39,10 @@ describe('detail page header buttons', () => {
         <EntityNavButtons resource="invoices" basePath="/invoices" currentId="b" />
       </MemoryRouter>,
     );
-    for (const name of ['common.prev', 'common.next']) {
-      const button = screen.getByRole('button', { name });
+    for (const button of [
+      screen.getByRole('link', { name: 'common.prev' }),
+      screen.getByRole('button', { name: 'common.next' }),
+    ]) {
       expect(button.className).toContain('h-11');
       expect(button.className).toContain('sm:w-10');
     }

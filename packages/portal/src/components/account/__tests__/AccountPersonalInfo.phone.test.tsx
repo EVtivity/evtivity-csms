@@ -33,6 +33,7 @@ const { state, patchMock, getMock } = vi.hoisted(() => ({
     theme: 'light',
     uiTheme: 'default',
     hydrate: vi.fn(),
+    refreshDriver: vi.fn(() => Promise.resolve()),
     applyLanguageLocal: vi.fn(() => Promise.resolve()),
     applyTimezoneLocal: vi.fn(),
     applyThemeLocal: vi.fn(),

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { driverTone } from '@evtivity/lib/record-status';
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { fromParent } from '@/hooks/use-back-to-parent';
@@ -36,26 +37,6 @@ interface PaginatedResponse {
   total: number;
 }
 
-function statusVariant(
-  status: string,
-): 'default' | 'secondary' | 'destructive' | 'outline' | 'info' {
-  switch (status) {
-    case 'ai_assist':
-      return 'info';
-    case 'open':
-      return 'default';
-    case 'in_progress':
-      return 'secondary';
-    case 'resolved':
-      return 'secondary';
-    case 'closed':
-    case 'waiting_on_driver':
-      return 'outline';
-    default:
-      return 'outline';
-  }
-}
-
 export function SupportCases(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -63,7 +44,12 @@ export function SupportCases(): React.JSX.Element {
 
   const { page, setPage, pageSize, pageCount } = useListPage();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-support-cases', page, pageSize],
     queryFn: () =>
       api.get<PaginatedResponse>(
@@ -118,7 +104,7 @@ export function SupportCases(): React.JSX.Element {
             <CardContent className="p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">{c.caseNumber}</span>
-                <Badge variant={statusVariant(c.status)}>
+                <Badge variant={driverTone('supportCase', c.status)}>
                   {t(`supportCases.statuses.${c.status}`)}
                 </Badge>
               </div>

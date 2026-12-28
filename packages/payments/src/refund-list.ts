@@ -8,6 +8,7 @@
  * is the only writer.
  */
 
+import { COLLECTED_PAYMENT_STATUSES } from '@evtivity/lib/record-status';
 import type { OpenPaymentCall, ProviderRefundEntry } from '@evtivity/database';
 import { topUpCharges } from './top-ups.js';
 import type { ChargeRecord, TopUpCharge } from './top-ups.js';
@@ -48,11 +49,7 @@ export interface RefundChange {
 }
 
 /** The statuses that follow from the refunds. */
-const CAPTURED: ReadonlySet<PaymentStatus> = new Set([
-  'captured',
-  'partially_refunded',
-  'refunded',
-]);
+const CAPTURED: ReadonlySet<PaymentStatus> = new Set(COLLECTED_PAYMENT_STATUSES);
 
 /** A state is only replaced by a later one, so an old event changes nothing. */
 const ORDER: Record<RefundState, number> = { pending: 0, succeeded: 1, failed: 2 };
@@ -232,14 +229,4 @@ export function openAfterRefunds(
 /** The refunds the provider carried out. More than the refunded amount: the record cannot take them. */
 export function succeededCents(record: RefundRecord): number {
   return sum(record.providerRefunds.filter((r) => r.state === 'succeeded'));
-}
-
-/** What can still be refunded: neither refunded, nor on its way, nor asked for without an answer. */
-export function refundRoom(record: RefundRecord): number {
-  const waiting = sum(record.providerRefunds.filter((r) => r.state === 'pending'));
-  const open = record.openCall;
-  // A stopped refund is over: an operator looks at it and may ask again.
-  const asked =
-    open?.operation === 'refund' && open.stoppedAt == null ? open.request.amountCents : 0;
-  return (record.capturedAmountCents ?? 0) - record.refundedAmountCents - waiting - asked;
 }

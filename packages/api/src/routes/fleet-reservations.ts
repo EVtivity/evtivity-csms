@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OPEN_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { and, asc, count, eq, inArray, ne, or, sql } from 'drizzle-orm';
@@ -766,7 +767,7 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
         .where(
           and(
             eq(reservations.fleetReservationId, id),
-            inArray(reservations.status, ['active', 'scheduled']),
+            inArray(reservations.status, [...OPEN_RESERVATION_STATUSES]),
           ),
         );
 

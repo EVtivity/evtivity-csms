@@ -9,7 +9,8 @@ let language = 'en';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: { example?: string }) =>
+      opts?.example == null ? key : `${key} ${opts.example}`,
     i18n: { language },
   }),
 }));
@@ -25,7 +26,9 @@ function Harness({
 }: {
   initial: string;
   onChange: (value: string) => void;
-} & Partial<Pick<DecimalInputProps, 'allowNegative' | 'decimalScale'>>): React.JSX.Element {
+} & Partial<
+  Pick<DecimalInputProps, 'allowNegative' | 'decimalScale' | 'grouping'>
+>): React.JSX.Element {
   const [value, setValue] = useState(initial);
   return (
     <DecimalInput
@@ -113,8 +116,8 @@ describe('DecimalInput', () => {
   });
 
   it.each([
-    ['1a2', 'validation.numberUnclear'],
-    ['1,23.45', 'validation.numberUnclear'],
+    ['1a2', 'validation.numberUnclear 1,234.50'],
+    ['1,23.45', 'validation.numberUnclear 1,234.50'],
     ['-5', 'validation.numberNegative'],
     ['1.2345', 'validation.numberDecimals'],
   ])('refuses %s with a message and keeps the text', (text, message) => {
@@ -131,6 +134,20 @@ describe('DecimalInput', () => {
     expect(input.value).toBe(text);
     expect(queryByText(message)).not.toBeNull();
     expect(input.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it.each([
+    ['en', '48.137154'],
+    ['de', '48,137154'],
+  ])('gives a coordinate as the example of a number without groups: %s', (lang, example) => {
+    language = lang;
+    const { container, queryByText } = render(
+      <Harness initial="" onChange={() => undefined} grouping={false} />,
+    );
+    const input = getInput(container);
+    fireEvent.change(input, { target: { value: '48 N' } });
+    fireEvent.blur(input);
+    expect(queryByText(`validation.numberUnclear ${example}`)).not.toBeNull();
   });
 
   it('shows its message in place of the error of its FormField', () => {

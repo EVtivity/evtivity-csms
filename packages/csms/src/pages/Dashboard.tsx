@@ -35,6 +35,7 @@ import { PaymentBreakdownChart } from '@/components/charts/PaymentBreakdownChart
 import { queryState, type QueryState } from '@/components/charts/ChartBody';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useDateRange } from '@/hooks/useDateRange';
+import { CHART_MAX_RANGE_DAYS } from '@/lib/date-range';
 import { useUpdateCheck } from '@/hooks/use-update-check';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { ActiveInsightsWidget } from '@/components/ai/insights/ActiveInsightsWidget';
@@ -749,6 +750,7 @@ function DashboardBody({
         days={range.days}
         from={range.customFrom}
         to={range.customTo}
+        maxRangeDays={CHART_MAX_RANGE_DAYS}
         onPresetChange={range.handlePreset}
         onCustomChange={range.handleCustom}
       />
@@ -769,7 +771,7 @@ function DashboardBody({
   // Money cards wait for the stats and for the company currency they are shown in.
   const financialState: QueryState = {
     isLoading: financialStats.isLoading,
-    isError: financialStats.isError,
+    isError: financialStats.isLoadingError,
     onRetry: () => {
       void financialStats.refetch();
     },
@@ -1364,7 +1366,7 @@ function DashboardBody({
           ? t('dashboard.selectDate')
           : noSnapshotMessage(
               snapshot.isLoading,
-              snapshot.isError,
+              snapshot.isLoadingError,
               () => {
                 void snapshot.refetch();
               },
@@ -1465,10 +1467,10 @@ function DashboardBody({
     const days = trendQuery.data?.days ?? [];
     const latest = days[0];
 
-    if (trendQuery.isLoading || trendQuery.isError || days.length < 2 || latest == null) {
+    if (trendQuery.isLoading || trendQuery.isLoadingError || days.length < 2 || latest == null) {
       const msg = noSnapshotMessage(
         trendQuery.isLoading,
-        trendQuery.isError,
+        trendQuery.isLoadingError,
         () => {
           void trendQuery.refetch();
         },
@@ -1656,7 +1658,7 @@ function DashboardBody({
           title={t('charts.activeSessions')}
           info={t('dashboard.info.activeSessionsTable')}
         >
-          {activeSessions.isError ? (
+          {activeSessions.isLoadingError ? (
             <ErrorState
               onRetry={() => {
                 void activeSessions.refetch();

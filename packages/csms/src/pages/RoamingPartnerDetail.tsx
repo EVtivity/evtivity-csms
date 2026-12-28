@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { CopyButton } from '@/components/ui/copy-button';
 import { useParams, useNavigate } from 'react-router';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -40,7 +41,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { InfoNote } from '@/components/ui/info-note';
 import { PartnerRolesCard } from '@/components/roaming/PartnerRolesCard';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { SaveError } from '@/components/ui/field-error';
 import { AlertTriangle } from 'lucide-react';
@@ -146,7 +147,12 @@ export function RoamingPartnerDetail(): React.JSX.Element {
   const canWrite = useHasPermission('roaming:write');
   const syncSort = useListSort(ROAMING_SYNC_LOG_SORT_KEYS);
 
-  const { data: partner, isLoading } = useQuery({
+  const {
+    data: partner,
+    isLoading,
+    error: partnerError,
+    refetch: refetchPartner,
+  } = useQuery({
     queryKey: ['ocpi-partners', id],
     queryFn: () => api.get<PartnerDetail>(`/v1/ocpi/partners/${id ?? ''}`),
     enabled: id != null,
@@ -154,6 +160,9 @@ export function RoamingPartnerDetail(): React.JSX.Element {
 
   const {
     data: syncLog,
+    isLoading: syncLoading,
+    isError: syncFailed,
+    refetch: refetchSync,
     page: syncPage,
     totalPages: syncTotalPages,
     setPage: setSyncPage,
@@ -266,8 +275,18 @@ export function RoamingPartnerDetail(): React.JSX.Element {
     },
   });
 
-  if (isLoading || partner == null) {
-    return <LoadingLogo />;
+  if (isLoading) return <LoadingLogo />;
+  if (partner == null) {
+    return (
+      <DetailPage backTo="/roaming/partners" title={t('nav.roaming')}>
+        <ErrorState
+          error={partnerError}
+          onRetry={() => {
+            void refetchPartner();
+          }}
+        />
+      </DetailPage>
+    );
   }
 
   // A suspended partner cannot register: it is resumed, or disconnected first.
@@ -352,8 +371,9 @@ export function RoamingPartnerDetail(): React.JSX.Element {
         <Card>
           <CardContent className="space-y-3 pt-6">
             <p className="text-sm">{t('roaming.partners.tokenIssued')}</p>
-            <div className="rounded-sm bg-muted p-3 text-xs break-all select-all">
-              {issuedToken}
+            <div className="flex items-center gap-2 rounded-sm bg-muted p-3 text-xs">
+              <span className="break-all select-all">{issuedToken}</span>
+              <CopyButton value={issuedToken} />
             </div>
             <p className="text-xs text-muted-foreground">{t('roaming.partners.tokenWarning')}</p>
           </CardContent>
@@ -523,7 +543,11 @@ export function RoamingPartnerDetail(): React.JSX.Element {
           <CardTitle>{t('roaming.partners.syncs')}</CardTitle>
         </CardHeader>
         <CardContent>
-          {syncLog == null || syncLog.length === 0 ? (
+          {syncLoading ? (
+            <LoadingState />
+          ) : syncFailed ? (
+            <ErrorState onRetry={refetchSync} />
+          ) : syncLog == null || syncLog.length === 0 ? (
             <EmptyState>{t('roaming.partners.noSyncLog')}</EmptyState>
           ) : (
             <>

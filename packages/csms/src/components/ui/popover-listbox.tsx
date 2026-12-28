@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { floatingHost, type FloatingHost } from '@/lib/floating-host';
 import { cn } from '@/lib/utils';
 
 /** Space between the field and the list. */
@@ -72,7 +73,7 @@ export const PopoverListbox = React.forwardRef<HTMLUListElement, PopoverListboxP
   ({ anchorRef, className, style, children, ...props }, ref) => {
     const listRef = React.useRef<HTMLUListElement | null>(null);
     const [placement, setPlacement] = React.useState<Placement | null>(null);
-    const [container, setContainer] = React.useState<HTMLElement | null>(null);
+    const [host, setHost] = React.useState<FloatingHost | null>(null);
 
     const setRefs = React.useCallback(
       (el: HTMLUListElement | null) => {
@@ -96,8 +97,8 @@ export const PopoverListbox = React.forwardRef<HTMLUListElement, PopoverListboxP
     }, [anchorRef]);
 
     React.useLayoutEffect(() => {
-      const dialog = anchorRef.current?.closest<HTMLElement>('[role="dialog"]');
-      setContainer(dialog ?? document.body);
+      const anchor = anchorRef.current;
+      if (anchor != null) setHost(floatingHost(anchor, anchor.closest('[role="dialog"]')));
     }, [anchorRef]);
 
     // Every render: the options (and so the list height) may have changed.
@@ -115,16 +116,17 @@ export const PopoverListbox = React.forwardRef<HTMLUListElement, PopoverListboxP
       };
     }, [update]);
 
-    if (container == null) return null;
+    if (host == null) return null;
     return createPortal(
       <ul
         ref={setRefs}
         role="listbox"
         className={cn(
-          'fixed z-50 overflow-auto rounded-md border border-border bg-popover p-1 text-left text-sm font-normal text-popover-foreground shadow-lg',
+          'fixed overflow-auto rounded-md border border-border bg-popover p-1 text-left text-sm font-normal text-popover-foreground shadow-lg',
           className,
         )}
         style={{
+          zIndex: host.layer,
           ...(placement == null
             ? { visibility: 'hidden', top: 0, left: 0 }
             : {
@@ -140,7 +142,7 @@ export const PopoverListbox = React.forwardRef<HTMLUListElement, PopoverListboxP
       >
         {children}
       </ul>,
-      container,
+      host.container,
     );
   },
 );

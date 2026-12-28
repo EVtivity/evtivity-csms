@@ -108,7 +108,7 @@ describe('AccountBillingAddress', () => {
     expect(await screen.findByText('billingAddress.nudge')).toBeTruthy();
   });
 
-  it('saves the trimmed form, blank fields as null', async () => {
+  it('saves the trimmed edited fields, so what an operator changed meanwhile stays', async () => {
     getMock.mockResolvedValue({ billingAddress: EMPTY });
     patchMock.mockResolvedValue({ ...EMPTY, billingStreet: 'Hauptstrasse 1' });
     renderSection();
@@ -122,7 +122,6 @@ describe('AccountBillingAddress', () => {
 
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/portal/driver/billing-address', {
-        ...EMPTY,
         billingStreet: 'Hauptstrasse 1',
       });
     });

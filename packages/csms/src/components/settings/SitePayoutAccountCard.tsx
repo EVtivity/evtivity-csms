@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -65,12 +66,13 @@ const CAPABILITY_VARIANT = {
   unrequested: 'outline',
 } as const;
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export interface SitePayoutAccountCardProps {
   siteId: string;
-  /** Payments are enabled on the site's payment config. */
-  paymentsEnabled: boolean;
+  /**
+   * The site uses its own payment settings; else the company settings apply and the account gets
+   * nothing. Undefined while that is not read yet.
+   */
+  usesOwnSettings: boolean | undefined;
 }
 
 /**
@@ -80,7 +82,7 @@ export interface SitePayoutAccountCardProps {
  */
 export function SitePayoutAccountCard({
   siteId,
-  paymentsEnabled,
+  usesOwnSettings,
 }: SitePayoutAccountCardProps): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -121,7 +123,12 @@ export function SitePayoutAccountCard({
   function onAccountChanged(view: SitePayoutAccount): void {
     queryClient.setQueryData(accountKey, view);
     void queryClient.invalidateQueries({ queryKey: ['all-payment-configs'] });
-    void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'payment-config'] });
+  }
+
+  /** Reads the account again with the settings that hold its id: the card and the field agree. */
+  function reloadAccount(): void {
+    void queryClient.invalidateQueries({ queryKey: accountKey });
+    void queryClient.invalidateQueries({ queryKey: ['all-payment-configs'] });
   }
 
   function showError(title: string, err: unknown): void {
@@ -148,7 +155,7 @@ export function SitePayoutAccountCard({
       }
       setCreateOpen(false);
       showError(t('payments.payoutAccountCreateFailed'), err);
-      void account.refetch();
+      reloadAccount();
     },
   });
 
@@ -167,7 +174,7 @@ export function SitePayoutAccountCard({
     mutationFn: () =>
       api.post<PayoutInvite>(`/v1/sites/${siteId}/payout-account/invite`, { send: 'none' }),
     onSuccess: async (invite) => {
-      void account.refetch();
+      reloadAccount();
       try {
         await copyText(invite.url);
         setManualLink(null);
@@ -180,7 +187,7 @@ export function SitePayoutAccountCard({
       }
     },
     onError: (err) => {
-      void account.refetch();
+      reloadAccount();
       showError(t('payments.payoutAccountLinkFailed'), err);
     },
   });
@@ -190,7 +197,7 @@ export function SitePayoutAccountCard({
       api.post<PayoutInvite>(`/v1/sites/${siteId}/payout-account/invite`, { send: 'email' }),
     onSuccess: (invite) => {
       setEmailOpen(false);
-      void account.refetch();
+      reloadAccount();
       toast({
         title: t('payments.payoutAccountEmailSent', { email: invite.sentTo ?? '' }),
         variant: 'success',
@@ -202,7 +209,7 @@ export function SitePayoutAccountCard({
     },
   });
 
-  const emailError = !EMAIL_PATTERN.test(contactEmail.trim())
+  const emailError = !isEmailAddress(contactEmail.trim())
     ? contactEmail.trim() === ''
       ? t('validation.required')
       : t('validation.email')
@@ -240,6 +247,8 @@ export function SitePayoutAccountCard({
       label={t('payments.payoutAccountEmailContact')}
       disabled={siteContactEmail == null}
       onClick={() => {
+        // The question names the email address of now, not the one this page read before.
+        void site.refetch();
         setEmailOpen(true);
       }}
     />
@@ -255,7 +264,7 @@ export function SitePayoutAccountCard({
 
         {account.isLoading ? (
           <LoadingLogo size="inline" />
-        ) : account.isError || view == null ? (
+        ) : account.isLoadingError || view == null ? (
           <SaveError>{t('payments.payoutAccountLoadFailed')}</SaveError>
         ) : view.accountId == null ? (
           <div className="space-y-3">
@@ -270,7 +279,13 @@ export function SitePayoutAccountCard({
           </div>
         ) : (
           <div className="space-y-4">
-            {paymentsEnabled && view.status !== 'active' && (
+            {usesOwnSettings === false && (
+              <Alert variant="warning">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>{t('payments.payoutAccountNotUsedWarning')}</AlertDescription>
+              </Alert>
+            )}
+            {usesOwnSettings === true && view.status !== 'active' && (
               <Alert variant="warning">
                 <AlertTriangle className="h-4 w-4" />
                 <AlertDescription>{t('payments.payoutAccountNotActiveWarning')}</AlertDescription>
@@ -279,18 +294,23 @@ export function SitePayoutAccountCard({
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs">{view.accountId}</span>
-              <Badge variant={STATUS_VARIANT[stateKey]}>
+              <Badge variant={usesOwnSettings === false ? 'outline' : STATUS_VARIANT[stateKey]}>
                 {t(`payments.payoutAccountStatus.${stateKey}`)}
               </Badge>
+              {usesOwnSettings === false && (
+                <Badge variant="warning">{t('payments.payoutAccountNotUsed')}</Badge>
+              )}
               {view.status === 'action_required' && (
                 <span className="text-muted-foreground">
                   {t('payments.payoutAccountRequirementsDue', { count: requirements.length })}
                 </span>
               )}
             </div>
-            <p className="text-muted-foreground">
-              {t(`payments.payoutAccountStatusHelp.${stateKey}`)}
-            </p>
+            {(usesOwnSettings !== false || stateKey !== 'active') && (
+              <p className="text-muted-foreground">
+                {t(`payments.payoutAccountStatusHelp.${stateKey}`)}
+              </p>
+            )}
             {view.status === 'disabled' && view.details?.disabledReason != null && (
               <p className="text-muted-foreground">
                 {t('payments.payoutAccountDisabledReason', {
@@ -449,10 +469,18 @@ export function SitePayoutAccountCard({
         open={emailOpen}
         onOpenChange={setEmailOpen}
         title={t('payments.payoutAccountEmailContact')}
-        description={t('payments.payoutAccountEmailBody', { email: siteContactEmail ?? '' })}
+        // The email address can be removed while the question is open.
+        description={
+          siteContactEmail != null
+            ? t('payments.payoutAccountEmailBody', { email: siteContactEmail })
+            : t('payments.payoutAccountNoContactEmail')
+        }
+        confirmDisabledReason={
+          siteContactEmail == null ? t('payments.payoutAccountNoContactEmail') : null
+        }
         confirmLabel={t('payments.payoutAccountEmailSend')}
         variant="default"
-        isPending={emailMutation.isPending}
+        isPending={emailMutation.isPending || site.isFetching}
         onConfirm={() => {
           emailMutation.mutate();
           return false;

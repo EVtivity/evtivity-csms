@@ -6,6 +6,7 @@
  * All display formatting functions used across multiple pages and components.
  */
 
+import { minutesBetween, minutesText, secondsText } from '@evtivity/lib/duration-text';
 import { formatCurrencyAmount, formatUnitPrice } from '@evtivity/lib/currency';
 import {
   formatTaxRatePercent,
@@ -134,14 +135,14 @@ export function formatTaxPercent(taxRate: number | string): string {
   return formatTaxRatePercent(Number(taxRate), uiLocale());
 }
 
-/** Format an electricity rate, in major currency units per kWh, with four decimals. */
+/** Format an electricity rate, in major currency units per kWh: four decimals, all six when set. */
 export function formatRatePerKwh(rate: number, currency: string): string {
   try {
     return new Intl.NumberFormat(resolveLocale(uiLocale()), {
       style: 'currency',
       currency,
       minimumFractionDigits: 4,
-      maximumFractionDigits: 4,
+      maximumFractionDigits: 6,
     }).format(rate);
   } catch (err) {
     console.warn(`Format a ${currency} rate failed, using a plain number`, err);
@@ -149,38 +150,21 @@ export function formatRatePerKwh(rate: number, currency: string): string {
   }
 }
 
-/**
- * Format a duration between two timestamps as "Xh Ym" or "Xm".
- * Uses Date.now() when end is null (ongoing session).
- * Returns '-' when start is null.
- */
+/** The time between two timestamps, up to now while the end is open; '-' without a start. */
 export function formatDuration(start: string | null, end: string | null): string {
-  if (start == null) return '-';
-  const startMs = new Date(start).getTime();
-  const endMs = end != null ? new Date(end).getTime() : Date.now();
-  const totalMinutes = Math.round((endMs - startMs) / 60000);
-  if (totalMinutes < 60) return `${String(totalMinutes)}m`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${String(hours)}h ${String(minutes)}m`;
+  const minutes = minutesBetween(start, end ?? new Date());
+  return minutes == null ? '-' : formatDurationMinutes(minutes);
 }
 
-/**
- * Format a duration in minutes as "Xh Ym", "Xh", or "Xm".
- * Omits the minutes portion when it is zero.
- */
 export function formatDurationMinutes(minutes: number): string {
-  if (minutes >= 60) {
-    const h = Math.floor(minutes / 60);
-    const m = minutes % 60;
-    return m > 0 ? `${String(h)}h ${String(m)}m` : `${String(h)}h`;
-  }
-  return `${String(minutes)}m`;
+  return minutesText(minutes, uiLocale());
 }
 
 /** A downtime in minutes: under one minute in seconds, so a short one never reads as none. */
 export function formatDowntime(minutes: number): string {
-  if (minutes > 0 && minutes < 1) return `${String(Math.max(1, Math.round(minutes * 60)))}s`;
+  if (minutes > 0 && minutes < 1) {
+    return secondsText(Math.max(1, Math.round(minutes * 60)), uiLocale());
+  }
   return formatDurationMinutes(Math.round(minutes));
 }
 

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { driverTone, isOpenReservation } from '@evtivity/lib/record-status';
 import { Info } from 'lucide-react';
 import type { ReservationCancelCause } from '@evtivity/lib/reservation-cancel-cause';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -62,27 +63,6 @@ interface ReservationDetailData {
   sessionCurrency?: string | null;
 }
 
-function statusVariant(
-  status: string,
-): 'default' | 'secondary' | 'destructive' | 'outline' | 'info' {
-  switch (status) {
-    case 'scheduled':
-      return 'info';
-    case 'active':
-      return 'default';
-    case 'in_use':
-      return 'default';
-    case 'used':
-      return 'secondary';
-    case 'cancelled':
-      return 'destructive';
-    case 'expired':
-      return 'outline';
-    default:
-      return 'outline';
-  }
-}
-
 export function ReservationDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
@@ -113,7 +93,7 @@ export function ReservationDetail(): React.JSX.Element {
   // Every time of the page in one time zone, the one the reservation counts in.
   const pageTimezone = reservation.siteTimezone ?? timezone;
   const charges = reservation.charges ?? [];
-  const canCancel = reservation.status === 'active' || reservation.status === 'scheduled';
+  const canCancel = isOpenReservation(reservation.status);
 
   const policyWindowMinutes = features?.reservationCancellationWindowMinutes ?? 0;
 
@@ -123,7 +103,7 @@ export function ReservationDetail(): React.JSX.Element {
         title={t('reservationDetail.title')}
         subtitle={<CopyableId id={reservation.id} />}
       >
-        <Badge variant={statusVariant(reservation.status)}>
+        <Badge variant={driverTone('reservation', reservation.status)}>
           {t(`reservations.${reservation.status}`)}
         </Badge>
       </PageHeader>

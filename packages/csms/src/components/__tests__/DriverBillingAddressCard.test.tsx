@@ -118,11 +118,7 @@ describe('DriverBillingAddressCard', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/drivers/drv_1/billing-address', {
         billingName: 'Acme Employee',
-        billingStreet: 'Hauptstrasse 1',
         billingCity: null,
-        billingState: null,
-        billingZip: '10115',
-        billingCountry: 'Germany',
       });
     });
     expect(await screen.findByText('Acme Employee')).toBeTruthy();

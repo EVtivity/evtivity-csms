@@ -11,6 +11,12 @@
         "default": "./dist/index.js"
       }
     },
+    "./reservation-access": {
+      "import": {
+        "types": "./src/reservation-access.ts",
+        "default": "./dist/reservation-access.js"
+      }
+    },
     "./testing": {
       "import": "./src/testing/index.ts"
     }

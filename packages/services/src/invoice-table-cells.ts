@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { minutesText } from '@evtivity/lib/duration-text';
 import { compileAllowedTemplate, createLogger, vatPercentFromFraction } from '@evtivity/lib';
 import {
   describeInvoiceLine,
@@ -36,13 +37,6 @@ export interface InvoiceCellContext {
   labels: InvoiceLabels;
   document: Pick<InvoiceTemplateDocument, 'columns' | 'description'>;
   formatters: InvoiceLineFormatters;
-}
-
-function formatDuration(seconds: number | null | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds)) return '';
-  const minutes = Math.round(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  return hours > 0 ? `${String(hours)}h ${String(minutes % 60)}m` : `${String(minutes)}m`;
 }
 
 const FEE_COMPONENT = {
@@ -134,7 +128,9 @@ export function createInvoiceCellText(
       case 'endTime':
         return session.endedAt != null ? formatters.time(session.endedAt) : '';
       case 'duration':
-        return formatDuration(session.durationSeconds);
+        return session.durationSeconds != null && Number.isFinite(session.durationSeconds)
+          ? minutesText(Math.round(session.durationSeconds / 60), language)
+          : '';
       case 'site':
         return session.siteName ?? '';
       case 'station':

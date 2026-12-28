@@ -181,6 +181,8 @@ export function FactorProofField({
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
+  // The entry was refused and emptied: the form says why, so it is not "missing" until typed again.
+  const [refused, setRefused] = useState(false);
   const [notice, setNotice] = useState('');
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -209,6 +211,7 @@ export function FactorProofField({
 
   useEffect(() => {
     onChangeRef.current(proof);
+    if (proof != null) setRefused(false);
   }, [proof]);
 
   function codeFresh(): boolean {
@@ -245,6 +248,7 @@ export function FactorProofField({
   useEffect(() => {
     if (rejection == null || rejection === handledRejection.current) return;
     handledRejection.current = rejection;
+    setRefused(true);
     setCode('');
     setRecoveryCode('');
     setCredential(null);
@@ -422,7 +426,7 @@ export function FactorProofField({
         className={kind === 'passkey' && credential != null ? 'text-success' : undefined}
       />
       {error !== '' && <SaveError>{error}</SaveError>}
-      {showMissing && proof == null && error === '' && (
+      {showMissing && proof == null && !refused && error === '' && (
         <SaveError>{t('factorProof.confirmFirst')}</SaveError>
       )}
     </div>

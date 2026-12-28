@@ -7,11 +7,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { API_BASE_URL } from '@/lib/config';
+import { isEmailAddress } from '@evtivity/lib/email-address';
+import { wholeNumberError } from '@/lib/field-checks';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { downloadApiFile } from '@/lib/csv-download';
+import { getErrorMessage } from '@/lib/error-message';
 import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDate, formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,7 +54,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useSavedToast } from '@/components/saved-message';
 import { LoadingLogo } from '@/components/loading-logo';
 import { ProgressLine } from '@/components/ui/progress-line';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -146,20 +151,6 @@ const EMPTY_DOWNTIME_FORM: DowntimeForm = {
 
 // -- Helpers --
 
-async function downloadReport(id: string, fileName: string): Promise<void> {
-  const baseUrl = API_BASE_URL;
-  const res = await fetch(`${baseUrl}/v1/reports/${id}/download`, {
-    credentials: 'include',
-  });
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 /** The quarter before the one a date is in. */
 export function lastFullQuarter(now: Date): { quarter: number; year: number } {
   const current = Math.floor(now.getMonth() / 3) + 1;
@@ -172,6 +163,7 @@ export function lastFullQuarter(now: Date): { quarter: number; year: number } {
 
 function EvChartExportSection(): React.JSX.Element {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
   // A report is due for the last full quarter.
@@ -293,9 +285,18 @@ function EvChartExportSection(): React.JSX.Element {
                 variant="outline"
                 className="w-full sm:w-auto"
                 onClick={() => {
-                  void downloadReport(neviReport.id, neviReport.name + '.xlsx').finally(() => {
-                    void queryClient.invalidateQueries({ queryKey: ['audit', 'report_schedule'] });
-                  });
+                  downloadApiFile(
+                    `/v1/reports/${neviReport.id}/download`,
+                    `${neviReport.name}.xlsx`,
+                  )
+                    .catch((err: unknown) => {
+                      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+                    })
+                    .finally(() => {
+                      void queryClient.invalidateQueries({
+                        queryKey: ['audit', 'report_schedule'],
+                      });
+                    });
                 }}
               >
                 {t('common.download')}
@@ -311,6 +312,50 @@ function EvChartExportSection(): React.JSX.Element {
   );
 }
 
+function stationDataForm(existing: StationData | undefined) {
+  return {
+    operatorName: existing?.operatorName ?? '',
+    operatorAddress: existing?.operatorAddress ?? '',
+    operatorPhone: existing?.operatorPhone ?? '',
+    operatorEmail: existing?.operatorEmail ?? '',
+    installationCost: existing?.installationCost != null ? String(existing.installationCost) : '',
+    gridConnectionCost:
+      existing?.gridConnectionCost != null ? String(existing.gridConnectionCost) : '',
+    maintenanceCostAnnual:
+      existing?.maintenanceCostAnnual != null ? String(existing.maintenanceCostAnnual) : '',
+    maintenanceCostYear:
+      existing?.maintenanceCostYear != null ? String(existing.maintenanceCostYear) : '',
+    derType: existing?.derType ?? '',
+    derCapacityKw: existing?.derCapacityKw != null ? String(existing.derCapacityKw) : '',
+    derCapacityKwh: existing?.derCapacityKwh != null ? String(existing.derCapacityKwh) : '',
+    programParticipation: existing?.programParticipation?.join(', ') ?? '',
+  };
+}
+
+function stationDataBody(form: ReturnType<typeof stationDataForm>) {
+  const num = (value: string): number | null => (value !== '' ? Number(value) : null);
+  return {
+    operatorName: form.operatorName || null,
+    operatorAddress: form.operatorAddress || null,
+    operatorPhone: form.operatorPhone || null,
+    operatorEmail: form.operatorEmail.trim() || null,
+    installationCost: num(form.installationCost),
+    gridConnectionCost: num(form.gridConnectionCost),
+    maintenanceCostAnnual: num(form.maintenanceCostAnnual),
+    maintenanceCostYear: num(form.maintenanceCostYear),
+    derType: form.derType || null,
+    derCapacityKw: num(form.derCapacityKw),
+    derCapacityKwh: num(form.derCapacityKwh),
+    programParticipation:
+      form.programParticipation.trim() !== ''
+        ? form.programParticipation
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : null,
+  };
+}
+
 function StationDataSection(): React.JSX.Element {
   const { t } = useTranslation();
   const canWriteNevi = useCanWriteNevi();
@@ -324,18 +369,7 @@ function StationDataSection(): React.JSX.Element {
     pageCount: stationPageCount,
   } = useListPage();
 
-  const [operatorName, setOperatorName] = useState('');
-  const [operatorAddress, setOperatorAddress] = useState('');
-  const [operatorPhone, setOperatorPhone] = useState('');
-  const [operatorEmail, setOperatorEmail] = useState('');
-  const [installationCost, setInstallationCost] = useState('');
-  const [gridConnectionCost, setGridConnectionCost] = useState('');
-  const [maintenanceCostAnnual, setMaintenanceCostAnnual] = useState('');
-  const [maintenanceCostYear, setMaintenanceCostYear] = useState('');
-  const [derType, setDerType] = useState('');
-  const [derCapacityKw, setDerCapacityKw] = useState('');
-  const [derCapacityKwh, setDerCapacityKwh] = useState('');
-  const [programParticipation, setProgramParticipation] = useState('');
+  const [hasSubmitted, setHasSubmitted] = useState(false);
 
   // The stations page on the server at the list page size, so every station is listed.
   const { data: stationsResp } = useQuery({
@@ -363,9 +397,47 @@ function StationDataSection(): React.JSX.Element {
     return map;
   }, [stationDataList]);
 
+  const [form, setForm, , base] = useLoadedValues(
+    stationDataForm(editStation == null ? undefined : stationDataMap.get(editStation.id)),
+    undefined,
+    {
+      recordId: editStation?.id ?? 'closed',
+    },
+  );
+  const {
+    operatorName,
+    operatorAddress,
+    operatorPhone,
+    operatorEmail,
+    installationCost,
+    gridConnectionCost,
+    maintenanceCostAnnual,
+    maintenanceCostYear,
+    derType,
+    derCapacityKw,
+    derCapacityKwh,
+    programParticipation,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setOperatorName = setField('operatorName');
+  const setOperatorAddress = setField('operatorAddress');
+  const setOperatorPhone = setField('operatorPhone');
+  const setOperatorEmail = setField('operatorEmail');
+  const setInstallationCost = setField('installationCost');
+  const setGridConnectionCost = setField('gridConnectionCost');
+  const setMaintenanceCostAnnual = setField('maintenanceCostAnnual');
+  const setMaintenanceCostYear = setField('maintenanceCostYear');
+  const setDerType = setField('derType');
+  const setDerCapacityKw = setField('derCapacityKw');
+  const setDerCapacityKwh = setField('derCapacityKwh');
+  const setProgramParticipation = setField('programParticipation');
+
   const saveMutation = useMutation({
-    mutationFn: (data: { stationId: string; body: Record<string, unknown> }) =>
-      api.put(`/v1/nevi/station-data/${data.stationId}`, data.body),
+    mutationFn: (stationId: string) =>
+      api.put(
+        `/v1/nevi/station-data/${stationId}`,
+        changedFields(stationDataBody(form), stationDataBody(base)),
+      ),
     onSuccess: () => {
       savedToast();
       void queryClient.invalidateQueries({ queryKey: ['nevi-station-data'] });
@@ -374,57 +446,23 @@ function StationDataSection(): React.JSX.Element {
   });
 
   function openEdit(station: NeviStation): void {
-    const existing = stationDataMap.get(station.id);
-    setOperatorName(existing?.operatorName ?? '');
-    setOperatorAddress(existing?.operatorAddress ?? '');
-    setOperatorPhone(existing?.operatorPhone ?? '');
-    setOperatorEmail(existing?.operatorEmail ?? '');
-    setInstallationCost(
-      existing?.installationCost != null ? String(existing.installationCost) : '',
-    );
-    setGridConnectionCost(
-      existing?.gridConnectionCost != null ? String(existing.gridConnectionCost) : '',
-    );
-    setMaintenanceCostAnnual(
-      existing?.maintenanceCostAnnual != null ? String(existing.maintenanceCostAnnual) : '',
-    );
-    setMaintenanceCostYear(
-      existing?.maintenanceCostYear != null ? String(existing.maintenanceCostYear) : '',
-    );
-    setDerType(existing?.derType ?? '');
-    setDerCapacityKw(existing?.derCapacityKw != null ? String(existing.derCapacityKw) : '');
-    setDerCapacityKwh(existing?.derCapacityKwh != null ? String(existing.derCapacityKwh) : '');
-    setProgramParticipation(existing?.programParticipation?.join(', ') ?? '');
     saveMutation.reset();
     setEditStation(station);
+    setHasSubmitted(false);
   }
+
+  const emailError =
+    operatorEmail.trim() !== '' && !isEmailAddress(operatorEmail.trim())
+      ? t('validation.email')
+      : undefined;
+  const yearError =
+    maintenanceCostYear === '' ? undefined : wholeNumberError(t, maintenanceCostYear, 2000, 2100);
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
-    if (editStation == null) return;
-    saveMutation.mutate({
-      stationId: editStation.id,
-      body: {
-        operatorName: operatorName || null,
-        operatorAddress: operatorAddress || null,
-        operatorPhone: operatorPhone || null,
-        operatorEmail: operatorEmail || null,
-        installationCost: installationCost !== '' ? Number(installationCost) : null,
-        gridConnectionCost: gridConnectionCost !== '' ? Number(gridConnectionCost) : null,
-        maintenanceCostAnnual: maintenanceCostAnnual !== '' ? Number(maintenanceCostAnnual) : null,
-        maintenanceCostYear: maintenanceCostYear !== '' ? Number(maintenanceCostYear) : null,
-        derType: derType || null,
-        derCapacityKw: derCapacityKw !== '' ? Number(derCapacityKw) : null,
-        derCapacityKwh: derCapacityKwh !== '' ? Number(derCapacityKwh) : null,
-        programParticipation:
-          programParticipation.trim() !== ''
-            ? programParticipation
-                .split(',')
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : null,
-      },
-    });
+    setHasSubmitted(true);
+    if (editStation == null || emailError != null || yearError != null) return;
+    saveMutation.mutate(editStation.id);
   }
 
   return (
@@ -502,7 +540,7 @@ function StationDataSection(): React.JSX.Element {
                 {t('nevi.editStationData')} - {editStation?.stationId}
               </DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleSave} className="space-y-6">
+            <form onSubmit={handleSave} noValidate className="space-y-6">
               <div className="space-y-3">
                 <SectionHeading title={t('nevi.operatorName')} />
                 <div className="grid gap-3 sm:grid-cols-2 items-start">
@@ -533,7 +571,12 @@ function StationDataSection(): React.JSX.Element {
                       }}
                     />
                   </FormField>
-                  <FormField id="nevi-operator-email" label={t('nevi.operatorEmail')} compact>
+                  <FormField
+                    id="nevi-operator-email"
+                    label={t('nevi.operatorEmail')}
+                    error={hasSubmitted && emailError}
+                    compact
+                  >
                     <Input
                       id="nevi-operator-email"
                       type="email"
@@ -584,6 +627,7 @@ function StationDataSection(): React.JSX.Element {
                   <FormField
                     id="nevi-maintenance-cost-year"
                     label={t('nevi.maintenanceCostYear')}
+                    error={hasSubmitted && yearError}
                     compact
                   >
                     <Input
@@ -663,6 +707,17 @@ function StationDataSection(): React.JSX.Element {
   );
 }
 
+function downtimeForm(record: Downtime, timezone: string): DowntimeForm {
+  return {
+    stationId: record.stationId,
+    evseId: String(record.evseId),
+    reason: record.reason,
+    startedAt: toZonedInput(record.startedAt, timezone),
+    endedAt: toZonedInput(record.endedAt, timezone),
+    notes: record.notes ?? '',
+  };
+}
+
 function ExcludedDowntimeSection(): React.JSX.Element {
   const { t } = useTranslation();
   const canPickStations = useCanPickStations();
@@ -678,7 +733,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [edited, setEdited] = useState<Downtime | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
-  const [form, setForm] = useState<DowntimeForm>(EMPTY_DOWNTIME_FORM);
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const extraParams: Record<string, string> = {};
@@ -691,10 +745,21 @@ function ExcludedDowntimeSection(): React.JSX.Element {
   const {
     data: downtimeRecords,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
   } = usePaginatedQuery<Downtime>('excluded-downtime', '/v1/nevi/excluded-downtime', extraParams);
+
+  // The record as the list holds it now, else as it was opened.
+  const live =
+    edited == null ? null : ((downtimeRecords ?? []).find((r) => r.id === edited.id) ?? edited);
+  const [form, setForm, , base] = useLoadedValues<DowntimeForm>(
+    live == null ? EMPTY_DOWNTIME_FORM : downtimeForm(live, timezone),
+    undefined,
+    { recordId: dialogOpen ? String(edited?.id ?? 'new') : 'closed' },
+  );
 
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post('/v1/nevi/excluded-downtime', body),
@@ -702,7 +767,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
       savedToast();
       void queryClient.invalidateQueries({ queryKey: ['excluded-downtime'] });
       setDialogOpen(false);
-      setForm(EMPTY_DOWNTIME_FORM);
     },
   });
 
@@ -713,7 +777,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['excluded-downtime'] });
       setDialogOpen(false);
       setEdited(null);
-      setForm(EMPTY_DOWNTIME_FORM);
     },
   });
 
@@ -727,7 +790,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
 
   function openCreate(): void {
     setEdited(null);
-    setForm(EMPTY_DOWNTIME_FORM);
     setHasSubmitted(false);
     createMutation.reset();
     updateMutation.reset();
@@ -736,14 +798,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
 
   function openEdit(record: Downtime): void {
     setEdited(record);
-    setForm({
-      stationId: record.stationId,
-      evseId: String(record.evseId),
-      reason: record.reason,
-      startedAt: toZonedInput(record.startedAt, timezone),
-      endedAt: toZonedInput(record.endedAt, timezone),
-      notes: record.notes ?? '',
-    });
     setHasSubmitted(false);
     createMutation.reset();
     updateMutation.reset();
@@ -773,20 +827,19 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(downtimeErrors).length > 0) return;
-    const body: Record<string, unknown> = {
-      stationId: form.stationId,
-      evseId: Number(form.evseId),
-      reason: form.reason,
-      startedAt: zonedInputToIso(form.startedAt, timezone, edited?.startedAt),
+    const toBody = (values: DowntimeForm) => ({
+      stationId: values.stationId,
+      evseId: Number(values.evseId),
+      reason: values.reason,
+      startedAt: zonedInputToIso(values.startedAt, timezone, live?.startedAt),
       endedAt:
-        form.endedAt !== '' ? zonedInputToIso(form.endedAt, timezone, edited?.endedAt) : null,
-      notes: form.notes || null,
-    };
-
+        values.endedAt !== '' ? zonedInputToIso(values.endedAt, timezone, live?.endedAt) : null,
+      notes: values.notes || null,
+    });
     if (edited != null) {
-      updateMutation.mutate({ id: edited.id, body });
+      updateMutation.mutate({ id: edited.id, body: changedFields(toBody(form), toBody(base)) });
     } else {
-      createMutation.mutate(body);
+      createMutation.mutate(toBody(form));
     }
   }
 
@@ -905,6 +958,11 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                   </TableCell>
                 </TableRow>
               ))}
+              {isError && (
+                <TableStateRow colSpan={7}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
+              )}
               {downtimeRecords?.length === 0 && (
                 <TableStateRow colSpan={7}>
                   <EmptyState>{t('nevi.noDowntime')}</EmptyState>
@@ -922,7 +980,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
             if (!open) {
               setDialogOpen(false);
               setEdited(null);
-              setForm(EMPTY_DOWNTIME_FORM);
               setHasSubmitted(false);
             }
           }}
@@ -1013,7 +1070,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                   onClick={() => {
                     setDialogOpen(false);
                     setEdited(null);
-                    setForm(EMPTY_DOWNTIME_FORM);
                   }}
                 />
                 <SaveButton access={canWriteNevi} isPending={activeMutation.isPending} />

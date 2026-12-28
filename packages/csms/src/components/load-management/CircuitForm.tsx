@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { BREAKER_RATING_MAX_AMPS } from '@evtivity/lib/electrical-limits';
 import { useState, useEffect } from 'react';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -16,9 +18,9 @@ import {
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
+import { requiredError, wholeNumberError } from '@/lib/field-checks';
 import { api } from '@/lib/api';
-import { FieldLabel } from './FieldHint';
-import { getErrorMessage } from '@/lib/error-message';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import {
   PANEL_VOLTAGES,
   circuitConductorPhases,
@@ -58,7 +60,7 @@ interface CircuitStatus {
   phaseRotation?: string | null;
   continuousLoadPercent?: number | null;
   continuousLoad?: ContinuousLoadValue | null;
-  stations: { chargingKind?: 'ac' | 'dc' }[];
+  stations: { chargingKind?: 'ac' | 'dc' | null }[];
   unmanagedLoads: unknown[];
 }
 
@@ -105,6 +107,16 @@ interface CircuitFormProps {
   onSaved: () => void;
 }
 
+/** The fields as typed. */
+interface CircuitValues {
+  name: string;
+  breakerRatingAmps: string;
+  phaseConnections: string | null;
+  voltageV: number | null;
+  phaseRotation: string | null;
+  continuousPercent: string;
+}
+
 export function CircuitForm({
   siteId,
   panelId,
@@ -119,35 +131,36 @@ export function CircuitForm({
   const savedToast = useSavedToast();
   const isEdit = circuit != null;
 
-  const [name, setName] = useState('');
-  const [breakerRatingAmps, setBreakerRatingAmps] = useState(40);
-  const [phaseConnections, setPhaseConnections] = useState<string | null>(null);
-  const [voltageV, setVoltageV] = useState<number | null>(null);
-  const [phaseRotation, setPhaseRotation] = useState<string | null>(null);
-  const [continuousPercent, setContinuousPercent] = useState('');
+  // The tab reads its records again every 5 seconds: an edited field stays.
+  const [form, setForm, , base] = useLoadedValues<CircuitValues>(
+    {
+      name: circuit?.name ?? '',
+      breakerRatingAmps: String(circuit?.breakerRatingAmps ?? 40),
+      phaseConnections: circuit?.phaseConnections ?? null,
+      voltageV: circuit?.voltageV ?? null,
+      phaseRotation: circuit?.phaseRotation ?? null,
+      continuousPercent: circuit != null ? continuousLoadInput(circuit) : '',
+    },
+    undefined,
+    { recordId: open ? (circuit?.id ?? 'new') : 'closed' },
+  );
+  const { name, breakerRatingAmps, phaseConnections, voltageV, phaseRotation, continuousPercent } =
+    form;
+  const set = fieldSetter(setForm);
+  const setName = set('name');
+  const setBreakerRatingAmps = set('breakerRatingAmps');
+  const setPhaseConnections = set('phaseConnections');
+  const setVoltageV = set('voltageV');
+  const setPhaseRotation = set('phaseRotation');
+  const setContinuousPercent = set('continuousPercent');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const defaultPercent = useSiteContinuousLoadDefault(siteId);
 
   useEffect(() => {
-    if (open) {
-      if (circuit != null) {
-        setName(circuit.name);
-        setBreakerRatingAmps(circuit.breakerRatingAmps);
-        setPhaseConnections(circuit.phaseConnections ?? null);
-        setVoltageV(circuit.voltageV ?? null);
-        setPhaseRotation(circuit.phaseRotation ?? null);
-        setContinuousPercent(continuousLoadInput(circuit));
-      } else {
-        setName('');
-        setBreakerRatingAmps(40);
-        setPhaseConnections(null);
-        setVoltageV(null);
-        setPhaseRotation(null);
-        setContinuousPercent('');
-      }
-      setHasSubmitted(false);
-    }
-  }, [open, circuit]);
+    if (!open) return;
+    setHasSubmitted(false);
+    mutation.reset();
+  }, [open, circuit?.id]);
 
   // A circuit of a single-phase panel can run below the panel voltage (a
   // 120 V branch of a 240 V split-phase panel).
@@ -157,39 +170,52 @@ export function CircuitForm({
 
   const conductorPhases = circuitConductorPhases(phaseConnections, panelPhases);
   const continuousLoad = continuousLoadOfInput(continuousPercent, defaultPercent);
+  // A text that is no number counts as empty here, so the capacity below never shows NaN.
+  const breakerAmps = Number(breakerRatingAmps) || 0;
   const maxContinuousKw = computeMaxContinuousKw(
-    breakerRatingAmps,
+    breakerAmps,
     usedVoltageV,
     conductorPhases,
     continuousLoad.percent,
   );
   const missedMinimumKw = circuitMinimumKwMissed({
-    breakerRatingAmps,
+    breakerRatingAmps: breakerAmps,
     continuousLoadPercent: continuousLoad.percent,
     usedVoltageV,
     conductorPhases,
     stations: circuit?.stations ?? [],
   });
-  const percentError = continuousLoadError(continuousPercent, t);
   const supply = circuitSupplyLabel(usedVoltageV, conductorPhases);
   // A rotation names three phases, so a circuit on fewer has none.
   const sentPhaseRotation = conductorPhases === 3 ? phaseRotation : null;
 
+  const circuitBody = (values: CircuitValues) => {
+    const phasesUsed = circuitConductorPhases(values.phaseConnections, panelPhases);
+    const usedV = effectiveCircuitVoltageV(values.voltageV, panelVoltageV, panelPhases);
+    const sentVoltageV = usedV === panelVoltageV ? null : usedV;
+    const rotation = phasesUsed === 3 ? values.phaseRotation : null;
+    return {
+      name: values.name,
+      breakerRatingAmps: Number(values.breakerRatingAmps),
+      continuousLoadPercent: continuousLoadValue(values.continuousPercent),
+      // On edit, Auto (null) puts the circuit back on every panel phase.
+      ...(values.phaseConnections != null || isEdit
+        ? { phaseConnections: values.phaseConnections }
+        : {}),
+      // On edit, null puts the circuit back on the panel voltage.
+      ...(sentVoltageV != null || isEdit ? { voltageV: sentVoltageV } : {}),
+      ...(rotation != null || isEdit ? { phaseRotation: rotation } : {}),
+    };
+  };
+
   const mutation = useMutation({
     mutationFn: async () => {
-      const body: Record<string, unknown> = {
-        name,
-        breakerRatingAmps,
-        continuousLoadPercent: continuousLoadValue(continuousPercent),
-      };
-      // On edit, Auto (null) puts the circuit back on every panel phase.
-      if (phaseConnections != null || isEdit) body.phaseConnections = phaseConnections;
-      // On edit, null puts the circuit back on the panel voltage.
-      const sentVoltageV = usedVoltageV === panelVoltageV ? null : usedVoltageV;
-      if (sentVoltageV != null || isEdit) body.voltageV = sentVoltageV;
-      if (sentPhaseRotation != null || isEdit) body.phaseRotation = sentPhaseRotation;
+      const body = circuitBody(form);
       if (isEdit) {
-        return api.patch(`/v1/sites/${siteId}/panels/${panelId}/circuits/${circuit.id}`, body);
+        return api.patch(
+          `/v1/sites/${siteId}/panels/${panelId}/circuits/${circuit.id}`,
+          changedFields(body, circuitBody(base)),
+        );
       }
       return api.post(`/v1/sites/${siteId}/panels/${panelId}/circuits`, body);
     },
@@ -200,10 +226,31 @@ export function CircuitForm({
     },
   });
 
+  function getValidationErrors(): Record<string, string> {
+    const errors: Record<string, string> = {};
+    const nameError = requiredError(t, name);
+    if (nameError != null) errors.name = nameError;
+    const breakerError = wholeNumberError(t, breakerRatingAmps, 1, BREAKER_RATING_MAX_AMPS);
+    if (breakerError != null) errors.breakerRatingAmps = breakerError;
+    const percentError = continuousLoadError(continuousPercent, t);
+    if (percentError != null) errors.continuousLoadPercent = percentError;
+    return errors;
+  }
+
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(mutation, clientErrors, {
+    name,
+    breakerRatingAmps,
+    continuousLoadPercent: continuousPercent,
+    phaseConnections,
+    voltageV,
+    phaseRotation: sentPhaseRotation,
+  });
+
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (percentError != null) return;
+    if (Object.keys(clientErrors).length > 0) return;
     mutation.mutate();
   }
 
@@ -222,27 +269,33 @@ export function CircuitForm({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit}>
           <DialogBody className="grid grid-cols-1 gap-6">
-            <FormField id="circuit-name" label={t('loadManagement.circuitName')}>
+            <FormField
+              id="circuit-name"
+              label={t('loadManagement.circuitName')}
+              error={hasSubmitted && errors.name}
+            >
               <Input
                 id="circuit-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                required
               />
             </FormField>
 
-            <FormField id="circuit-breaker" label={t('loadManagement.breakerRating')}>
+            <FormField
+              id="circuit-breaker"
+              label={t('loadManagement.breakerRating')}
+              error={hasSubmitted && errors.breakerRatingAmps}
+            >
               <Input
                 id="circuit-breaker"
                 type="number"
                 min={1}
                 value={breakerRatingAmps}
                 onChange={(e) => {
-                  setBreakerRatingAmps(Number(e.target.value));
+                  setBreakerRatingAmps(e.target.value);
                 }}
-                required
               />
             </FormField>
 
@@ -251,16 +304,16 @@ export function CircuitForm({
               value={continuousPercent}
               onChange={setContinuousPercent}
               defaultPercent={defaultPercent}
-              error={hasSubmitted ? percentError : null}
+              error={hasSubmitted ? (errors.continuousLoadPercent ?? null) : null}
             />
 
             {circuitVoltages.length > 0 && (
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="circuit-voltage"
-                  label={t('loadManagement.circuitVoltage')}
-                  hint={t('loadManagement.circuitVoltageHint')}
-                />
+              <FormField
+                id="circuit-voltage"
+                label={t('loadManagement.circuitVoltage')}
+                tip={t('loadManagement.circuitVoltageHint')}
+                error={hasSubmitted && errors.voltageV}
+              >
                 <Select
                   id="circuit-voltage"
                   value={voltageV ?? ''}
@@ -273,15 +326,19 @@ export function CircuitForm({
                   </option>
                   {circuitVoltages.map((v) => (
                     <option key={v} value={v}>
-                      {v}V
+                      {v} V
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             )}
 
             {panelPhases === 3 && (
-              <FormField id="phase-connections" label={t('loadManagement.phaseConnections')}>
+              <FormField
+                id="phase-connections"
+                label={t('loadManagement.phaseConnections')}
+                error={hasSubmitted && errors.phaseConnections}
+              >
                 <Select
                   id="phase-connections"
                   value={phaseConnections ?? ''}
@@ -302,12 +359,12 @@ export function CircuitForm({
             )}
 
             {conductorPhases === 3 && (
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="phase-rotation"
-                  label={t('loadManagement.phaseRotation')}
-                  hint={t('loadManagement.phaseRotationHint')}
-                />
+              <FormField
+                id="phase-rotation"
+                label={t('loadManagement.phaseRotation')}
+                tip={t('loadManagement.phaseRotationHint')}
+                error={hasSubmitted && errors.phaseRotation}
+              >
                 <Select
                   id="phase-rotation"
                   value={phaseRotation ?? ''}
@@ -327,7 +384,7 @@ export function CircuitForm({
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             )}
 
             <div className="rounded-md bg-muted p-3">
@@ -336,7 +393,12 @@ export function CircuitForm({
                   label={t('loadManagement.maxContinuousPower')}
                   tip={circuitCapacityFormula(
                     t,
-                    { breakerRatingAmps, voltageV, phaseConnections, continuousLoad },
+                    {
+                      breakerRatingAmps: breakerAmps,
+                      voltageV,
+                      phaseConnections,
+                      continuousLoad,
+                    },
                     { voltageV: panelVoltageV, phases: panelPhases },
                   )}
                 />
@@ -360,9 +422,7 @@ export function CircuitForm({
             )}
           </DialogBody>
 
-          {mutation.isError && (
-            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
-          )}
+          {mutation.isError && <SaveError error={saveError} />}
 
           <DialogFooter>
             <CancelButton onClick={onClose} />

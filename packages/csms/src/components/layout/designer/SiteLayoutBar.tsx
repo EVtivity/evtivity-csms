@@ -20,6 +20,7 @@ import {
   CHARGER_PLACEMENTS,
   chargerMountingOf,
   chargerPlacementOf,
+  type LayoutStationKind,
   type SiteLayoutSettings,
   type SiteType,
 } from '@evtivity/lib/site-layout';
@@ -56,8 +57,8 @@ export function SiteLayoutBar({
   siteType: SiteType;
   /** The settings the drawing uses now (the design's values over the stored ones). */
   settings: SiteLayoutSettings;
-  /** The stations at the site: a change may not leave fewer spots than this. */
-  stations: number;
+  /** The stations at the site: a change may not leave fewer spots than they need. */
+  stations: ReadonlyArray<LayoutStationKind | undefined>;
   onChange: (change: LayoutValueChange) => void;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
@@ -68,7 +69,15 @@ export function SiteLayoutBar({
   const refusalText = (r: LayoutValueRefusal): string => {
     if (r.reason === 'range') return t('layoutDesigner.siteLayout.range', r);
     if (r.reason === 'pairEmpty') return t(`layoutDesigner.siteLayout.pairEmpty.${r.type}`);
-    return t('layoutDesigner.siteLayout.tooFew', { spots: r.spots, stations: r.stations });
+    const tooFew = t('layoutDesigner.siteLayout.tooFew', { count: r.spots, stations: r.stations });
+    // A charger for two spots or more: the number of stations alone does not explain it.
+    if (r.needed <= r.stations) return tooFew;
+    const sentences = [tooFew, t('layoutDesigner.siteLayout.sideBySide')];
+    // Enough spots in all, only split wrongly between the sides: their number says nothing.
+    if (r.needed > r.spots) {
+      sentences.splice(1, 0, t('layoutDesigner.siteLayout.spotsNeeded', { count: r.needed }));
+    }
+    return sentences.join(' ');
   };
   const refusalOf = (change: LayoutValueChange) =>
     layoutValueRefusal(siteType, settings, change, stations);

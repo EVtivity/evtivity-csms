@@ -57,7 +57,7 @@ export function payoutOnboardingReturnUrl(rawToken: string): string {
  * to the site contact (`site.PayoutOnboarding`, fail open). A new link
  * revokes the site's open links, so only the newest works. Throws 404
  * SITE_NOT_FOUND, 409 PAYOUT_ACCOUNT_NOT_READY without a payout account (the
- * operator creates one first), 400 EMAIL_REQUIRED for an email without a
+ * operator creates one first), 400 SITE_CONTACT_EMAIL_REQUIRED for an email without a
  * site contact email.
  */
 export async function createPayoutInvite(
@@ -86,7 +86,7 @@ export async function createPayoutInvite(
   }
   const email = site.contactEmail != null && site.contactEmail !== '' ? site.contactEmail : null;
   if (options.send === 'email' && email == null) {
-    throw new AppError('The site has no contact email address', 400, 'EMAIL_REQUIRED');
+    throw new AppError('The site has no contact email address', 400, 'SITE_CONTACT_EMAIL_REQUIRED');
   }
   const sentTo = options.send === 'email' ? email : null;
 

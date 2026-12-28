@@ -75,7 +75,7 @@ export function StationCertificates({
   const {
     data: certs,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['stations', stationId, 'certificates', page, pageSize],

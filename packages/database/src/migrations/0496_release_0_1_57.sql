@@ -887,3 +887,82 @@ BEGIN
   END IF;
 END $$;
 -- end of guest payment block
+--> statement-breakpoint
+
+-- v0.1.57 RFID card numbers block: a station sends the number without spaces, so a card stored as
+-- printed ("04 A2 B3 C4") never started a charge. A number that another card of the type already
+-- has, in any letter case, stays as it is: an operator decides which of the two is right.
+UPDATE "driver_tokens" t
+SET "id_token" = spaced."plain", "updated_at" = now()
+FROM (
+  SELECT d."id", regexp_replace(d."id_token", '\s', '', 'g') AS "plain",
+         count(*) OVER (
+           PARTITION BY d."token_type", lower(regexp_replace(d."id_token", '\s', '', 'g'))
+         ) AS "same"
+  FROM "driver_tokens" d
+  WHERE d."token_type" IN ('ISO14443', 'ISO15693')
+) spaced
+WHERE t."id" = spaced."id"
+  AND t."id_token" <> spaced."plain"
+  AND spaced."plain" <> ''
+  AND spaced."same" = 1;
+--> statement-breakpoint
+
+-- v0.1.57 positions block: an empty or unreadable coordinate, taken by earlier versions, made the
+-- search for chargers nearby fail for every driver (the query reads the text as a number). So did
+-- a number too large for the column type. Such a position is no position, nor is one off the globe;
+-- a unit has its own check.
+UPDATE "sites" SET "latitude" = NULL, "longitude" = NULL, "updated_at" = now()
+WHERE CASE WHEN "latitude" ~ '^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d{1,2})?\s*$'
+        THEN abs("latitude"::double precision) > 90 ELSE "latitude" IS NOT NULL END
+   OR CASE WHEN "longitude" ~ '^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d{1,2})?\s*$'
+        THEN abs("longitude"::double precision) > 180 ELSE "longitude" IS NOT NULL END;
+--> statement-breakpoint
+UPDATE "charging_stations" SET "latitude" = NULL, "longitude" = NULL, "updated_at" = now()
+WHERE CASE WHEN "latitude" ~ '^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d{1,2})?\s*$'
+        THEN abs("latitude"::double precision) > 90 ELSE "latitude" IS NOT NULL END
+   OR CASE WHEN "longitude" ~ '^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d{1,2})?\s*$'
+        THEN abs("longitude"::double precision) > 180 ELSE "longitude" IS NOT NULL END;
+--> statement-breakpoint
+
+-- v0.1.57 sub-panels block: deleting a panel left its sub-panels with a parent that is gone. They
+-- showed at the top level but could never take a service transformer. The phase connections name
+-- phases of the parent, so they go with it.
+UPDATE "panels" p SET "parent_panel_id" = NULL, "phase_connections" = NULL, "updated_at" = now()
+WHERE p."parent_panel_id" IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM "panels" parent WHERE parent."id" = p."parent_panel_id");
+--> statement-breakpoint
+
+-- v0.1.57 Free Vend switch block: when a site was last switched, so that a station that connects
+-- later gets the template of the switch once. Null for the sites switched before.
+ALTER TABLE "sites" ADD COLUMN IF NOT EXISTS "free_vend_switched_at" timestamp with time zone;
+--> statement-breakpoint
+
+-- v0.1.57 maintenance finish block: the minute job reads the newest command of each online station.
+CREATE INDEX IF NOT EXISTS "idx_maintenance_event_stations_station" ON "maintenance_event_stations" ("station_id", "id");
+--> statement-breakpoint
+
+-- v0.1.57 maintenance start block: set by the last step of a start, so that one that was cut short
+-- runs again. The start wrote its audit row last until now, so the windows with one are done.
+ALTER TABLE "maintenance_events" ADD COLUMN IF NOT EXISTS "start_done_at" timestamp with time zone;
+--> statement-breakpoint
+UPDATE "maintenance_events" e SET "start_done_at" = "started_at"
+WHERE e."start_done_at" IS NULL AND e."started_at" IS NOT NULL
+  AND EXISTS (SELECT 1 FROM "maintenance_event_audit_log" l
+    WHERE l."maintenance_event_id" = e."id" AND l."action" = 'started');
+--> statement-breakpoint
+
+-- v0.1.57 limit check cancel block: a cancel is stored while a Charging Limit Check sends; the
+-- process that runs the check reads it before each test limit.
+ALTER TABLE "station_limit_checks" ADD COLUMN IF NOT EXISTS "cancel_requested_at" timestamp with time zone;
+--> statement-breakpoint
+-- A check also ends when its process stopped, and when a Local Controller took the station over.
+ALTER TABLE "station_limit_checks" DROP CONSTRAINT IF EXISTS "station_limit_checks_incomplete_reason_check";
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_incomplete_reason_check"
+  CHECK ("incomplete_reason" IS NULL OR "incomplete_reason" IN ('session_started', 'station_not_idle', 'station_offline', 'abandoned', 'interrupted', 'controller_zone', 'command_failed'));
+--> statement-breakpoint
+
+-- v0.1.57 reservation cancel reason block: a reservation cancelled for a maintenance window names
+-- it. Stored rows keep `system_cleanup`; no statement of this file uses the new value.
+ALTER TYPE "reservation_cancel_reason" ADD VALUE IF NOT EXISTS 'maintenance';

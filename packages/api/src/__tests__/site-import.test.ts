@@ -105,11 +105,16 @@ describe('Site import/export endpoints - schema validation', () => {
 });
 
 describe('Site import/export endpoints - route registration', () => {
-  it('registers all site import/export routes without error', async () => {
+  it('an import clears the cached station lists, since its rows change stations', async () => {
     const app = Fastify();
+    const tags: unknown[] = [];
+    app.addHook('onRoute', ({ method, url, config }) => {
+      if (method === 'POST' && url === '/sites/import') tags.push(config?.invalidatesCacheTags);
+    });
     await registerAuth(app);
     await app.register(siteRoutes);
     await app.ready();
     await app.close();
+    expect(tags).toEqual([['stations']]);
   });
 });

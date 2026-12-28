@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { Fragment, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
@@ -15,8 +16,7 @@ import { RecordPaymentButton } from '@/components/record-payment-button';
 import { PrintButton } from '@/components/print-button';
 import { VoidButton } from '@/components/void-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
-import { API_BASE_URL } from '@/lib/config';
-import { DriverInvoice, INVOICE_STATUS_VARIANT } from '@/components/driver/DriverInvoicesTab';
+import { DriverInvoice } from '@/components/driver/DriverInvoicesTab';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { downloadApiFile, fetchApiFile } from '@/lib/csv-download';
 import { ApiError } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { invoiceDiscountTotals, isDiscountedLine, lineListNet } from '@/lib/invoice-discount';
@@ -145,23 +146,11 @@ interface InvoiceDetailData {
 const CREDIT_REASON_MAX = 500;
 const PAYMENT_REFERENCE_MAX = 200;
 
-/** The invoice PDF, the same file the Download and Print buttons use. */
+/** The invoice PDF to print, the same file as the Download button saves. */
 async function fetchInvoicePdf(invoice: { id: string }): Promise<Blob> {
-  const res = await fetch(`${API_BASE_URL}/v1/invoices/${invoice.id}/pdf`, {
-    credentials: 'include',
-  });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  const res = await fetchApiFile(`/v1/invoices/${invoice.id}/pdf`);
   // Typed by us, not by the response, so the file never opens as another type.
   return new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
-}
-
-async function downloadInvoicePdf(invoice: { id: string; invoiceNumber: string }): Promise<void> {
-  const blob = await fetchInvoicePdf(invoice);
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `${invoice.invoiceNumber}.pdf`;
-  link.click();
-  URL.revokeObjectURL(link.href);
 }
 
 export function InvoiceDetail(): React.JSX.Element {
@@ -195,7 +184,12 @@ export function InvoiceDetail(): React.JSX.Element {
   const [creditSubmitted, setCreditSubmitted] = useState(false);
   const [recordOpen, setRecordOpen] = useState(false);
 
-  const { data, isLoading, isError, error } = useQuery<InvoiceDetailData>({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    error,
+  } = useQuery<InvoiceDetailData>({
     queryKey: ['invoices', id],
     queryFn: () => api.get<InvoiceDetailData>(`/v1/invoices/${id ?? ''}`),
     enabled: id != null,
@@ -372,9 +366,11 @@ export function InvoiceDetail(): React.JSX.Element {
   }
 
   function handleDownload(): void {
-    void downloadInvoicePdf(invoice).catch((err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
-    });
+    downloadApiFile(`/v1/invoices/${invoice.id}/pdf`, `${invoice.invoiceNumber}.pdf`).catch(
+      (err: unknown) => {
+        toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      },
+    );
   }
 
   function handlePrint(): void {
@@ -411,7 +407,7 @@ export function InvoiceDetail(): React.JSX.Element {
               </EntityLink>
             )
           ) : (
-            '--'
+            '-'
           )}
         </TableCell>
         <TableCell className="text-right">{Number(item.quantity).toString()}</TableCell>
@@ -467,7 +463,7 @@ export function InvoiceDetail(): React.JSX.Element {
         }
         badges={
           <>
-            <Badge variant={INVOICE_STATUS_VARIANT[invoice.status]}>
+            <Badge variant={operatorTone('invoice', invoice.status)}>
               {t(`invoices.status.${invoice.status}`)}
             </Badge>
             {payment.state != null && <PaymentStateBadge state={payment.state} />}
@@ -716,7 +712,7 @@ export function InvoiceDetail(): React.JSX.Element {
                       : invoice.driverId}
                   </EntityLink>
                 ) : (
-                  '--'
+                  '-'
                 )}
               </DescriptionItem>
               {isMemberInvoice && invoice.driverId != null && (
@@ -762,11 +758,11 @@ export function InvoiceDetail(): React.JSX.Element {
                 </DescriptionItem>
               )}
               <DescriptionItem label={t('invoices.issuedAt')}>
-                {invoice.issuedAt != null ? formatDateTime(invoice.issuedAt, timezone) : '--'}
+                {invoice.issuedAt != null ? formatDateTime(invoice.issuedAt, timezone) : '-'}
               </DescriptionItem>
               {!isCreditNote && (
                 <DescriptionItem label={t('invoices.dueAt')}>
-                  {invoice.dueAt != null ? formatDateTime(invoice.dueAt, timezone) : '--'}
+                  {invoice.dueAt != null ? formatDateTime(invoice.dueAt, timezone) : '-'}
                 </DescriptionItem>
               )}
               {creditedInvoice != null && (

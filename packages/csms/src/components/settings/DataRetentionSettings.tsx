@@ -303,7 +303,12 @@ function DataRetentionForm({
 /** Settings > Data Retention: how many days each kind of stored data is kept. */
 export function DataRetentionSettings({ canWrite }: { canWrite: boolean }): React.JSX.Element {
   const { t } = useTranslation();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: DATA_RETENTION_QUERY_KEY,
     queryFn: () => api.get<RetentionValues>('/v1/settings/data-retention'),
     staleTime: 60_000,

@@ -277,7 +277,7 @@ export function ProfilePasskeys(): React.JSX.Element {
   const {
     data: credentials,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: PASSKEYS_KEY,

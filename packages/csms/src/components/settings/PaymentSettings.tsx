@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo } from 'react';
-import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
@@ -41,6 +41,7 @@ import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SideList } from '@/components/ui/side-list';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { InfoNote } from '@/components/ui/info-note';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -111,6 +112,15 @@ interface SiteForm {
   platformFee: string;
 }
 
+/** The site form as the fields of the route. */
+function siteConfigBody(form: SiteForm) {
+  return {
+    payoutAccountId: form.connectedAccountId !== '' ? form.connectedAccountId : null,
+    preAuthAmountCents: parseMajorInputToCents(form.preAuthAmount) ?? 0,
+    platformFeePercent: form.platformFee !== '' ? Number(form.platformFee) : null,
+  };
+}
+
 interface PaymentSettingsProps {
   /** The generic settings (GET /v1/settings), for the prepaid card settings. */
   settings?: Record<string, unknown> | undefined;
@@ -127,6 +137,10 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   const ceilingReachesSites = useRoleCeilingAllows('sites:write');
   const canWriteSiteConfig = canWrite && ceilingReachesSites;
   const canWriteProvider = useHasPermission('settings.payment:write');
+  // The site list and the payment configs of the sites have their own read permissions.
+  const canReadPayments = useHasPermission('payments:read');
+  const canReadSites = useHasPermission('sites:read');
+  const canReadSiteConfigs = canReadPayments && canReadSites;
   // The prepaid and invoice settings are generic settings (settings.system:*).
   const canReadSystemSettings = useHasPermission('settings.system:read');
   const canWriteSystemSettings = useHasPermission('settings.system:write');
@@ -158,7 +172,8 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     enabled: hasAllSiteAccess,
   });
 
-  const { data: siteList } = useQuery({
+  const siteListQuery = useQuery({
+    enabled: canReadSiteConfigs,
     queryKey: ['sites-list-for-payment'],
     queryFn: async () => {
       const first = await api.get<{ data: SiteListItem[]; total: number }>('/v1/sites?limit=100');
@@ -178,10 +193,15 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     },
   });
 
-  const { data: allPaymentConfigs } = useQuery({
+  const siteList = siteListQuery.data;
+
+  const paymentConfigsQuery = useQuery({
     queryKey: ['all-payment-configs'],
     queryFn: () => api.get<SitePaymentConfig[]>('/v1/sites/payment-configs'),
+    enabled: canReadSiteConfigs,
   });
+
+  const allPaymentConfigs = paymentConfigsQuery.data;
 
   const paymentConfigMap = useMemo(() => {
     const map = new Map<string, SitePaymentConfig>();
@@ -193,14 +213,10 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     return map;
   }, [allPaymentConfigs]);
 
-  const { data: selectedSiteConfig, refetch: refetchSiteConfig } = useQuery({
-    queryKey: ['sites', selectedSiteId, 'payment-config'],
-    queryFn: () =>
-      api
-        .get<SitePaymentConfig>(`/v1/sites/${selectedSiteId ?? ''}/payment-config`)
-        .catch(() => null),
-    enabled: selectedSiteId != null,
-  });
+  // Read from the list, which a site can be picked from only once it has answered: a site it
+  // does not hold has no settings, never a read that failed.
+  const selectedSiteConfig =
+    selectedSiteId != null ? paymentConfigMap.get(selectedSiteId) : undefined;
 
   // The site form follows the selected site. A reload of the same site
   // replaces it only while it has no unsaved edits; another site replaces it.
@@ -213,13 +229,13 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     }),
     [selectedSiteConfig, selectedSiteId],
   );
-  const [siteForm, setSiteForm, takeNextSiteLoad] = useLoadedValues<SiteForm>(siteLoaded, () => {
-    setSiteHasSubmitted(false);
-  });
-  if (siteForm.siteId !== siteLoaded.siteId) {
-    setSiteForm(siteLoaded);
-    setSiteHasSubmitted(false);
-  }
+  const [siteForm, setSiteForm, takeNextSiteLoad, siteBase] = useLoadedValues<SiteForm>(
+    siteLoaded,
+    () => {
+      setSiteHasSubmitted(false);
+    },
+    { recordId: selectedSiteId ?? '' },
+  );
   const [siteBaseline, markSiteSaved] = useSavedBaseline(siteLoaded);
   const siteHasUnsavedChanges =
     siteForm.siteId === siteLoaded.siteId &&
@@ -303,23 +319,19 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   const sitePaymentSaveMutation = useMutation({
     mutationFn: (vals: {
       siteId: string;
-      payoutAccountId: string | null;
-      preAuthAmountCents: number;
-      platformFeePercent: number | null;
-      isEnabled: boolean;
+      /** The edited fields; all of them for the first save. */
+      body: Partial<ReturnType<typeof siteConfigBody>>;
+      /** The site had no settings of its own: this save turns them on. */
+      first: boolean;
     }) =>
       api.put<{ holdBelowSessionFee?: boolean; sessionFeeCents?: number }>(
         `/v1/sites/${vals.siteId}/payment-config`,
-        {
-          payoutAccountId: vals.payoutAccountId,
-          preAuthAmountCents: vals.preAuthAmountCents,
-          platformFeePercent: vals.platformFeePercent,
-          isEnabled: vals.isEnabled,
-        },
+        vals.body,
       ),
-    onSuccess: () => {
+    onSuccess: (_saved, { siteId }) => {
       void queryClient.invalidateQueries({ queryKey: ['all-payment-configs'] });
-      void refetchSiteConfig();
+      // The Payout Account card shows the account of this save.
+      void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'payout-account'] });
     },
   });
 
@@ -387,13 +399,14 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     setSiteHasSubmitted(true);
     if (Object.keys(siteErrors).length > 0) return;
     const sent = siteForm;
+    const first = allPaymentConfigs != null && !paymentConfigMap.has(selectedSiteId);
+    const whole = siteConfigBody(sent);
     sitePaymentSaveMutation.mutate(
       {
         siteId: selectedSiteId,
-        payoutAccountId: siteConnectedAccountId !== '' ? siteConnectedAccountId : null,
-        preAuthAmountCents: parseMajorInputToCents(sitePreAuthAmount) ?? 0,
-        platformFeePercent: sitePlatformFee !== '' ? Number(sitePlatformFee) : null,
-        isEnabled: paymentConfigMap.get(selectedSiteId)?.isEnabled ?? true,
+        // A payout account, hold or fee another person changed stays.
+        body: first ? whole : changedFields(whole, siteConfigBody(siteBase)),
+        first,
       },
       {
         onSuccess: () => {
@@ -410,9 +423,19 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
       api.put(`/v1/sites/${vals.siteId}/payment-config`, { isEnabled: vals.isEnabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['all-payment-configs'] });
-      void refetchSiteConfig();
     },
   });
+
+  // A user with access to some sites and no permission of the tabs that are left.
+  if (!hasAllSiteAccess && !canReadSystemSettings && !canReadSiteConfigs) {
+    return (
+      <Card>
+        <CardContent className="p-6">
+          <EmptyState>{t('settings.paymentNothingToRead')}</EmptyState>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Tabs value={paymentSubTab} onValueChange={setPaymentSubTab}>
@@ -438,7 +461,9 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
         {hasAllSiteAccess && (
           <TabsTrigger value="terminals">{t('settings.paymentSubTabTerminals')}</TabsTrigger>
         )}
-        <TabsTrigger value="siteConfigs">{t('settings.paymentSubTabSiteConfigs')}</TabsTrigger>
+        {canReadSiteConfigs && (
+          <TabsTrigger value="siteConfigs">{t('settings.paymentSubTabSiteConfigs')}</TabsTrigger>
+        )}
       </TabsList>
       {hasAllSiteAccess && (
         <TabsContent value="general" className="mt-4 space-y-6">
@@ -614,174 +639,213 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
           <PaymentTerminalSettings />
         </TabsContent>
       )}
-      <TabsContent value="siteConfigs" className="mt-4">
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('settings.paymentSubTabSiteConfigs')}</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="max-h-[400px] overflow-y-auto px-4 pb-4 md:max-h-[600px]">
-                {siteList?.data != null && siteList.data.length > 0 ? (
-                  <SideList
-                    aria-label={t('settings.paymentSubTabSiteConfigs')}
-                    value={selectedSiteId ?? ''}
-                    onChange={setSelectedSiteId}
-                    items={siteList.data.map((site) => ({
-                      value: site.id,
-                      label: site.name,
-                      trailing: (
-                        <ConfirmToggle
-                          checked={paymentConfigMap.get(site.id)?.isEnabled ?? false}
-                          disabled={!canWriteSiteConfig}
-                          aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                          label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                          onCheckedChange={
-                            canWriteSiteConfig
-                              ? (checked) => {
-                                  sitePaymentToggleMutation.mutate({
-                                    siteId: site.id,
-                                    isEnabled: checked,
-                                  });
-                                }
-                              : undefined
-                          }
-                        />
-                      ),
-                    }))}
-                  />
-                ) : (
-                  <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-                    {t('settings.siteConfigsNoSites')}
-                  </p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
+      {canReadSiteConfigs && (
+        <TabsContent value="siteConfigs" className="mt-4">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">
+                  {t('settings.paymentSubTabSiteConfigs')}
+                </CardTitle>
+                <CardDescription>{t('settings.siteOwnPaymentsHelp')}</CardDescription>
+              </CardHeader>
+              <CardContent className="p-0">
+                <div className="max-h-[400px] overflow-y-auto px-4 pb-4 md:max-h-[600px]">
+                  {siteListQuery.isLoading || paymentConfigsQuery.isLoading ? (
+                    <LoadingState />
+                  ) : siteListQuery.isLoadingError || paymentConfigsQuery.isLoadingError ? (
+                    // The switches show the configurations, so the list needs both.
+                    <ErrorState
+                      onRetry={() => {
+                        for (const query of [siteListQuery, paymentConfigsQuery]) {
+                          if (query.isLoadingError) void query.refetch();
+                        }
+                      }}
+                    />
+                  ) : siteList?.data != null && siteList.data.length > 0 ? (
+                    <SideList
+                      aria-label={t('settings.paymentSubTabSiteConfigs')}
+                      value={selectedSiteId ?? ''}
+                      onChange={setSelectedSiteId}
+                      items={siteList.data.map((site) => ({
+                        value: site.id,
+                        label: site.name,
+                        trailing: (
+                          <ConfirmToggle
+                            checked={paymentConfigMap.get(site.id)?.isEnabled ?? false}
+                            disabled={!canWriteSiteConfig}
+                            aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
+                            label={t('settings.sitePaymentsEnabled', { site: site.name })}
+                            offDescription={t('settings.siteOwnPaymentsOffEffect')}
+                            onCheckedChange={
+                              canWriteSiteConfig
+                                ? (checked) => {
+                                    sitePaymentToggleMutation.mutate({
+                                      siteId: site.id,
+                                      isEnabled: checked,
+                                    });
+                                  }
+                                : undefined
+                            }
+                          />
+                        ),
+                      }))}
+                    />
+                  ) : (
+                    <p className="px-2 py-4 text-center text-sm text-muted-foreground">
+                      {t('settings.siteConfigsNoSites')}
+                    </p>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
 
-          <div>
-            {selectedSiteId == null ? (
-              <Card>
-                <CardContent className="p-6 text-center text-muted-foreground">
-                  {t('settings.siteConfigsEmpty')}
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="space-y-6">
-                <SitePayoutAccountCard
-                  siteId={selectedSiteId}
-                  paymentsEnabled={paymentConfigMap.get(selectedSiteId)?.isEnabled ?? false}
-                />
+            <div>
+              {selectedSiteId == null ? (
                 <Card>
-                  <CardHeader>
-                    <CardTitle className="text-base">
-                      {siteList?.data.find((s) => s.id === selectedSiteId)?.name ?? ''}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <form onSubmit={handleSiteSubmit} noValidate className="space-y-4">
-                      <p className="text-sm text-muted-foreground">
-                        {t('settings.siteConfigsDescription')}
-                      </p>
-
-                      <div className="grid gap-4 sm:grid-cols-2 items-start">
-                        <FormField
-                          id="site-connected-account"
-                          label={t('payments.connectedAccountId')}
-                          help={t('payments.connectedAccountHelpManual')}
-                        >
-                          <Input
-                            id="site-connected-account"
-                            disabled={!canWrite}
-                            value={siteConnectedAccountId}
-                            onChange={(e) => {
-                              setSiteConnectedAccountId(e.target.value);
-                              markSiteChanged();
-                            }}
-                            placeholder="acct_..."
-                          />
-                        </FormField>
-
-                        <FormField
-                          id="site-pre-auth"
-                          label={t('settings.stripePreAuthAmount', { currency: currency ?? '...' })}
-                          help={t('settings.stripePreAuthHint')}
-                          error={siteHasSubmitted && siteErrors.preAuthAmountCents}
-                        >
-                          <DecimalInput
-                            id="site-pre-auth"
-                            disabled={!canWrite}
-                            decimalScale={2}
-                            value={sitePreAuthAmount}
-                            onChange={(value) => {
-                              setSitePreAuthAmount(value);
-                              markSiteChanged();
-                            }}
-                          />
-                        </FormField>
-
-                        <FormField
-                          id="site-platform-fee"
-                          label={t('settings.sitePlatformFeeOverride')}
-                          help={t(
-                            hasAllSiteAccess
-                              ? 'settings.sitePlatformFeeHint'
-                              : 'settings.sitePlatformFeeAllSitesOnly',
-                          )}
-                          error={siteHasSubmitted && siteErrors.platformFeePercent}
-                        >
-                          <DecimalInput
-                            id="site-platform-fee"
-                            disabled={!canWrite || !hasAllSiteAccess}
-                            value={sitePlatformFee}
-                            onChange={(value) => {
-                              setSitePlatformFee(value);
-                              markSiteChanged();
-                            }}
-                          />
-                        </FormField>
-                      </div>
-
-                      {canWrite && (
-                        <div className="flex items-center gap-2">
-                          <SaveButton
-                            access={canWriteSiteConfig}
-                            isPending={sitePaymentSaveMutation.isPending}
-                            disabled={!siteHasUnsavedChanges || sitePaymentSaveMutation.isPending}
-                          />
-                          {siteHasUnsavedChanges && (
-                            <p className="text-sm text-muted-foreground">
-                              {t('settings.unsavedChanges')}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                      {sitePaymentSaveMutation.isSuccess && !siteHasUnsavedChanges && (
-                        <SavedMessage>{t('settings.stripeSaved')}</SavedMessage>
-                      )}
-                      {sitePaymentSaveMutation.data?.holdBelowSessionFee === true &&
-                        currency != null &&
-                        !siteHasUnsavedChanges && (
-                          <InfoNote tone="warning" role="alert">
-                            {t('settings.holdBelowSessionFee', {
-                              fee: formatCurrencyAmount(
-                                sitePaymentSaveMutation.data.sessionFeeCents ?? 0,
-                                currency,
-                              ),
-                            })}
-                          </InfoNote>
-                        )}
-                      {sitePaymentSaveMutation.isError && (
-                        <SaveError>{t('settings.stripeSaveFailed')}</SaveError>
-                      )}
-                    </form>
+                  <CardContent className="p-6 text-center text-muted-foreground">
+                    {t('settings.siteConfigsEmpty')}
                   </CardContent>
                 </Card>
-              </div>
-            )}
+              ) : (
+                <div className="space-y-6">
+                  <SitePayoutAccountCard
+                    siteId={selectedSiteId}
+                    usesOwnSettings={
+                      allPaymentConfigs == null
+                        ? undefined
+                        : (paymentConfigMap.get(selectedSiteId)?.isEnabled ?? false)
+                    }
+                  />
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-base">
+                        {siteList?.data.find((s) => s.id === selectedSiteId)?.name ?? ''}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <form onSubmit={handleSiteSubmit} noValidate className="space-y-4">
+                        <p className="text-sm text-muted-foreground">
+                          {t('settings.siteConfigsDescription')}
+                        </p>
+                        {allPaymentConfigs != null &&
+                          paymentConfigMap.get(selectedSiteId)?.isEnabled !== true && (
+                            <InfoNote>
+                              {t(
+                                paymentConfigMap.has(selectedSiteId)
+                                  ? 'settings.siteOwnPaymentsOff'
+                                  : 'settings.siteOwnPaymentsNone',
+                              )}
+                            </InfoNote>
+                          )}
+
+                        <div className="grid gap-4 sm:grid-cols-2 items-start">
+                          <FormField
+                            id="site-connected-account"
+                            label={t('payments.connectedAccountId')}
+                            help={t('payments.connectedAccountHelpManual')}
+                          >
+                            <Input
+                              id="site-connected-account"
+                              disabled={!canWrite}
+                              value={siteConnectedAccountId}
+                              onChange={(e) => {
+                                setSiteConnectedAccountId(e.target.value);
+                                markSiteChanged();
+                              }}
+                              placeholder="acct_..."
+                            />
+                          </FormField>
+
+                          <FormField
+                            id="site-pre-auth"
+                            label={t('settings.stripePreAuthAmount', {
+                              currency: currency ?? '...',
+                            })}
+                            help={t('settings.stripePreAuthHint')}
+                            error={siteHasSubmitted && siteErrors.preAuthAmountCents}
+                          >
+                            <DecimalInput
+                              id="site-pre-auth"
+                              disabled={!canWrite}
+                              decimalScale={2}
+                              value={sitePreAuthAmount}
+                              onChange={(value) => {
+                                setSitePreAuthAmount(value);
+                                markSiteChanged();
+                              }}
+                            />
+                          </FormField>
+
+                          <FormField
+                            id="site-platform-fee"
+                            label={t('settings.sitePlatformFeeOverride')}
+                            help={t(
+                              hasAllSiteAccess
+                                ? 'settings.sitePlatformFeeHint'
+                                : 'settings.sitePlatformFeeAllSitesOnly',
+                            )}
+                            error={siteHasSubmitted && siteErrors.platformFeePercent}
+                          >
+                            <DecimalInput
+                              id="site-platform-fee"
+                              disabled={!canWrite || !hasAllSiteAccess}
+                              value={sitePlatformFee}
+                              onChange={(value) => {
+                                setSitePlatformFee(value);
+                                markSiteChanged();
+                              }}
+                            />
+                          </FormField>
+                        </div>
+
+                        {canWrite && (
+                          <div className="flex items-center gap-2">
+                            <SaveButton
+                              access={canWriteSiteConfig}
+                              isPending={sitePaymentSaveMutation.isPending}
+                              disabled={!siteHasUnsavedChanges || sitePaymentSaveMutation.isPending}
+                            />
+                            {siteHasUnsavedChanges && (
+                              <p className="text-sm text-muted-foreground">
+                                {t('settings.unsavedChanges')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {sitePaymentSaveMutation.isSuccess && !siteHasUnsavedChanges && (
+                          <SavedMessage>
+                            {t(
+                              sitePaymentSaveMutation.variables.first
+                                ? 'settings.siteOwnPaymentsStarted'
+                                : 'settings.stripeSaved',
+                            )}
+                          </SavedMessage>
+                        )}
+                        {sitePaymentSaveMutation.data?.holdBelowSessionFee === true &&
+                          currency != null &&
+                          !siteHasUnsavedChanges && (
+                            <InfoNote tone="warning" role="alert">
+                              {t('settings.holdBelowSessionFee', {
+                                fee: formatCurrencyAmount(
+                                  sitePaymentSaveMutation.data.sessionFeeCents ?? 0,
+                                  currency,
+                                ),
+                              })}
+                            </InfoNote>
+                          )}
+                        {sitePaymentSaveMutation.isError && (
+                          <SaveError>{t('settings.stripeSaveFailed')}</SaveError>
+                        )}
+                      </form>
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      </TabsContent>
+        </TabsContent>
+      )}
     </Tabs>
   );
 }

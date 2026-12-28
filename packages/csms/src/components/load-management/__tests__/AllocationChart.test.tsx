@@ -182,6 +182,15 @@ describe('AllocationChart', () => {
       expect(captured.series?.[0]?.name).toBe('&lt;img src=x onerror=alert(1)&gt;');
     });
     expect(captured.options?.annotations?.yaxis?.[0]?.y).toBe(50);
+    // The axis reaches the site limit line, on a phone too, and one line shows its name.
+    const phone = captured.options?.responsive?.at(-1) as { options: ApexOptions } | undefined;
+    for (const axis of [captured.options?.yaxis, phone?.options.yaxis]) {
+      const { max } = axis as { max: (dataMax: number) => number };
+      expect(max(22)).toBeGreaterThan(50);
+      expect(max(Number.NaN)).toBeGreaterThan(50);
+      expect(max(80)).toBe(80);
+    }
+    expect(captured.options?.legend?.showForSingleSeries).toBe(true);
     const formatter = captured.options?.tooltip?.y as
       | { formatter: (v: number, o: { seriesIndex: number; dataPointIndex: number }) => string }
       | undefined;

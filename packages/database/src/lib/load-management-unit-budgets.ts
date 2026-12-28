@@ -65,8 +65,8 @@ import {
 
 export type UnitLoadBudgetRow = typeof stationUnitLoadBudgets.$inferSelect;
 
-/** A unit budget as the caller sends it: AC in A per phase, DC in kW. */
-export type UnitLoadBudgetInput =
+/** A whole unit budget: AC in A per phase, DC in kW. */
+type UnitLoadBudgetInput =
   | {
       kind: 'ac';
       maxCurrentA: number;
@@ -74,6 +74,21 @@ export type UnitLoadBudgetInput =
       continuousLoadPercent?: number | null;
     }
   | { kind: 'dc'; maxPowerKw: number; continuousLoadPercent?: number | null };
+
+/**
+ * A change of a unit budget. A field left out keeps what the unit holds. On a
+ * unit without a budget, and for a budget of the other kind, the rating is
+ * needed and the phases come from the circuit.
+ */
+export interface UnitLoadBudgetChange {
+  kind?: 'ac' | 'dc' | undefined;
+  maxCurrentA?: number | undefined;
+  /** Null: the phases of the circuit. */
+  phases?: 1 | 3 | null | undefined;
+  maxPowerKw?: number | undefined;
+  /** Null: the default of the site country. */
+  continuousLoadPercent?: number | null | undefined;
+}
 
 /** A unit budget as the audit row and the routes show it. */
 export interface UnitLoadBudgetView {
@@ -255,18 +270,64 @@ function sameBudget(a: UnitLoadBudgetView | null, b: UnitLoadBudgetView): boolea
 }
 
 /**
- * Sets the budget of a unit of a station of the site, under the station row
- * lock the unit writer takes. Refuses a station of another site, a unit of
+ * The whole budget a change leaves, read from the budget stored under the
+ * station row lock. Refuses one that misses its rating or names a field of the
+ * other kind, so a change of a budget somebody removed or replaced meanwhile
+ * never makes one from half a record.
+ */
+function budgetAfterChange(
+  stored: UnitLoadBudgetView | null,
+  change: UnitLoadBudgetChange,
+): UnitLoadBudgetInput {
+  const refuse = (field: string, message: string): never => {
+    throw new LoadTreeValidationError(message, field);
+  };
+  const kind = change.kind ?? stored?.kind;
+  const kept = stored != null && stored.kind === kind ? stored : null;
+  const continuousLoadPercent =
+    change.continuousLoadPercent === undefined
+      ? (stored?.continuousLoadPercent ?? null)
+      : change.continuousLoadPercent;
+  if (kind == null) {
+    return refuse('kind', 'The unit has no budget: a new one needs its kind and its rating');
+  }
+  if (kind === 'ac') {
+    if (change.maxPowerKw !== undefined) {
+      return refuse('maxPowerKw', 'An AC budget takes no maxPowerKw');
+    }
+    const maxCurrentA = change.maxCurrentA ?? kept?.maxCurrentA;
+    if (maxCurrentA == null) return refuse('maxCurrentA', 'An AC budget needs maxCurrentA');
+    const phases = change.phases === undefined ? (kept?.phases ?? null) : change.phases;
+    return {
+      kind,
+      maxCurrentA,
+      phases: phases === 1 || phases === 3 ? phases : null,
+      continuousLoadPercent,
+    };
+  }
+  if (change.maxCurrentA !== undefined) {
+    return refuse('maxCurrentA', 'A DC budget takes no maxCurrentA');
+  }
+  if (change.phases != null) return refuse('phases', 'A DC budget takes no phases');
+  const maxPowerKw = change.maxPowerKw ?? kept?.maxPowerKw;
+  if (maxPowerKw == null) return refuse('maxPowerKw', 'A DC budget needs maxPowerKw');
+  return { kind, maxPowerKw, continuousLoadPercent };
+}
+
+/**
+ * Changes the budget of a unit of a station of the site, under the station row
+ * lock the unit writer takes. A field left out keeps its stored value, and the
+ * rules check the whole budget that results. Refuses a station of another site, a unit of
  * another station, a unit whose EVSEs mix AC and DC and a budget of the other
  * kind; an AC budget without phases takes the circuit's (else refused with
  * LoadTreeValidationError on `phases`). Writing the same budget again changes
  * and audits nothing.
  */
 export async function setUnitLoadBudget(
-  input: { siteId: string; stationId: string; unitId: string; budget: UnitLoadBudgetInput },
+  input: { siteId: string; stationId: string; unitId: string; budget: UnitLoadBudgetChange },
   ctx: LoadTreeWriteContext,
 ): Promise<UnitBudgetWriteResult> {
-  const { siteId, stationId, unitId, budget } = input;
+  const { siteId, stationId, unitId } = input;
   const outcome = await db.transaction(async (tx) => {
     // The site row first, the lock order of every station event and method writer.
     const [site] = await tx
@@ -283,34 +344,41 @@ export async function setUnitLoadBudget(
     if (unitName == null) return { ok: false as const, reason: 'unit_not_found' as const };
     const kind = await unitChargingKind(tx, unitId);
     if (kind === 'mixed') return { ok: false as const, reason: 'mixed_unit' as const };
+    // Read after the station lock: every writer of a unit budget holds it.
+    const [previousRow] = await tx
+      .select()
+      .from(stationUnitLoadBudgets)
+      .where(eq(stationUnitLoadBudgets.unitId, unitId));
+    const previous = previousRow == null ? null : unitLoadBudgetView(previousRow);
+    const budget = budgetAfterChange(previous, input.budget);
     if (kind != null && kind !== budget.kind) {
       return { ok: false as const, reason: 'kind_mismatch' as const };
     }
     assertContinuousLoadPercent(budget.continuousLoadPercent);
     let phases: 1 | 3 | null = null;
     if (budget.kind === 'ac') {
-      if (!(budget.maxCurrentA >= UNIT_BUDGET_MIN_AC_A)) {
-        throw new LoadTreeValidationError(
-          `An AC unit budget is at least ${String(UNIT_BUDGET_MIN_AC_A)} A: 80 percent of it must reach the 6 A an AC session needs`,
-          'maxCurrentA',
-        );
-      }
       const { percent } = continuousLoad(
         budget.continuousLoadPercent,
         await readSiteCountry(siteId, tx),
       );
-      if (continuousRating(budget.maxCurrentA, percent) < UNIT_BUDGET_MIN_CONTINUOUS_AC_A) {
+      if (
+        !(budget.maxCurrentA >= UNIT_BUDGET_MIN_AC_A) ||
+        continuousRating(budget.maxCurrentA, percent) < UNIT_BUDGET_MIN_CONTINUOUS_AC_A
+      ) {
+        const minimumA = Math.max(
+          UNIT_BUDGET_MIN_AC_A,
+          Math.ceil((UNIT_BUDGET_MIN_CONTINUOUS_AC_A * 1000) / percent) / 10,
+        );
         throw new LoadTreeValidationError(
-          `At ${String(percent)} percent an AC unit budget must be at least ${String(
-            Math.ceil((UNIT_BUDGET_MIN_CONTINUOUS_AC_A * 1000) / percent) / 10,
-          )} A to leave the 6 A an AC session needs`,
+          `The Fuse Rating must be at least ${String(minimumA)} A per phase: at a Continuous Load of ${String(percent)} percent the fuse must leave the ${String(UNIT_BUDGET_MIN_CONTINUOUS_AC_A)} A a car needs`,
           'maxCurrentA',
+          { code: 'UNIT_LOAD_BUDGET_TOO_LOW', values: { minimumA, percent } },
         );
       }
       phases = budget.phases ?? (await circuitPhaseDefault(tx, station.circuitId));
       if (phases == null) {
         throw new LoadTreeValidationError(
-          'The station is on no circuit: give the phases of the unit budget',
+          'The station is on no circuit: select the phases of the unit',
           'phases',
         );
       }
@@ -322,11 +390,6 @@ export async function setUnitLoadBudget(
       maxPowerKw: budget.kind === 'dc' ? budget.maxPowerKw.toFixed(2) : null,
       continuousLoadPercent: budget.continuousLoadPercent ?? null,
     };
-    const [previousRow] = await tx
-      .select()
-      .from(stationUnitLoadBudgets)
-      .where(eq(stationUnitLoadBudgets.unitId, unitId));
-    const previous = previousRow == null ? null : unitLoadBudgetView(previousRow);
     const methodChange = await evseModeMethodOnFirstBudget(tx, station, stationId);
     if (methodChange === 'active_session') {
       return { ok: false as const, reason: 'active_session' as const };

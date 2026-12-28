@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { useSavedToast } from '@/components/saved-message';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import type { SimDetailData } from './sim-detail';
@@ -68,7 +69,7 @@ function SimEditFields({
   const savedToast = useSavedToast();
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const loaded = { label: sim.label ?? '', notes: sim.notes ?? '', imsi: sim.imsi ?? '' };
-  const [form, setForm] = useState(loaded);
+  const [form, setForm, , base] = useLoadedValues(loaded, undefined, { recordId: sim.id });
   // The save trims every value, so a value that differs only by spaces is unchanged.
   const dirty =
     form.label.trim() !== loaded.label ||
@@ -76,7 +77,7 @@ function SimEditFields({
     form.imsi.trim() !== loaded.imsi;
 
   const save = useMutation({
-    mutationFn: (body: { label: string | null; notes: string | null; imsi: string | null }) =>
+    mutationFn: (body: { label?: string | null; notes?: string | null; imsi?: string | null }) =>
       api.patch(`/v1/sims/${sim.id}`, body),
     onSuccess: () => {
       savedToast();
@@ -106,7 +107,12 @@ function SimEditFields({
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
     const orNull = (value: string): string | null => (value.trim() === '' ? null : value.trim());
-    save.mutate({ label: orNull(form.label), notes: orNull(form.notes), imsi: orNull(form.imsi) });
+    const toBody = (values: typeof form) => ({
+      label: orNull(values.label),
+      notes: orNull(values.notes),
+      imsi: orNull(values.imsi),
+    });
+    save.mutate(changedFields(toBody(form), toBody(base)));
   }
 
   const fieldMessage = (field: keyof typeof form): string | undefined =>

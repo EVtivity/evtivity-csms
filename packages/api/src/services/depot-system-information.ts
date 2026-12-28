@@ -8,13 +8,13 @@
 // set of queries per call (no per-station loop), so a cycle of 30 seconds per
 // connected system stays cheap. Reads only.
 
+import { vdvConnectorStatus, vdvProcessState } from '@evtivity/lib/charger-status';
 import { client, operatorStationSql } from '@evtivity/database';
 import { mightEnforceKw } from '@evtivity/load-rules/load-limit-might';
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import {
   predictSocTimeline,
   type DepotSnapshot,
-  type OcppProcessState,
   type PointSnapshot,
   type PredictionSnapshot,
   type ProcessSnapshot,
@@ -124,32 +124,6 @@ function readDates<T extends object>(rows: T[], keys: ReadonlyArray<keyof T>): T
     }
   }
   return rows;
-}
-
-const STATE_BY_STATUS: Record<string, OcppProcessState> = {
-  charging: 'Charging',
-  suspended_ev: 'SuspendedEV',
-  suspended_evse: 'SuspendedEVSE',
-  finishing: 'Finishing',
-  preparing: 'Preparing',
-  ev_connected: 'Preparing',
-  occupied: 'Preparing',
-};
-
-/** The VDV 463 status name of a stored connector status. */
-export function vdvConnectorStatus(status: string): string {
-  switch (status) {
-    case 'available':
-      return 'Available';
-    case 'reserved':
-      return 'Reserved';
-    case 'unavailable':
-      return 'Unavailable';
-    case 'faulted':
-      return 'Faulted';
-    default:
-      return 'Occupied';
-  }
 }
 
 function num(value: string | number | null | undefined): number | null {
@@ -492,8 +466,7 @@ export async function readDepotSnapshot(
           allowedKw = allocated;
         }
         const own = departure != null && departure.depot_system_id === depotSystemId;
-        const state: OcppProcessState =
-          (e.statuses ?? []).map((s) => STATE_BY_STATUS[s]).find((s) => s != null) ?? 'Preparing';
+        const state = vdvProcessState(e.statuses ?? []);
         const queued =
           planned != null &&
           currentSlot >= 0 &&

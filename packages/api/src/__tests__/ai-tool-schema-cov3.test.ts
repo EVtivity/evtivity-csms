@@ -52,12 +52,35 @@ describe('cleanSchema', () => {
 });
 
 describe('toStrictSchema', () => {
+  it('makes no strict form of a field that is optional and takes null, at any depth', () => {
+    const field = { type: 'string', nullable: true };
+    const object = (properties: Record<string, unknown>, required: string[] = []) => ({
+      type: 'object',
+      properties,
+      required,
+    });
+    expect(toStrictSchema(object({ site: field }))).toBeNull();
+    expect(toStrictSchema(object({ site: field }, ['site']))).not.toBeNull();
+    expect(toStrictSchema(object({ inner: object({ site: field }) }, ['inner']))).toBeNull();
+    expect(
+      toStrictSchema(object({ phases: { anyOf: [{ type: 'number', nullable: true }] } })),
+    ).toBeNull();
+    // The null a model sends for such a field stays: it means clear.
+    expect(
+      dropStrictNulls(
+        { site: null, name: null },
+        object({ site: field, name: { type: 'string' } }),
+      ),
+    ).toEqual({ site: null });
+  });
+
   it('closes objects, requires every property and makes optional ones nullable', () => {
     expect(
       toStrictSchema({
         type: 'object',
         format: 'ignored',
-        required: ['id'],
+        // A nullable field is strict only when it is required (see below).
+        required: ['id', 'site', 'already'],
         properties: {
           id: { type: 'string', pattern: '^a' },
           status: { type: 'string', enum: ['on', 'off'] },

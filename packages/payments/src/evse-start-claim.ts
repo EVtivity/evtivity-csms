@@ -3,6 +3,11 @@
 
 import { sql } from 'drizzle-orm';
 import { db } from '@evtivity/database';
+import {
+  reservationAccess,
+  type OwnReservation,
+  type ReservationRefusal,
+} from './reservation-access.js';
 
 /**
  * One start per EVSE, the same rule for guests and drivers with an account:
@@ -18,6 +23,7 @@ import { db } from '@evtivity/database';
  */
 
 type Executor = Pick<typeof db, 'execute'>;
+type RecordingTx = Pick<typeof db, 'execute' | 'select'>;
 
 export interface EvseStartPlace {
   stationOcppId: string;
@@ -27,6 +33,8 @@ export interface EvseStartPlace {
   sessionToken?: string;
   /** The driver's own reservation: a guest start recorded after it was made does not count. */
   reservationId?: string;
+  /** The driver who starts; absent for a guest, whom every reservation refuses. */
+  driverId?: string;
   /** The cable-first session this driver start takes over, which does not count. */
   takeOverSessionId?: string;
 }
@@ -101,14 +109,27 @@ export async function evseTaken(tx: Executor, place: EvseStartPlace): Promise<bo
 
 /** Rolls the recording transaction back when another start took the EVSE first. */
 export class EvseTakenError extends Error {
-  constructor() {
-    super('Another start or session has this EVSE');
+  /** The reservation of someone else that took it; null for a start or a session. */
+  constructor(readonly reservation: ReservationRefusal | null = null) {
+    super('Another start, session or reservation has this EVSE');
     this.name = 'EvseTakenError';
   }
 }
 
-/** Locks the EVSE for the caller's transaction and throws `EvseTakenError` when it is taken. */
-export async function takeEvse(tx: Executor, place: EvseStartPlace): Promise<void> {
+/**
+ * Locks the EVSE for the caller's transaction and throws `EvseTakenError` when
+ * it is taken, or when a reservation of someone else keeps it: one made, or
+ * whose Buffer Time began, since the start was let in. Returns the reservation
+ * this start uses, as it is now: the one read before the lock may have been
+ * activated, cancelled or moved.
+ */
+export async function takeEvse(
+  tx: RecordingTx,
+  place: EvseStartPlace,
+): Promise<OwnReservation | null> {
   await lockEvseStarts(tx, place);
   if (await evseTaken(tx, place)) throw new EvseTakenError();
+  const { refusal, own } = await reservationAccess(place, place.driverId ?? null, tx);
+  if (refusal != null) throw new EvseTakenError(refusal);
+  return own;
 }

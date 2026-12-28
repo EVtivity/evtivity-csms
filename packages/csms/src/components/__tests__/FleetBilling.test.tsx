@@ -407,19 +407,8 @@ describe('FleetBillingProfileCard', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/billing-profile', {
         billingContactEmails: ['ap@acme.example', 'cfo@acme.example'],
-        billingLegalName: 'Acme GmbH',
-        billingStreet: 'Hauptstrasse 1',
-        billingCity: 'Berlin',
-        billingState: null,
-        billingZip: '10115',
-        billingCountry: 'DE',
         billingTaxId: null,
-        invoiceLanguage: 'de',
-        einvoiceBuyerReference: null,
-        einvoiceEndpointScheme: null,
-        einvoiceEndpointId: null,
         paymentTermsDays: null,
-        autoInvoice: true,
         invoiceDateMode: 'period_end',
       });
     });
@@ -493,18 +482,7 @@ describe('FleetBillingProfileCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/billing-profile', {
-        billingContactEmails: ['ap@acme.example'],
-        billingLegalName: 'Acme GmbH',
-        billingStreet: null,
-        billingCity: null,
-        billingState: null,
-        billingZip: null,
-        billingCountry: null,
         billingTaxId: 'DE987654321',
-        invoiceLanguage: 'de',
-        einvoiceBuyerReference: null,
-        einvoiceEndpointScheme: null,
-        einvoiceEndpointId: null,
       });
     });
     // Reverse charge is an operator's tax decision.

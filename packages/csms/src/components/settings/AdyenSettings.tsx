@@ -17,7 +17,7 @@ import { SaveButton } from '@/components/save-button';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import {
   OtherWebhookEndpoints,
   PaymentWebhookSetup,
@@ -235,7 +235,7 @@ function AdyenWebhookCard({
             <p className="text-sm text-muted-foreground">
               {t('settings.adyenWebhookNotConfigured')}
             </p>
-          ) : webhook.isError ? (
+          ) : webhook.isLoadingError ? (
             <FieldError>
               {t('settings.adyenWebhookLoadFailed')}
               {providerErrorMessage(webhook.error, t)}
@@ -253,6 +253,19 @@ function AdyenWebhookCard({
       </CardContent>
     </Card>
   );
+}
+
+/** The form as the fields of the route, without the secrets. */
+function adyenBody(form: AdyenForm) {
+  return {
+    environment: form.environment,
+    liveRegion: form.liveRegion,
+    liveUrlPrefix: form.liveUrlPrefix.trim(),
+    clientKey: form.clientKey.trim(),
+    webhookUsername: form.webhookUsername.trim(),
+    authorisationAdjustment: form.authorisationAdjustment,
+    merchantAccount: form.merchantAccount.trim(),
+  };
 }
 
 export function AdyenSettings(): React.JSX.Element {
@@ -336,16 +349,15 @@ export function AdyenSettings(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
+    // The edited fields only: the API keeps the others.
+    const { merchantAccount, ...edited } = changedFields(
+      adyenBody(current),
+      adyenBody(taken.form ?? current),
+    );
     const body: Record<string, unknown> = {
-      environment: current.environment,
-      liveRegion: current.liveRegion,
-      liveUrlPrefix: current.liveUrlPrefix.trim(),
-      clientKey: current.clientKey.trim(),
-      webhookUsername: current.webhookUsername.trim(),
-      authorisationAdjustment: current.authorisationAdjustment,
+      ...edited,
+      ...(merchantAccount != null && merchantAccount !== '' ? { merchantAccount } : {}),
     };
-    if (current.merchantAccount.trim() !== '')
-      body.merchantAccount = current.merchantAccount.trim();
     // Send only the secrets that changed, so an unchanged secret is not
     // re-encrypted and audited. A shown secret emptied by the user clears; a
     // hidden one clears only through its explicit remove (see secretChange).

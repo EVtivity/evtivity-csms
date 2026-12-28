@@ -14,6 +14,7 @@ import {
 import { stationImages } from '@evtivity/database';
 import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { getAuditActor } from '../lib/audit-actor.js';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
 import { zodSchema } from '../lib/zod-schema.js';
 import {
   successResponse,
@@ -83,12 +84,20 @@ const confirmUploadBody = z.object({
   isMainImage: z.boolean().optional(),
 });
 
+const MAX_TAGS = 20;
+
 const updateImageBody = z.object({
   caption: z.string().max(1000).nullish(),
-  tags: z.array(z.string().max(50)).max(20).optional(),
+  tags: z.array(z.string().max(50)).max(MAX_TAGS).optional(),
   isDriverVisible: z.boolean().optional(),
   isMainImage: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
+  base: z
+    .object({ tags: z.array(z.string()).describe('The tags the caller loaded') })
+    .optional()
+    .describe(
+      'What the caller loaded. With it only the tags added to it or removed from it change, so a tag somebody else added meanwhile stays (at most 20 tags are kept). Left out, `tags` replaces the list',
+    ),
 });
 
 const reorderBody = z.object({
@@ -408,15 +417,16 @@ export function stationImageRoutes(app: FastifyInstance): void {
         return existing;
       }
 
-      const [before] = await db
-        .select()
-        .from(stationImages)
-        .where(and(eq(stationImages.id, imageId), eq(stationImages.stationId, id)));
-      const [updated] = await db
-        .update(stationImages)
-        .set(updates)
-        .where(and(eq(stationImages.id, imageId), eq(stationImages.stationId, id)))
-        .returning();
+      const image = and(eq(stationImages.id, imageId), eq(stationImages.stationId, id));
+      const { before, updated } = await db.transaction(async (tx) => {
+        const [stored] = await tx.select().from(stationImages).where(image).for('update');
+        if (stored == null) return { before: null, updated: null };
+        if (body.tags !== undefined && body.base != null) {
+          updates['tags'] = mergeEdits(body.tags, body.base.tags, stored.tags).slice(0, MAX_TAGS);
+        }
+        const [row] = await tx.update(stationImages).set(updates).where(image).returning();
+        return { before: stored, updated: row ?? null };
+      });
 
       if (updated == null) {
         await reply.status(404).send({ error: 'Image not found', code: 'IMAGE_NOT_FOUND' });
@@ -431,7 +441,7 @@ export function stationImageRoutes(app: FastifyInstance): void {
           entityIdSnapshot: String(updated.id),
           action: 'updated',
           ...actor,
-          before: before ?? null,
+          before,
           after: updated,
         },
         db,

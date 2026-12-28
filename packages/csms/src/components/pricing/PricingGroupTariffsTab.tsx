@@ -73,7 +73,7 @@ export function PricingGroupTariffsTab({
   const {
     data: tariffs,
     isLoading: tariffsLoading,
-    isError: tariffsError,
+    isLoadingError: tariffsError,
     refetch: refetchTariffs,
   } = useQuery({
     queryKey: ['tariffs', groupId],

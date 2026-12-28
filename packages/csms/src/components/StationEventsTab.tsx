@@ -42,7 +42,12 @@ export function StationEventsTab({ stationId, timezone }: Props): React.JSX.Elem
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['stations', stationId, 'events', page, limit],
     queryFn: () =>
       api.get<{ data: NotifyEvent[]; total: number }>(

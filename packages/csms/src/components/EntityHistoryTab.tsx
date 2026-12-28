@@ -166,7 +166,12 @@ export function EntityHistoryTab({
       ? `/v1/audit?${typeFilter}&page=${String(page)}&limit=${String(pageSize)}`
       : `/v1/audit/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}?page=${String(page)}&limit=${String(pageSize)}`;
   const listUrl = sortQuery === '' ? auditUrl : `${auditUrl}&${sortQuery}`;
-  const { data, isLoading, isError, refetch } = useQuery<AuditPage>({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery<AuditPage>({
     queryKey: [
       'audit',
       entityType,
@@ -209,7 +214,7 @@ export function EntityHistoryTab({
           void refetch();
         }}
         isEmpty={rows.length === 0}
-        emptyMessage={t('audit.noEntries', 'No audit entries yet')}
+        emptyMessage={t('audit.noHistory')}
       >
         <div className="overflow-x-auto">
           <Table>
@@ -259,7 +264,7 @@ export function EntityHistoryTab({
                     </TableCell>
                   ))}
                   <TableCell className="text-xs text-muted-foreground">
-                    {row.notes != null ? auditNote(t, row.notes) : '--'}
+                    {row.notes != null ? auditNote(t, row.notes) : '-'}
                   </TableCell>
                 </TableRow>
               ))}

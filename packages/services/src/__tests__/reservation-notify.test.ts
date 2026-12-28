@@ -130,6 +130,7 @@ describe('cancelReasonNoticeFlags', () => {
     ['driver_initiated', {}],
     ['operator_manual', {}],
     ['system_cleanup', { notAvailable: true }],
+    ['maintenance', { notAvailable: true }],
   ])('TC-RES-23: explains %s', (reason, flags) => {
     expect(cancelReasonNoticeFlags(reason)).toEqual(flags);
   });

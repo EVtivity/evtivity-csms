@@ -156,7 +156,7 @@ export function StationDisplayMessages({
   const {
     data: messagesResponse,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['display-messages', stationId, page, limit, messagesListSort.params],

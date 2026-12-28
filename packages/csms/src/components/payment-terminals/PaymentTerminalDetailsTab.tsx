@@ -21,8 +21,19 @@ import { useToast } from '@/components/ui/toast';
 import { DisableButton } from '@/components/disable-button';
 import { EnableButton } from '@/components/enable-button';
 import { RemoveButton } from '@/components/remove-button';
+import { CancelButton } from '@/components/cancel-button';
+import { EditButton } from '@/components/edit-button';
 import { SaveButton } from '@/components/save-button';
-import { useLoadedValues } from '@/hooks/use-loaded-values';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogForm,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -30,7 +41,7 @@ import { formatDateTime } from '@/lib/timezone';
 import { PairingFields, type PairingValue } from './PairingFields';
 import { TerminalOnlineStatus } from './PaymentTerminalsTable';
 import { TerminalTestPaymentPanel } from './TerminalTestPaymentPanel';
-import { SavedMessage } from '@/components/saved-message';
+import { useSavedToast } from '@/components/saved-message';
 import {
   PAYMENT_TERMINALS_KEY,
   terminalName,
@@ -46,7 +57,7 @@ interface DetailsTabProps {
   timezone: string;
 }
 
-/** The Details tab: the terminal's fields, its edit form, its pairing and a test payment. */
+/** The Details tab: the terminal's fields with their Edit dialog, its pairing and a test payment. */
 export function PaymentTerminalDetailsTab({
   terminal,
   timezone,
@@ -62,7 +73,6 @@ export function PaymentTerminalDetailsTab({
       <TerminalInfoPanel terminal={terminal} timezone={timezone} />
       <TerminalPairingPanel terminal={terminal} canPair={canPair} />
       {canPay && <TerminalTestPaymentPanel terminal={terminal} />}
-      {canWrite && <TerminalEditPanel terminal={terminal} />}
     </>
   );
 }
@@ -75,6 +85,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
   const canWrite = useHasPermission('paymentTerminals:write');
   const [statusOpen, setStatusOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const active = terminal.status === 'active';
   const na = t('common.na');
 
@@ -119,6 +130,13 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
       actions={
         canWrite ? (
           <div className="flex flex-wrap gap-2">
+            <EditButton
+              access="paymentTerminals:write"
+              label={t('common.edit')}
+              onClick={() => {
+                setEditOpen(true);
+              }}
+            />
             {active ? (
               <DisableButton
                 access={canWrite}
@@ -231,6 +249,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
       >
         {remove.isError && <SaveError error={remove.error} data-testid="terminal-delete-error" />}
       </ConfirmDialog>
+      <TerminalEditDialog terminal={terminal} open={editOpen} onOpenChange={setEditOpen} />
     </TabPanel>
   );
 }
@@ -387,9 +406,43 @@ function TerminalPairingPanel({
 }
 
 /** Label, vendor, model and serial number; the site of an unpaired terminal for all-site users. */
-function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.JSX.Element {
+function TerminalEditDialog({
+  terminal,
+  open,
+  onOpenChange,
+}: {
+  terminal: PaymentTerminal;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent scrollable className="max-w-[95vw] md:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t('paymentTerminals.detail.editTitle')}</DialogTitle>
+        </DialogHeader>
+        <TerminalEditFields
+          terminal={terminal}
+          onClose={() => {
+            onOpenChange(false);
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TerminalEditFields({
+  terminal,
+  onClose,
+}: {
+  terminal: PaymentTerminal;
+  onClose: () => void;
+}): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const savedToast = useSavedToast();
   const allSites = useHasAllSiteAccess();
   const canMoveSite = allSites && terminal.stationId == null;
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -400,9 +453,7 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
     serialNumber: terminal.serialNumber ?? '',
     siteId: terminal.siteId ?? '',
   };
-  const [form, setForm] = useLoadedValues(loaded, () => {
-    setHasSubmitted(false);
-  });
+  const [form, setForm, , base] = useLoadedValues(loaded, undefined, { recordId: terminal.id });
   const dirty = (Object.keys(loaded) as (keyof typeof loaded)[]).some(
     (key) => form[key].trim() !== loaded[key],
   );
@@ -411,15 +462,10 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
     mutationFn: (body: Record<string, unknown>) =>
       api.patch<PaymentTerminal>(`/v1/payment-terminals/${terminal.id}`, body),
     onSuccess: () => {
-      setForm((current) => ({
-        label: current.label.trim(),
-        vendor: current.vendor.trim(),
-        model: current.model.trim(),
-        serialNumber: current.serialNumber.trim(),
-        siteId: current.siteId,
-      }));
+      savedToast();
       void queryClient.invalidateQueries({ queryKey: PAYMENT_TERMINALS_KEY });
       void queryClient.invalidateQueries({ queryKey: ['audit', 'payment_terminal'] });
+      onClose();
     },
   });
 
@@ -440,14 +486,14 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0 || !dirty) return;
     const value = (text: string): string | null => (text.trim() === '' ? null : text.trim());
-    const body: Record<string, unknown> = {
-      label: value(form.label),
-      vendor: value(form.vendor),
-      model: value(form.model),
-      serialNumber: value(form.serialNumber),
-    };
-    if (canMoveSite && form.siteId !== loaded.siteId) body.siteId = value(form.siteId);
-    save.mutate(body);
+    const toBody = (values: typeof form) => ({
+      label: value(values.label),
+      vendor: value(values.vendor),
+      model: value(values.model),
+      serialNumber: value(values.serialNumber),
+      ...(canMoveSite ? { siteId: value(values.siteId) } : {}),
+    });
+    save.mutate(changedFields(toBody(form), toBody(base)));
   }
 
   const textField = (
@@ -474,8 +520,8 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
   );
 
   return (
-    <TabPanel title={t('paymentTerminals.detail.editTitle')}>
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+    <DialogForm onSubmit={handleSubmit}>
+      <DialogBody className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2 items-start">
           {textField('label', 'paymentTerminals.fields.label')}
           {textField('vendor', 'paymentTerminals.fields.vendor')}
@@ -504,16 +550,15 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
           )}
         </div>
         {save.isError && <SaveError error={save.error} />}
-        <div className="flex flex-wrap items-center justify-end gap-4">
-          {save.isSuccess && !dirty && <SavedMessage />}
-          {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}
-          <SaveButton
-            access="paymentTerminals:write"
-            isPending={save.isPending}
-            disabled={save.isPending || !dirty}
-          />
-        </div>
-      </form>
-    </TabPanel>
+      </DialogBody>
+      <DialogFooter>
+        <CancelButton onClick={onClose} />
+        <SaveButton
+          access="paymentTerminals:write"
+          isPending={save.isPending}
+          disabled={save.isPending || !dirty}
+        />
+      </DialogFooter>
+    </DialogForm>
   );
 }

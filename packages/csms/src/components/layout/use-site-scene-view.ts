@@ -18,11 +18,8 @@ import {
   usesDepotSpots,
   usesFreePositions,
 } from '@evtivity/lib/site-layout';
-import {
-  resolveCssColor,
-  stationDisplayState,
-  stationStateColor,
-} from '@/lib/station-display-state';
+import { stationDisplayState, stationStateColor } from '@evtivity/lib/charger-status';
+import { resolveCssColor } from '@/lib/css-color';
 import type { SceneStation } from './site-layout-scene-types';
 import type { LayoutStation } from './StationCard';
 import {

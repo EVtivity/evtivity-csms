@@ -704,7 +704,18 @@ export function designTemplate(
         const z0 = -ISLAND_M - 0.5;
         const z1 = coreZ + STAIR_CORE.depthM + 1;
         b.box('paved_area', -4, z0, x1 + 4, z1 - z0, { appearance: GARAGE_CONCRETE });
-        b.line('wall', [pt(-4, z0), pt(x1, z0), pt(x1, z1), pt(-4, z1), pt(-4, z0)], 0.3, {
+        // Open where the ramps leave the level.
+        const wall = roof
+          ? [pt(-4, z0), pt(x1, z0), pt(x1, z1), pt(-4, z1), pt(-4, z0)]
+          : [
+              pt(rampX + 2 * GARAGE_RAMP.laneOneWayM, z1),
+              pt(x1, z1),
+              pt(x1, z0),
+              pt(-4, z0),
+              pt(-4, z1),
+              pt(rampX, z1),
+            ];
+        b.line('wall', wall, 0.3, {
           heightM: type === 'underground_garage' ? 2.8 : 1.067,
           appearance: GARAGE_CONCRETE,
         });

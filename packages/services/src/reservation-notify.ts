@@ -107,6 +107,7 @@ export function cancelReasonNoticeFlags(reason: string): Record<string, boolean>
     case 'not_confirmed':
       return { stationNoResponse: true };
     case 'not_available':
+    case 'maintenance':
       return { notAvailable: true };
     default:
       return {};

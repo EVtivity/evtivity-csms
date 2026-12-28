@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ListPageHeader } from '@/components/ui/list-page-header';
@@ -21,15 +20,18 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUserTimezone } from '@/lib/timezone';
+
+const FILTER_KEYS = ['status'] as const;
 
 export function Drivers(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
-  const [filterStatus, setFilterStatus] = useState('');
+  const urlFilters = useUrlFilters(FILTER_KEYS);
   const listSort = useListSort(DRIVER_SORT_KEYS);
 
   const listSearch = useUrlSearch();
@@ -37,6 +39,8 @@ export function Drivers(): React.JSX.Element {
     total: listTotal,
     data: drivers,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -46,7 +50,7 @@ export function Drivers(): React.JSX.Element {
     'drivers',
     '/v1/drivers',
     {
-      status: filterStatus,
+      status: urlFilters.values.status,
       ...listSort.params,
     },
     { search: listSearch },
@@ -84,9 +88,9 @@ export function Drivers(): React.JSX.Element {
           <FormField id="field-common-status" label={t('common.status')} as="custom">
             <Select
               aria-label={t('common.status')}
-              value={filterStatus}
+              value={urlFilters.values.status}
               onChange={(e) => {
-                setFilterStatus(e.target.value);
+                urlFilters.set({ status: e.target.value });
               }}
             >
               <option value="">{t('drivers.allStatuses')}</option>
@@ -95,7 +99,7 @@ export function Drivers(): React.JSX.Element {
             </Select>
           </FormField>
         );
-        const activeFilterCount = filterStatus !== '' ? 1 : 0;
+        const activeFilterCount = urlFilters.values.status !== '' ? 1 : 0;
         const columnsToggle = (
           <ColumnVisibilityToggle
             tableKey="drivers"
@@ -113,7 +117,7 @@ export function Drivers(): React.JSX.Element {
                 filters={filters}
                 activeCount={activeFilterCount}
                 onClearAll={() => {
-                  setFilterStatus('');
+                  urlFilters.clear();
                 }}
                 columns={columnsToggle}
                 gridClassName="md:grid-cols-2"
@@ -132,6 +136,8 @@ export function Drivers(): React.JSX.Element {
             onPageChange={setPage}
             timezone={timezone}
             isLoading={isLoading}
+            isError={isError}
+            onRetry={refetch}
             visibility={visibility}
             sort={listSort}
           />

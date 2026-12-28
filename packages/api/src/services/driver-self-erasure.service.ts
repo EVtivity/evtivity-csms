@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES, statusGroupSql } from '@evtivity/lib/record-status';
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   chargingSessions,
@@ -52,7 +53,7 @@ export const SELF_ERASURE_REFUSALS: Record<
 };
 
 // Captured money settles a record; anything else of a session or a reservation fee is still owed.
-const SETTLED_PAYMENT = sql.raw(`('captured', 'partially_refunded', 'refunded')`);
+const SETTLED_PAYMENT = sql.raw(`(${statusGroupSql(COLLECTED_PAYMENT_STATUSES)})`);
 
 /**
  * Money the driver owes that no issued invoice or open hold covers yet:

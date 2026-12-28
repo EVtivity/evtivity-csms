@@ -6,8 +6,15 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { BrowserRouter } from 'react-router';
 import { Table, TableHeader, TableRow } from '@/components/ui/table';
+import { HelpTip } from '@/components/ui/help-tip';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+
+const SOURCES: Record<string, string> = import.meta.glob(['../../**/*.tsx', '!**/__tests__/**'], {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -90,5 +97,39 @@ describe('SortableTableHead', () => {
     const headers = screen.getAllByRole('columnheader');
     expect(headers[0]?.getAttribute('aria-sort')).toBeNull();
     expect(headers[1]?.getAttribute('aria-sort')).toBe('ascending');
+  });
+
+  it('shows the help sign beside the sort button, so a click on it does not sort', () => {
+    const toggle = vi.fn();
+    render(
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <SortableTableHead
+              sortKey="name"
+              sort={{ sort: null, order: 'asc', toggle }}
+              help={<HelpTip content="What it means" />}
+            >
+              Name
+            </SortableTableHead>
+          </TableRow>
+        </TableHeader>
+      </Table>,
+    );
+    fireEvent.click(screen.getByRole('img', { name: 'What it means' }));
+    expect(toggle).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Name, common.sortAscending' }));
+    expect(toggle).toHaveBeenCalledOnce();
+  });
+
+  it('never holds a help sign in its label (use the help prop)', () => {
+    const heads = Object.entries(SOURCES).flatMap(([file, source]) =>
+      [...source.matchAll(/<SortableTableHead\b[^]*?<\/SortableTableHead>/g)].map(
+        ([head]) => [file, head] as const,
+      ),
+    );
+    expect(heads.length).toBeGreaterThan(50);
+    const wrong = heads.filter(([, h]) => /Tip\b|Tooltip\b/.test(h) && !/\shelp=\{/.test(h));
+    expect(wrong).toEqual([]);
   });
 });

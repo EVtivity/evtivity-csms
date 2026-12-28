@@ -39,7 +39,12 @@ export function LegalDocumentVersion(): React.JSX.Element {
   const valid =
     (isSystemLegalDocumentKey(key) || isValidLegalDocumentKey(key)) && /^[1-9][0-9]*$/.test(number);
   const path = `/v1/legal-documents/${encodeURIComponent(key)}`;
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, key, 'versions', number],
     queryFn: () => api.get<LegalVersionDetail>(`${path}/versions/${number}`),
     enabled: valid,

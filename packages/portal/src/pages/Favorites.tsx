@@ -40,7 +40,7 @@ export function Favorites(): React.JSX.Element {
   const {
     data: favorites,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['portal-favorites'],

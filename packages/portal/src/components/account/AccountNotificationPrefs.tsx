@@ -1,13 +1,15 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { InfoNote } from '@/components/ui/info-note';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SavedMessage } from '@/components/saved-message';
@@ -21,6 +23,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { SaveError } from '@/components/ui/field-error';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 
 // Notification preferences per event and channel (discussion 56). The operator
 // decides first: an event it turned off is not listed, a mandatory one is shown
@@ -50,32 +53,49 @@ export interface NotificationPreferences {
 }
 
 const PATH = '/v1/portal/driver/notification-preferences';
+const QUERY_KEY = ['portal-notification-preferences'] as const;
+
+/** The choices of the driver: event type, then channel. */
+type Choices = Record<string, Record<Channel, boolean>>;
+
+function toChoices(prefs: NotificationPreferences | undefined): Choices {
+  return Object.fromEntries(
+    (prefs?.events ?? []).map((e) => [e.eventType, { email: e.email.enabled, sms: e.sms.enabled }]),
+  );
+}
 
 export function AccountNotificationPrefs(): React.JSX.Element {
   const { t } = useTranslation();
-  const [loaded, setLoaded] = useState<NotificationPreferences | null>(null);
-  const [events, setEvents] = useState<PreferenceEvent[]>([]);
+  const queryClient = useQueryClient();
+  const driverId = useAuth((s) => s.driver?.id ?? '');
+  const query = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: () => api.get<NotificationPreferences>(PATH),
+  });
+  const loaded = query.data;
+  // The app changes the same settings: a choice nobody touched here follows them.
+  const [choices, setChoices, takeNextLoad, base] = useLoadedValues(toChoices(loaded), undefined, {
+    recordId: driverId,
+  });
   const [switchTouched, setSwitchTouched] = useState<Partial<Record<Channel, boolean>>>({});
-  const [msg, setMsg] = useState('');
   const [saveResult, setSaveResult] = useState<
     { kind: 'success' } | { kind: 'error'; text: string } | null
   >(null);
   const [loading, setLoading] = useState(false);
 
-  function take(prefs: NotificationPreferences): void {
-    setLoaded(prefs);
-    setEvents(prefs.events);
-    setSwitchTouched({});
-  }
-
-  useEffect(() => {
-    void api
-      .get<NotificationPreferences>(PATH)
-      .then(take)
-      .catch((err: unknown) => {
-        setMsg(getErrorMessage(err, t, 'profile.preferencesFailed'));
-      });
-  }, [t]);
+  // What the operator offers comes from the server, what the driver chose from the form.
+  const events = useMemo(
+    () =>
+      (loaded?.events ?? []).map((e): PreferenceEvent => {
+        const chosen = choices[e.eventType];
+        const cell = (channel: Channel): ChannelState =>
+          chosen == null || e[channel].mandatory
+            ? e[channel]
+            : { ...e[channel], enabled: chosen[channel] };
+        return { ...e, email: cell('email'), sms: cell('sms') };
+      }),
+    [loaded, choices],
+  );
 
   const channels = PORTAL_CHANNELS.filter((channel) => loaded?.channels[channel] === true);
 
@@ -88,20 +108,23 @@ export function AccountNotificationPrefs(): React.JSX.Element {
     return { checked: on === optional.length, indeterminate: on > 0 && on < optional.length };
   }
 
-  function setAll(channel: Channel, enabled: boolean): void {
-    setSwitchTouched((prev) => ({ ...prev, [channel]: enabled }));
-    setEvents((prev) =>
-      prev.map((e) => (e[channel].mandatory ? e : { ...e, [channel]: { ...e[channel], enabled } })),
-    );
+  function choose(eventTypes: string[], channel: Channel, enabled: boolean): void {
+    setChoices((prev) => {
+      const next = { ...prev };
+      for (const eventType of eventTypes) {
+        const cells = next[eventType];
+        if (cells != null) next[eventType] = { ...cells, [channel]: enabled };
+      }
+      return next;
+    });
   }
 
-  function setOne(eventType: string, channel: Channel, enabled: boolean): void {
-    setEvents((prev) =>
-      prev.map((e) =>
-        e.eventType === eventType && !e[channel].mandatory
-          ? { ...e, [channel]: { ...e[channel], enabled } }
-          : e,
-      ),
+  function setAll(channel: Channel, enabled: boolean): void {
+    setSwitchTouched((prev) => ({ ...prev, [channel]: enabled }));
+    choose(
+      events.filter((e) => !e[channel].mandatory).map((e) => e.eventType),
+      channel,
+      enabled,
     );
   }
 
@@ -120,17 +143,18 @@ export function AccountNotificationPrefs(): React.JSX.Element {
   async function handleSave(e: React.SyntheticEvent): Promise<void> {
     e.preventDefault();
     if (loaded == null) return;
-    setMsg('');
     setSaveResult(null);
     setLoading(true);
     try {
-      const before = new Map(loaded.events.map((ev) => [ev.eventType, ev]));
       const changes: Array<{ eventType: string; channel: Channel; enabled: boolean }> = [];
       for (const ev of events) {
         for (const channel of channels) {
           if (ev[channel].mandatory) continue;
-          if (before.get(ev.eventType)?.[channel].enabled !== ev[channel].enabled) {
-            changes.push({ eventType: ev.eventType, channel, enabled: ev[channel].enabled });
+          const { enabled } = ev[channel];
+          // The switch of the channel sets every event, so one set back after it is sent as well.
+          const switched = switchTouched[channel] != null && switchTouched[channel] !== enabled;
+          if (switched || base[ev.eventType]?.[channel] !== enabled) {
+            changes.push({ eventType: ev.eventType, channel, enabled });
           }
         }
       }
@@ -139,7 +163,9 @@ export function AccountNotificationPrefs(): React.JSX.Element {
       if (switchTouched.sms != null) body['smsEnabled'] = switchTouched.sms;
       if (changes.length > 0) body['events'] = changes;
       const saved = await api.put<NotificationPreferences>(PATH, body);
-      take(saved);
+      takeNextLoad(choices);
+      queryClient.setQueryData(QUERY_KEY, saved);
+      setSwitchTouched({});
       setSaveResult({ kind: 'success' });
     } catch (err) {
       setSaveResult({ kind: 'error', text: getErrorMessage(err, t, 'profile.preferencesFailed') });
@@ -152,8 +178,10 @@ export function AccountNotificationPrefs(): React.JSX.Element {
   const eventLabel = (eventType: string): string => t(`notificationPrefs.events.${eventType}`);
 
   return (
-    <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-      {msg !== '' && <SaveError>{msg}</SaveError>}
+    <form noValidate onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      {query.isLoadingError && (
+        <SaveError>{getErrorMessage(query.error, t, 'profile.preferencesFailed')}</SaveError>
+      )}
       {loaded != null && channels.length === 0 && (
         <InfoNote>{t('notificationPrefs.noChannels')}</InfoNote>
       )}
@@ -224,7 +252,7 @@ export function AccountNotificationPrefs(): React.JSX.Element {
                               checked={state.enabled}
                               disabled={state.mandatory}
                               onChange={(e) => {
-                                setOne(ev.eventType, channel, e.target.checked);
+                                choose([ev.eventType], channel, e.target.checked);
                               }}
                             />
                             {state.mandatory && (

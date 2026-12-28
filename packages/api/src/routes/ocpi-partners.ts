@@ -30,7 +30,7 @@ import {
   errorWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { isPrivateUrl, encryptString, OCPI_PULL_MODULES } from '@evtivity/lib';
+import { AppError, isPrivateUrl, encryptString, OCPI_PULL_MODULES } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { OCPI_ROLE_NAMES, roleNamesOf } from '@evtivity/lib/ocpi-roles';
 import { config as apiConfig } from '../lib/config.js';
@@ -38,6 +38,7 @@ import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
 import { ocpiPartnerListSort } from '../lib/sorts/ocpi-partner-list-sort.js';
 import { ocpiSyncLogListSort } from '../lib/sorts/ocpi-sync-log-list-sort.js';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
 import { containsPattern } from '../lib/like-pattern.js';
 
 const approvedRolesField = z
@@ -230,6 +231,12 @@ const createPartnerBody = z.object({
 const updatePartnerBody = z.object({
   name: z.string().min(1).max(255).optional(),
   approvedRoles: approvedRolesField.optional(),
+  base: z
+    .object({ approvedRoles: approvedRolesField.describe('The approved roles the caller loaded') })
+    .optional()
+    .describe(
+      'What the caller loaded. With it only the roles added to it or removed from it change, so a role somebody else approved or withdrew meanwhile stays. Left out, `approvedRoles` replaces the list',
+    ),
   status: z
     .enum(['pending', 'connected', 'suspended', 'disconnected'])
     .optional()
@@ -275,8 +282,11 @@ const registrationTokenResponse = z
   .loose();
 
 /** Whether the partner holds an active credentials token we issued (it registered). */
-async function hasIssuedCredentialsToken(partnerId: string): Promise<boolean> {
-  const [row] = await db
+async function hasIssuedCredentialsToken(
+  reader: Pick<typeof db, 'select'>,
+  partnerId: string,
+): Promise<boolean> {
+  const [row] = await reader
     .select({ id: ocpiCredentialsTokens.id })
     .from(ocpiCredentialsTokens)
     .where(
@@ -566,42 +576,9 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof partnerParams>;
       const body = request.body as z.infer<typeof updatePartnerBody>;
 
-      // The before-snapshot SELECT also serves as the existence check, so we
-      // don't need a separate id-only SELECT first.
-      const [before] = await db.select().from(ocpiPartners).where(eq(ocpiPartners.id, id));
-
-      if (before == null) {
-        await reply.status(404).send({ error: 'Partner not found', code: 'PARTNER_NOT_FOUND' });
-        return;
-      }
-
-      const allowPrivateNetwork = body.allowPrivateNetwork ?? before.allowPrivateNetwork;
-      if (body.versionUrl != null && !allowPrivateNetwork && isPrivateUrl(body.versionUrl)) {
-        await reply.status(400).send({
-          error: 'Version URL must not point to a private or internal address',
-          code: 'PRIVATE_URL',
-        });
-        return;
-      }
-
-      // A partner becomes connected through the credentials handshake. By
-      // hand, connected only resumes a suspended partner that registered.
-      if (
-        body.status === 'connected' &&
-        before.status !== 'connected' &&
-        (before.status !== 'suspended' || !(await hasIssuedCredentialsToken(id)))
-      ) {
-        await reply.status(409).send({
-          error: 'A partner becomes connected through the OCPI credentials handshake',
-          code: 'PARTNER_NOT_REGISTERED',
-        });
-        return;
-      }
-
       const updateData: Record<string, unknown> = { updatedAt: new Date() };
       if (body.name != null) updateData['name'] = body.name;
       if (body.approvedRoles != null) {
-        updateData['approvedRoles'] = [...new Set(body.approvedRoles)];
         // Roles the operator set are final: no handshake adopts others.
         updateData['rolesApprovedAt'] = new Date();
       }
@@ -617,13 +594,6 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         Object.assign(updateData, endsRunningRegistration());
       }
       if (body.versionUrl != null) updateData['versionUrl'] = body.versionUrl;
-      // It missed every change while it was suspended or without the role:
-      // the OCPI server sends it what is published again, spread out.
-      const resumed = body.status === 'connected' && before.status !== 'connected';
-      const known = new Set(roleNamesOf(before.approvedRoles));
-      if (resumed || (body.approvedRoles ?? []).some((role) => !known.has(role))) {
-        updateData['objectsUnsentAt'] = new Date();
-      }
       if (body.allowPrivateNetwork != null) {
         updateData['allowPrivateNetwork'] = body.allowPrivateNetwork;
       }
@@ -635,16 +605,67 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
           body.partnerRegistrationToken,
           apiConfig.SETTINGS_ENCRYPTION_KEY,
         );
-      } else if (body.versionUrl != null && body.versionUrl !== before.versionUrl) {
-        // A stored token never follows a new endpoint:
-        // registration sends it to the versions URL, so a new URL without a
-        // new token clears the stored one.
-        updateData['partnerRegistrationTokenEnc'] = null;
       }
 
       // One transaction: a registration that is running waits for the partner
       // row and then sees the status and the tokens of this change together.
-      const updated = await db.transaction(async (tx) => {
+      const written = await db.transaction(async (tx) => {
+        // What depends on the partner as it was, the checks and the audit row too, reads
+        // the locked row.
+        const [locked] = await tx
+          .select()
+          .from(ocpiPartners)
+          .where(eq(ocpiPartners.id, id))
+          .for('update');
+        if (locked == null) throw new AppError('Partner not found', 404, 'PARTNER_NOT_FOUND');
+        const allowPrivateNetwork = body.allowPrivateNetwork ?? locked.allowPrivateNetwork;
+        if (body.versionUrl != null && !allowPrivateNetwork && isPrivateUrl(body.versionUrl)) {
+          throw new AppError(
+            'Version URL must not point to a private or internal address',
+            400,
+            'PRIVATE_URL',
+          );
+        }
+        // A partner becomes connected through the credentials handshake. By
+        // hand, connected only resumes a suspended partner that registered.
+        if (
+          body.status === 'connected' &&
+          locked.status !== 'connected' &&
+          (locked.status !== 'suspended' || !(await hasIssuedCredentialsToken(tx, id)))
+        ) {
+          throw new AppError(
+            'A partner becomes connected through the OCPI credentials handshake',
+            409,
+            'PARTNER_NOT_REGISTERED',
+          );
+        }
+        // It missed every change while it was suspended or without the role:
+        // the OCPI server sends it what is published again, spread out.
+        if (body.status === 'connected' && locked.status !== 'connected') {
+          updateData['objectsUnsentAt'] = new Date();
+        }
+        // A stored token never follows a new endpoint:
+        // registration sends it to the versions URL, so a new URL without a
+        // new token clears the stored one.
+        if (
+          body.partnerRegistrationToken == null &&
+          body.versionUrl != null &&
+          body.versionUrl !== locked.versionUrl
+        ) {
+          updateData['partnerRegistrationTokenEnc'] = null;
+        }
+        if (body.approvedRoles != null) {
+          const known = roleNamesOf(locked.approvedRoles);
+          const roles = [...new Set<string>(body.approvedRoles)];
+          const approved =
+            body.base != null
+              ? mergeEdits(roles, [...new Set(body.base.approvedRoles)], known)
+              : roles;
+          updateData['approvedRoles'] = approved;
+          if (approved.some((role) => !known.includes(role))) {
+            updateData['objectsUnsentAt'] = new Date();
+          }
+        }
         const [row] = await tx
           .update(ocpiPartners)
           .set(updateData)
@@ -669,10 +690,11 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
               ),
             );
         }
-        return row;
+        return row == null ? null : { locked, row };
       });
 
-      if (updated != null) {
+      const updated = written?.row;
+      if (written != null && updated != null) {
         const actor = getAuditActor(request);
         await writeAudit(
           { table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' },
@@ -681,7 +703,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
             entityIdSnapshot: updated.id,
             action: 'updated',
             ...actor,
-            before: withoutInternals(before),
+            before: withoutInternals(written.locked),
             after: withoutInternals(updated),
           },
           db,

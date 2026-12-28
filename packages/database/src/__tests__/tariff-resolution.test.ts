@@ -515,7 +515,7 @@ describe('getPricingHolidays', () => {
   });
 });
 
-describe('charging type and site availability (owner decisions 2026-11-13)', () => {
+describe('charging type and site availability', () => {
   const AC = {
     ...DEFAULT_TARIFF,
     id: 'trf_ac',

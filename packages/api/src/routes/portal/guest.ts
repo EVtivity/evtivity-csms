@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isStartable } from '@evtivity/lib/charger-status';
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -44,7 +45,6 @@ import {
   chargingSessions,
   meterValues,
   paymentRecords,
-  reservations,
   sites,
   stationUnits,
 } from '@evtivity/database';
@@ -109,8 +109,8 @@ import {
   shopperBrowserBody,
   shopperBrowserContext,
 } from '../../lib/shopper-browser.js';
-import { EVSE_ALREADY_IN_USE } from '../../lib/evse-in-use.js';
-import { isEvseInReservationBuffer } from '../../lib/reservation-buffer.js';
+import { EVSE_ALREADY_IN_USE, evseTakenAnswer, reservationRefusal } from '../../lib/evse-in-use.js';
+import { reservationAccess } from '@evtivity/payments/reservation-access';
 import { getActiveMaintenanceForStation } from '@evtivity/services/maintenance.service';
 import { checkQrCodeUrl } from '../../services/web-payment.service.js';
 import { evseHeldByScan, holdEvseAfterScan } from '../../services/web-payment-hold.service.js';
@@ -898,7 +898,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Check connector status via TriggerMessage (guest)',
         description:
-          'Public version of the check-status flow used by the guest charging UI. Dispatches OCPP TriggerMessage(StatusNotification) and waits up to 10s for a fresh status report. Rate limited per client address: 20 requests a minute, and 5 TriggerMessage dispatches a minute per station (a fresh cached status costs none).',
+          'Public version of the check-status flow used by the guest charging UI. Dispatches OCPP TriggerMessage(StatusNotification) and waits up to 10s for a fresh status report. Refused before any check at a connector that a reservation keeps for a driver: 403 CONNECTOR_RESERVED during the reservation, 409 RESERVATION_BUFFER_ACTIVE within the Buffer Time before it. Rate limited per client address: 20 requests a minute, and 5 TriggerMessage dispatches a minute per station (a fresh cached status costs none).',
         operationId: 'guestCheckConnectorStatus',
         security: [],
         params: zodSchema(guestCheckStatusParams),
@@ -911,9 +911,13 @@ export function portalGuestRoutes(app: FastifyInstance): void {
               .loose(),
           ),
           400: errorWith('Station is offline', [ERROR_CODES.STATION_OFFLINE]),
+          403: errorWith('Reserved for another driver', [ERROR_CODES.CONNECTOR_RESERVED]),
           404: errorWith('Resource not found', [
             ERROR_CODES.CONNECTOR_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+          ]),
+          409: errorWith('Reserved for another driver soon', [
+            ERROR_CODES.RESERVATION_BUFFER_ACTIVE,
           ]),
           429: errorWith('Rate limit exceeded', [ERROR_CODES.RATE_LIMITED]),
           502: errorWith('Station rejected the status check', [ERROR_CODES.STATUS_CHECK_REJECTED]),
@@ -943,6 +947,15 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       }
       if (!station.isOnline) {
         await sendStatusCheckError(reply, 'STATION_OFFLINE');
+        return;
+      }
+
+      // Reservation, then cable, then payment: a guest is refused here, before
+      // the checkout form, at a connector that is kept for a driver.
+      const { refusal } = await reservationAccess({ stationOcppId: stationId, evseId }, null);
+      if (refusal != null) {
+        const answer = reservationRefusal(refusal);
+        await reply.status(answer.statusCode).send(answer.body);
         return;
       }
 
@@ -1220,14 +1233,18 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             ],
             startRefusedFields,
           ),
-          403: errorWith('Forbidden', [
-            ERROR_CODES.CONNECTOR_RESERVED,
-            ERROR_CODES.QR_SCAN_REQUIRED,
-            ERROR_CODES.RECAPTCHA_FAILED,
-            ERROR_CODES.STATION_BLOCKED,
-            ERROR_CODES.STATION_OFFLINE,
-            ERROR_CODES.STATION_PENDING,
-          ]),
+          403: errorWith(
+            'Forbidden',
+            [
+              ERROR_CODES.CONNECTOR_RESERVED,
+              ERROR_CODES.QR_SCAN_REQUIRED,
+              ERROR_CODES.RECAPTCHA_FAILED,
+              ERROR_CODES.STATION_BLOCKED,
+              ERROR_CODES.STATION_OFFLINE,
+              ERROR_CODES.STATION_PENDING,
+            ],
+            holdDetails,
+          ),
           404: errorWith('Resource not found', [
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
@@ -1402,39 +1419,22 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         .limit(1);
 
       // Reservation gate: guest checkout is never allowed against an EVSE
-      // with an active reservation, regardless of connector status. The
+      // that a reservation keeps for its driver, from the Buffer Time before it
+      // until its end, regardless of connector status. The
       // connector flips to `preparing` / `occupied` when the holder plugs
       // in -- without this check a guest could race the holder and start
       // a paid session against the holder&#39;s plug.
-      const [activeReservation] = await db
-        .select({ id: reservations.id })
-        .from(reservations)
-        .where(
-          and(
-            eq(reservations.stationId, station.id),
-            or(eq(reservations.evseId, evse.id), sql`${reservations.evseId} IS NULL`),
-            or(eq(reservations.status, 'active'), eq(reservations.status, 'scheduled')),
-            // Window-current only: a scheduled reservation for the future must
-            // not block guest checkout today. Captures the worker-activation-lag
-            // window where status is still 'scheduled' past startsAt.
-            sql`COALESCE(${reservations.startsAt}, ${reservations.createdAt}) <= NOW()`,
-            sql`${reservations.expiresAt} > NOW()`,
-          ),
-        )
-        .limit(1);
-      if (activeReservation != null) {
-        await reply.status(403).send({
-          error: 'Connector is reserved',
-          code: 'CONNECTOR_RESERVED',
-        });
+      const { refusal: reserved } = await reservationAccess(place, null);
+      if (reserved != null) {
+        const answer = reservationRefusal(reserved);
+        await reply.status(answer.statusCode).send(answer.body);
         return;
       }
 
       // 'finishing' (OCPP 1.6) means cable is still plugged after a previous
       // stop; real stations accept a new RemoteStart from this state. The
       // OCPP 2.1 equivalent is 'occupied' which is already in the set.
-      const startableStatuses = ['available', 'occupied', 'preparing', 'ev_connected', 'finishing'];
-      if (connector != null && !startableStatuses.includes(connector.status)) {
+      if (connector != null && !isStartable(connector.status)) {
         await reply.status(400).send({
           error: 'Connector is not available for charging',
           code: 'CONNECTOR_NOT_AVAILABLE',
@@ -1475,16 +1475,6 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // Decided again under the EVSE's lock when this start is recorded.
       if (await otherGuestStartOpen({ stationOcppId: station.stationId, evseId: params.evseId })) {
         await reply.status(409).send(EVSE_ALREADY_IN_USE);
-        return;
-      }
-
-      // Block start if the EVSE has an upcoming reservation within the buffer window
-      const inBuffer = await isEvseInReservationBuffer(station.id, evse.id);
-      if (inBuffer) {
-        await reply.status(409).send({
-          error: 'This connector has an upcoming reservation and cannot start a new session',
-          code: 'RESERVATION_BUFFER_ACTIVE',
-        });
         return;
       }
 
@@ -1548,7 +1538,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         return;
       }
       const refuse = async (
-        statusCode: 400 | 409 | 429,
+        statusCode: 400 | 403 | 409 | 429,
         refusal: { error: string; code: string; details?: Record<string, unknown> },
         holdReleased = true,
       ): Promise<void> => {
@@ -1592,7 +1582,8 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             });
           } catch (err) {
             if (err instanceof EvseTakenError) {
-              await refuse(409, EVSE_ALREADY_IN_USE);
+              const answer = evseTakenAnswer(err.reservation);
+              await refuse(answer.statusCode, answer.body);
               return;
             }
             if (!(err instanceof LegalAcceptanceRequiredError)) throw err;
@@ -1703,7 +1694,8 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             return;
           }
           if (hold.outcome === 'evse_in_use') {
-            await refuse(409, EVSE_ALREADY_IN_USE, hold.holdReleased);
+            const answer = evseTakenAnswer(hold.reservation);
+            await refuse(answer.statusCode, answer.body, hold.holdReleased);
             return;
           }
           if (hold.outcome === 'setup_changed') {
@@ -1801,7 +1793,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Continue a guest payment after 3D Secure and start charging',
         description:
-          'Second step of a guest start that answered status action_required: sends the 3D Secure result (the card UI onAdditionalDetails data, or the redirectResult the return page <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=guest&token= received) to the provider the guest session is pinned to. An authorized hold moves the session to payment_authorized and dispatches RequestStartTransaction exactly once, also when the provider webhook attached the hold first; a replay after the start answers status started without a second start. When another guest or driver started at the connector meanwhile, or a session runs there, the hold is cancelled and nothing is started (409 EVSE_IN_USE). A further action answers status action_required. A refused card is 400 PAYMENT_FAILED and the session fails. 404 SESSION_NOT_FOUND when no session under the token waits for its payment (unknown, expired, failed). Station rejection or timeout rolls back the session and cancels the hold (502/504). Rate limited like the auth routes.',
+          'Second step of a guest start that answered status action_required: sends the 3D Secure result (the card UI onAdditionalDetails data, or the redirectResult the return page <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=guest&token= received) to the provider the guest session is pinned to. An authorized hold moves the session to payment_authorized and dispatches RequestStartTransaction exactly once, also when the provider webhook attached the hold first; a replay after the start answers status started without a second start. When another guest or driver started at the connector meanwhile, or a session runs there, the hold is cancelled and nothing is started (409 EVSE_IN_USE). The same when a reservation of a driver keeps the connector by then (403 CONNECTOR_RESERVED, 409 RESERVATION_BUFFER_ACTIVE). A further action answers status action_required. A refused card is 400 PAYMENT_FAILED and the session fails. 404 SESSION_NOT_FOUND when no session under the token waits for its payment (unknown, expired, failed). Station rejection or timeout rolls back the session and cancels the hold (502/504). Rate limited like the auth routes.',
         operationId: 'portalGuestContinuePayment',
         security: [],
         params: zodSchema(sessionTokenParams),
@@ -1813,10 +1805,19 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             [ERROR_CODES.PAYMENT_FAILED, ERROR_CODES.PAYMENT_NOT_CONFIGURED],
             holdDetails,
           ),
+          403: errorWith(
+            'A reservation has begun at the connector meanwhile; the hold is cancelled',
+            [ERROR_CODES.CONNECTOR_RESERVED],
+            holdDetails,
+          ),
           404: errorWith('No guest session waits for its payment', [ERROR_CODES.SESSION_NOT_FOUND]),
           409: errorWith(
-            'Another guest or session took the connector meanwhile, or the start was closed; the hold is cancelled',
-            [ERROR_CODES.EVSE_IN_USE, ERROR_CODES.GUEST_START_CLOSED],
+            'Another guest, session or upcoming reservation took the connector meanwhile, or the start was closed; the hold is cancelled',
+            [
+              ERROR_CODES.EVSE_IN_USE,
+              ERROR_CODES.GUEST_START_CLOSED,
+              ERROR_CODES.RESERVATION_BUFFER_ACTIVE,
+            ],
             holdDetails,
           ),
           502: errorWith('Station rejected', [ERROR_CODES.STATION_REJECTED], holdDetails),
@@ -1841,7 +1842,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // The key of the start (when it has one) follows this second step too.
       await resumeGuestStart(sessionToken);
       const refuse = async (
-        statusCode: 400 | 409,
+        statusCode: 400 | 403 | 409,
         refusal: { error: string; code: string; details?: Record<string, unknown> },
         holdReleased: boolean,
       ): Promise<void> => {
@@ -1910,7 +1911,8 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           { sessionToken, paymentId: claim.paymentId },
           paymentContext(request.log, GUEST_PAYMENT_ACTOR),
         );
-        await refuse(409, EVSE_ALREADY_IN_USE, holdReleased);
+        const answer = evseTakenAnswer(claim.reservation);
+        await refuse(answer.statusCode, answer.body, holdReleased);
         return;
       }
       if (claim.claim === 'not_startable') {

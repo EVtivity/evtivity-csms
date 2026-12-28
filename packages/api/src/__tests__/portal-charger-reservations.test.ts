@@ -65,11 +65,8 @@ vi.mock('@evtivity/database', async () => ({
   SESSION_END_REQUEST_CHANNEL: 'session_end_requests',
   recordSessionEndRequest: mockRecordSessionEndRequest,
   writeCsmsSessionAudit: mockWriteCsmsSessionAudit,
-  isStationLevelUnavailable: (
-    await vi.importActual<typeof import('../../../database/src/lib/station-status.js')>(
-      '../../../database/src/lib/station-status.js',
-    )
-  ).isStationLevelUnavailable,
+  isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
+    .isStationLevelUnavailable,
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('net')),
   db: {
@@ -173,7 +170,9 @@ vi.mock('@evtivity/payments', () => ({
   cancelOpenSessionHold: mockCancelOpenSessionHold,
   closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
   endGuestStartsAfterReservation: vi.fn(() => Promise.resolve()),
-  EvseTakenError: class EvseTakenError extends Error {},
+  EvseTakenError: class EvseTakenError extends Error {
+    reservation = null;
+  },
   otherGuestStartOpen: vi.fn(() => Promise.resolve(false)),
   takeEvse: vi.fn(() => Promise.resolve()),
   chargeReservationFee: vi.fn(),
@@ -212,10 +211,6 @@ vi.mock('@evtivity/services/ocpp-command', () => ({
     response: { status: 'Accepted' },
     error: null,
   }),
-}));
-
-vi.mock('../lib/reservation-buffer.js', () => ({
-  isEvseInReservationBuffer: vi.fn().mockResolvedValue(false),
 }));
 
 const { mockRenderMaintenanceMessage, mockDispatchDriverNotification } = vi.hoisted(() => ({

@@ -221,6 +221,8 @@ vi.mock('../authorization/station-token-match.js', () => ({
 }));
 
 vi.mock('@evtivity/database', async () => ({
+  // The Buffer Time before a reservation (integration 72-reservation).
+  getReservationSettings: vi.fn().mockResolvedValue({ bufferMinutes: 0 }),
   isLocalControllerEnabled: vi.fn().mockResolvedValue(false),
   // The session audit of a CSMS stop or fault (tested in payment-stop.test.ts).
   writeCsmsSessionAudit: vi.fn().mockResolvedValue(undefined),
@@ -259,9 +261,7 @@ vi.mock('@evtivity/database', async () => ({
     '../../../database/src/lib/station-status.js',
   )),
   // The real driver availability rule (station-watch alert).
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/driver-availability.js',
-  )),
+  ...(await vi.importActual<Record<string, unknown>>('@evtivity/lib/charger-status/sql')),
   // The real station-watch check, running on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/station-watch.js')),
   // The real session pricing writes (tariff snapshot, segments, final cost),

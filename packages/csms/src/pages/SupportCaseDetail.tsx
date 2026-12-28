@@ -1,6 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
+import { operatorSessionLabel } from '@/lib/session-status-label';
+import { canRefundPayment } from '@evtivity/lib/payment-refundable';
 import { stateText } from '@/lib/state-text';
 import { useState, useEffect } from 'react';
 import { useParams } from 'react-router';
@@ -114,6 +117,10 @@ interface PaymentRecord {
   status: string;
   capturedAmountCents: number | null;
   refundedAmountCents: number;
+  /** What can still be refunded (the server counts refunds that are pending or unanswered). */
+  refundableCents: number;
+  pendingOperation?: string | null;
+  openRequest?: { operation: string; asksAgain: boolean } | null;
   currency: string;
 }
 
@@ -269,11 +276,7 @@ export function SupportCaseDetail(): React.JSX.Element {
 
   function canRefundSession(sessionId: string): boolean {
     const payment = paymentBySessionId.get(sessionId);
-    return (
-      canRefund &&
-      payment != null &&
-      (payment.status === 'captured' || payment.status === 'partially_refunded')
-    );
+    return canRefund && payment != null && canRefundPayment(payment);
   }
 
   function handleRefundConfirm(): boolean {
@@ -285,7 +288,7 @@ export function SupportCaseDetail(): React.JSX.Element {
     }
     const payment = paymentBySessionId.get(refundSession.id);
     if (payment == null) return false;
-    const remaining = (payment.capturedAmountCents ?? 0) - payment.refundedAmountCents;
+    const remaining = payment.refundableCents;
     if (cents > remaining) {
       setRefundError(
         t('supportCases.refundExceedsRemaining', {
@@ -307,7 +310,9 @@ export function SupportCaseDetail(): React.JSX.Element {
       subtitle={<CopyableId id={caseDetail.id} />}
       badges={
         <>
-          <Badge>{t(`supportCases.statuses.${caseDetail.status}`, caseDetail.status)}</Badge>
+          <Badge variant={operatorTone('supportCase', caseDetail.status)}>
+            {t(`supportCases.statuses.${caseDetail.status}`, caseDetail.status)}
+          </Badge>
           <SupportCaseAiBadge
             aiState={caseDetail.aiState ?? null}
             resolutionSource={caseDetail.resolutionSource ?? null}
@@ -371,6 +376,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                   <SearchCombobox
                     query={sessionSearch}
                     onQueryChange={setSessionSearch}
+                    searched={sessionSearchResults != null && sessionSearch.length >= 2}
                     autoFocus
                     aria-label={t('supportCases.searchSessionPlaceholder')}
                     placeholder={t('supportCases.searchSessionPlaceholder')}
@@ -406,7 +412,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                         <span className="text-xs text-muted-foreground">
                           {[
                             s.driverName,
-                            s.status,
+                            s.status != null ? operatorSessionLabel(t, { status: s.status }) : null,
                             s.finalCostCents != null
                               ? formatCents(s.finalCostCents, s.currency)
                               : null,
@@ -439,7 +445,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                           const payment = paymentBySessionId.get(session.id);
                           const captured = payment?.capturedAmountCents ?? 0;
                           const refunded = payment?.refundedAmountCents ?? 0;
-                          const remaining = captured - refunded;
+                          const remaining = payment?.refundableCents ?? 0;
                           const currency = payment?.currency.toUpperCase();
                           const fmt = (cents: number) => formatNumber(cents / 100, 2);
                           return (
@@ -465,17 +471,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                               <TableCell className="text-sm">{session.driverName ?? '-'}</TableCell>
                               <TableCell className="text-sm">
                                 {session.status != null ? (
-                                  <Badge
-                                    variant={
-                                      session.status === 'active'
-                                        ? 'success'
-                                        : session.status === 'completed'
-                                          ? 'secondary'
-                                          : session.status === 'failed'
-                                            ? 'destructive'
-                                            : 'warning'
-                                    }
-                                  >
+                                  <Badge variant={operatorTone('session', session.status)}>
                                     {stateText(t, session.status)}
                                   </Badge>
                                 ) : (
@@ -563,7 +559,7 @@ export function SupportCaseDetail(): React.JSX.Element {
 
         {/* Sidebar controls */}
         <div className="space-y-4">
-          <CaseInfoSidebar caseDetail={caseDetail} />
+          <CaseInfoSidebar key={caseDetail.id} caseDetail={caseDetail} />
           <SupportCaseAiCard fields={caseDetail} timezone={timezone} />
           <SupportCaseInsights caseId={caseDetail.id} />
         </div>

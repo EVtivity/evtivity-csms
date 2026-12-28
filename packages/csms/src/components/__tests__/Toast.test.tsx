@@ -154,4 +154,18 @@ describe('ToastProvider close and accessibility', () => {
     raise({ variant: 'success', title: 'Saved' });
     expect(screen.getByRole('status').className).toContain('motion-reduce:animate-none');
   });
+
+  it('shows in the element in full screen, which hides all the page outside it', () => {
+    const stage = document.body.appendChild(document.createElement('div'));
+    raise({ variant: 'success', title: 'Saved' });
+    expect(stage.contains(screen.getByRole('status'))).toBe(false);
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: stage });
+    act(() => {
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    expect(stage.contains(screen.getByRole('status'))).toBe(true);
+    Reflect.deleteProperty(document, 'fullscreenElement');
+    cleanup();
+    stage.remove();
+  });
 });

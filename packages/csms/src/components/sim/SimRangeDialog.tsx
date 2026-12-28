@@ -151,7 +151,7 @@ function SimRangeForm({
         {fetchError != null && <FieldError>{fetchError}</FieldError>}
         {coverage.isLoading ? (
           <LoadingLogo size="inline" />
-        ) : coverage.isError ? (
+        ) : coverage.isLoadingError ? (
           <ErrorState
             onRetry={() => {
               void coverage.refetch();

@@ -6,6 +6,8 @@
 // It translates the tariff definitions the CSMS bills with into the OCPP
 // structure and computes no amounts: the CSMS cost assembly stays the bill.
 
+import { addDays } from './calendar-date.js';
+import { yearlyOccurrences } from './tariff-dates.js';
 import crypto from 'node:crypto';
 import { netUnitPrice, vatPercentFromFraction } from './price-display.js';
 import type { TaxBasis } from './price-display.js';
@@ -150,19 +152,6 @@ function netPrice(tariff: OcppTariffSource, value: string | null, basis: TaxBasi
   return Math.round(netUnitPrice(amount, price(tariff.taxRate), basis) * 10_000) / 10_000;
 }
 
-function addDays(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
-/** MM-DD in a year, the day clamped to the month (02-29 in a common year is 02-28). */
-function dateInYear(year: number, monthDay: string): string {
-  const [m, d] = monthDay.split('-').map(Number) as [number, number];
-  const lastDay = new Date(Date.UTC(year, m, 0)).getUTCDate();
-  const day = Math.min(d, lastDay);
-  return `${String(year)}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
 /**
  * A tariff's restrictions as TariffConditionsType entries (the tariff applies
  * under any of them). Empty means the tariff does not apply in the next
@@ -194,16 +183,9 @@ export function ocppTariffConditions(
       .map((day) => ({ validFromDate: day, validToDate: addDays(day, 1) }));
   }
   if (restrictions.dateRange != null) {
-    const { startDate, endDate } = restrictions.dateRange;
-    const year = Number(today.slice(0, 4));
-    const result: OcppTariffConditions[] = [];
-    for (const y of [year - 1, year, year + 1]) {
-      const start = dateInYear(y, startDate);
-      const endYear = startDate <= endDate ? y : y + 1;
-      const end = addDays(dateInYear(endYear, endDate), 1);
-      if (end > today && start <= horizon) result.push({ validFromDate: start, validToDate: end });
-    }
-    return result;
+    return yearlyOccurrences(restrictions.dateRange, today)
+      .filter((o) => o.start <= horizon)
+      .map((o) => ({ validFromDate: o.start, validToDate: o.end }));
   }
   const days =
     restrictions.daysOfWeek != null

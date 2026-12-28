@@ -173,6 +173,7 @@ export interface DesignedScene {
   home: boolean;
   designed: {
     elements: DesignFloor['elements'];
+    allElements: DesignFloor['elements'];
     /** The floor's EVSE spaces and their stations: the stall each charger serves. */
     chargingSpaces: { spaceId: string; stationId: string }[];
     turns: Record<string, number>;
@@ -244,6 +245,7 @@ export function useDesignedScene(
   const designed = useMemo(
     () => ({
       elements: floor == null ? [] : floor.elements.filter((e) => !hidden.has(KINDS[e.kind].layer)),
+      allElements: floor?.elements ?? [],
       chargingSpaces: (floor?.evseSpaces ?? []).map((s) => ({
         spaceId: s.spaceId,
         stationId: s.stationId,

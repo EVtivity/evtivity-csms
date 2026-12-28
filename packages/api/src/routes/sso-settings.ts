@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { and, eq, inArray, like } from 'drizzle-orm';
+import { and, eq, like } from 'drizzle-orm';
 import {
   db,
   settings,
@@ -17,7 +17,8 @@ import {
 import { encryptString, permissionCatalog, tryParseJson } from '@evtivity/lib';
 import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 import { decryptForRead, readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { saveCheckedSettings, type SettingWrite } from '../lib/checked-settings.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
@@ -56,20 +57,36 @@ const SSO_KEYS = [
   'sso.allowedDomains',
 ];
 
+// A field left out keeps its stored value; the rules check the resulting whole.
 const ssoSettingsBody = z.object({
-  enabled: z.boolean().describe('Enable or disable SSO'),
-  provider: z.string().describe('Identity provider hint: okta, azure-ad, google-workspace, custom'),
-  entryPoint: z.string().describe('IdP SSO URL (entry point)'),
-  issuer: z.string().describe('SP entity ID'),
+  enabled: z.boolean().optional().describe('Enable or disable SSO. Omitted keeps the stored value'),
+  provider: z
+    .string()
+    .optional()
+    .describe(
+      'Identity provider hint: okta, azure-ad, google-workspace, custom. Omitted keeps the stored one',
+    ),
+  entryPoint: z
+    .string()
+    .optional()
+    .describe('IdP SSO URL (entry point). Omitted keeps the stored one'),
+  issuer: z.string().optional().describe('SP entity ID. Omitted keeps the stored one'),
   cert: z
     .string()
     .optional()
     .describe('IdP X.509 certificate PEM (stored encrypted). Only sent when changed.'),
-  autoProvision: z.boolean().describe('Auto-create users from SAML assertions'),
-  defaultRoleId: z.string().describe('Role assigned to auto-provisioned users'),
+  autoProvision: z
+    .boolean()
+    .optional()
+    .describe('Auto-create users from SAML assertions. Omitted keeps the stored value'),
+  defaultRoleId: z
+    .string()
+    .optional()
+    .describe('Role assigned to auto-provisioned users. Omitted keeps the stored one'),
   attributeMapping: z
     .record(z.string(), z.string())
-    .describe('Maps IdP SAML attributes to user fields'),
+    .optional()
+    .describe('Maps IdP SAML attributes to user fields. Omitted keeps the stored mapping'),
   allowedDomains: z
     .array(z.string().min(1).max(253))
     .max(100)
@@ -84,12 +101,38 @@ const ssoSettingsBody = z.object({
     ),
 });
 
+/** The settings the rules check: what a save leaves. */
+interface SsoValues {
+  enabled: boolean;
+  entryPoint: string;
+  issuer: string;
+  autoProvision: boolean;
+  defaultRoleId: string;
+  allowedDomains: string[];
+}
+
+/** The stored values with the sent ones on top. */
+function ssoAfter(stored: Map<string, unknown>, sent: z.infer<typeof ssoSettingsBody>): SsoValues {
+  const text = (key: string): string => {
+    const value = stored.get(key);
+    return typeof value === 'string' ? value : '';
+  };
+  return {
+    enabled: sent.enabled ?? stored.get('sso.enabled') === true,
+    entryPoint: (sent.entryPoint ?? text('sso.entryPoint')).trim(),
+    issuer: (sent.issuer ?? text('sso.issuer')).trim(),
+    autoProvision: sent.autoProvision ?? stored.get('sso.autoProvision') === true,
+    defaultRoleId: sent.defaultRoleId ?? text('sso.defaultRoleId'),
+    allowedDomains: sent.allowedDomains ?? domainList(stored.get('sso.allowedDomains')),
+  };
+}
+
 /**
  * What is wrong with the settings, by field. A switched-on single sign-on must be complete,
  * otherwise its button leads nowhere; `ssoValueIsChecked` says which values a save checks.
  */
 function ssoFieldErrors(
-  body: z.infer<typeof ssoSettingsBody>,
+  body: SsoValues,
   cert: string,
   wasEnabled: boolean,
   changed: ReadonlySet<string>,
@@ -119,7 +162,7 @@ function ssoFieldErrors(
   ) {
     fields['defaultRoleId'] = 'Creating accounts automatically needs a default role';
   }
-  const domains = (body.allowedDomains ?? []).map((d) => d.trim().toLowerCase());
+  const domains = body.allowedDomains.map((d) => d.trim().toLowerCase());
   const wrong = domains.filter((d) => d !== '' && !isEmailDomain(d));
   if (checks('sso.allowedDomains') && wrong.length > 0) {
     fields['allowedDomains'] = `Not an email domain: ${wrong.join(', ')}`;
@@ -147,12 +190,6 @@ function widensDomains(stored: unknown, next: unknown): boolean {
   if (before.length === 0) return false;
   const after = domainList(next);
   return after.length === 0 || after.some((d) => !before.includes(d));
-}
-
-/** The SSO values as stored, the certificate decrypted, to tell what a save changes. */
-async function storedSsoValues(): Promise<Map<string, unknown>> {
-  const rows = await db.select().from(settings).where(inArray(settings.key, SSO_KEYS));
-  return new Map(rows.map((row) => [row.key, decryptForRead(row.key, row.value)]));
 }
 
 /** A stored value in the shape the body sends it, for the change comparison. */
@@ -244,9 +281,12 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
     '/sso/settings',
     {
       onRequest: [authorize('settings.security:write')],
+      preValidation: [refuseUnmeantFields(ssoSettingsBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Update SSO (SAML 2.0) settings',
+        description:
+          'A field left out keeps its stored value, and the rules check the resulting settings.',
         operationId: 'updateSsoSettings',
         security: [{ bearerAuth: [] }],
         body: zodSchema(ssoSettingsBody),
@@ -268,149 +308,154 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof ssoSettingsBody>;
-
-      const upsert = (key: string, value: unknown) =>
-        db
-          .insert(settings)
-          .values({ key, value })
-          .onConflictDoUpdate({
-            target: settings.key,
-            set: { value, updatedAt: new Date() },
+      const sent = request.body as z.infer<typeof ssoSettingsBody>;
+      // A second try of the check never asks for a one-time code again.
+      let proven = false;
+      const saved = await saveCheckedSettings('sso.', async (rows) => {
+        // The certificate decrypted, to tell what the save changes.
+        const stored = new Map([...rows].map(([key, value]) => [key, decryptForRead(key, value)]));
+        const body = ssoAfter(stored, sent);
+        const sentValues: Record<string, unknown> = {
+          'sso.enabled': sent.enabled,
+          'sso.provider': sent.provider,
+          'sso.entryPoint': sent.entryPoint?.trim(),
+          'sso.issuer': sent.issuer?.trim(),
+          'sso.autoProvision': sent.autoProvision,
+          'sso.defaultRoleId': sent.defaultRoleId,
+          'sso.attributeMapping':
+            sent.attributeMapping === undefined ? undefined : JSON.stringify(sent.attributeMapping),
+        };
+        const written: SettingWrite[] = Object.entries(sentValues).flatMap(([key, value]) =>
+          value === undefined ? [] : [{ key, value }],
+        );
+        if (sent.allowedDomains !== undefined) {
+          written.push({
+            key: 'sso.allowedDomains',
+            value: [
+              ...new Set(
+                sent.allowedDomains.map((d) => d.trim().toLowerCase()).filter((d) => d !== ''),
+              ),
+            ].sort(),
           });
-
-      const written: Array<{ key: string; value: unknown }> = [
-        { key: 'sso.enabled', value: body.enabled },
-        { key: 'sso.provider', value: body.provider },
-        { key: 'sso.entryPoint', value: body.entryPoint.trim() },
-        { key: 'sso.issuer', value: body.issuer.trim() },
-        { key: 'sso.autoProvision', value: body.autoProvision },
-        { key: 'sso.defaultRoleId', value: body.defaultRoleId },
-        { key: 'sso.attributeMapping', value: JSON.stringify(body.attributeMapping) },
-      ];
-      if (body.allowedDomains !== undefined) {
-        written.push({
-          key: 'sso.allowedDomains',
-          value: [
-            ...new Set(
-              body.allowedDomains.map((d) => d.trim().toLowerCase()).filter((d) => d !== ''),
-            ),
-          ].sort(),
-        });
-      }
-
-      const stored = await storedSsoValues();
-      const certChanged =
-        body.cert !== undefined && body.cert !== '' && body.cert !== stored.get('sso.certEnc');
-      const changed = new Set(
-        written
-          .filter(({ key, value }) => comparable(key, stored.get(key)) !== comparable(key, value))
-          .map(({ key }) => key),
-      );
-      if (certChanged) changed.add('sso.certEnc');
-
-      // An API key must never point SSO at its own identity provider, remap its
-      // users onto other accounts, or let in more domains: it could then sign in
-      // as any account. Narrowing the domains stays open.
-      const allowedDomainsWritten = written.find((w) => w.key === 'sso.allowedDomains');
-      if (
-        isApiKeyRequest(request) &&
-        (SESSION_ONLY_FIELDS.some((key) => changed.has(key)) ||
-          (allowedDomainsWritten != null &&
-            widensDomains(stored.get('sso.allowedDomains'), allowedDomainsWritten.value)))
-      ) {
-        await reply.status(403).send({
-          error:
-            'The identity provider, account mapping and a wider domain list change only from a signed-in session',
-          code: 'SESSION_REQUIRED',
-        });
-        return;
-      }
-
-      // Auto-provisioned users get the role's defaults: no one sets a role that
-      // grants more than it holds itself (API key scope included). A role stored before never
-      // stops the save that switches single sign-on off.
-      if (
-        body.defaultRoleId !== '' &&
-        ((body.enabled && body.autoProvision) || changed.has('sso.defaultRoleId'))
-      ) {
-        const [role] = await db
-          .select({ name: roles.name })
-          .from(roles)
-          .where(eq(roles.id, body.defaultRoleId));
-        if (role == null) {
-          await reply
-            .status(400)
-            .send({ error: 'Default role does not exist', code: 'VALIDATION_ERROR' });
-          return;
         }
-        // A fleet user is set up by an admin with its fleets; SSO never creates one.
-        if (role.name === FLEET_MANAGER_ROLE_NAME) {
-          await reply.status(400).send({
-            error: 'The Fleet Manager role cannot be the default role of SSO users',
-            code: 'VALIDATION_ERROR',
-            details: { field: 'defaultRoleId' },
-          });
-          return;
-        }
-        // A Finance Manager moves money: an admin sets one up, SSO never creates one.
-        if (role.name === FINANCE_ROLE_NAME) {
-          await reply.status(400).send({
-            error: 'The Finance Manager role cannot be the default role of SSO users',
-            code: 'VALIDATION_ERROR',
-            details: { field: 'defaultRoleId' },
-          });
-          return;
-        }
-        if (!(await canGrantPermissions(request, permissionCatalog.defaultsFor(role.name)))) {
+
+        const certChanged =
+          sent.cert !== undefined && sent.cert !== '' && sent.cert !== stored.get('sso.certEnc');
+        const changed = new Set(
+          written
+            .filter(({ key, value }) => comparable(key, stored.get(key)) !== comparable(key, value))
+            .map(({ key }) => key),
+        );
+        if (certChanged) changed.add('sso.certEnc');
+
+        // An API key must never point SSO at its own identity provider, remap its
+        // users onto other accounts, or let in more domains: it could then sign in
+        // as any account. Narrowing the domains stays open.
+        const allowedDomainsWritten = written.find((w) => w.key === 'sso.allowedDomains');
+        if (
+          isApiKeyRequest(request) &&
+          (SESSION_ONLY_FIELDS.some((key) => changed.has(key)) ||
+            (allowedDomainsWritten != null &&
+              widensDomains(stored.get('sso.allowedDomains'), allowedDomainsWritten.value)))
+        ) {
           await reply.status(403).send({
-            error: 'The default role must not grant more than your own permissions',
-            code: 'PERMISSIONS_EXCEED_OWN',
+            error:
+              'The identity provider, account mapping and a wider domain list change only from a signed-in session',
+            code: 'SESSION_REQUIRED',
           });
-          return;
+          return null;
         }
-      }
 
-      const cert = certChanged ? body.cert : stored.get('sso.certEnc');
-      const fields = ssoFieldErrors(
-        body,
-        typeof cert === 'string' ? cert : '',
-        stored.get('sso.enabled') === true,
-        changed,
-      );
-      if (Object.keys(fields).length > 0) {
-        await reply.status(400).send({
-          error: `Invalid single sign-on settings: ${Object.values(fields).join('. ')}`,
-          code: 'VALIDATION_ERROR',
-          details: fields,
-        });
-        return;
-      }
+        // Auto-provisioned users get the role's defaults: no one sets a role that
+        // grants more than it holds itself (API key scope included). A role stored before never
+        // stops the save that switches single sign-on off.
+        if (
+          body.defaultRoleId !== '' &&
+          ((body.enabled && body.autoProvision) || changed.has('sso.defaultRoleId'))
+        ) {
+          const [role] = await db
+            .select({ name: roles.name })
+            .from(roles)
+            .where(eq(roles.id, body.defaultRoleId));
+          if (role == null) {
+            await reply
+              .status(400)
+              .send({ error: 'Default role does not exist', code: 'VALIDATION_ERROR' });
+            return null;
+          }
+          // A fleet user is set up by an admin with its fleets; SSO never creates one.
+          if (role.name === FLEET_MANAGER_ROLE_NAME) {
+            await reply.status(400).send({
+              error: 'The Fleet Manager role cannot be the default role of SSO users',
+              code: 'VALIDATION_ERROR',
+              details: { field: 'defaultRoleId' },
+            });
+            return null;
+          }
+          // A Finance Manager moves money: an admin sets one up, SSO never creates one.
+          if (role.name === FINANCE_ROLE_NAME) {
+            await reply.status(400).send({
+              error: 'The Finance Manager role cannot be the default role of SSO users',
+              code: 'VALIDATION_ERROR',
+              details: { field: 'defaultRoleId' },
+            });
+            return null;
+          }
+          if (!(await canGrantPermissions(request, permissionCatalog.defaultsFor(role.name)))) {
+            await reply.status(403).send({
+              error: 'The default role must not grant more than your own permissions',
+              code: 'PERMISSIONS_EXCEED_OWN',
+            });
+            return null;
+          }
+        }
 
-      // Who signs in as whom: from a session, every change but the provider hint
-      // takes a fresh proof. Checked last, so a refused save
-      // never uses up a one-time code.
-      const protectedChange = [...changed].some((key) => key !== 'sso.provider');
-      if (protectedChange && !(await requireSessionProof(request, reply, body.proof))) return;
-
-      if (certChanged && body.cert !== undefined) {
-        try {
-          const encrypted = encryptString(body.cert, getEncryptionKey());
-          written.push({ key: 'sso.certEnc', value: encrypted });
-        } catch (err) {
-          request.log.error(
-            { err, key: 'sso.certEnc' },
-            'Encrypting the SSO certificate failed, nothing saved',
-          );
-          await reply.status(500).send({
-            error: 'SETTINGS_ENCRYPTION_KEY not configured on server',
-            code: 'ENCRYPTION_KEY_MISSING',
+        const cert = certChanged ? sent.cert : stored.get('sso.certEnc');
+        const fields = ssoFieldErrors(
+          body,
+          typeof cert === 'string' ? cert : '',
+          stored.get('sso.enabled') === true,
+          changed,
+        );
+        if (Object.keys(fields).length > 0) {
+          await reply.status(400).send({
+            error: `Invalid single sign-on settings: ${Object.values(fields).join('. ')}`,
+            code: 'VALIDATION_ERROR',
+            details: fields,
           });
-          return;
+          return null;
         }
-      }
 
-      await Promise.all(written.map((w) => upsert(w.key, w.value)));
+        // Who signs in as whom: from a session, every change but the provider hint
+        // takes a fresh proof. Checked last, so a refused save
+        // never uses up a one-time code.
+        const protectedChange = [...changed].some((key) => key !== 'sso.provider');
+        if (protectedChange && !proven) {
+          if (!(await requireSessionProof(request, reply, sent.proof))) return null;
+          proven = true;
+        }
+
+        if (certChanged && sent.cert !== undefined) {
+          try {
+            const encrypted = encryptString(sent.cert, getEncryptionKey());
+            written.push({ key: 'sso.certEnc', value: encrypted });
+          } catch (err) {
+            request.log.error(
+              { err, key: 'sso.certEnc' },
+              'Encrypting the SSO certificate failed, nothing saved',
+            );
+            await reply.status(500).send({
+              error: 'SETTINGS_ENCRYPTION_KEY not configured on server',
+              code: 'ENCRYPTION_KEY_MISSING',
+            });
+            return null;
+          }
+        }
+
+        return { written, stored, changed, body };
+      });
+      if (saved == null) return;
+      const { written, stored, changed, body } = saved;
       clearSsoSettingsCache();
 
       // One setting.updated row per changed key. The certificate counts as changed

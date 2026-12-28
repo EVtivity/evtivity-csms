@@ -37,7 +37,7 @@ describe('limitTransition', () => {
     expect(limitMightKw(accepted)).toBe(5);
   });
 
-  it('keeps the station bounded when a cut times out behind a later send (owner decision 2026-12-07)', () => {
+  it('keeps the station bounded when a cut times out behind a later send', () => {
     const cut = limitTransition(acceptedLimit(11), { type: 'send', commandId: 'c1', kw: 5 });
     const resent = limitTransition(cut, { type: 'send', commandId: 'c2', kw: 5 });
     expect(resent.cutUnanswered).toBe(true);
@@ -593,7 +593,7 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
   });
 });
 
-describe('late and lost replies keep the last known EVSE bound (issue 76, owner decision 3)', () => {
+describe('late and lost replies keep the last known EVSE bound (issue 76)', () => {
   const send = (record: LimitRecord, commandId: string, kw: number): LimitRecord =>
     limitTransition(record, { type: 'send', commandId, kw, evse: true });
   const accept = (record: LimitRecord, commandId: string, atMs: number): LimitRecord =>
@@ -704,7 +704,7 @@ describe('late and lost replies keep the last known EVSE bound (issue 76, owner 
     expect(limitPartKw(refused)).toBeNull();
   });
 
-  it('bounds a station limit cut that is not answered by the same rule (owner decision 2026-12-07)', () => {
+  it('bounds a station limit cut that is not answered by the same rule', () => {
     const cut = limitTransition(acceptedLimit(11), { type: 'send', commandId: 's1', kw: 4 });
     const lost = limitTransition(cut, {
       type: 'timeout',

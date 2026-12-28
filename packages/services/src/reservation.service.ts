@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isStatusIn, PLUGGED_IN_STATUSES } from '@evtivity/lib/charger-status';
+import { isOpenReservation, OPEN_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import {
@@ -25,7 +27,7 @@ import type { ReservationFeeSnapshot, ReservationFeeTerms } from '@evtivity/data
 import { AppError, OCPP_VERSION_MISMATCH, publishOcppCommand } from '@evtivity/lib';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { assertNoMaintenanceConflict } from './maintenance-check.js';
+import { assertNoMaintenanceConflict, isUnderMaintenance } from './maintenance-check.js';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
 import type { CommandResult } from './ocpp-command.js';
 import { applyReservationCancellation } from './reservation-cancel.js';
@@ -197,7 +199,9 @@ async function resolveEvse(stationUuid: string, evseOcppId: number | null | unde
  * on an EVSE with a connector that is not Available, or, for the whole station,
  * when no EVSE is free: ReserveNow without an EVSE needs one free EVSE, the
  * station answers Occupied only when all are taken (H01.FR.11). Later starts are
- * checked again at activation.
+ * checked again at activation. A maintenance window of now says nothing about a
+ * later start: `assertNoMaintenanceConflict` refused every time inside a window.
+ * A hold of now ends with its reservation, so it stops no start from that end on.
  */
 async function assertEvseFree(
   stationUuid: string,
@@ -219,17 +223,54 @@ async function assertEvseFree(
     .from(connectors)
     .innerJoin(evses, eq(connectors.evseId, evses.id))
     .where(and(...conditions));
-  const busy = rows.find((c) => c.status !== 'available');
-  if (busy == null) return;
-  const busyEvses = new Set(rows.filter((c) => c.status !== 'available').map((c) => c.evseId));
-  if (evseUuid == null && rows.some((c) => !busyEvses.has(c.evseId))) return;
-  throw new AppError(
-    evseUuid != null
-      ? `EVSE is not available (connector status: ${busy.status})`
-      : `Station has no available connector (status: ${busy.status})`,
-    409,
-    'EVSE_IN_USE',
+  const backByThen =
+    start.getTime() > Date.now() &&
+    rows.some((c) => c.status === 'unavailable') &&
+    (await isUnderMaintenance(stationUuid)) &&
+    !(await isDisabled(stationUuid));
+  const holds =
+    start.getTime() > Date.now() && rows.some((c) => c.status === 'reserved')
+      ? await db
+          .select({ evseId: reservations.evseId, expiresAt: reservations.expiresAt })
+          .from(reservations)
+          .where(and(eq(reservations.stationId, stationUuid), eq(reservations.status, 'active')))
+      : [];
+  const releasedByThen = (evseId: string): boolean => {
+    const own = holds.filter((r) => r.evseId == null || r.evseId === evseId);
+    return own.length > 0 && own.every((r) => r.expiresAt.getTime() <= start.getTime());
+  };
+  const busy = rows.filter(
+    (c) =>
+      c.status !== 'available' &&
+      !(backByThen && c.status === 'unavailable') &&
+      !(c.status === 'reserved' && releasedByThen(c.evseId)),
   );
+  if (busy.length === 0) return;
+  const busyEvses = new Set(busy.map((c) => c.evseId));
+  if (evseUuid == null && rows.some((c) => !busyEvses.has(c.evseId))) return;
+  if (evseUuid == null) {
+    throw new AppError('The station has no free connector now', 409, 'STATION_NO_FREE_CONNECTOR');
+  }
+  // Over all its connectors, whatever their order: a plugged in car says the most.
+  const code = busy.some((c) => isStatusIn(PLUGGED_IN_STATUSES, c.status))
+    ? 'EVSE_IN_USE'
+    : busy.some((c) => c.status === 'reserved')
+      ? 'EVSE_ALREADY_RESERVED'
+      : 'EVSE_OUT_OF_SERVICE';
+  throw new AppError(
+    `EVSE is not available (connector status: ${busy.map((c) => c.status).join(', ')})`,
+    409,
+    code,
+  );
+}
+
+/** An operator or a security event took the station out of service: no window gives it back. */
+async function isDisabled(stationUuid: string): Promise<boolean> {
+  const [station] = await db
+    .select({ disabledReason: chargingStations.disabledReason })
+    .from(chargingStations)
+    .where(eq(chargingStations.id, stationUuid));
+  return station?.disabledReason != null;
 }
 
 async function assertDriverCanReserve(driverId: string, fleetId: string | null): Promise<void> {
@@ -317,7 +358,7 @@ async function hasConflict(
 ): Promise<boolean> {
   const conditions: SQL[] = [
     eq(reservations.stationId, q.stationUuid),
-    inArray(reservations.status, ['active', 'scheduled']),
+    inArray(reservations.status, [...OPEN_RESERVATION_STATUSES]),
     sql`COALESCE(${reservations.startsAt}, ${reservations.createdAt}) < ${q.end.toISOString()}`,
     gt(reservations.expiresAt, q.start),
   ];
@@ -879,7 +920,7 @@ async function loadReservation(reservationDbId: string) {
 }
 
 function assertLive(status: string): void {
-  if (status !== 'active' && status !== 'scheduled') {
+  if (!isOpenReservation(status)) {
     throw new AppError('Reservation is not active', 400, 'RESERVATION_NOT_ACTIVE');
   }
 }
@@ -999,7 +1040,7 @@ async function lockLiveReservation(
         eq(reservations.id, existing.id),
         // A concurrent reassign moved it: this edit's EVSE belongs to the old station.
         eq(reservations.stationId, existing.stationId),
-        inArray(reservations.status, ['active', 'scheduled']),
+        inArray(reservations.status, [...OPEN_RESERVATION_STATUSES]),
       ),
     )
     .for('update');

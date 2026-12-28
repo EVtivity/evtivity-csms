@@ -104,11 +104,8 @@ vi.mock('@evtivity/database', async () => ({
   evseAvailableSql: vi.fn(() => 'EVSE_AVAILABLE'),
   evseOpenToDriversSql: vi.fn(() => 'EVSE_OPEN_TO_DRIVERS'),
   STARTABLE_CONNECTOR_STATUSES: ['available', 'preparing'],
-  isStationLevelUnavailable: (
-    await vi.importActual<typeof import('../../../database/src/lib/station-status.js')>(
-      '../../../database/src/lib/station-status.js',
-    )
-  ).isStationLevelUnavailable,
+  isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
+    .isStationLevelUnavailable,
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('net')),
   db: {
@@ -247,7 +244,11 @@ vi.mock('@evtivity/payments', () => ({
   cancelOpenSessionHold: mockCancelOpenSessionHold,
   closeExpiredRemoteStart: mockCloseExpiredRemoteStart,
   endGuestStartsAfterReservation: mockEndGuestStarts,
-  EvseTakenError: class EvseTakenError extends Error {},
+  EvseTakenError: class EvseTakenError extends Error {
+    constructor(readonly reservation: string | null = null) {
+      super();
+    }
+  },
   otherGuestStartOpen: mockOtherGuestStartOpen,
   takeEvse: mockTakeEvse,
   dispatchFleetCreditLimitNotices: mockDispatchFleetCreditLimitNotices,
@@ -288,10 +289,6 @@ vi.mock('@evtivity/services/ocpp-command', () => ({
     response: { status: 'Accepted' },
     error: null,
   }),
-}));
-
-vi.mock('../lib/reservation-buffer.js', () => ({
-  isEvseInReservationBuffer: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('@evtivity/lib', async (importOriginal) => {
@@ -351,7 +348,6 @@ import {
   loadMemberChargePlace,
 } from '@evtivity/database';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
-import { isEvseInReservationBuffer } from '../lib/reservation-buffer.js';
 import { getActiveMaintenanceForStation } from '@evtivity/services/maintenance.service';
 import { assertNoMaintenanceConflict } from '@evtivity/services/maintenance-check';
 import * as ocppCommandModule from '@evtivity/services/ocpp-command';
@@ -407,7 +403,6 @@ describe('Portal charger routes - handler logic', () => {
     vi.mocked(readUsageLimits).mockResolvedValue(null);
     vi.mocked(loadMemberChargePlace).mockResolvedValue(null);
     mockDispatchFleetCreditLimitNotices.mockResolvedValue(null);
-    vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
     vi.mocked(getActiveMaintenanceForStation).mockResolvedValue(null);
     vi.mocked(assertNoMaintenanceConflict).mockResolvedValue(undefined);
   });
@@ -2646,8 +2641,12 @@ describe('Portal charger routes - handler logic', () => {
     const existingSessionsEmpty: unknown[] = [];
 
     it('returns 409 when EVSE has a reservation starting within the buffer window', async () => {
-      setupDbResults([stationRow], [evseRow], [connectorRow], existingSessionsEmpty);
-      vi.mocked(isEvseInReservationBuffer).mockResolvedValue(true);
+      setupDbResults(
+        [stationRow],
+        [evseRow],
+        [connectorRow],
+        [{ id: 'rsv_1', driverId: 'drv_other', upcoming: true }],
+      );
 
       const response = await app.inject({
         method: 'POST',
@@ -2670,7 +2669,6 @@ describe('Portal charger routes - handler logic', () => {
         existingSessionsEmpty, // driver active-session check
         [{ id: VALID_SESSION_ID }],
       );
-      vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
 
       const response = await app.inject({
         method: 'POST',
@@ -2693,8 +2691,6 @@ describe('Portal charger routes - handler logic', () => {
         existingSessionsEmpty, // driver active-session check
         [{ id: VALID_SESSION_ID }],
       );
-      // bufferMinutes=0 means isEvseInReservationBuffer returns false immediately
-      vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
 
       const response = await app.inject({
         method: 'POST',
@@ -2717,7 +2713,6 @@ describe('Portal charger routes - handler logic', () => {
         [], // active reservation gate (no reservation)
         [{ id: 'ses_existing_evse' }], // EVSE active-session check returns an active session
       );
-      vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
 
       const response = await app.inject({
         method: 'POST',
@@ -2836,9 +2831,48 @@ describe('Portal charger routes - handler logic', () => {
       const held = { id: 'rsv_1', driverId: DRIVER_ID, tokenId: null, status: 'scheduled' };
       rows([held], [], [], [{ id: VALID_SESSION_ID, transactionId: 'tx' }]);
       expect((await start()).statusCode).toBe(200);
-      const place = { stationOcppId: 'CS-001', evseId: 1, reservationId: 'rsv_1' };
+      const place = {
+        stationOcppId: 'CS-001',
+        evseId: 1,
+        driverId: DRIVER_ID,
+        reservationId: 'rsv_1',
+      };
       expect(mockTakeEvse).toHaveBeenLastCalledWith(expect.anything(), place);
       expect(mockEndGuestStarts).toHaveBeenCalledWith(place, expect.anything());
+    });
+
+    it('a guest who was let in keeps his start while the reservation has not begun', async () => {
+      const early = { id: 'rsv_1', driverId: DRIVER_ID, status: 'scheduled', upcoming: true };
+      rows([early], [], [], [{ id: VALID_SESSION_ID, transactionId: 'tx' }]);
+      expect((await start()).statusCode).toBe(200);
+      expect(mockTakeEvse).toHaveBeenLastCalledWith(expect.anything(), {
+        stationOcppId: 'CS-001',
+        evseId: 1,
+        driverId: DRIVER_ID,
+      });
+      expect(mockEndGuestStarts).not.toHaveBeenCalled();
+    });
+
+    it('answers its own start again when the Buffer Time of another driver began', async () => {
+      const others = { id: 'rsv_2', driverId: 'drv_other', status: 'scheduled', upcoming: true };
+      // The session is not ending.
+      vi.mocked(db.execute).mockResolvedValueOnce([] as never);
+      rows([others], [{ id: VALID_SESSION_ID, driverId: DRIVER_ID, remoteStartId: 7 }]);
+      const res = await start();
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ chargingSessionId: VALID_SESSION_ID });
+    });
+
+    it.each([
+      ['CONNECTOR_RESERVED' as const, 403],
+      ['RESERVATION_BUFFER_ACTIVE' as const, 409],
+    ])('answers %s decided under the lock, with nothing held or sent', async (code, status) => {
+      rows([], [], []);
+      mockTakeEvse.mockRejectedValueOnce(new EvseTakenError(code));
+      const res = await start();
+      expect(res.statusCode).toBe(status);
+      expect(res.json().code).toBe(code);
+      nothingSent();
     });
   });
 

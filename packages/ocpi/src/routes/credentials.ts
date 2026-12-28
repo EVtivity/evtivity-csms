@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { notifyRoamingPartnerChanged } from '../lib/pubsub.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ocpiSuccess, ocpiError, OcpiStatusCode } from '../lib/ocpi-response.js';
 import { ocpiAuthenticateRegistration } from '../middleware/ocpi-auth.js';
@@ -128,6 +129,7 @@ function registerCredentialRoutes(app: FastifyInstance, version: '2.2.1' | '2.3.
           { tokenId: partner.tokenId, partnerId: partner.partnerId },
           version,
         );
+        notifyRoamingPartnerChanged();
         await reply.status(201).send(ocpiSuccess(result));
       } catch (err) {
         await sendHandshakeError(app, request, reply, err, 'Registration failed');
@@ -162,6 +164,7 @@ function registerCredentialRoutes(app: FastifyInstance, version: '2.2.1' | '2.3.
           { tokenId: partner.tokenId, partnerId: partner.partnerId },
           version,
         );
+        notifyRoamingPartnerChanged();
         return ocpiSuccess(result);
       } catch (err) {
         await sendHandshakeError(app, request, reply, err, 'Credential update failed');
@@ -182,6 +185,7 @@ function registerCredentialRoutes(app: FastifyInstance, version: '2.2.1' | '2.3.
       }
 
       await handleUnregister(partner.partnerId);
+      notifyRoamingPartnerChanged();
       return ocpiSuccess(null);
     },
   );

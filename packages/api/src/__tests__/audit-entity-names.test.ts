@@ -65,6 +65,22 @@ describe('resolveAuditEntityNames', () => {
     expect(query.params).toEqual(['ldc_abc123def456']);
   });
 
+  it('names a maintenance window by its site and its planned times on the clock of the site', async () => {
+    execute.mockResolvedValue([
+      { id: 'mnt_1', name: 'Depot, 2026-12-01 10:00 - 2026-12-01 12:00' },
+    ]);
+    const rows = [row('maintenance_event', 'mnt_1')];
+    await resolveAuditEntityNames(rows, null);
+    expect(rows[0]?.entityName).toBe('Depot, 2026-12-01 10:00 - 2026-12-01 12:00');
+    const all = new PgDialect().sqlToQuery(execute.mock.calls[0]?.[0] as SQL);
+    expect(all.sql).toContain('m.planned_start_at AT TIME ZONE ms.timezone');
+    // A viewer of some sites gets the names of the windows at these sites only.
+    await resolveAuditEntityNames(rows, ['sit_a']);
+    const scoped = new PgDialect().sqlToQuery(execute.mock.calls[1]?.[0] as SQL);
+    expect(scoped.sql).toMatch(/m\.site_id IN/);
+    expect(scoped.params).toContain('sit_a');
+  });
+
   it('names a deleted entity from its snapshot and a setting by its key', async () => {
     execute.mockResolvedValueOnce([]);
     const rows = [

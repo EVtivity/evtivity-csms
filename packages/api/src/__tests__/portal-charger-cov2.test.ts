@@ -98,11 +98,8 @@ vi.mock('@evtivity/database', async () => ({
   failUnstartedRemoteSession: mockFailUnstartedRemoteSession,
   REMOTE_START_TIMEOUT_REASON: 'RemoteStartTimeout',
   REMOTE_START_REJECTED_REASON: 'RemoteStartRejected',
-  isStationLevelUnavailable: (
-    await vi.importActual<typeof import('../../../database/src/lib/station-status.js')>(
-      '../../../database/src/lib/station-status.js',
-    )
-  ).isStationLevelUnavailable,
+  isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
+    .isStationLevelUnavailable,
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('net')),
   db: {
@@ -197,15 +194,21 @@ const {
   mockScheduleRemoteStartTimeout: vi.fn(),
 }));
 
+const { mockTakeEvse } = vi.hoisted(() => ({
+  /** The reservation read under the lock; null without one. */
+  mockTakeEvse: vi.fn((): Promise<object | null> => Promise.resolve(null)),
+}));
 vi.mock('@evtivity/payments', () => ({
   driverHasDefaultPaymentMethod: vi.fn(() => Promise.resolve(true)),
   authorizeSessionHold: mockAuthorizeSessionHold,
   cancelOpenSessionHold: mockCancelOpenSessionHold,
   closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
   endGuestStartsAfterReservation: vi.fn(() => Promise.resolve()),
-  EvseTakenError: class EvseTakenError extends Error {},
+  EvseTakenError: class EvseTakenError extends Error {
+    reservation = null;
+  },
   otherGuestStartOpen: vi.fn(() => Promise.resolve(false)),
-  takeEvse: vi.fn(() => Promise.resolve()),
+  takeEvse: mockTakeEvse,
   chargeReservationFee: vi.fn(),
 }));
 
@@ -242,10 +245,6 @@ vi.mock('@evtivity/services/ocpp-command', () => ({
     response: { status: 'Accepted' },
     error: null,
   }),
-}));
-
-vi.mock('../lib/reservation-buffer.js', () => ({
-  isEvseInReservationBuffer: vi.fn().mockResolvedValue(false),
 }));
 
 const { mockRenderMaintenanceMessage, mockDispatchDriverNotification } = vi.hoisted(() => ({
@@ -945,7 +944,13 @@ describe('Portal charger routes - remaining branches', () => {
       expect(response.json()).toEqual({ chargingSessionId: SESSION_ID });
     });
 
-    it("TC-RES-16: links the session to the holder's active reservation on the started EVSE", async () => {
+    it("TC-RES-16: links the session to the holder's reservation as it is under the lock", async () => {
+      // Scheduled when it was read first, activated by the worker meanwhile.
+      mockTakeEvse.mockResolvedValueOnce({
+        id: RESERVATION_ID,
+        tokenId: 'dtk_000000000001',
+        status: 'active',
+      });
       setupDbResults(
         [START_STATION],
         [{ id: 'evs_000000000001' }],
@@ -955,7 +960,8 @@ describe('Portal charger routes - remaining branches', () => {
             id: RESERVATION_ID,
             driverId: DRIVER_ID,
             tokenId: 'dtk_000000000001',
-            status: 'active',
+            status: 'scheduled',
+            upcoming: true,
           },
         ],
         [],
@@ -979,19 +985,39 @@ describe('Portal charger routes - remaining branches', () => {
       expect(updateSets()).toEqual([]);
     });
 
-    it("TC-RES-16: links no reservation when the holder's hold is still scheduled", async () => {
+    it('a reservation cancelled before the lock is not used', async () => {
       setupDbResults(
         [START_STATION],
         [{ id: 'evs_000000000001' }],
         [{ status: 'available' }],
-        [{ id: RESERVATION_ID, driverId: DRIVER_ID, status: 'scheduled' }],
+        [{ id: RESERVATION_ID, driverId: DRIVER_ID, status: 'scheduled', upcoming: true }],
+        [],
+        [],
+        [{ id: SESSION_ID }],
+      );
+      expect((await start()).statusCode).toBe(200);
+      expect(insertValues()).toEqual([expect.objectContaining({ reservationId: null })]);
+    });
+
+    it('the session of a holder who starts within the Buffer Time carries the reservation', async () => {
+      mockTakeEvse.mockResolvedValueOnce({
+        id: RESERVATION_ID,
+        tokenId: null,
+        status: 'scheduled',
+      });
+      setupDbResults(
+        [START_STATION],
+        [{ id: 'evs_000000000001' }],
+        [{ status: 'available' }],
+        [{ id: RESERVATION_ID, driverId: DRIVER_ID, status: 'scheduled', upcoming: true }],
         [],
         [],
         [{ id: SESSION_ID }],
       );
       const response = await start();
       expect(response.statusCode).toBe(200);
-      expect(insertValues()).toEqual([expect.objectContaining({ reservationId: null })]);
+      expect(insertValues()).toEqual([expect.objectContaining({ reservationId: RESERVATION_ID })]);
+      // The station does not know the reservation yet: no token of it to match.
       expect(sendOcppCommandAndWait).toHaveBeenCalledWith(
         'CS-001',
         'RequestStartTransaction',

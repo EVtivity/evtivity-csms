@@ -1,9 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Intl.DurationFormat (formatStationElapsed) ships in Node 24 and later but not in the ES2022 lib.
-/// <reference lib="es2025.intl" />
-
+import { minutesText } from './duration-text.js';
 import {
   formatFlatPrice,
   formatTariffSummary,
@@ -246,13 +244,7 @@ export function formatStationTime(
   });
 }
 
-/**
- * Time since a session started, in the display language through
- * Intl.DurationFormat narrow style: "12m", "1h 5m" (en), "1小时5分钟" (zh).
- * Unit names come from the runtime's CLDR data and can change between Node
- * releases (German: "1 Std., 5 Min." in CLDR 47, "1h, 5 Min." in CLDR 48).
- * Empty for a missing or future start.
- */
+/** Time since a session started, in the display language; empty for a missing or future start. */
 export function formatStationElapsed(
   startedAt: Date | string | null,
   language: StationMessageLanguage,
@@ -262,14 +254,7 @@ export function formatStationElapsed(
   const start = startedAt instanceof Date ? startedAt : new Date(startedAt);
   const ms = now - start.getTime();
   if (Number.isNaN(ms) || ms < 0) return '';
-  const totalMinutes = Math.floor(ms / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  const format = new Intl.DurationFormat(resolveLocale(language), {
-    style: 'narrow',
-    minutesDisplay: 'always',
-  });
-  return format.format(hours > 0 ? { hours, minutes } : { minutes });
+  return minutesText(Math.floor(ms / 60_000), language);
 }
 
 /** A measurement (kWh, kW) with one decimal in the display language ("12.4", "12,4"). */
@@ -285,9 +270,15 @@ interface CachedTemplate {
 
 const CACHE_TTL_MS = 60 * 1000;
 const templateCache = new Map<string, CachedTemplate>();
+/** The template reads under way: renders that miss the cache at once share one read. */
+const templateLoads = new Map<string, Promise<TemplateRenderer | null>>();
+let cacheGeneration = 0;
 
 export function clearStationMessageCache(): void {
   templateCache.clear();
+  // A read that began before the change is neither shared with a render after it nor cached.
+  templateLoads.clear();
+  cacheGeneration++;
 }
 
 interface DatabaseModule {
@@ -311,6 +302,48 @@ async function loadDatabase(): Promise<DatabaseModule> {
   return (await import('@evtivity/database')) as unknown as DatabaseModule;
 }
 
+/** Reads a template into the cache. Null when no row exists. */
+async function loadTemplate(
+  state: StationMessageState,
+  lang: StationMessageLanguage,
+  key: string,
+): Promise<TemplateRenderer | null> {
+  const generation = cacheGeneration;
+  const cached = templateCache.get(key);
+  const dbModule = await loadDatabase();
+  const drizzle = (await import('drizzle-orm')) as unknown as {
+    eq: (left: unknown, right: unknown) => unknown;
+    and: (...conditions: unknown[]) => unknown;
+  };
+
+  const rows = await dbModule.db
+    .select({
+      body: dbModule.stationMessageTemplates.body,
+      updatedAt: dbModule.stationMessageTemplates.updatedAt,
+    })
+    .from(dbModule.stationMessageTemplates)
+    .where(
+      drizzle.and(
+        drizzle.eq(dbModule.stationMessageTemplates.state, state),
+        drizzle.eq(dbModule.stationMessageTemplates.language, lang),
+      ),
+    );
+
+  const row = rows[0];
+  if (row == null) return null;
+
+  const cacheKey = `${key}:${row.updatedAt.getTime().toString()}`;
+  if (cached != null && cached.cacheKey === cacheKey) {
+    cached.expiresAt = Date.now() + CACHE_TTL_MS;
+    return cached.template;
+  }
+  const template = compileAllowedTemplate(row.body, { noEscape: true });
+  if (generation === cacheGeneration) {
+    templateCache.set(key, { cacheKey, template, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+  return template;
+}
+
 /**
  * Renders the operator's template for a state in a display language. Without
  * a language, the `stationMessage.language` setting decides (one-shot
@@ -331,48 +364,21 @@ export async function renderStationMessage(
 
   const key = `${state}:${lang}`;
   const cached = templateCache.get(key);
-  let template: TemplateRenderer | null = null;
-
+  let template: TemplateRenderer | null;
   if (cached != null && cached.expiresAt > Date.now()) {
     template = cached.template;
   } else {
-    const dbModule = await loadDatabase();
-    const drizzle = (await import('drizzle-orm')) as unknown as {
-      eq: (left: unknown, right: unknown) => unknown;
-      and: (...conditions: unknown[]) => unknown;
-    };
-
-    const rows = await dbModule.db
-      .select({
-        body: dbModule.stationMessageTemplates.body,
-        updatedAt: dbModule.stationMessageTemplates.updatedAt,
-      })
-      .from(dbModule.stationMessageTemplates)
-      .where(
-        drizzle.and(
-          drizzle.eq(dbModule.stationMessageTemplates.state, state),
-          drizzle.eq(dbModule.stationMessageTemplates.language, lang),
-        ),
-      );
-
-    const row = rows[0];
-    if (row == null) {
-      return '';
-    }
-
-    const cacheKey = `${key}:${row.updatedAt.getTime().toString()}`;
-    if (cached != null && cached.cacheKey === cacheKey) {
-      cached.expiresAt = Date.now() + CACHE_TTL_MS;
-      template = cached.template;
-    } else {
-      template = compileAllowedTemplate(row.body, { noEscape: true });
-      templateCache.set(key, {
-        cacheKey,
-        template,
-        expiresAt: Date.now() + CACHE_TTL_MS,
+    let load = templateLoads.get(key);
+    if (load == null) {
+      const started = loadTemplate(state, lang, key).finally(() => {
+        if (templateLoads.get(key) === started) templateLoads.delete(key);
       });
+      load = started;
+      templateLoads.set(key, load);
     }
+    template = await load;
   }
+  if (template == null) return '';
 
   const renderContext: Record<string, string | boolean> = {
     companyName: ctx.companyName,

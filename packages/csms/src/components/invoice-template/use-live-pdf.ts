@@ -3,8 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
-import { API_BASE_URL } from '@/lib/config';
-import { ApiError, refusedWrite, writeHeaders } from '@/lib/api';
+import { ApiError, refusedWrite, sessionFetch } from '@/lib/api';
 
 /** What the preview route renders: a document on a sample or a real invoice. */
 export interface LivePdfRequest {
@@ -50,16 +49,10 @@ export async function fetchPreviewPdf(
   request: LivePdfRequest,
   signal: AbortSignal,
 ): Promise<PreviewPdf> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/pdf',
-    ...writeHeaders(),
-  };
-  const res = await fetch(`${API_BASE_URL}/v1/invoice-templates/preview-pdf`, {
+  const res = await sessionFetch('/v1/invoice-templates/preview-pdf', {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/pdf' },
     body: JSON.stringify(request),
-    credentials: 'include',
     signal,
   });
   if (!res.ok) {

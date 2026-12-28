@@ -32,6 +32,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
+import { useAuth } from '@/lib/auth';
 import { LoadManagement } from '../LoadManagement';
 
 function renderTab(): void {
@@ -108,5 +109,29 @@ describe('LoadManagement electrical safety notice', () => {
     expect(screen.queryByTestId(NOTICE)).toBeNull();
     fireEvent.click(screen.getByLabelText('loadManagement.enableLoadManagement'));
     expect(screen.getByTestId(NOTICE)).toBeTruthy();
+  });
+
+  it('shows a reader the strategy and the switch without letting them change', async () => {
+    apiMock.get.mockResolvedValue({
+      config: { strategy: 'departure_aware', isEnabled: true, departureBufferMinutes: 15 },
+      hierarchy: [],
+      stations: [],
+    });
+    const labels = [
+      'loadManagement.allocationStrategy',
+      'loadManagement.finishBuffer',
+      'loadManagement.enableLoadManagement',
+    ];
+    const disabled = (): boolean[] =>
+      labels.map((label) => screen.getByLabelText<HTMLInputElement>(label).disabled);
+    useAuth.setState({ permissions: ['loadManagement:read'] });
+    renderTab();
+    await screen.findByLabelText('loadManagement.finishBuffer');
+    expect(disabled()).toEqual([true, true, true]);
+    cleanup();
+    useAuth.setState({ permissions: ['loadManagement:read', 'loadManagement:write'] });
+    renderTab();
+    await screen.findByLabelText('loadManagement.finishBuffer');
+    expect(disabled()).toEqual([false, false, false]);
   });
 });

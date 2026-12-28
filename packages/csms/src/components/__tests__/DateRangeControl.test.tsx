@@ -107,6 +107,49 @@ describe('DateRangeControl', () => {
     expect(screen.queryByText('validation.endBeforeStart')).toBeNull();
   });
 
+  it('keeps a range the charts cannot show in the fields and says why', () => {
+    const onCustomChange = vi.fn();
+    const { container } = render(
+      <DateRangeControl
+        days={7}
+        from="2026-06-10"
+        to="2026-06-20"
+        maxRangeDays={90}
+        onPresetChange={() => {}}
+        onCustomChange={onCustomChange}
+      />,
+    );
+    const type = (index: number, value: string): void => {
+      const field = getDateInputs(container)[index] as HTMLInputElement;
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+    // 91 days, both included.
+    type(0, '2026-03-22');
+    expect(onCustomChange).not.toHaveBeenCalled();
+    expect(screen.getByText('validation.rangeTooLong')).toBeTruthy();
+    type(0, '2026-03-23');
+    expect(onCustomChange).toHaveBeenLastCalledWith('2026-03-23', '2026-06-20');
+    expect(screen.queryByText('validation.rangeTooLong')).toBeNull();
+
+    onCustomChange.mockClear();
+    // Each day has its own message, from the first one that is wrong.
+    const invalid = (): (string | null)[] =>
+      getDateInputs(container).map((field) => field.getAttribute('aria-invalid'));
+    type(1, '2999-01-02');
+    expect(onCustomChange).not.toHaveBeenCalled();
+    expect(screen.getByText('common.endDate: validation.dayInFuture')).toBeTruthy();
+    expect(screen.queryByText('common.startDate: validation.dayInFuture')).toBeNull();
+    expect(invalid()[0]).not.toBe('true');
+    expect(invalid()[1]).toBe('true');
+    type(0, '2999-01-01');
+    expect(onCustomChange).not.toHaveBeenCalled();
+    expect(screen.getByText('common.startDate: validation.dayInFuture')).toBeTruthy();
+    expect(screen.getByText('common.endDate: validation.dayInFuture')).toBeTruthy();
+    type(1, '2026-06-20');
+    expect(screen.queryByText('common.endDate: validation.dayInFuture')).toBeNull();
+  });
+
   it('shows custom dates when set', () => {
     const { container } = render(
       <DateRangeControl

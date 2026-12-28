@@ -52,10 +52,16 @@ describe('useUrlDateRange', () => {
     expect(params.get('from')).toBe('2026-10-01');
     expect(params.get('to')).toBe('2026-10-03');
     expect(result.current.apiParams['from']).toBe('2026-10-01T04:00:00.000Z');
+    expect(result.current.dayParams).toEqual({
+      fromDay: '2026-10-01',
+      toDay: '2026-10-03',
+      timeZone: 'America/New_York',
+    });
     act(() => {
       result.current.clear();
     });
     expect(window.location.search).toBe('?tab=api');
+    expect(result.current.dayParams).toEqual({});
   });
 });
 

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { MONTH_DAY_PATTERN } from '@evtivity/lib/calendar-date';
 import { useTranslation } from 'react-i18next';
 
 export interface TariffRestrictions {
@@ -50,12 +51,14 @@ export interface RestrictionFields {
 export type RestrictionErrors = Partial<
   Record<
     'startTime' | 'endTime' | 'days' | 'startDate' | 'endDate' | 'thresholdKwh',
-    'validation.required' | 'validation.selectRequired' | 'validation.invalidValue'
+    | 'validation.required'
+    | 'validation.dayRequired'
+    | 'validation.invalidValue'
+    | 'validation.timesDiffer'
   >
 >;
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DATE = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 /** The fields a tariff type still needs before the tariff can be saved. */
 export function restrictionErrors(
@@ -71,11 +74,15 @@ export function restrictionErrors(
   if (type === 'time' || (type === 'dayTime' && !fields.allDay)) {
     check('startTime', TIME);
     check('endTime', TIME);
+    // The API takes no window that ends when it starts.
+    if (errors.startTime == null && errors.endTime == null && fields.startTime === fields.endTime) {
+      errors.endTime = 'validation.timesDiffer';
+    }
   }
-  if (type === 'dayTime' && fields.days.length === 0) errors.days = 'validation.selectRequired';
+  if (type === 'dayTime' && fields.days.length === 0) errors.days = 'validation.dayRequired';
   if (type === 'seasonal') {
-    check('startDate', DATE);
-    check('endDate', DATE);
+    check('startDate', MONTH_DAY_PATTERN);
+    check('endDate', MONTH_DAY_PATTERN);
   }
   if (type === 'energy') {
     const value = fields.thresholdKwh.trim();

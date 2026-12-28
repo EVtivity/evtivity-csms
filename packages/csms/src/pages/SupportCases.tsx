@@ -1,7 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import {
+  SUPPORT_CASE_CATEGORIES,
+  SUPPORT_CASE_PRIORITIES,
+  SUPPORT_CASE_STATUSES,
+} from '@evtivity/lib/support-case-options';
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { DRIVER_AI_STATES, SUPPORT_CASE_RESOLUTION_SOURCES } from '@evtivity/lib/driver-ai';
@@ -17,15 +22,16 @@ import { CreateButton } from '@/components/create-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
-import { supportCaseStatusVariant, supportCasePriorityVariant } from '@/lib/status-variants';
+import { supportCasePriorityVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { SupportCaseAiBadge } from '@/components/support/SupportCaseAiCard';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
 import { useCanReadSource } from '@/navigation/route-access';
 
@@ -48,26 +54,7 @@ interface SupportCase {
 }
 
 // ai_assist: cases the driver AI still handles, left out of the default list (E4).
-const STATUS_OPTIONS = [
-  'open',
-  'in_progress',
-  'waiting_on_driver',
-  'resolved',
-  'closed',
-  'ai_assist',
-] as const;
-
-const CATEGORY_OPTIONS = [
-  'billing_dispute',
-  'charging_failure',
-  'connector_damage',
-  'account_issue',
-  'payment_problem',
-  'reservation_issue',
-  'general_inquiry',
-] as const;
-
-const PRIORITY_OPTIONS = ['low', 'medium', 'high', 'urgent'] as const;
+const STATUS_OPTIONS = [...SUPPORT_CASE_STATUSES, 'ai_assist'] as const;
 
 /** The sort keys of `GET /v1/support-cases` (`supportCaseListSort` in the API). */
 const SUPPORT_CASE_SORT_KEYS = [
@@ -81,17 +68,21 @@ const SUPPORT_CASE_SORT_KEYS = [
   'createdAt',
 ] as const;
 
+const FILTER_KEYS = [
+  'status',
+  'category',
+  'priority',
+  'assignedTo',
+  'aiState',
+  'resolutionSource',
+] as const;
+
 export function SupportCases(): React.JSX.Element {
   const { t } = useTranslation();
   const canReadUsers = useCanReadSource('/users');
   const timezone = useUserTimezone();
   const navigate = useNavigate();
-  const [statusFilter, setStatusFilter] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
-  const [assignedToFilter, setAssignedToFilter] = useState('');
-  const [aiStateFilter, setAiStateFilter] = useState('');
-  const [resolvedByFilter, setResolvedByFilter] = useState('');
+  const urlFilters = useUrlFilters(FILTER_KEYS);
 
   const listSort = useListSort(SUPPORT_CASE_SORT_KEYS);
   const listSearch = useUrlSearch();
@@ -99,6 +90,8 @@ export function SupportCases(): React.JSX.Element {
     total: listTotal,
     data: cases,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -109,32 +102,27 @@ export function SupportCases(): React.JSX.Element {
     '/v1/support-cases',
     {
       ...listSort.params,
-      status: statusFilter,
-      category: categoryFilter,
-      priority: priorityFilter,
-      assignedTo: assignedToFilter,
-      aiState: aiStateFilter,
-      resolutionSource: resolvedByFilter,
+      status: urlFilters.values.status,
+      category: urlFilters.values.category,
+      priority: urlFilters.values.priority,
+      assignedTo: urlFilters.values.assignedTo,
+      aiState: urlFilters.values.aiState,
+      resolutionSource: urlFilters.values.resolutionSource,
     },
     { search: listSearch },
   );
 
   const activeFilterCount = [
-    statusFilter,
-    categoryFilter,
-    priorityFilter,
-    assignedToFilter,
-    aiStateFilter,
-    resolvedByFilter,
+    urlFilters.values.status,
+    urlFilters.values.category,
+    urlFilters.values.priority,
+    urlFilters.values.assignedTo,
+    urlFilters.values.aiState,
+    urlFilters.values.resolutionSource,
   ].filter(Boolean).length;
 
   function clearFilters(): void {
-    setStatusFilter('');
-    setCategoryFilter('');
-    setPriorityFilter('');
-    setAssignedToFilter('');
-    setAiStateFilter('');
-    setResolvedByFilter('');
+    urlFilters.clear();
     setPage(1);
   }
 
@@ -172,9 +160,9 @@ export function SupportCases(): React.JSX.Element {
                 <FormField id="cases-status" label={t('common.status')}>
                   <Select
                     id="cases-status"
-                    value={statusFilter}
+                    value={urlFilters.values.status}
                     onChange={(e) => {
-                      setStatusFilter(e.target.value);
+                      urlFilters.set({ status: e.target.value });
                       setPage(1);
                     }}
                   >
@@ -189,14 +177,14 @@ export function SupportCases(): React.JSX.Element {
                 <FormField id="cases-category" label={t('supportCases.category')}>
                   <Select
                     id="cases-category"
-                    value={categoryFilter}
+                    value={urlFilters.values.category}
                     onChange={(e) => {
-                      setCategoryFilter(e.target.value);
+                      urlFilters.set({ category: e.target.value });
                       setPage(1);
                     }}
                   >
                     <option value="">{t('supportCases.allCategories')}</option>
-                    {CATEGORY_OPTIONS.map((c) => (
+                    {SUPPORT_CASE_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
                         {t(`supportCases.categories.${c}`)}
                       </option>
@@ -206,14 +194,14 @@ export function SupportCases(): React.JSX.Element {
                 <FormField id="cases-priority" label={t('supportCases.priority')}>
                   <Select
                     id="cases-priority"
-                    value={priorityFilter}
+                    value={urlFilters.values.priority}
                     onChange={(e) => {
-                      setPriorityFilter(e.target.value);
+                      urlFilters.set({ priority: e.target.value });
                       setPage(1);
                     }}
                   >
                     <option value="">{t('supportCases.allPriorities')}</option>
-                    {PRIORITY_OPTIONS.map((p) => (
+                    {SUPPORT_CASE_PRIORITIES.map((p) => (
                       <option key={p} value={p}>
                         {t(`supportCases.priorities.${p}`)}
                       </option>
@@ -224,10 +212,10 @@ export function SupportCases(): React.JSX.Element {
                   <FormField id="cases-assignee" label={t('supportCases.assignedTo')}>
                     <UserCombobox
                       id="cases-assignee"
-                      value={assignedToFilter}
+                      value={urlFilters.values.assignedTo}
                       placeholder={t('supportCases.allAssignedTo')}
                       onChange={(id) => {
-                        setAssignedToFilter(id);
+                        urlFilters.set({ assignedTo: id });
                         setPage(1);
                       }}
                     />
@@ -236,9 +224,9 @@ export function SupportCases(): React.JSX.Element {
                 <FormField id="cases-ai-state" label={t('supportCases.ai.filterAiState')}>
                   <Select
                     id="cases-ai-state"
-                    value={aiStateFilter}
+                    value={urlFilters.values.aiState}
                     onChange={(e) => {
-                      setAiStateFilter(e.target.value);
+                      urlFilters.set({ aiState: e.target.value });
                       setPage(1);
                     }}
                   >
@@ -253,9 +241,9 @@ export function SupportCases(): React.JSX.Element {
                 <FormField id="cases-resolved-by" label={t('supportCases.ai.filterResolvedBy')}>
                   <Select
                     id="cases-resolved-by"
-                    value={resolvedByFilter}
+                    value={urlFilters.values.resolutionSource}
                     onChange={(e) => {
-                      setResolvedByFilter(e.target.value);
+                      urlFilters.set({ resolutionSource: e.target.value });
                       setPage(1);
                     }}
                   >
@@ -315,6 +303,11 @@ export function SupportCases(): React.JSX.Element {
                   </TableCell>
                 </TableRow>
               )}
+              {isError && (
+                <TableStateRow colSpan={8}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
+              )}
               {cases?.map((c) => (
                 <TableRow
                   key={c.id}
@@ -349,7 +342,7 @@ export function SupportCases(): React.JSX.Element {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1">
-                      <Badge variant={supportCaseStatusVariant(c.status)}>
+                      <Badge variant={operatorTone('supportCase', c.status)}>
                         {t(`supportCases.statuses.${c.status}`, c.status)}
                       </Badge>
                       <SupportCaseAiBadge

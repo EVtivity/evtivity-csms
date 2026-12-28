@@ -465,7 +465,6 @@ async function writeSupply(
       {
         siteId,
         panelId,
-        existing: panel,
         set: { transformerId },
         onlyIf: and(
           isNull(panels.transformerId),

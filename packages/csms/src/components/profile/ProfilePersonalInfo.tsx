@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { timezoneLabel } from '@evtivity/lib/timezone-options';
+import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { roleLabel } from '@/lib/role-label';
@@ -10,11 +12,11 @@ import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { formatDateTime, TIMEZONE_OPTIONS } from '@/lib/timezone';
+import { formatDateTime } from '@/lib/timezone';
 import { LANGUAGES, LanguageSelect } from '@/components/ui/language-select';
 import type { UserMe } from '@/pages/Profile';
 import { proofRejection, type ProofRejection } from '@/components/FactorProofField';
@@ -44,8 +46,28 @@ interface ProfilePersonalInfoProps {
   user: UserMe;
 }
 
+function profileForm(user: UserMe) {
+  return {
+    firstName: user.firstName ?? '',
+    lastName: user.lastName ?? '',
+    phone: user.phone ?? '',
+    editLanguage: user.language,
+    editTimezone: user.timezone,
+  };
+}
+
+function profileBody(form: ReturnType<typeof profileForm>) {
+  return {
+    firstName: form.firstName,
+    lastName: form.lastName,
+    phone: form.phone.trim() || null,
+    language: form.editLanguage,
+    timezone: form.editTimezone,
+  };
+}
+
 export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const hydrate = useAuth((s) => s.hydrate);
@@ -53,11 +75,16 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
   const applyTimezoneLocal = useAuth((s) => s.applyTimezoneLocal);
 
   const [editing, setEditing] = useState(false);
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [editLanguage, setEditLanguage] = useState('en');
-  const [editTimezone, setEditTimezone] = useState('America/New_York');
+  const [form, setForm, , base] = useLoadedValues(profileForm(user), undefined, {
+    recordId: editing ? user.id : 'closed',
+  });
+  const { firstName, lastName, phone, editLanguage, editTimezone } = form;
+  const setField = fieldSetter(setForm);
+  const setFirstName = setField('firstName');
+  const setLastName = setField('lastName');
+  const setPhone = setField('phone');
+  const setEditLanguage = setField('editLanguage');
+  const setEditTimezone = setField('editTimezone');
   const [phoneExtras, setPhoneExtras] = useState<PhoneChangeExtras | null>(null);
   const [phoneRejection, setPhoneRejection] = useState<ProofRejection | null>(null);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -94,11 +121,6 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
   });
 
   function startEdit(): void {
-    setFirstName(user.firstName ?? '');
-    setLastName(user.lastName ?? '');
-    setPhone(user.phone ?? '');
-    setEditLanguage(user.language);
-    setEditTimezone(user.timezone);
     setPhoneExtras(null);
     setPhoneRejection(null);
     setHasSubmitted(false);
@@ -112,11 +134,7 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
     if (phoneNeedsProof && phoneExtras == null) return;
     updateMutation.mutate(
       {
-        firstName,
-        lastName,
-        phone: phone.trim() || null,
-        language: editLanguage,
-        timezone: editTimezone,
+        ...changedFields(profileBody(form), profileBody(base)),
         ...(phoneNeedsProof && phoneExtras != null ? phoneExtras : {}),
       },
       {
@@ -164,7 +182,7 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
           {...(editing ? { onSave: saveAvatar } : {})}
         />
         {editing ? (
-          <form onSubmit={handleSave} className="space-y-4">
+          <form noValidate onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <FormField id="edit-firstName" label={t('users.firstName')}>
                 <Input
@@ -214,19 +232,11 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
                 />
               </FormField>
               <FormField id="edit-timezone" label={t('profile.timezone')}>
-                <Select
+                <TimezoneSelect
                   id="edit-timezone"
                   value={editTimezone}
-                  onChange={(e) => {
-                    setEditTimezone(e.target.value);
-                  }}
-                >
-                  {TIMEZONE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
+                  onChange={setEditTimezone}
+                />
               </FormField>
             </div>
             {updateMutation.isError && (
@@ -262,7 +272,7 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
               {LANGUAGES.find((o) => o.code === user.language)?.label ?? user.language}
             </DescriptionItem>
             <DescriptionItem label={t('profile.timezone')}>
-              {TIMEZONE_OPTIONS.find((o) => o.value === user.timezone)?.label ?? user.timezone}
+              {timezoneLabel(user.timezone, i18n.language)}
             </DescriptionItem>
             <DescriptionItem label={t('users.lastLogin')}>
               {user.lastLoginAt != null ? formatDateTime(user.lastLoginAt, LOCAL_TZ) : '-'}

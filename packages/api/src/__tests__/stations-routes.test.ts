@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { calendarDateIn } from '../lib/date-range.js';
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
@@ -66,6 +67,8 @@ vi.mock('@evtivity/services/availability-command', () => ({
   sendAvailabilityCommand: mockSendAvailability,
 }));
 
+const mockClearFreeVendCache = vi.hoisted(() => vi.fn());
+const mockClearAutochargeCache = vi.hoisted(() => vi.fn());
 const mockRecordRemoved = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 const { mockPublish, mockSubscribe } = vi.hoisted(() => {
@@ -146,6 +149,10 @@ const mockMarkSitePlanStale = vi.hoisted(() => vi.fn(() => Promise.resolve(true)
 
 const mockStationUnitsFeatureOn = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 
+// No maintenance window covers a station here (integration 287 has one).
+vi.mock('@evtivity/services/maintenance-finish', () => ({
+  loadCoveredStations: vi.fn(() => Promise.resolve(new Set())),
+}));
 vi.mock('@evtivity/database', async () => {
   const rawTimestamp = await import('@evtivity/database/src/lib/raw-timestamp.js');
   const dbMock: Record<string, unknown> = {
@@ -209,6 +216,8 @@ vi.mock('@evtivity/database', async () => {
     sites: {},
     maintenanceEvents: {},
     vendors: { id: 'id', name: 'name' },
+    clearFreeVendCache: mockClearFreeVendCache,
+    clearAutochargeCache: mockClearAutochargeCache,
     configTemplatePushStations: {},
     configTemplatePushes: {},
     stationConfigurations: {},
@@ -1176,6 +1185,14 @@ describe('Station routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       expect(mockRecordRemoved).toHaveBeenCalledWith('sit_000000000001', ['evs_000000000001']);
+      // The next start follows Free Vend and Autocharge of the new site, in every process.
+      expect(mockClearFreeVendCache).toHaveBeenCalled();
+      expect(mockClearAutochargeCache).toHaveBeenCalled();
+      expect(
+        mockPublish.mock.calls
+          .filter((c) => c[0] === 'cache_invalidate')
+          .map((c) => c[1] as string),
+      ).toEqual(expect.arrayContaining(['{"kind":"free_vend"}', '{"kind":"autocharge"}']));
       const pushes = mockPublish.mock.calls
         .filter((c) => c[0] === 'ocpi_push')
         .map((c) => c[1] as string);
@@ -2229,7 +2246,7 @@ describe('Station routes - handler logic', () => {
       // First call: site timezone lookup, second: energy rows
       setupDbResults(
         [{ siteTimezone: 'America/New_York' }],
-        [{ date: '2025-01-01', energyWh: 5000 }],
+        [{ date: calendarDateIn(new Date(), 'America/New_York'), energyWh: 5000 }],
       );
 
       const response = await app.inject({
@@ -2240,7 +2257,11 @@ describe('Station routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       const body = response.json();
-      expect(body).toHaveLength(1);
+      expect(body).toHaveLength(8);
+      // A day without charging is 0, not left out: the chart drew a line across it.
+      expect(body.map((d: { energyWh: number }) => d.energyWh)).toEqual([
+        0, 0, 0, 0, 0, 0, 0, 5000,
+      ]);
       expect(body[0]).toHaveProperty('date');
       expect(body[0]).toHaveProperty('energyWh');
     });

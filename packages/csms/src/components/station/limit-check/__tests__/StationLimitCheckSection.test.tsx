@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { emptyStep, type LimitCheckStep } from '@evtivity/lib/charging-limit-check';
@@ -21,7 +21,8 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import('@/lib/api')>()).ApiError,
   api: { get: getMock, post: postMock, patch: patchMock },
   getApiErrorCode: (err: unknown) => (err as { code?: string }).code ?? null,
 }));
@@ -32,6 +33,7 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { ApiError } from '@/lib/api';
 import { StationLimitCheckSection } from '../StationLimitCheckSection';
 
 const BASE = '/v1/stations/sta_1/limit-checks';
@@ -112,7 +114,12 @@ function mockApi(
 }
 
 function renderTab(
-  props: Partial<{ isOnline: boolean; ocppProtocol: string; perEvse: boolean }> = {},
+  props: Partial<{
+    isOnline: boolean;
+    ocppProtocol: string;
+    perEvse: boolean;
+    defaultsOnly: boolean;
+  }> = {},
 ): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -123,6 +130,7 @@ function renderTab(
           isOnline={props.isOnline ?? true}
           ocppProtocol={props.ocppProtocol ?? 'ocpp1.6'}
           perEvse={props.perEvse ?? false}
+          defaultsOnly={props.defaultsOnly ?? false}
           timezone="UTC"
         />
       </QueryClientProvider>
@@ -131,6 +139,7 @@ function renderTab(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.clearAllMocks();
   permission.held = ['loadManagement:write'];
@@ -212,6 +221,273 @@ describe('StationLimitCheckSection', () => {
       expect(postMock).toHaveBeenCalledWith(`${BASE}/slc_1/run`, { confirmUnchecked: true });
     });
     expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  async function askUnchecked(answer: unknown): Promise<HTMLElement> {
+    mockApi(run({}), 'slc_1');
+    postMock.mockResolvedValueOnce(run({}));
+    postMock.mockRejectedValueOnce({ code: 'LIMIT_CHECK_CONFIRMATION_REQUIRED' });
+    postMock.mockImplementationOnce(() => answer);
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.start' }));
+    return screen.findByRole('dialog', { name: 'limitCheck.confirmUncheckedTitle' });
+  }
+
+  it('closes the question on Send and says when the reply is lost', async () => {
+    let fail: (err: Error) => void = () => undefined;
+    const dialog = await askUnchecked(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'limitCheck.send' }));
+    // Closed while the check runs, not only after its answer.
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'limitCheck.confirmUncheckedTitle' })).toBeNull();
+    });
+    expect(postMock).not.toHaveBeenCalledWith(`${BASE}/slc_1/cancel`, {});
+    // The status is not polled, so only the reload after the error reads it again.
+    const statusReads = () => getMock.mock.calls.filter(([url]) => url === `${BASE}/status`).length;
+    const readsBefore = statusReads();
+    fail(new ApiError(504, null));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'errors.networkError',
+        variant: 'destructive',
+      });
+      expect(statusReads()).toBeGreaterThan(readsBefore);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    [
+      'start',
+      () => {
+        mockApi(run(DONE), null);
+        postMock.mockRejectedValueOnce(new ApiError(504, null));
+      },
+      async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.start' }));
+      },
+    ],
+    [
+      'cancel',
+      () => {
+        mockApi(run({}), 'slc_1');
+        postMock.mockRejectedValueOnce(new ApiError(504, null));
+      },
+      async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.cancel' }));
+      },
+    ],
+    [
+      'pick of a method',
+      () => {
+        mockApi(run(DONE), null, 'evse_defaults_l0');
+        patchMock.mockRejectedValueOnce(new ApiError(504, null));
+      },
+      async () => {
+        fireEvent.click(await screen.findByTestId('limit-check-tab-l1'));
+        fireEvent.click(await screen.findByTestId('limit-check-use-l1'));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'limitCheck.use' }));
+      },
+    ],
+  ])('shows what is stored after the reply to the %s is lost', async (_name, prepare, act) => {
+    prepare();
+    renderTab();
+    await screen.findByTestId('limit-check-run');
+    const statusReads = () => getMock.mock.calls.filter(([url]) => url === `${BASE}/status`).length;
+    const before = statusReads();
+    await act();
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'errors.networkError',
+        variant: 'destructive',
+      });
+      expect(statusReads()).toBeGreaterThan(before);
+    });
+  });
+
+  it('says that a cancelled check still ends its step, and frees the start once it ended', async () => {
+    mockApi(run({ awaitingConfirmation: false, cancelRequested: true }), 'slc_1');
+    renderTab();
+    expect(await screen.findByTestId('limit-check-cancelling')).toBeTruthy();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'limitCheck.cancel' });
+    expect(button.disabled).toBe(true);
+    cleanup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockApi(run({ awaitingConfirmation: false, status: 'cancelled' }), 'slc_1');
+    renderTab();
+    await screen.findByTestId('limit-check-run');
+    mockApi(run({ awaitingConfirmation: false, status: 'cancelled' }), null);
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.getByRole('button', { name: 'limitCheck.start' })).toBeTruthy();
+  });
+
+  it('frees the start when a check ended while an older run is on screen', async () => {
+    const older = run({ id: 'slc_0', status: 'passed', startedAt: '2026-11-20T12:00:00.000Z' });
+    const running = run({ awaitingConfirmation: false });
+    const answer = (runningId: string | null, newest: Record<string, unknown>): void => {
+      mockApi(newest, runningId);
+      const others = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+      getMock.mockImplementation((url: string) => {
+        if (url.startsWith(`${BASE}?`)) return Promise.resolve({ data: [newest, older], total: 2 });
+        return url === `${BASE}/slc_0` ? Promise.resolve(older) : others(url);
+      });
+    };
+    answer('slc_1', running);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderTab();
+    await screen.findByRole('button', { name: 'limitCheck.cancel' });
+    fireEvent.click(screen.getByTestId('limit-check-tab-history'));
+    fireEvent.click(await screen.findByTestId('limit-check-row-slc_0'));
+    fireEvent.click(screen.getByTestId('limit-check-tab-general'));
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith(`${BASE}/slc_0`);
+    });
+    expect(screen.queryByRole('button', { name: 'limitCheck.start' })).toBeNull();
+    const listReads = (): number =>
+      getMock.mock.calls.filter(([url]) => String(url).startsWith(`${BASE}?`)).length;
+    const before = listReads();
+    answer(null, run({ status: 'passed' }));
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.getByRole('button', { name: 'limitCheck.start' })).toBeTruthy();
+    // The list reads the result of the check that ended.
+    await waitFor(() => {
+      expect(listReads()).toBeGreaterThan(before);
+    });
+  });
+
+  it('is starting from the click until the run shows, then runs, then cancels', async () => {
+    mockApi(null, null);
+    const reply = (): { promise: Promise<unknown>; answer: (value: unknown) => void } => {
+      let answer: (value: unknown) => void = () => undefined;
+      const promise = new Promise((resolve) => {
+        answer = resolve;
+      });
+      return { promise, answer };
+    };
+    const created = reply();
+    const sent = reply();
+    const cancelled = reply();
+    postMock.mockReturnValueOnce(created.promise);
+    postMock.mockReturnValueOnce(sent.promise);
+    postMock.mockReturnValueOnce(cancelled.promise);
+    renderTab();
+    const startButton = (): HTMLButtonElement | null =>
+      screen.queryByRole<HTMLButtonElement>('button', { name: 'limitCheck.start' });
+    fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.start' }));
+    // No run exists yet: the page says so all the same and takes no second click.
+    expect(await screen.findByTestId('limit-check-starting')).toBeTruthy();
+    expect(startButton()?.disabled).toBe(true);
+    // The run is there, its start is not confirmed yet: still starting. The slow
+    // status read (runningCheckId null) never turns the button on again.
+    mockApi(run({ awaitingConfirmation: false }), null);
+    created.answer(run({}));
+    expect(await screen.findByTestId('limit-check-run')).toBeTruthy();
+    expect(screen.getByTestId('limit-check-starting')).toBeTruthy();
+    expect(startButton()?.disabled).toBe(true);
+    sent.answer(run({ awaitingConfirmation: false }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('limit-check-starting')).toBeNull();
+    });
+    expect(startButton()).toBeNull();
+    // Cancelling shows from the click, not from the next read of the run.
+    fireEvent.click(screen.getByRole('button', { name: 'limitCheck.cancel' }));
+    expect(await screen.findByTestId('limit-check-cancelling')).toBeTruthy();
+    mockApi(run({ awaitingConfirmation: false, cancelRequested: true }), 'slc_1');
+    cancelled.answer(run({ awaitingConfirmation: false, cancelRequested: true }));
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith(`${BASE}/status`);
+    });
+    expect(screen.getByTestId('limit-check-cancelling')).toBeTruthy();
+    expect(screen.queryByTestId('limit-check-starting')).toBeNull();
+  });
+
+  it('says that it cancels while the start still waits for its reply', async () => {
+    mockApi(run({}), 'slc_1');
+    postMock.mockResolvedValueOnce(run({}));
+    postMock.mockReturnValue(new Promise(() => undefined));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.start' }));
+    await screen.findByTestId('limit-check-starting');
+    fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.cancel' }));
+    expect(await screen.findByTestId('limit-check-cancelling')).toBeTruthy();
+    expect(screen.queryByTestId('limit-check-starting')).toBeNull();
+  });
+
+  it('marks the chosen row of the history and names a past method the same after a new balancing', async () => {
+    const past = run({
+      status: 'completed',
+      result: { shape: 'station_limit', method: 'station_max', provenUnits: [], failures: [] },
+      appliedMethod: 'station_max',
+      appliedAt: '2026-11-26T12:05:00.000Z',
+    });
+    const cells = async (perEvse: boolean): Promise<string[]> => {
+      mockApi(past, null);
+      renderTab({ perEvse, ocppProtocol: 'ocpp2.1' });
+      fireEvent.click(await screen.findByTestId('limit-check-tab-history'));
+      const row = await screen.findByTestId('limit-check-row-slc_1');
+      // The shared table colors the row by data-state.
+      expect(row.getAttribute('data-state')).toBe('selected');
+      const text = within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent);
+      cleanup();
+      return text;
+    };
+    const station = await cells(false);
+    // The run was made with OCPP 1.6, whatever the station speaks now.
+    expect(station[2]).toBe('ChargePointMaxProfile');
+    expect(await cells(true)).toEqual(station);
+  });
+
+  it('ends the check when the question is cancelled', async () => {
+    const dialog = await askUnchecked(Promise.resolve(run({ status: 'cancelled' })));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(`${BASE}/slc_1/cancel`, {});
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(postMock).not.toHaveBeenCalledWith(`${BASE}/slc_1/run`, { confirmUnchecked: true });
+  });
+
+  it('gives a method one state on General and on its tab', async () => {
+    mockApi(
+      run({
+        ...DONE,
+        steps: [
+          step('settings', 'passed'),
+          step('station_limit', 'passed'),
+          {
+            ...step('station_limit_update', 'failed'),
+            summary: { code: 'not_replaced', params: { failed: 1, count: 1 } },
+          },
+          step('connector_default_l0', 'passed'),
+        ],
+      }),
+      null,
+    );
+    renderTab();
+    const row = await screen.findByTestId('limit-check-step-station_limit');
+    expect(within(row).getByText('limitCheck.states.failed')).toBeTruthy();
+    expect(within(row).queryByText('limitCheck.states.passed')).toBeNull();
+    expect(within(row).getByText('limitCheck.summary.not_replaced')).toBeTruthy();
+    expect(screen.getByTestId('limit-check-state-station').textContent).toBe(
+      'limitCheck.states.failed',
+    );
+  });
+
+  it('offers no Whole-Station Limit where the station takes EVSE Default Limits only', async () => {
+    mockApi(run(DONE), null, 'evse_defaults_l0');
+    renderTab({ perEvse: true, defaultsOnly: true });
+    fireEvent.click(await screen.findByTestId('limit-check-tab-station'));
+    expect(await screen.findByText('errors.LOAD_LIMIT_METHOD_NEEDS_STATION_MODE')).toBeTruthy();
+    expect(screen.queryByTestId('limit-check-use-station')).toBeNull();
+    fireEvent.click(screen.getByTestId('limit-check-tab-l1'));
+    expect(await screen.findByTestId('limit-check-use-l1')).toBeTruthy();
   });
 
   it('shows the general steps while the check runs, and each method on its tab', async () => {
@@ -597,7 +873,7 @@ describe('StationLimitCheckSection', () => {
   });
 
   it('changes the limit method from a method tab', async () => {
-    mockApi(run({}), 'slc_1', 'evse_defaults_l0');
+    mockApi(run(DONE), null, 'evse_defaults_l0');
     patchMock.mockResolvedValue(run({}));
     renderTab();
     fireEvent.click(screen.getByTestId('limit-check-tab-l1'));
@@ -609,6 +885,101 @@ describe('StationLimitCheckSection', () => {
         method: 'evse_defaults_l1',
       });
     });
+    // The newest run on General shows the switch-over.
+    await waitFor(() => {
+      expect(screen.getByTestId('limit-check-tab-general').getAttribute('aria-selected')).toBe(
+        'true',
+      );
+    });
+  });
+
+  it('keeps showing the newest check while the history turns its pages', async () => {
+    mockApi(run(DONE), null, 'evse_defaults_l0');
+    const answer = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    getMock.mockImplementation((url: string): Promise<unknown> => {
+      if (!url.startsWith(`${BASE}?`)) return answer(url);
+      const row = url.includes('page=2') ? run({ ...DONE, id: 'slc_old' }) : run(DONE);
+      return Promise.resolve({ data: [row], total: 500 });
+    });
+    renderTab();
+    fireEvent.click(screen.getByTestId('limit-check-tab-history'));
+    const newest = await screen.findByTestId('limit-check-row-slc_1');
+    expect(newest.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(await screen.findByRole('button', { name: /next/i }));
+    const old = await screen.findByTestId('limit-check-row-slc_old');
+    expect(old.getAttribute('aria-selected')).toBe('false');
+    expect(getMock.mock.calls.map((c) => String(c[0]))).not.toContain(`${BASE}/slc_old`);
+  });
+
+  it('goes back to the newest run after a pick on a later history page', async () => {
+    mockApi(run(DONE), null, 'evse_defaults_l0');
+    const answer = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    getMock.mockImplementation((url: string) =>
+      url.startsWith(`${BASE}?`) ? Promise.resolve({ data: [run(DONE)], total: 500 }) : answer(url),
+    );
+    patchMock.mockResolvedValue({});
+    renderTab();
+    const lastList = (): string =>
+      getMock.mock.calls
+        .map((c) => String(c[0]))
+        .filter((u) => u.startsWith(`${BASE}?`))
+        .at(-1) ?? '';
+    fireEvent.click(screen.getByTestId('limit-check-tab-history'));
+    fireEvent.click(await screen.findByRole('button', { name: /next/i }));
+    await waitFor(() => {
+      expect(lastList()).toContain('page=2');
+    });
+    fireEvent.click(screen.getByTestId('limit-check-tab-l1'));
+    fireEvent.click(await screen.findByTestId('limit-check-use-l1'));
+    const dialog = await screen.findByRole('dialog', { name: 'limitCheck.applyTitle' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'limitCheck.use' }));
+    await waitFor(() => {
+      expect(lastList()).toContain('page=1');
+    });
+  });
+
+  it('asks again while limits are on their way, not while load management is off', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const reads = async (managed: boolean): Promise<number> => {
+        const switchOver = {
+          managed,
+          method: 'station_max',
+          newLimits: null,
+          oldLimitsWaiting: 0,
+          done: false,
+        };
+        mockApi(run({ ...DONE, appliedMethod: 'station_max', switchOver }), null);
+        renderTab();
+        await screen.findByTestId('limit-check-switch-over');
+        getMock.mockClear();
+        await vi.advanceTimersByTimeAsync(6_500);
+        const n = getMock.mock.calls.filter((c) => c[0] === `${BASE}/slc_1`).length;
+        cleanup();
+        return n;
+      };
+      expect(await reads(false)).toBe(0);
+      expect(await reads(true)).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names the picked method and its time in the history', async () => {
+    mockApi(
+      run({ ...DONE, appliedMethod: 'evse_defaults_l1', appliedAt: '2026-11-26T11:00:00.000Z' }),
+      null,
+    );
+    renderTab();
+    fireEvent.click(screen.getByTestId('limit-check-tab-history'));
+    expect(await screen.findByText(/^limitCheck\.appliedAt/)).toBeTruthy();
+  });
+
+  it('offers no other method while a check runs', async () => {
+    mockApi(run({}), 'slc_1');
+    renderTab();
+    fireEvent.click(screen.getByTestId('limit-check-tab-l1'));
+    expect((await screen.findByTestId('limit-check-use-l1')).hasAttribute('disabled')).toBe(true);
   });
 
   it('offers no Send, method change or Cancel without loadManagement:write', async () => {

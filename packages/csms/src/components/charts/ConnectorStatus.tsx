@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { REMOVAL_BLOCKING_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { MaxPowerKindHint } from '@/components/station/MaxPowerKindHint';
 import { useState } from 'react';
 import {
@@ -15,8 +16,10 @@ import {
 } from 'lucide-react';
 import { ConnectorStatusBadge } from '@/components/ConnectorStatusBadge';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { useStationFaults } from '@/hooks/use-station-faults';
+import { requiredError, wholeNumberError } from '@/lib/field-checks';
 import { stationFaultText } from '@/lib/station-fault-text';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { EmptyState } from '@/components/ui/content-state';
@@ -58,6 +61,7 @@ import { useToast } from '@/components/ui/toast';
 import { getErrorMessage } from '@/lib/error-message';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
 import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
+import { changedFields } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { Select } from '@/components/ui/select';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
@@ -158,6 +162,9 @@ interface ConnectorFormRow {
   maxPowerKw: string;
   maxCurrentAmps: string;
 }
+
+/** The highest EVSE or connector number the dialogs take. */
+const CONNECTOR_ID_MAX = 9999;
 
 export function ConnectorStatus({
   data: evses,
@@ -292,9 +299,13 @@ export function ConnectorStatus({
   });
 
   // Edit EVSE dialog
+  // The dialog whose save was refused: its fields show what is missing.
+  const [refused, setRefused] = useState<'evse' | 'connector' | 'edit' | null>(null);
   const [editEvseOpen, setEditEvseOpen] = useState(false);
   const [editEvseId, setEditEvseId] = useState(0);
   const [editConnectors, setEditConnectors] = useState<ConnectorFormRow[]>([]);
+  // The rows as they were opened: a save sends the edited values only.
+  const [openedConnectors, setOpenedConnectors] = useState<ConnectorFormRow[]>([]);
 
   // Delete confirmations
   const [deleteEvseOpen, setDeleteEvseOpen] = useState(false);
@@ -416,8 +427,24 @@ export function ConnectorStatus({
     ...invalidateConnectors,
   });
 
+  /** What a connector still needs; the numbers go up to what OCPP and the API take. */
+  function connectorErrors(c: { connectorId: string; connectorType: string; maxPowerKw: string }) {
+    return {
+      connectorId: wholeNumberError(t, c.connectorId, 1, CONNECTOR_ID_MAX),
+      connectorType: c.connectorType === '' ? t('validation.selectRequired') : undefined,
+      maxPowerKw: requiredError(t, c.maxPowerKw),
+    };
+  }
+  const isComplete = (errors: object): boolean =>
+    Object.values(errors).every((error) => error == null);
+  const newEvseIdError = wholeNumberError(t, newEvseId, 1, CONNECTOR_ID_MAX);
+  const newEvseErrors = connectorErrors(newEvseConnector);
+  const newConnectorErrors = connectorErrors(newConnector);
+
   function handleAddEvse(e: React.SyntheticEvent): void {
     e.preventDefault();
+    setRefused('evse');
+    if (newEvseIdError != null || !isComplete(newEvseErrors)) return;
     const evseId = Number(newEvseId);
     const unitId =
       showUnitField && units.some((u) => u.id === newEvseUnitId) ? newEvseUnitId : null;
@@ -454,6 +481,8 @@ export function ConnectorStatus({
 
   function handleAddConnector(e: React.SyntheticEvent): void {
     e.preventDefault();
+    setRefused('connector');
+    if (!isComplete(newConnectorErrors)) return;
     addConnectorMutation.mutate(
       {
         evseId: addConnectorEvseId,
@@ -480,16 +509,28 @@ export function ConnectorStatus({
 
   function handleEditEvse(e: React.SyntheticEvent): void {
     e.preventDefault();
+    setRefused('edit');
+    if (!editConnectors.every((c) => isComplete(connectorErrors(c)))) return;
+    const edited = editConnectors.flatMap((c, i) => {
+      const opened = openedConnectors[i];
+      const { connectorType, maxPowerKw, maxCurrentAmps } = changedFields(c, opened ?? c);
+      const values = {
+        ...(connectorType != null ? { connectorType } : {}),
+        ...(maxPowerKw != null ? { maxPowerKw: Number(maxPowerKw) } : {}),
+        ...(maxCurrentAmps != null && maxCurrentAmps !== ''
+          ? { maxCurrentAmps: Number(maxCurrentAmps) }
+          : {}),
+      };
+      return Object.keys(values).length > 0
+        ? [{ connectorId: Number(c.connectorId), ...values }]
+        : [];
+    });
+    if (edited.length === 0) {
+      setEditEvseOpen(false);
+      return;
+    }
     updateEvseMutation.mutate(
-      {
-        evseId: editEvseId,
-        connectors: editConnectors.map((c) => ({
-          connectorId: Number(c.connectorId),
-          connectorType: c.connectorType,
-          maxPowerKw: Number(c.maxPowerKw),
-          ...(c.maxCurrentAmps ? { maxCurrentAmps: Number(c.maxCurrentAmps) } : {}),
-        })),
-      },
+      { evseId: editEvseId, connectors: edited },
       {
         onSuccess: () => {
           setEditEvseOpen(false);
@@ -499,37 +540,34 @@ export function ConnectorStatus({
   }
 
   function openEditEvse(evse: Evse): void {
+    setRefused(null);
     setEditEvseId(evse.evseId);
+    const rows = evse.connectors.map((c) => ({
+      connectorId: String(c.connectorId),
+      connectorType: c.connectorType ?? '',
+      maxPowerKw: ratingField(c.maxPowerKw, CONNECTOR_POWER_KW_DECIMALS),
+      maxCurrentAmps: ratingField(c.maxCurrentAmps, CONNECTOR_CURRENT_AMPS_DECIMALS),
+    }));
+    setOpenedConnectors(rows);
+    // A connector without a type starts on CCS2, which the save then stores.
     setEditConnectors(
-      evse.connectors.map((c) => ({
-        connectorId: String(c.connectorId),
-        connectorType: c.connectorType ?? 'CCS2',
-        maxPowerKw: ratingField(c.maxPowerKw, CONNECTOR_POWER_KW_DECIMALS),
-        maxCurrentAmps: ratingField(c.maxCurrentAmps, CONNECTOR_CURRENT_AMPS_DECIMALS),
+      rows.map((row) => ({
+        ...row,
+        connectorType: row.connectorType !== '' ? row.connectorType : 'CCS2',
       })),
     );
     setEditEvseOpen(true);
   }
 
   function openAddConnector(evseId: number): void {
+    setRefused(null);
     setAddConnectorEvseId(evseId);
     setNewConnector({ connectorId: '', connectorType: 'CCS2', maxPowerKw: '', maxCurrentAmps: '' });
     setAddConnectorOpen(true);
   }
 
-  const IN_USE_STATUSES = [
-    'occupied',
-    'charging',
-    'preparing',
-    'ev_connected',
-    'suspended_ev',
-    'suspended_evse',
-    'idle',
-    'discharging',
-  ];
-
   function hasInUseConnector(evse: Evse): boolean {
-    return evse.connectors.some((c) => IN_USE_STATUSES.includes(c.status));
+    return evse.connectors.some((c) => isStatusIn(REMOVAL_BLOCKING_STATUSES, c.status));
   }
 
   // The rare actions of an EVSE: they are in its menu, by name.
@@ -621,67 +659,78 @@ export function ConnectorStatus({
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {canRefreshStatus && (
-            <RefreshIconButton
-              onClick={() => {
-                setRefreshingEvseId(evse.evseId);
-                refreshStatusMutation.mutate(evse.evseId);
-              }}
-              disabled={!isOnline}
-              isPending={refreshingEvseId === evse.evseId}
-              title={
-                isOnline
-                  ? t('stations.refreshConnectorStatus')
-                  : t('stations.stationOfflineCannotRefresh')
-              }
-            />
+            <DisabledWithReason
+              reason={t('stations.stationOfflineCannotRefresh')}
+              active={!isOnline}
+            >
+              <RefreshIconButton
+                onClick={() => {
+                  setRefreshingEvseId(evse.evseId);
+                  refreshStatusMutation.mutate(evse.evseId);
+                }}
+                disabled={!isOnline}
+                isPending={refreshingEvseId === evse.evseId}
+                title={t('stations.refreshConnectorStatus')}
+              />
+            </DisabledWithReason>
           )}
           {isSimulator && (
             <>
-              <PlugInIconButton
-                access="stations:write"
-                onClick={() => {
-                  setSimActionEvseId(evse.evseId);
-                  setSimAction('plugIn');
-                  simActionMutation.mutate({ action: 'plugIn', evseId: evse.evseId });
-                }}
-                disabled={!isOnline}
-                isPending={
-                  simActionMutation.isPending &&
-                  simActionEvseId === evse.evseId &&
-                  simAction === 'plugIn'
-                }
-                title={isOnline ? t('stations.simPlugIn') : t('stations.stationOfflineCannotSim')}
-              />
-              <UnplugIconButton
-                access="stations:write"
-                onClick={() => {
-                  setSimActionEvseId(evse.evseId);
-                  setSimAction('unplug');
-                  simActionMutation.mutate({ action: 'unplug', evseId: evse.evseId });
-                }}
-                disabled={!isOnline}
-                isPending={
-                  simActionMutation.isPending &&
-                  simActionEvseId === evse.evseId &&
-                  simAction === 'unplug'
-                }
-                title={isOnline ? t('stations.simUnplug') : t('stations.stationOfflineCannotSim')}
-              />
+              <DisabledWithReason
+                reason={t('stations.stationOfflineCannotSim')}
+                active={canWriteStations && !isOnline}
+              >
+                <PlugInIconButton
+                  access="stations:write"
+                  onClick={() => {
+                    setSimActionEvseId(evse.evseId);
+                    setSimAction('plugIn');
+                    simActionMutation.mutate({ action: 'plugIn', evseId: evse.evseId });
+                  }}
+                  disabled={!isOnline}
+                  isPending={
+                    simActionMutation.isPending &&
+                    simActionEvseId === evse.evseId &&
+                    simAction === 'plugIn'
+                  }
+                  title={t('stations.simPlugIn')}
+                />
+              </DisabledWithReason>
+              <DisabledWithReason
+                reason={t('stations.stationOfflineCannotSim')}
+                active={canWriteStations && !isOnline}
+              >
+                <UnplugIconButton
+                  access="stations:write"
+                  onClick={() => {
+                    setSimActionEvseId(evse.evseId);
+                    setSimAction('unplug');
+                    simActionMutation.mutate({ action: 'unplug', evseId: evse.evseId });
+                  }}
+                  disabled={!isOnline}
+                  isPending={
+                    simActionMutation.isPending &&
+                    simActionEvseId === evse.evseId &&
+                    simAction === 'unplug'
+                  }
+                  title={t('stations.simUnplug')}
+                />
+              </DisabledWithReason>
             </>
           )}
           {canStopSession && (
-            <StopIconButton
-              access={canStopSession}
-              onClick={() => {
-                setStopSessionEvseId(evse.evseId);
-                setStopConfirmOpen(true);
-              }}
-              disabled={!isOnline}
-              isPending={stopSessionMutation.isPending && stopSessionEvseId === evse.evseId}
-              title={
-                isOnline ? t('stations.stopActiveSession') : t('stations.stationOfflineCannotStop')
-              }
-            />
+            <DisabledWithReason reason={t('stations.stationOfflineCannotStop')} active={!isOnline}>
+              <StopIconButton
+                access={canStopSession}
+                onClick={() => {
+                  setStopSessionEvseId(evse.evseId);
+                  setStopConfirmOpen(true);
+                }}
+                disabled={!isOnline}
+                isPending={stopSessionMutation.isPending && stopSessionEvseId === evse.evseId}
+                title={t('stations.stopActiveSession')}
+              />
+            </DisabledWithReason>
           )}
           <ActionMenu
             label={t('stations.evseActions', { id: evse.evseId })}
@@ -764,38 +813,42 @@ export function ConnectorStatus({
                       title={t('stations.restoreConnector')}
                     />
                   ) : (
-                    <RetireIconButton
-                      access="stations:write"
-                      disabled={IN_USE_STATUSES.includes(conn.status)}
-                      onClick={() => {
-                        setRetireTarget({
-                          evseId: evse.evseId,
-                          connectorId: conn.connectorId,
-                        });
-                      }}
-                      title={
-                        IN_USE_STATUSES.includes(conn.status)
-                          ? t('stations.cannotRetireOccupied')
-                          : t('stations.retireConnector')
+                    <DisabledWithReason
+                      reason={t('stations.cannotRetireOccupied')}
+                      active={
+                        canWriteStations && isStatusIn(REMOVAL_BLOCKING_STATUSES, conn.status)
                       }
-                    />
+                    >
+                      <RetireIconButton
+                        access="stations:write"
+                        disabled={isStatusIn(REMOVAL_BLOCKING_STATUSES, conn.status)}
+                        onClick={() => {
+                          setRetireTarget({
+                            evseId: evse.evseId,
+                            connectorId: conn.connectorId,
+                          });
+                        }}
+                        title={t('stations.retireConnector')}
+                      />
+                    </DisabledWithReason>
                   ))}
-                <RemoveIconButton
-                  access="stations:write"
-                  disabled={IN_USE_STATUSES.includes(conn.status)}
-                  onClick={() => {
-                    setDeleteConnectorTarget({
-                      evseId: evse.evseId,
-                      connectorId: conn.connectorId,
-                    });
-                    setDeleteConnectorOpen(true);
-                  }}
-                  title={
-                    IN_USE_STATUSES.includes(conn.status)
-                      ? t('stations.cannotDeleteOccupied')
-                      : t('stations.deleteConnector')
-                  }
-                />
+                <DisabledWithReason
+                  reason={t('stations.cannotDeleteOccupied')}
+                  active={canWriteStations && isStatusIn(REMOVAL_BLOCKING_STATUSES, conn.status)}
+                >
+                  <RemoveIconButton
+                    access="stations:write"
+                    disabled={isStatusIn(REMOVAL_BLOCKING_STATUSES, conn.status)}
+                    onClick={() => {
+                      setDeleteConnectorTarget({
+                        evseId: evse.evseId,
+                        connectorId: conn.connectorId,
+                      });
+                      setDeleteConnectorOpen(true);
+                    }}
+                    title={t('stations.deleteConnector')}
+                  />
+                </DisabledWithReason>
               </div>
             </div>
           ))}
@@ -810,7 +863,7 @@ export function ConnectorStatus({
     <TabPanel
       title={t('stations.evseConnectorsTab')}
       isLoading={isLoading}
-      isError={(isError && evses == null) || unitsError}
+      isError={isError || unitsError}
       onRetry={onRetry}
       actions={
         <div className="flex flex-wrap gap-2 sm:flex-nowrap">
@@ -822,6 +875,7 @@ export function ConnectorStatus({
               if (ocppProtocol === 'ocpp1.6') {
                 setNewEvseConnector((prev) => ({ ...prev, connectorId: newEvseId }));
               }
+              setRefused(null);
               setAddEvseOpen(true);
             }}
           />
@@ -856,13 +910,16 @@ export function ConnectorStatus({
           <DialogHeader>
             <DialogTitle>{t('stations.addEvse')}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleAddEvse} className="space-y-4">
-            <FormField id="new-evse-id" label={t('stations.evseIdLabel')}>
+          <form onSubmit={handleAddEvse} noValidate className="space-y-4">
+            <FormField
+              id="new-evse-id"
+              label={t('stations.evseIdLabel')}
+              error={refused === 'evse' && newEvseIdError}
+            >
               <Input
                 id="new-evse-id"
                 type="number"
                 min="1"
-                required
                 value={newEvseId}
                 onChange={(e) => {
                   setNewEvseId(e.target.value);
@@ -874,12 +931,15 @@ export function ConnectorStatus({
                 }}
               />
             </FormField>
-            <FormField id="new-evse-conn-id" label={t('stations.connectorIdLabel')}>
+            <FormField
+              id="new-evse-conn-id"
+              label={t('stations.connectorIdLabel')}
+              error={refused === 'evse' && newEvseErrors.connectorId}
+            >
               <Input
                 id="new-evse-conn-id"
                 type="number"
                 min="1"
-                required
                 value={newEvseConnector.connectorId}
                 disabled={ocppProtocol === 'ocpp1.6'}
                 onChange={(e) => {
@@ -887,7 +947,11 @@ export function ConnectorStatus({
                 }}
               />
             </FormField>
-            <FormField id="new-evse-conn-type" label={t('stations.connectorType')}>
+            <FormField
+              id="new-evse-conn-type"
+              label={t('stations.connectorType')}
+              error={refused === 'evse' && newEvseErrors.connectorType}
+            >
               <Select
                 id="new-evse-conn-type"
                 value={newEvseConnector.connectorType}
@@ -895,15 +959,21 @@ export function ConnectorStatus({
                   setNewEvseConnector((prev) => ({ ...prev, connectorType: e.target.value }));
                 }}
               >
-                <option value="">— Select one —</option>
+                <option value="">{t('validation.selectRequired')}</option>
                 <ConnectorTypeOptions />
               </Select>
             </FormField>
-            <FormField id="new-evse-conn-power" label={t('stations.maxPower')} as="custom">
+            <FormField
+              id="new-evse-conn-power"
+              label={t('stations.maxPower')}
+              error={refused === 'evse' && newEvseErrors.maxPowerKw}
+              as="custom"
+            >
               <DecimalInput
                 id="new-evse-conn-power"
+                invalid={refused === 'evse' && newEvseErrors.maxPowerKw != null}
+                aria-describedby="new-evse-conn-power-error"
                 decimalScale={CONNECTOR_POWER_KW_DECIMALS}
-                required
                 value={newEvseConnector.maxPowerKw}
                 onChange={(value) => {
                   setNewEvseConnector((prev) => ({ ...prev, maxPowerKw: value }));
@@ -962,20 +1032,27 @@ export function ConnectorStatus({
           <DialogHeader>
             <DialogTitle>{t('stations.addConnector')}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleAddConnector} className="space-y-4">
-            <FormField id="add-conn-id" label={t('stations.connectorIdLabel')}>
+          <form onSubmit={handleAddConnector} noValidate className="space-y-4">
+            <FormField
+              id="add-conn-id"
+              label={t('stations.connectorIdLabel')}
+              error={refused === 'connector' && newConnectorErrors.connectorId}
+            >
               <Input
                 id="add-conn-id"
                 type="number"
                 min="1"
-                required
                 value={newConnector.connectorId}
                 onChange={(e) => {
                   setNewConnector((prev) => ({ ...prev, connectorId: e.target.value }));
                 }}
               />
             </FormField>
-            <FormField id="add-conn-type" label={t('stations.connectorType')}>
+            <FormField
+              id="add-conn-type"
+              label={t('stations.connectorType')}
+              error={refused === 'connector' && newConnectorErrors.connectorType}
+            >
               <Select
                 id="add-conn-type"
                 value={newConnector.connectorType}
@@ -983,15 +1060,21 @@ export function ConnectorStatus({
                   setNewConnector((prev) => ({ ...prev, connectorType: e.target.value }));
                 }}
               >
-                <option value="">— Select one —</option>
+                <option value="">{t('validation.selectRequired')}</option>
                 <ConnectorTypeOptions />
               </Select>
             </FormField>
-            <FormField id="add-conn-power" label={t('stations.maxPower')} as="custom">
+            <FormField
+              id="add-conn-power"
+              label={t('stations.maxPower')}
+              error={refused === 'connector' && newConnectorErrors.maxPowerKw}
+              as="custom"
+            >
               <DecimalInput
                 id="add-conn-power"
+                invalid={refused === 'connector' && newConnectorErrors.maxPowerKw != null}
+                aria-describedby="add-conn-power-error"
                 decimalScale={CONNECTOR_POWER_KW_DECIMALS}
-                required
                 value={newConnector.maxPowerKw}
                 onChange={(value) => {
                   setNewConnector((prev) => ({ ...prev, maxPowerKw: value }));
@@ -1034,7 +1117,7 @@ export function ConnectorStatus({
               {t('stations.editEvse')} - {t('charts.evse', { id: editEvseId })}
             </DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleEditEvse} className="space-y-4">
+          <form onSubmit={handleEditEvse} noValidate className="space-y-4">
             {editConnectors.map((c, i) => (
               <CardSection key={c.connectorId} className="space-y-2 p-3">
                 <p className="text-sm font-medium">
@@ -1044,6 +1127,7 @@ export function ConnectorStatus({
                   <FormField
                     id={`edit-type-${String(i)}`}
                     label={t('stations.connectorType')}
+                    error={refused === 'edit' && connectorErrors(c).connectorType}
                     compact
                   >
                     <Select
@@ -1058,20 +1142,22 @@ export function ConnectorStatus({
                         );
                       }}
                     >
-                      <option value="">— Select one —</option>
+                      <option value="">{t('validation.selectRequired')}</option>
                       <ConnectorTypeOptions />
                     </Select>
                   </FormField>
                   <FormField
                     id={`edit-power-${String(i)}`}
                     label={t('stations.maxPower')}
+                    error={refused === 'edit' && connectorErrors(c).maxPowerKw}
                     as="custom"
                     compact
                   >
                     <DecimalInput
                       id={`edit-power-${String(i)}`}
+                      invalid={refused === 'edit' && connectorErrors(c).maxPowerKw != null}
+                      aria-describedby={`edit-power-${String(i)}-error`}
                       decimalScale={CONNECTOR_POWER_KW_DECIMALS}
-                      required
                       value={c.maxPowerKw}
                       onChange={(value) => {
                         const idx = i;

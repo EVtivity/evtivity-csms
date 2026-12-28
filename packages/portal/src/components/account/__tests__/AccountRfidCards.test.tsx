@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -142,7 +142,7 @@ describe('AccountRfidCards', () => {
     renderCards();
 
     expect(await screen.findByText('Company card')).toBeTruthy();
-    expect(screen.getByText('••••0001 · ISO14443')).toBeTruthy();
+    expect(screen.getByText('••••0001 · rfid.typesShort.ISO14443')).toBeTruthy();
   });
 
   it('keeps the last four characters of a long card number in sight', async () => {
@@ -280,5 +280,35 @@ describe('AccountRfidCards', () => {
         expect.objectContaining({ idToken: '04A2B3C4' }),
       );
     });
+  });
+
+  it('keeps the list, the open dialog and the typed text when a refresh fails', async () => {
+    mockGets([card({ label: 'Van 12' })]);
+    const client = renderCards();
+    await screen.findByText('Van 12');
+    fireEvent.click(screen.getByRole('button', { name: 'rfid.addCard' }));
+    const typed = (): HTMLInputElement =>
+      screen.getByRole('dialog').querySelector('input') as HTMLInputElement;
+    fireEvent.change(typed(), { target: { value: 'CARD0002' } });
+
+    getMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await act(async () => {
+      await client.invalidateQueries();
+      // The queries tell the page in a timer of their own, set before this one.
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(client.getQueryState(['portal-tokens'])?.status).toBe('error');
+    expect(typed().value).toBe('CARD0002');
+    expect(screen.getByText('Van 12')).toBeTruthy();
+    expect(screen.queryByTestId('error-state')).toBeNull();
+  });
+
+  it('shows the error with Retry when the first load fails', async () => {
+    getMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    renderCards();
+    expect(await screen.findByTestId('error-state')).toBeTruthy();
+    mockGets([card({ label: 'Van 12' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByText('Van 12')).toBeTruthy();
   });
 });

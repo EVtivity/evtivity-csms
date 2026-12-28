@@ -44,8 +44,8 @@ export interface SimulateRunOptions {
 
 /**
  * What the simulator may do with an ID token: `unknown` when no driver token
- * has exactly this ID (the simulator's Authorize needs one), `charging` when
- * such a token already has an active charging session on any station.
+ * has exactly this ID and no driver's vehicle holds it (Autocharge), `charging`
+ * when such a token already has an active charging session on any station.
  */
 export type SimulatorTokenState = 'unknown' | 'charging' | 'usable';
 
@@ -56,7 +56,12 @@ export async function simulatorTokenState(token: string): Promise<SimulatorToken
       total: number;
     }>(`/v1/tokens?search=${encodeURIComponent(token)}&limit=10`);
     const matches = res.data.filter((row) => row.idToken === token);
-    if (matches.length === 0) return 'unknown';
+    if (matches.length === 0) {
+      const vehicle = await api.get<{ known: boolean }>(
+        `/v1/vehicles/known-id?value=${encodeURIComponent(token)}`,
+      );
+      return vehicle.known ? 'usable' : 'unknown';
+    }
     return matches.some((row) => row.hasActiveSession === true) ? 'charging' : 'usable';
   } catch (err) {
     console.warn('Token lookup failed, treating the token as unknown', err);

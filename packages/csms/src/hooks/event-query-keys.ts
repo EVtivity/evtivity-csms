@@ -101,6 +101,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
         keys.push(['sites', siteId, 'sessions']);
         keys.push(['sites', siteId, 'layout']);
         keys.push(['sites', siteId, 'revenue-history']);
+        // The sessions a planned maintenance window counts.
+        keys.push(['maintenance', 'station-preview', siteId]);
       }
       break;
 
@@ -200,6 +202,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       if (stationId != null) {
         keys.push(['display-messages', stationId]);
       }
+      // The charger screen of the open site layout shows the message.
+      if (siteId != null) keys.push(['sites', siteId, 'layout']);
       break;
 
     case 'station.securityEvent':
@@ -228,7 +232,11 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
     case 'station.configurations':
       if (stationId != null) keys.push(['stations', stationId, 'configurations']);
       // A device model report tells whether the station supports dynamic QR codes.
-      if (siteId != null) keys.push(siteWebPaymentsKey(siteId));
+      if (siteId != null) {
+        keys.push(siteWebPaymentsKey(siteId));
+        // The site layout shows the reported network connection and signal.
+        keys.push(['sites', siteId, 'layout']);
+      }
       break;
 
     // Dynamic QR codes were turned on or off, or a site batch moved on.
@@ -320,6 +328,12 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       // A reservation changed outside this operator's own action (worker, station
       // report, or another operator). Prefix also covers the detail page.
       keys.push(['reservations']);
+      // The Reserved sign of the site layout and its times.
+      if (siteId != null) {
+        keys.push(['sites', siteId, 'layout']);
+        // The reservations a planned maintenance window cancels.
+        keys.push(['maintenance', 'station-preview', siteId]);
+      }
       break;
 
     case 'roaming.session.changed':
@@ -329,6 +343,11 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
     // A partner sync log row was written (roaming:read, all-site users only).
     case 'roaming.syncLog':
       keys.push(['ocpi-sync-log']);
+      break;
+
+    // A partner registered or left by itself.
+    case 'roaming.partner.changed':
+      keys.push(['ocpi-partners'], ['ocpi-sync-log']);
       break;
 
     case 'roaming.cdr.changed':
@@ -392,6 +411,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       // assignment.changed events carry entity context so the affected detail
       // page also refreshes its pricing section.
       if (siteId != null) keys.push(['sites', siteId]);
+      // A tariff, group or holiday can price any site: the price displays of an open layout.
+      else if (driverId == null && fleetId == null) keys.push(['sites']);
       if (stationId != null) keys.push(['stations', stationId]);
       if (driverId != null) keys.push(['drivers', driverId]);
       if (fleetId != null) keys.push(['fleets', fleetId]);

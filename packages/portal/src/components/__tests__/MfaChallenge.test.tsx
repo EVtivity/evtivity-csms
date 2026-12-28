@@ -22,7 +22,12 @@ vi.mock('@/lib/api', () => {
       super(`API error ${String(status)}`);
     }
   }
-  return { api: { post: postMock }, ApiError };
+  return {
+    api: { post: postMock },
+    ApiError,
+    getApiErrorCode: (err: unknown) =>
+      err instanceof ApiError ? ((err.body as { code?: string } | null)?.code ?? null) : null,
+  };
 });
 
 vi.mock('@/components/AuthBranding', () => ({
@@ -211,6 +216,15 @@ describe('portal MfaChallenge', () => {
     fireEvent.click(button);
     expect(screen.getByText('profile.mfaEnterCode')).toBeTruthy();
     expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('says that the sign-in took too long, not that the code is wrong', async () => {
+    state.mfaPending = pending({ factors: ['totp'] });
+    postMock.mockRejectedValue(new ApiError(401, { code: 'MFA_TOKEN_EXPIRED' }));
+    render(<MfaChallenge />);
+    fireEvent.change(screen.getByLabelText('auth.mfaCodeLabel'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'auth.mfaVerify' }));
+    expect(await screen.findByText('errors.MFA_TOKEN_EXPIRED')).toBeTruthy();
   });
 
   it('shows the recovery code message for a wrong recovery code', async () => {

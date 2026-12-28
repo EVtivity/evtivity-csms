@@ -171,6 +171,7 @@ describe('buildStationAuthorizeTariff (D-D)', () => {
     [
       'FROM evses e',
       kinds.map(([evse, type], i) => ({
+        station_id: 'sta_1',
         evse_id: evse,
         id: `con_${String(i)}`,
         connector_type: type,

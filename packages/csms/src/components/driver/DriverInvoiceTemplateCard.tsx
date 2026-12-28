@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { TemplateSelect } from '@/components/invoice-template/TemplateSelect';
@@ -33,12 +33,15 @@ export function DriverInvoiceTemplateCard({ driver }: Props): React.JSX.Element 
   const canWriteDriver = useHasPermission('drivers:write');
   const canWrite = canPay && canWriteDriver && driver.erasedAt == null;
   const stored = driver.invoiceTemplateId ?? '';
-  const [value, setValue] = useState(stored);
+  const [{ value }, setForm, takeNextLoad] = useLoadedValues({ value: stored }, undefined, {
+    recordId: driver.id,
+  });
 
   const save = useMutation({
     mutationFn: (invoiceTemplateId: string | null) =>
       api.patch(`/v1/drivers/${driver.id}`, { invoiceTemplateId }),
     onSuccess: () => {
+      takeNextLoad({ value });
       void queryClient.invalidateQueries({ queryKey: ['drivers', driver.id] });
     },
   });
@@ -67,7 +70,7 @@ export function DriverInvoiceTemplateCard({ driver }: Props): React.JSX.Element 
             templates={templates}
             help={t('invoiceTemplates.assignment.driverHelp')}
             onChange={(v) => {
-              setValue(v);
+              setForm({ value: v });
               save.reset();
             }}
           />

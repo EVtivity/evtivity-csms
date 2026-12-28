@@ -113,6 +113,7 @@ const vehicleServiceMock = vi.hoisted(() => ({
   updateVehicle: vi.fn(),
   deleteVehicle: vi.fn(),
   setVehicleBlocked: vi.fn(),
+  isKnownVehicleId: vi.fn(),
 }));
 vi.mock('../services/vehicle.service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/vehicle.service.js')>()),
@@ -929,6 +930,22 @@ describe('Driver routes (operator), uncovered paths', () => {
       });
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR', details: { field: 'vin' } });
+    });
+  });
+
+  describe('GET /vehicles/known-id', () => {
+    it('answers whether a vehicle holds the value, and needs one', async () => {
+      vehicleServiceMock.isKnownVehicleId.mockResolvedValueOnce(true);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/vehicles/known-id?value=VID%3A92D50A693F80',
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ known: true });
+      expect(vehicleServiceMock.isKnownVehicleId).toHaveBeenCalledWith('VID:92D50A693F80');
+      const empty = await app.inject({ method: 'GET', url: '/vehicles/known-id', headers: auth });
+      expect(empty.statusCode).toBe(400);
     });
   });
 

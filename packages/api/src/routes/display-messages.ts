@@ -18,6 +18,7 @@ import { siteInScope } from '../lib/site-scope.js';
 import { authorize } from '../middleware/rbac.js';
 import { ocppCommandQueued, ocppCommandQueuedBody } from '../lib/ocpp-command-queued.js';
 import { ocppVersionMismatchReason } from '../lib/ocpp-version-mismatch.js';
+import { publishDisplayMessageUpdated } from '../lib/display-message-events.js';
 import { auditStationChange } from '../lib/station-audit.js';
 import { displayMessageListSort } from '../lib/sorts/display-message-list-sort.js';
 import {
@@ -367,6 +368,7 @@ export function displayMessageRoutes(app: FastifyInstance): void {
           .update(displayMessages)
           .set({ status: 'rejected', updatedAt: new Date() })
           .where(eq(displayMessages.id, message.id));
+        await publishDisplayMessageUpdated(station, request.log);
         await auditSet(`refused: ${refusal}`);
         await reply.status(400).send({ error: refusal, code: 'OCPP_VERSION_MISMATCH' });
         return;
@@ -387,14 +389,21 @@ export function displayMessageRoutes(app: FastifyInstance): void {
       const newStatus =
         responseStatus === 'Accepted' ? ('accepted' as const) : ('rejected' as const);
 
+      // The event projection stores the same reply: only the one that changes the row announces it.
       const [updated] = await db
         .update(displayMessages)
         .set({ status: newStatus, ocppResponse: result.response ?? null, updatedAt: new Date() })
-        .where(eq(displayMessages.id, message.id))
+        .where(and(eq(displayMessages.id, message.id), eq(displayMessages.status, 'pending')))
         .returning();
+      if (updated != null) await publishDisplayMessageUpdated(station, request.log);
       await auditSet(responseStatus ?? 'unknown');
+      if (updated != null) return updated;
 
-      return updated;
+      const [current] = await db
+        .select()
+        .from(displayMessages)
+        .where(eq(displayMessages.id, message.id));
+      return current;
     },
   );
 
@@ -497,10 +506,15 @@ export function displayMessageRoutes(app: FastifyInstance): void {
         return;
       }
 
-      await db
+      // The event projection stores the same reply: only the one that changes the row announces it.
+      const [cleared] = await db
         .update(displayMessages)
         .set({ status: 'cleared', ocppResponse: result.response ?? null, updatedAt: new Date() })
-        .where(eq(displayMessages.id, id));
+        .where(and(eq(displayMessages.id, id), eq(displayMessages.status, 'accepted')))
+        .returning({ id: displayMessages.id });
+      if (cleared != null) {
+        await publishDisplayMessageUpdated({ id: stationId, siteId: message.siteId }, request.log);
+      }
       await auditStationChange(request, stationId, 'display_message_cleared', {
         ...clearAudit,
         after: { status: 'cleared' },

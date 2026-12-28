@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import { parseCsvLine, readCsvText } from '../csv-parse';
+import { csvTableProblem, parseCsvLine, readCsvTable, readCsvText } from '../csv-parse';
 
 describe('readCsvText', () => {
   it('strips a UTF-8 BOM from the start of the input', () => {
@@ -67,5 +67,33 @@ describe('parseCsvLine', () => {
 
   it('returns a single empty string for an empty line', () => {
     expect(parseCsvLine('')).toEqual(['']);
+  });
+});
+
+describe('readCsvTable', () => {
+  it('names the cells by their column, in any order, and fills in missing ones', () => {
+    const table = readCsvTable('b,a\n1,2\n\n3\n');
+    expect(table.rows).toEqual([
+      { b: '1', a: '2' },
+      { b: '3', a: '' },
+    ]);
+  });
+
+  it('reads the semicolons and decimal commas of Excel in other languages', () => {
+    const table = readCsvTable('siteName;maxPowerKw\r\nHafen, Tor 1;22,5\r\n');
+    expect(table.rows).toEqual([{ siteName: 'Hafen, Tor 1', maxPowerKw: '22.5' }]);
+  });
+
+  it('keeps a semicolon that is part of a value', () => {
+    expect(readCsvTable('a,b\nx;y,1').rows).toEqual([{ a: 'x;y', b: '1' }]);
+  });
+});
+
+describe('csvTableProblem', () => {
+  it('names a file without rows and one without the column it needs', () => {
+    expect(csvTableProblem(readCsvTable(''))).toBe('sites.importNoRows');
+    expect(csvTableProblem(readCsvTable('siteName\n'), 'siteName')).toBe('sites.importNoRows');
+    expect(csvTableProblem(readCsvTable('name\nA'), 'siteName')).toBe('sites.importNoColumn');
+    expect(csvTableProblem(readCsvTable('siteName\nA'), 'siteName')).toBeNull();
   });
 });

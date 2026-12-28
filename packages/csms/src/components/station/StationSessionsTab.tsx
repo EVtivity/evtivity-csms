@@ -54,7 +54,7 @@ export function StationSessionsTab({
   const {
     data: sessionsResponse,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: [

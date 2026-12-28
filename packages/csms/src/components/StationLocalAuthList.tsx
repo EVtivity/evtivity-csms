@@ -33,7 +33,8 @@ import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { CancelButton } from '@/components/cancel-button';
-import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { formatDateTime } from '@/lib/timezone';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -116,7 +117,7 @@ export function StationLocalAuthList({
   const {
     data: listData,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['local-auth-list', stationId, page, limit, entriesListSort.params],
@@ -157,13 +158,9 @@ export function StationLocalAuthList({
       setPushConfirmOpen(false);
       toast({ title: t('stations.syncSuccess'), variant: 'success' });
     },
-    onError: (err: Error) => {
+    onError: (err: unknown) => {
       setPushConfirmOpen(false);
-      const message =
-        err instanceof ApiError && err.body != null
-          ? ((err.body as { error?: string }).error ?? err.message)
-          : err.message;
-      toast({ title: message, variant: 'destructive' });
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
     },
   });
 

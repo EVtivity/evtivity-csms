@@ -15,6 +15,7 @@ export function AllocationBar({
   limit,
   max = limit,
   unit = 'kW',
+  creditKw = 0,
   valueTip = null,
   limitTip = null,
   showFigures = true,
@@ -24,6 +25,8 @@ export function AllocationBar({
   /** The full capacity, when the limit is below it (a safety margin). */
   max?: number;
   unit?: 'kW' | 'A';
+  /** Battery and solar supply on top of the capacity (see PowerBar). */
+  creditKw?: number;
   valueTip?: FormulaText | readonly FormulaText[] | null;
   limitTip?: FormulaText | readonly FormulaText[] | null;
   /** False draws the bar alone (see PowerBar). */
@@ -36,6 +39,7 @@ export function AllocationBar({
         limitKw={limit}
         maxKw={max}
         unit={unit}
+        creditKw={creditKw}
         tips={{ current: valueTip, limit: limitTip, max: limitTip }}
         showFigures={showFigures}
       />

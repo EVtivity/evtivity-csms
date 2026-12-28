@@ -9,7 +9,7 @@
 import type { TFunction } from 'i18next';
 import { formatDepotTime } from '@/lib/depot-time';
 import { formatNumber } from '@/lib/formatting';
-import { stationStateTextColor, type StationDisplayState } from '@/lib/station-display-state';
+import { stationStateTextColor, type StationDisplayState } from '@evtivity/lib/charger-status';
 import type { LayoutSessionDeparture } from './StationCard';
 
 export interface DepartureLabel {

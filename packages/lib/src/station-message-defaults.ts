@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { UI_LANGUAGES } from './languages.js';
 import type { StationMessageState } from './station-message.js';
 import type { TariffSummaryLabels } from './currency.js';
 
@@ -9,7 +10,7 @@ import type { TariffSummaryLabels } from './currency.js';
  * language lives in `station_message_templates`; the `stationMessage.language`
  * setting picks the language every station shows.
  */
-export const STATION_MESSAGE_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
+export const STATION_MESSAGE_LANGUAGES = UI_LANGUAGES;
 
 export type StationMessageLanguage = (typeof STATION_MESSAGE_LANGUAGES)[number];
 

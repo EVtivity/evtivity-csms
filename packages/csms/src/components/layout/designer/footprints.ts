@@ -103,7 +103,8 @@ function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
   return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
-function inside(p: Point, poly: readonly Point[]): boolean {
+/** Whether a point lies inside a closed outline. */
+export function inside(p: Point, poly: readonly Point[]): boolean {
   let hit = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i];

@@ -319,7 +319,12 @@ export function SiteDynamicQrPanel({ siteId }: { siteId: string }): React.JSX.El
   for (const [key, value] of filters) params.set(key, value);
   const base = `/v1/sites/${encodeURIComponent(siteId)}/web-payments`;
   const url = `${base}?${params.toString()}`;
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...siteWebPaymentsKey(siteId), url],
     queryFn: () => api.get<SiteDynamicQrView>(url),
     placeholderData: keepPreviousData,

@@ -599,6 +599,11 @@ describe('Settings routes', () => {
     ['marketing.gtagPortal', 'AW-1234567890'],
     ['marketing.gtagCsms', 'GTM-ABC1234'],
     ['sentry.dsn', 'hello'],
+    ['company.contactEmail', 'wrong address'],
+    ['ocpp.registrationPolicy', 'everyone'],
+    // A switch took any text, and its readers then disagreed about on and off.
+    ['guest.enabled', 'yes'],
+    ['roaming.enabled', 'wrong value'],
     ['company.logo', `data:image/png;base64,${Buffer.from('<html></html>').toString('base64')}`],
   ])('PUT /v1/settings/%s refuses %j and stores nothing', async (key, value) => {
     vi.mocked(db.insert).mockClear();
@@ -1222,7 +1227,7 @@ describe('Settings routes', () => {
     ['payments.provider', 'simulated'],
     ['stripe.publishableKey', 'pk_test_1'],
     ['adyen.merchantAccount', 'EVtivityECOM'],
-    ['simulated.resultMode', 'approve'],
+    ['simulated.resultMode', 'async'],
   ])('PUT /v1/settings/%s clears the payment caches', async (key, value) => {
     setupDbResults([], [{ key, value }]);
     const response = await app.inject({

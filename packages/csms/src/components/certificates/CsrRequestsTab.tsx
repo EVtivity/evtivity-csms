@@ -37,7 +37,7 @@ import { ListFilterBar } from '@/components/FilterBar';
 import type { ColumnMeta } from '@/lib/column-visibility';
 import { certificateStatusVariant } from '@/lib/status-variants';
 import { Textarea } from '@/components/ui/textarea';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
 import { EntityLink } from '@/components/entity-link';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -110,6 +110,9 @@ export function CsrRequestsTab(): React.JSX.Element {
 
   const {
     data: csrRequests,
+    isLoading,
+    isError,
+    refetch,
     page: csrPage,
     totalPages: csrTotalPages,
     setPage: setCsrPage,
@@ -176,7 +179,11 @@ export function CsrRequestsTab(): React.JSX.Element {
             }
           />
           <CardContent>
-            {csrRequests == null || csrRequests.length === 0 ? (
+            {isLoading ? (
+              <LoadingState />
+            ) : isError ? (
+              <ErrorState onRetry={refetch} />
+            ) : csrRequests == null || csrRequests.length === 0 ? (
               <EmptyState>{t('pnc.noCsrRequests')}</EmptyState>
             ) : (
               <>

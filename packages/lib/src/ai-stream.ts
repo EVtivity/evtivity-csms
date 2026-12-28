@@ -346,3 +346,28 @@ export async function* readAiStream(
     reader.releaseLock();
   }
 }
+
+/**
+ * The argument of a write tool that limits what the change applies to. Without it, or with null
+ * or an empty list, the change reaches everything named by `scope`, so the confirmation card says
+ * so. `leftOut` is false for an update: a field left out changes nothing there.
+ */
+export const AI_SCOPE_FIELDS: Readonly<
+  Record<string, { field: string; scope: 'site' | 'template'; leftOut: boolean }>
+> = {
+  create_site_maintenance_event: { field: 'affectedStationIds', scope: 'site', leftOut: true },
+  update_site_maintenance_event: { field: 'affectedStationIds', scope: 'site', leftOut: false },
+  push_config_template: { field: 'stationId', scope: 'template', leftOut: true },
+};
+
+/** What a proposed change reaches when its scope argument names nothing, else null. */
+export function aiWidestScope(
+  tool: string,
+  args: Readonly<Record<string, unknown>>,
+): 'site' | 'template' | null {
+  const rule = Object.hasOwn(AI_SCOPE_FIELDS, tool) ? AI_SCOPE_FIELDS[tool] : undefined;
+  if (rule == null) return null;
+  const value = args[rule.field];
+  if (value === undefined) return rule.leftOut ? rule.scope : null;
+  return value === null || (Array.isArray(value) && value.length === 0) ? rule.scope : null;
+}

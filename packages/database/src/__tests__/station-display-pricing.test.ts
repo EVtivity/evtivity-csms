@@ -4,12 +4,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type postgres from 'postgres';
 
-const mocks = vi.hoisted(() => ({ kinds: vi.fn(), tariff: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  kinds: vi.fn(),
+  tariff: vi.fn(),
+  stationsKinds: vi.fn(),
+  tariffs: vi.fn(),
+}));
 
-vi.mock('../lib/charging-kind.js', () => ({ loadStationEvseKinds: mocks.kinds }));
-vi.mock('../lib/tariff-resolution.js', () => ({ resolveStationTariff: mocks.tariff }));
+vi.mock('../lib/charging-kind.js', () => ({
+  loadStationEvseKinds: mocks.kinds,
+  loadStationsEvseKinds: mocks.stationsKinds,
+}));
+vi.mock('../lib/tariff-resolution.js', () => ({
+  resolveStationTariff: mocks.tariff,
+  resolveTariffsOfStations: mocks.tariffs,
+}));
 
-import { resolveStationDisplayPricing } from '../lib/station-display-pricing.js';
+import {
+  resolveStationDisplayPricing,
+  resolveStationsDisplayPricing,
+} from '../lib/station-display-pricing.js';
 
 const sql = {} as postgres.Sql;
 
@@ -72,5 +86,54 @@ describe('resolveStationDisplayPricing', () => {
     byKind['both'] = tariff('t_both', '0.30');
     const out = await resolveStationDisplayPricing(sql, 'sta');
     expect(out).toEqual({ tariff: byKind['both'], byKind: null });
+  });
+});
+
+describe('resolveStationsDisplayPricing', () => {
+  it('shows each station what it shows alone, from one read of the kinds and the tariffs', async () => {
+    const kinds: Record<string, Map<string, string | null>> = {
+      dcOnly: new Map([['e1', 'dc']]),
+      agree: new Map([
+        ['e2', 'ac'],
+        ['e3', 'dc'],
+      ]),
+      mixed: new Map([['e4', 'mixed']]),
+      untyped: new Map([['e5', null]]),
+    };
+    const tariffs: Record<string, Record<string, Record<string, unknown> | null>> = {
+      dcOnly: { dc: tariff('t_dc', '0.55') },
+      agree: { ac: tariff('t_ac', '0.40'), dc: tariff('t_dc', '0.40') },
+      mixed: { ac: tariff('t_ac', '0.30'), dc: tariff('t_dc', '0.55') },
+      untyped: { both: tariff('t_both', '0.30') },
+      noEvse: { both: null },
+    };
+    const ids = Object.keys(tariffs);
+    mocks.stationsKinds.mockResolvedValue(new Map(Object.entries(kinds)));
+    mocks.tariffs.mockImplementation(
+      (q: { kindsByStation: Map<string, (string | null)[]>; driverUuid: null }) =>
+        Promise.resolve(
+          new Map(
+            [...q.kindsByStation].map(([id, of]) => [
+              id,
+              new Map(of.map((kind) => [kind, tariffs[id]?.[kind ?? 'both'] ?? null])),
+            ]),
+          ),
+        ),
+    );
+    const out = await resolveStationsDisplayPricing(sql, ids);
+    expect(mocks.stationsKinds).toHaveBeenCalledTimes(1);
+    expect(mocks.tariffs).toHaveBeenCalledTimes(1);
+    expect([...out.keys()]).toEqual(ids);
+    for (const id of ids) {
+      mocks.kinds.mockResolvedValue(kinds[id] ?? new Map());
+      byKind = tariffs[id] ?? {};
+      expect(out.get(id)).toEqual(await resolveStationDisplayPricing(sql, id));
+    }
+  });
+
+  it('reads nothing for no station', async () => {
+    mocks.stationsKinds.mockClear();
+    expect((await resolveStationsDisplayPricing(sql, [])).size).toBe(0);
+    expect(mocks.stationsKinds).not.toHaveBeenCalled();
   });
 });

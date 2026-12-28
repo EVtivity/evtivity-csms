@@ -14,16 +14,24 @@ const SEPARATORS = '[^[:alnum:]]*';
  * `CS-19-55`. Null when the text holds fewer than two letters or digits,
  * or a character that separates nothing (`50%`): that text is searched as typed.
  *
- * It holds only letters, digits and the separator class, so nothing of the
- * text is read as a pattern.
+ * It holds only letters, digits, the separator class and the end of a number,
+ * so nothing of the text is read as a pattern.
  */
 export function looseStationIdPattern(text: string): string | null {
   if (!/^[\p{L}\p{N}\s\-_.:/#]*$/u.test(text)) return null;
   const runs = text.match(/\p{N}+|\p{L}/gu) ?? [];
   if (runs.join('').length < 2) return null;
-  return runs
-    .map((run) => (/^[0-9]+$/.test(run) ? `0*${run.replace(/^0+(?=.)/, '')}` : run))
-    .join(SEPARATORS);
+  return runs.map((run) => (/^[0-9]+$/.test(run) ? numberPattern(run) : run)).join(SEPARATORS);
+}
+
+/**
+ * A number with or without its leading zeros. Typed with them it is the whole
+ * number, so `0001` does not find `1293`. Typed without them it may be the
+ * start of a longer one, so the list narrows while a person types.
+ */
+function numberPattern(digits: string): string {
+  const typedInFull = digits.length > 1 && digits.startsWith('0');
+  return `0*${digits.replace(/^0+(?=.)/, '')}${typedInFull ? '(?![0-9])' : ''}`;
 }
 
 /**

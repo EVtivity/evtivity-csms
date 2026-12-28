@@ -296,6 +296,7 @@ export function MessageThread({
 
         {canWriteSupport && (
           <form
+            noValidate
             onSubmit={(e) => {
               void handleSendMessage(e);
             }}

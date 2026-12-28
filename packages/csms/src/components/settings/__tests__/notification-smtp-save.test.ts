@@ -51,15 +51,11 @@ describe('SMTP save body', () => {
       CONFIGURED,
       false,
     );
-    expect(body).toEqual({
-      host: 'smtp.example.com',
-      port: 587,
-      username: 'other',
-      from: 'noreply@example.com',
-    });
+    // Only the edited field goes: the sender and the server another person set stay.
+    expect(body).toEqual({ username: 'other' });
   });
 
-  it('sends a typed password', () => {
+  it('sends a typed password with the server it is for', () => {
     const body = smtpSaveBody(
       { ...STORED, password: 'new' },
       STORED,
@@ -68,7 +64,7 @@ describe('SMTP save body', () => {
       CONFIGURED,
       false,
     );
-    expect(body.password).toBe('new');
+    expect(body).toEqual({ host: 'smtp.example.com', port: 587, password: 'new' });
   });
 
   it('sends an empty password on an explicit remove', () => {

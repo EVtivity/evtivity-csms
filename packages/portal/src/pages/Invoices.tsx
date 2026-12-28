@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { driverTone } from '@evtivity/lib/record-status';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
@@ -10,7 +11,6 @@ import { PageHeader } from '@/components/PageHeader';
 import { api } from '@/lib/api';
 import { formatCents, formatDay } from '@/lib/utils';
 import { useDriverTimezone } from '@/lib/timezone';
-import { invoiceStatusVariant } from '@/lib/invoices';
 import type { PortalInvoice } from '@/lib/invoices';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
@@ -22,7 +22,12 @@ export function Invoices(): React.JSX.Element {
   const timezone = useDriverTimezone();
   const { page, setPage, pageSize, pageCount } = useListPage();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-invoices', page, pageSize],
     queryFn: () =>
       api.get<{ data: PortalInvoice[]; total: number }>(
@@ -65,7 +70,7 @@ export function Invoices(): React.JSX.Element {
                 {invoice.kind === 'credit_note' ? t('invoices.creditNote') : t('invoices.invoice')}{' '}
                 {invoice.invoiceNumber}
               </span>
-              <Badge variant={invoiceStatusVariant(invoice.status)}>
+              <Badge variant={driverTone('invoice', invoice.status)}>
                 {t(`invoices.status.${invoice.status}`)}
               </Badge>
             </div>

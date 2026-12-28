@@ -113,7 +113,7 @@ export function useDashboardLayout(): DashboardLayoutState {
 
   const layout =
     query.data?.layout ??
-    (query.isError
+    (query.isLoadingError
       ? defaultDashboardLayout({
           fleetUser,
           fleetsEnabled,

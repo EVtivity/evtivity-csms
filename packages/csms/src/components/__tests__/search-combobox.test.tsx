@@ -106,4 +106,37 @@ describe('SearchCombobox', () => {
     expect(input.className).toContain('border-destructive');
     expect(input.getAttribute('aria-invalid')).toBe('true');
   });
+
+  it('says in the list when nothing matches, once the search is answered', () => {
+    const onSelect = vi.fn();
+    const box = (searched: boolean, query: string): React.JSX.Element => (
+      <SearchCombobox
+        aria-label="Find"
+        query={query}
+        onQueryChange={vi.fn()}
+        items={[] as { id: string }[]}
+        searched={searched}
+        getKey={(i) => i.id}
+        renderItem={(i) => i.id}
+        onSelect={onSelect}
+      />
+    );
+    const view = render(box(false, 'zzz'));
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    view.rerender(box(true, 'zzz'));
+    const line = screen.getByRole('option', { name: /noResults|No results/ });
+    expect(line.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(line);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    // An empty field without a list says nothing.
+    view.rerender(box(true, ''));
+    fireEvent.focus(input);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
 });

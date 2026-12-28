@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { INVOICE_KINDS } from '@evtivity/lib/finance-lists';
 import {
   INVOICE_PAYMENT_STATES,
   RECEIVED_PAYMENT_METHODS,
@@ -9,7 +10,6 @@ import { zonedDayEnd, zonedDayStart } from '@evtivity/lib/timezone';
 import { validDay } from '@/lib/date-range';
 
 export const INVOICE_STATUSES = ['draft', 'issued', 'paid', 'void', 'credited'] as const;
-export const INVOICE_KINDS = ['invoice', 'credit_note'] as const;
 export const INVOICE_RECIPIENT_TYPES = ['driver', 'fleet', 'member'] as const;
 
 /** The choice filters of the Invoices page, each with the values `GET /v1/invoices` takes. */

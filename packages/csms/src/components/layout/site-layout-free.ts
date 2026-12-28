@@ -7,6 +7,11 @@
 // the order station labels place in; the charger model of a spot type and
 // the station counts a depot's defaults read.
 
+import {
+  PLUGGED_IN_STATUSES,
+  isStatusIn,
+  parseConnectorStatus,
+} from '@evtivity/lib/charger-status';
 import { type FreeSpotType } from '@evtivity/lib/site-layout';
 import type { LayoutStation } from './StationCard';
 
@@ -21,15 +26,11 @@ export {
   type FreeStationPlace,
 } from '@evtivity/lib/site-layout-generate';
 
-const IN_USE = new Set([
-  'reserved',
-  'occupied',
-  'charging',
-  'preparing',
-  'suspendedev',
-  'suspendedevse',
-  'finishing',
-]);
+/** Plugged in or reserved. */
+function isTaken(value: string): boolean {
+  const status = parseConnectorStatus(value);
+  return status === 'reserved' || isStatusIn(PLUGGED_IN_STATUSES, status);
+}
 
 /**
  * The spot the vehicle, sign or cone of a station stands in (0 or 1, in EVSE
@@ -41,7 +42,7 @@ export function freePropSpot(station: LayoutStation, spots: number): number {
   const sorted = [...station.evses].sort((a, b) => a.evseId - b.evseId);
   let active = sorted.findIndex((e) => e.connectors.some((c) => c.isPluggedIn));
   if (active < 0) {
-    active = sorted.findIndex((e) => e.connectors.some((c) => IN_USE.has(c.status.toLowerCase())));
+    active = sorted.findIndex((e) => e.connectors.some((c) => isTaken(c.status)));
   }
   return active === 1 ? 1 : 0;
 }

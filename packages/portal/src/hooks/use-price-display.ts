@@ -11,7 +11,7 @@ import { useAuth } from '@/lib/auth';
  * Null until the settings have loaded (an error resolves to the default).
  */
 export function useCompanyPriceDisplay(): PriceDisplay | null {
-  const { data: branding, isError } = useQuery({
+  const { data: branding, isLoadingError: isError } = useQuery({
     queryKey: ['branding'],
     queryFn: () => api.get<Record<string, string>>('/v1/portal/branding'),
   });

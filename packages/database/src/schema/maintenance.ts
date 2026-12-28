@@ -42,6 +42,8 @@ export const maintenanceEvents = pgTable(
     plannedStartAt: timestamp('planned_start_at', { withTimezone: true }).notNull(),
     plannedEndAt: timestamp('planned_end_at', { withTimezone: true }).notNull(),
     startedAt: timestamp('started_at', { withTimezone: true }),
+    // Set by the last step of the start: stations commanded, reservations cancelled, sessions stopped.
+    startDoneAt: timestamp('start_done_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     // null/empty array = all stations under the site at activation time.
     affectedStationIds: text('affected_station_ids').array(),
@@ -91,6 +93,8 @@ export const maintenanceEventStations = pgTable(
   (table) => [
     index('idx_maintenance_event_stations_event_id').on(table.eventId),
     index('idx_maintenance_event_stations_created_at').on(table.createdAt),
+    // The newest command of a station (maintenance-finish.ts).
+    index('idx_maintenance_event_stations_station').on(table.stationId, table.id),
   ],
 );
 

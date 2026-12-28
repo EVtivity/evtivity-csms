@@ -1,37 +1,22 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  LEDGER_PAYMENT_STATUSES,
+  PROVIDER_PAYMENT_STATUSES,
+  REFUND_STATUSES,
+} from '@evtivity/lib/finance-lists';
 import { RECEIVED_PAYMENT_METHODS } from '@evtivity/lib/invoice-payment-state';
 import { validDay } from '@/lib/date-range';
 import { zonedDayEnd, zonedDayStart } from '@evtivity/lib/timezone';
+
+export { LEDGER_PAYMENT_STATUSES, PROVIDER_PAYMENT_STATUSES, REFUND_STATUSES };
 
 /** The row sources of `GET /v1/finance/payments`. */
 export const PAYMENT_SOURCES = ['ledger', 'provider', 'prepaid', 'refund'] as const;
 /** The methods of the list: the ledger's, and money debited from a prepaid RFID card. */
 export const PAYMENT_LIST_METHODS = [...RECEIVED_PAYMENT_METHODS, 'prepaid'] as const;
 export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
-
-/** The state of a recorded payment (ledger row). */
-export const LEDGER_PAYMENT_STATUSES = [
-  'held',
-  'unallocated',
-  'partially_allocated',
-  'allocated',
-  'refunded',
-  'reversed',
-] as const;
-/** The status of a credit card payment (payment record). */
-export const PROVIDER_PAYMENT_STATUSES = [
-  'pending',
-  'pre_authorized',
-  'captured',
-  'partially_refunded',
-  'refunded',
-  'failed',
-  'cancelled',
-] as const;
-/** The state of a refund row. */
-export const REFUND_STATUSES = ['pending', 'succeeded', 'failed'] as const;
 
 /** The status values the filter offers for a source; every value without one. */
 export function statusesForSource(source: PaymentSource | undefined): readonly string[] {

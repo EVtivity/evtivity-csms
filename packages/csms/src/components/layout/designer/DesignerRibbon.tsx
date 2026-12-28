@@ -148,7 +148,8 @@ export interface DesignerRibbonProps {
     count: number;
     grouped: boolean;
     pinned: boolean;
-    /** Why Duplicate and Delete are off for this selection. */
+    /** Why Turn and Mirror, Duplicate and Delete are off for this selection. */
+    turnRefused?: string | null;
     copyRefused?: string | null;
     removeRefused?: string | null;
   };
@@ -346,12 +347,14 @@ export function DesignerRibbon(props: DesignerRibbonProps): React.JSX.Element {
             <RibbonMenuItem
               icon={RotateCw}
               label={tool('turn')}
+              reason={props.selection.turnRefused}
               disabled={none}
               onClick={run(props.onTurn, close)}
             />
             <RibbonMenuItem
               icon={FlipHorizontal2}
               label={tool('mirror')}
+              reason={props.selection.turnRefused}
               disabled={none}
               onClick={run(props.onMirror, close)}
             />
@@ -397,11 +400,13 @@ export function DesignerRibbon(props: DesignerRibbonProps): React.JSX.Element {
           label={tool('turn')}
           caption={t('layoutDesigner.ribbon.short.turn')}
           icon={RotateCw}
+          reason={props.selection.turnRefused}
           disabled={none}
           onClick={props.onTurn}
         />
         <ToolButton
           label={tool('mirror')}
+          reason={props.selection.turnRefused}
           icon={FlipHorizontal2}
           disabled={none}
           onClick={props.onMirror}

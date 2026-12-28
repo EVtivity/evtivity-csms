@@ -22,13 +22,15 @@ interface DbOp {
 interface MockState {
   results: unknown[][];
   index: number;
+  /** What the lock of an edit finds instead of the row read first. */
+  lockedUser: unknown[] | null;
   ops: DbOp[];
   cfg: Record<string, unknown>;
   publish: null | ((channel: string, message: string) => Promise<void>);
 }
 
 const state = vi.hoisted(
-  (): MockState => ({ results: [], index: 0, ops: [], cfg: {}, publish: null }),
+  (): MockState => ({ results: [], index: 0, lockedUser: null, ops: [], cfg: {}, publish: null }),
 );
 // When true, readMfaConfig answers the code defaults with fallback set: the settings read failed.
 const mfaRead = vi.hoisted(() => ({ fails: false }));
@@ -36,6 +38,7 @@ const mfaRead = vi.hoisted(() => ({ fails: false }));
 function setupDbResults(...results: unknown[][]): void {
   state.results = results;
   state.index = 0;
+  state.lockedUser = null;
 }
 
 function tableName(arg: unknown): string | undefined {
@@ -64,6 +67,7 @@ function makeChain(kind: DbOp['kind'], firstArg: unknown): Record<string, unknow
     'set',
     'onConflictDoUpdate',
     'onConflictDoNothing',
+    'for',
   ];
   for (const m of methods) {
     chain[m] = (...args: unknown[]) => {
@@ -72,8 +76,16 @@ function makeChain(kind: DbOp['kind'], firstArg: unknown): Record<string, unknow
       return chain;
     };
   }
+  // The user row an edit locks is the one it read first, unless a test says otherwise.
+  const locksUser = (): boolean =>
+    op.table === 'users' &&
+    'mustResetPassword' in ((firstArg ?? {}) as Record<string, unknown>) &&
+    op.calls.some((c) => c.method === 'for');
   let awaited = false;
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
+    if (locksUser()) {
+      return Promise.resolve(state.lockedUser ?? state.results[0]).then(resolve, reject);
+    }
     if (!awaited) {
       awaited = true;
       const r = state.results[state.index] ?? [];
@@ -1001,6 +1013,41 @@ describe('User routes (extended coverage)', () => {
       expect(announceSessionChange).toHaveBeenCalledWith(OTHER);
       expect(requireSessionProof).not.toHaveBeenCalled();
       expect(auditCall()).toMatchObject({ action: 'sso_link_allowed' });
+    });
+
+    it('refuses lists longer than an account can hold, before it reads anything', async () => {
+      const many = (n: number) => Array.from({ length: n }, (_, i) => `x${String(i)}`);
+      for (const [method, url, payload] of [
+        ['PATCH', `/users/${OTHER}`, { siteIds: many(10_001) }],
+        ['PATCH', `/users/${OTHER}`, { siteIds: [], base: { siteIds: many(10_001) } }],
+        ['PUT', `/users/${OTHER}/permissions`, { permissions: many(1001) }],
+        [
+          'PUT',
+          `/users/${OTHER}/permissions`,
+          { permissions: [], base: { permissions: many(1001) } },
+        ],
+      ] as const) {
+        const res = await app.inject({ method, url, headers: auth, payload });
+        expect(res.statusCode, url).toBe(400);
+      }
+      expect(state.ops).toHaveLength(0);
+    });
+
+    it('names the user as stored under the lock as the audit before', async () => {
+      setupDbResults([userRow()], [userRow({ firstName: 'Mine', isActive: false })], [], []);
+      // Somebody else deactivated the user after this edit had read it.
+      state.lockedUser = [userRow({ isActive: false })];
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/users/${OTHER}`,
+        headers: auth,
+        payload: { firstName: 'Mine' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(auditCall()).toMatchObject({
+        before: { isActive: false },
+        after: { isActive: false },
+      });
     });
 
     it('answers 404 when the row is gone at the update', async () => {

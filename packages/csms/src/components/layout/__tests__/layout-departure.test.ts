@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
 import { formatDepotTime } from '@/lib/depot-time';
-import { stationStateTextColor } from '@/lib/station-display-state';
+import { stationStateTextColor } from '@evtivity/lib/charger-status';
 import { departureLabel, departureTextColor } from '../layout-departure';
 import type { LayoutSessionDeparture } from '../StationCard';
 

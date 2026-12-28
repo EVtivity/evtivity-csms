@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Check, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
@@ -196,20 +197,32 @@ interface ToastContainerProps {
   onResume: (id: string, reason: PauseReason) => void;
 }
 
+function onFullScreenChange(onChange: () => void): () => void {
+  document.addEventListener('fullscreenchange', onChange);
+  return () => {
+    document.removeEventListener('fullscreenchange', onChange);
+  };
+}
+
 function ToastContainer({
   toasts,
   onDismiss,
   onPause,
   onResume,
 }: ToastContainerProps): React.JSX.Element {
+  // An element in full screen (the site layout) hides all the page outside it.
+  const fullScreen = React.useSyncExternalStore(
+    onFullScreenChange,
+    () => document.fullscreenElement ?? null,
+  );
   // The live region stays mounted so screen readers announce each new toast. It sits at
   // the top center: the page actions and Prev and Next are at the top right, the AI
   // assistant at the bottom right.
-  return (
+  const region = (
     <div
       aria-live="polite"
       aria-relevant="additions"
-      className="pointer-events-none fixed inset-x-4 top-4 z-100 mx-auto flex max-w-sm flex-col gap-2 *:pointer-events-auto"
+      className="pointer-events-none fixed inset-x-4 top-4 z-[9990] mx-auto flex max-w-sm flex-col gap-2 *:pointer-events-auto"
     >
       {toasts.map((t) => (
         <Toast
@@ -228,6 +241,7 @@ function ToastContainer({
       ))}
     </div>
   );
+  return fullScreen != null ? createPortal(region, fullScreen) : region;
 }
 
 interface ToastProps extends ToastData {

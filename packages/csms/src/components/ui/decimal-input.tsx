@@ -74,7 +74,10 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
         ? t('validation.numberNegative')
         : problem === 'decimals'
           ? t('validation.numberDecimals', { count: decimalScale ?? 0 })
-          : t('validation.numberUnclear', { example: formatNumber(1234.5, decimalScale ?? 1) });
+          : t('validation.numberUnclear', {
+              // Without groups the number is a coordinate.
+              example: grouping ? formatNumber(1234.5, decimalScale ?? 1) : `48${separator}137154`,
+            });
   useEffect(() => {
     if (setRowMessage == null) return;
     setRowMessage(message);

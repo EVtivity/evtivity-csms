@@ -3,12 +3,24 @@
 
 import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
-import de from '@/i18n/locales/de.json';
-import en from '@/i18n/locales/en.json';
-import es from '@/i18n/locales/es.json';
-import zh from '@/i18n/locales/zh.json';
-import zhTW from '@/i18n/locales/zh-TW.json';
+import deTexts from '@/i18n/locales/de.json';
+import enTexts from '@/i18n/locales/en.json';
+import esTexts from '@/i18n/locales/es.json';
+import zhTexts from '@/i18n/locales/zh.json';
+import zhTWTexts from '@/i18n/locales/zh-TW.json';
+import {
+  CONNECTOR_STATUSES,
+  OPERATOR_STATUS_LABELS,
+  withStatusLabels,
+} from '@evtivity/lib/charger-status';
 import { stateText } from '../state-text';
+
+// The texts as the CSMS loads them (`src/i18n/index.ts`).
+const de = withStatusLabels(deTexts, OPERATOR_STATUS_LABELS.de);
+const en = withStatusLabels(enTexts, OPERATOR_STATUS_LABELS.en);
+const es = withStatusLabels(esTexts, OPERATOR_STATUS_LABELS.es);
+const zh = withStatusLabels(zhTexts, OPERATOR_STATUS_LABELS.zh);
+const zhTW = withStatusLabels(zhTWTexts, OPERATOR_STATUS_LABELS['zh-TW']);
 
 // Every state a badge shows has a text in every language: German and Spanish badges keep the
 // letters as they are, so a raw state would show as `pending`.
@@ -28,6 +40,7 @@ const SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'],
 
 /** The values of a state list of the database. */
 function valuesOf(name: string): string[] {
+  if (name === 'connector_status') return [...CONNECTOR_STATUSES];
   const list = new RegExp(`pgEnum\\(\\s*'${name}',\\s*\\[([^\\]]*)\\]`).exec(SCHEMA)?.[1] ?? '';
   return [...list.matchAll(/'([^']+)'/g)].map((m) => m[1] ?? '');
 }

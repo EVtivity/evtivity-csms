@@ -15,6 +15,8 @@ const mockNotifyReservationDriver = vi.fn();
 vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/raw-timestamp.js')),
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
+  eventTimeAtMostNow: (at: string) => new Date(at),
+  getReservationSettings: () => Promise.resolve({ bufferMinutes: 15 }),
   writeReservationAudit: (...args: unknown[]) => mockWriteReservationAudit(...args) as unknown,
 }));
 vi.mock('@evtivity/services/reservation-cancel', () => ({ applyReservationCancellation: vi.fn() }));
@@ -39,14 +41,19 @@ type ProjectionAttempt = import('../server/projection-retry.js').ProjectionAttem
 // state the guarded updates move.
 interface HoldRow {
   id: string;
+  station_id: string;
   reservation_id: number;
   driver_id: string | null;
   token_id: string | null;
   evse_id: string | null;
-  status: 'active' | 'in_use';
+  status: 'active' | 'in_use' | 'scheduled' | 'cancelled';
+  /** Its start is within the Buffer Time (the query decides, integration 72-reservation). */
+  within_buffer?: boolean;
   no_show_fee_state: 'none' | 'waived';
 }
 let holds: HoldRow[] = [];
+/** What another writer does between the read of the rows and the take. */
+let afterRead = (): void => undefined;
 // The session's own columns and the idToken's token row.
 let session = {
   driver_id: null as string | null,
@@ -72,40 +79,46 @@ function candidateRow(h: HoldRow) {
 
 function route(text: string, values: unknown[]): unknown[] {
   if (text.includes('JOIN reservations r ON r.station_id = cs.station_id')) {
+    const isLinked = (h: HoldRow) => h.id === session.reservation_id;
     if (text.includes('AND r.reservation_id = ?')) {
       // The echoed reservation id is the query's last parameter.
       const ocppId = values[values.length - 1] as number;
       return holds
-        .filter(
-          (h) =>
-            h.reservation_id === ocppId &&
-            (h.status === 'active' || h.id === session.reservation_id),
-        )
-        .slice(0, 1)
-        .map(candidateRow);
+        .filter((h) => (h.reservation_id === ocppId && h.status === 'active') || isLinked(h))
+        .sort((a, b) => Number(isLinked(b)) - Number(isLinked(a)))
+        .map((h) => ({ ...candidateRow(h), in_window: false }));
     }
     // In window: the session's EVSE or a station-wide hold.
-    return holds
-      .filter(
-        (h) =>
-          h.id === session.reservation_id ||
-          (h.status === 'active' && (h.evse_id == null || h.evse_id === session.evse_id)),
-      )
+    const inWindow = (h: HoldRow) =>
+      h.station_id === 'sta-1' &&
+      (h.status === 'active' || (h.status === 'scheduled' && h.within_buffer === true)) &&
+      (h.evse_id == null || h.evse_id === session.evse_id);
+    const rows = holds
+      .filter((h) => isLinked(h) || inWindow(h))
       .sort((a, b) => Number(a.evse_id == null) - Number(b.evse_id == null))
-      .map(candidateRow);
+      .map((h) => ({ ...candidateRow(h), in_window: inWindow(h) }));
+    afterRead();
+    return rows;
   }
-  if (text.includes('UPDATE charging_sessions SET reservation_id')) {
-    session.reservation_id = values[0] as string;
+  if (text.includes('UPDATE charging_sessions SET reservation_id = NULL')) {
+    if (session.reservation_id === values[1]) session.reservation_id = null;
     return [];
   }
   if (text.includes("SET status = 'in_use'")) {
-    // values[1]: a rerun also takes a hold already in_use (the only other status).
-    const h = holds.find(
-      (r) => r.id === values[0] && (r.status === 'active' || values[1] === true),
-    );
-    if (h == null) return [];
+    // The one statement that takes the hold and links the session, with its guards.
+    const [id, rerun, , stationId, evseId, driverId] = values;
+    const h = holds.find((r) => r.id === id);
+    const isOpen =
+      h != null &&
+      (h.status === 'active' || (h.status === 'scheduled' && h.within_buffer === true)) &&
+      h.station_id === stationId &&
+      h.evse_id === evseId &&
+      h.driver_id === driverId;
+    if (h == null || !(isOpen || (rerun === true && h.status === 'in_use'))) return [];
+    const statusBefore = h.status;
     h.status = 'in_use';
-    return [{ id: h.id }];
+    session.reservation_id = h.id;
+    return [{ id: h.id, status_before: statusBefore }];
   }
   if (text.includes("SET no_show_fee_state = 'waived'")) {
     const h = holds.find(
@@ -144,6 +157,7 @@ const deps = {
 function hold(overrides: Partial<HoldRow> = {}): HoldRow {
   return {
     id: 'rsv_1',
+    station_id: 'sta-1',
     reservation_id: 42,
     driver_id: 'drv-holder',
     token_id: 'tok-holder',
@@ -166,6 +180,7 @@ function start(
     stationOcppId: 'CS-1',
     ocppReservationId,
     idToken,
+    at: new Date().toISOString(),
     awaitingToken,
     ...(attempt != null ? { attempt } : {}),
   });
@@ -191,6 +206,7 @@ function auditActions(): string[] {
 
 beforeEach(() => {
   holds = [];
+  afterRead = () => undefined;
   session = { driver_id: null, token_id: null, evse_id: 'evse-1', reservation_id: null };
   idTokenRow = null;
   sqlCalls.length = 0;
@@ -248,6 +264,85 @@ describe('TransactionProjector Started: reservation link', () => {
 
     expect(holds[0]?.status).toBe('in_use');
     expect(auditActions()).toEqual(['used']);
+  });
+
+  it('uses a reservation that starts within the Buffer Time, so it is never activated', async () => {
+    holds = [hold({ evse_id: null, status: 'scheduled', within_buffer: true })];
+    session.driver_id = 'drv-holder';
+
+    expect(await start(null)).toBe('rsv_1');
+
+    expect(holds[0]?.status).toBe('in_use');
+    expect(session.reservation_id).toBe('rsv_1');
+    expect(mockWriteReservationAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ statusBefore: 'scheduled', statusAfter: 'in_use' }),
+      undefined,
+      logger,
+    );
+    // The station never had it, and the portal start carries no RFID card.
+    expect(deps.pubsub.publish).not.toHaveBeenCalled();
+    expect(sqlCalls.some((c) => c.text.includes('reservationTokenMismatch'))).toBe(false);
+  });
+
+  it('another driver within the Buffer Time leaves the reservation as it was', async () => {
+    holds = [hold({ status: 'scheduled', within_buffer: true })];
+    session.driver_id = 'drv-other';
+
+    expect(await start(null)).toBeNull();
+    expect(holds[0]).toMatchObject({ status: 'scheduled', no_show_fee_state: 'none' });
+    expect(auditActions()).toEqual([]);
+  });
+
+  it.each([
+    ['cancelled', { status: 'cancelled' as const }],
+    ['moved to a later time', { status: 'scheduled' as const, within_buffer: false }],
+    [
+      'given to another driver',
+      { status: 'scheduled' as const, driver_id: 'drv-b', token_id: null },
+    ],
+    ['moved to another EVSE', { status: 'scheduled' as const, evse_id: 'evse-2' }],
+    ['moved to another station', { status: 'scheduled' as const, station_id: 'sta-2' }],
+  ])('a reservation %s after the start was let in is not used', async (_case, change) => {
+    holds = [hold({ within_buffer: true, ...change })];
+    session.driver_id = 'drv-holder';
+    session.reservation_id = 'rsv_1';
+
+    expect(await start(null)).toBeNull();
+    expect(session.reservation_id).toBeNull();
+    expect(holds[0]?.status).toBe(change.status);
+    expect(auditActions()).toEqual([]);
+  });
+
+  it.each([
+    ['cancelled', { status: 'cancelled' as const }],
+    ['moved to a later time', { within_buffer: false }],
+    ['given to another driver', { driver_id: 'drv-b' }],
+  ])('decides on the row as it is when it takes it: %s since the read', async (_case, change) => {
+    holds = [hold({ status: 'scheduled', within_buffer: true })];
+    session.driver_id = 'drv-holder';
+    afterRead = () => Object.assign(holds[0] as HoldRow, change);
+
+    expect(await start(null)).toBeNull();
+    expect(session.reservation_id).toBeNull();
+    expect(holds[0]?.status).not.toBe('in_use');
+    expect(auditActions()).toEqual([]);
+  });
+
+  it('keeps the link of a session that uses its reservation already', async () => {
+    holds = [hold({ status: 'in_use' })];
+    session.reservation_id = 'rsv_1';
+
+    expect(await start(null, null, undefined, true)).toBe('rsv_1');
+    expect(session.reservation_id).toBe('rsv_1');
+  });
+
+  it('uses the reservation the station names, not the one the start was let in with', async () => {
+    holds = [hold({ id: 'rsv_2', reservation_id: 43 }), hold()];
+    session.driver_id = 'drv-holder';
+    session.reservation_id = 'rsv_1';
+
+    expect(await start(43)).toBe('rsv_2');
+    expect(session.reservation_id).toBe('rsv_2');
   });
 
   it('TC-RES-16: links a station-wide hold of the holder', async () => {

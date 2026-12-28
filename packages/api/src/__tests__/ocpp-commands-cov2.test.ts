@@ -32,6 +32,7 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: () => Promise.resolve(true),
   authorize:
     () =>
     async (
@@ -48,6 +49,9 @@ vi.mock('../middleware/rbac.js', () => ({
 
 vi.mock('@evtivity/ocpp-protocol', () => ({
   ActionRegistry: {
+    RequestStartTransaction: { validateRequest: vi.fn().mockReturnValue(true) },
+    UnlockConnector: { validateRequest: vi.fn().mockReturnValue(true) },
+    ReserveNow: { validateRequest: vi.fn().mockReturnValue(true) },
     Reset: { validateRequest: vi.fn().mockReturnValue(true) },
     DataTransfer: { validateRequest: vi.fn().mockReturnValue(true) },
     ClearTariffs: { validateRequest: vi.fn().mockReturnValue(true) },
@@ -55,6 +59,8 @@ vi.mock('@evtivity/ocpp-protocol', () => ({
     GetLocalListVersion: { validateRequest: vi.fn().mockReturnValue(true) },
   },
   ActionRegistry16: {
+    RemoteStartTransaction: { validateRequest: vi.fn().mockReturnValue(true) },
+    UnlockConnector: { validateRequest: vi.fn().mockReturnValue(true) },
     Reset: { validateRequest: vi.fn().mockReturnValue(true) },
     GetLocalListVersion: { validateRequest: vi.fn().mockReturnValue(true) },
   },
@@ -240,6 +246,64 @@ describe('OCPP command dispatch - uncovered paths', () => {
         expect.anything(),
       );
     });
+  });
+
+  it.each([
+    [
+      'v21',
+      'RequestStartTransaction',
+      { remoteStartId: 1, idToken: { idToken: 'T', type: 'ISO14443' } },
+    ],
+    ['v21', 'UnlockConnector', { evseId: 1, connectorId: 1 }],
+    ['v16', 'RemoteStartTransaction', { idTag: 'T' }],
+    ['v16', 'UnlockConnector', { connectorId: 1 }],
+  ])('never queues %s %s for an offline station', async (version, action, body) => {
+    results.push([version === 'v16' ? { ...station21, ocppProtocol: 'ocpp1.6' } : station21]);
+    replies.push({ offline: true, error: 'Station offline, command not queued' });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/ocpp/commands/${version}/${action}`,
+      headers,
+      payload: { stationId: 'CS-1', ...body },
+    });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'STATION_OFFLINE' });
+    expect(publishOcppCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action, noQueue: true }),
+    );
+  });
+
+  it('says how a start goes on for a start only, not for a reservation with an RFID card', async () => {
+    results.push([station21]);
+    replies.push({ response: { status: 'Accepted' } });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/ocpp/commands/v21/ReserveNow',
+      headers,
+      payload: {
+        stationId: 'CS-1',
+        id: 1,
+        expiryDateTime: '2030-01-01T00:00:00.000Z',
+        idToken: { idToken: 'T', type: 'ISO14443' },
+      },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).not.toHaveProperty('start');
+
+    results.push([station21]);
+    replies.push({ response: { status: 'Accepted' } });
+    const started = await app.inject({
+      method: 'POST',
+      url: '/ocpp/commands/v21/RequestStartTransaction',
+      headers,
+      payload: {
+        stationId: 'CS-1',
+        remoteStartId: 1,
+        idToken: { idToken: 'T', type: 'ISO14443' },
+      },
+    });
+    expect(started.json()).toMatchObject({ start: { idToken: 'T' } });
   });
 
   it('audits an accepted GetLocalListVersion on the local auth list (2.1 versionNumber)', async () => {

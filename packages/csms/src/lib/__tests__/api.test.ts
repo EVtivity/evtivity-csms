@@ -150,7 +150,7 @@ describe('api', () => {
       expect(window.location.href).toBe('/login?returnTo=%2Fsessions');
     });
 
-    it('treats a renewal refused with MFA_POLICY_UNAVAILABLE as a failed refresh too', async () => {
+    it('shows a renewal refused with MFA_POLICY_UNAVAILABLE as an error and stays on the page', async () => {
       Object.assign(window.location, { pathname: '/sessions', search: '', hash: '' });
       fetchMock
         .mockResolvedValueOnce(createMockResponse({ ok: false, status: 401, jsonData: null }))
@@ -158,12 +158,16 @@ describe('api', () => {
           createMockResponse({
             ok: false,
             status: 503,
+            headers: new Headers(),
             jsonData: { error: 'Unavailable', code: 'MFA_POLICY_UNAVAILABLE' },
           }),
         );
 
-      await expect(api.get('/v1/stations')).rejects.toThrow(DynApiError);
-      expect(window.location.href).toBe('/login?returnTo=%2Fsessions');
+      await expect(api.get('/v1/stations')).rejects.toMatchObject({
+        status: 503,
+        body: { code: 'MFA_POLICY_UNAVAILABLE' },
+      });
+      expect(window.location.href).toBe('/');
     });
 
     it('does not redirect on 401 from /auth/login endpoint', async () => {

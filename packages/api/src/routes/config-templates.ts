@@ -15,6 +15,7 @@ import {
   vendors,
   writeAudit,
   configTemplateAuditLog,
+  configTemplateInForce,
   effectiveDataPlanSql,
   isOperatorStation,
 } from '@evtivity/database';
@@ -36,7 +37,12 @@ import {
   errorWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { processConfigPush } from '../lib/config-push.js';
+import {
+  addPushStations,
+  processConfigPush,
+  templateProtocolCondition,
+} from '@evtivity/services/config-push';
+import { isActiveFreeVendTemplate } from '@evtivity/services/free-vend-push';
 import {
   assertNoBootOwnedVariables,
   assertNoCredentialVariables,
@@ -63,7 +69,7 @@ import {
 } from '../lib/fleet-operation-scope.js';
 import { authorize } from '../middleware/rbac.js';
 import { siteInScope } from '../lib/site-scope.js';
-import { templateProtocolCondition, templateReachesProtocol } from '../lib/template-protocols.js';
+import { templateReachesProtocol } from '../lib/template-protocols.js';
 
 const VARIABLE_INSTANCE_DESCRIPTION =
   'OCPP 2.0.1 and 2.1 variable instance, such as Default for OCPPCommCtrlr.MessageTimeout or TransactionEvent for OCPPCommCtrlr.MessageAttempts. Null or absent: no instance. OCPP 1.6 templates have none';
@@ -330,7 +336,12 @@ const createTemplateBody = z.object({
 
 const updateTemplateBody = z.object({
   name: z.string().min(1).max(255).optional(),
-  description: z.string().max(1000).optional(),
+  description: z
+    .string()
+    .max(1000)
+    .nullable()
+    .optional()
+    .describe('Template description; null clears it'),
   ocppVersion: z.enum(['2.1', '1.6']).optional().describe('OCPP version for this template'),
   variables: z.array(templateVariableInput).min(1).max(500).optional(),
   targetFilter: targetFilterSchema,
@@ -993,28 +1004,30 @@ export function configTemplateRoutes(app: FastifyInstance): void {
       }
 
       // Create push record
-      const [push] = await db
-        .insert(configTemplatePushes)
-        .values({
-          templateId: id,
-          status: 'active',
-          stationCount: targetStations.length,
-        })
-        .returning();
+      // A station of a Free Vend site that drops gets the template at its next connection
+      // (pushFreeVendOnReady). A queued copy would come beside it, or after a switch off.
+      const noQueue = await isActiveFreeVendTemplate(id);
 
-      const pushId = push?.id ?? '';
-
-      // Insert push station rows
-      await db.insert(configTemplatePushStations).values(
-        targetStations.map((s) => ({
-          pushId,
-          stationId: s.id,
-          status: 'pending' as const,
-        })),
-      );
+      // One transaction: a station of a Free Vend site that connects now reads
+      // the newest push and its own row in it.
+      const { pushId, stations } = await db.transaction(async (tx) => {
+        const [push] = await tx
+          .insert(configTemplatePushes)
+          .values({
+            templateId: id,
+            status: 'active',
+            stationCount: targetStations.length,
+          })
+          .returning();
+        const createdId = push?.id ?? '';
+        return {
+          pushId: createdId,
+          stations: await addPushStations(tx, createdId, targetStations),
+        };
+      });
 
       // Process in background
-      void processConfigPush(pushId, targetStations, variables, ocppVersion);
+      void processConfigPush(pushId, stations, variables, ocppVersion, { noQueue });
 
       const actor = getAuditActor(request);
       await writeAudit(
@@ -1291,8 +1304,8 @@ export function configTemplateRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // Get all templates
-      const templates = await db.select().from(configTemplates);
+      // The templates that apply now: a Free Vend site is on or off, never both.
+      const templates = await db.select().from(configTemplates).where(configTemplateInForce());
 
       // Templates that target this station. A template bound to a station
       // matches that station only. A template of another OCPP version is

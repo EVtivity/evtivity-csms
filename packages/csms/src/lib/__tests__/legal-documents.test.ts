@@ -11,7 +11,6 @@ import {
   legalDocumentNameOfKey,
   legalDocumentWarnings,
   legalKeyFromName,
-  moveLegalDocumentKey,
   suggestLegalKey,
   type LegalDocumentDetail,
 } from '../legal-documents';
@@ -65,24 +64,6 @@ describe('legalKeyFromName', () => {
     for (const name of ['Terms of Service', 'Privacy Policy']) {
       expect(isValidLegalDocumentKey(legalKeyFromName(name))).toBe(true);
     }
-  });
-});
-
-describe('moveLegalDocumentKey', () => {
-  it('moves one key and keeps every other key once', () => {
-    const keys = DOCS.map((d) => d.key);
-    expect(moveLegalDocumentKey(keys, 'charging-rules', -1)).toEqual([
-      'terms_of_service',
-      'charging-rules',
-      'privacy_policy',
-    ]);
-    expect(moveLegalDocumentKey(keys, 'terms_of_service', 1)).toEqual([
-      'privacy_policy',
-      'terms_of_service',
-      'charging-rules',
-    ]);
-    expect(moveLegalDocumentKey(keys, 'terms_of_service', -1)).toBeNull();
-    expect(moveLegalDocumentKey(keys, 'charging-rules', 1)).toBeNull();
   });
 });
 

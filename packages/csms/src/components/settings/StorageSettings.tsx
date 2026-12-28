@@ -55,7 +55,7 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
-import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
+import { isEditedField, mergeOntoStored, useLoadedValues } from '@/hooks/use-loaded-values';
 import { StoredSecretInput } from './StoredSecretInput';
 import { settingSecret } from './stored-secret';
 import { CheckboxField } from '@/components/ui/checkbox-field';
@@ -271,15 +271,7 @@ interface StorageSettingsProps {
  */
 export function StorageSettings({ settings }: StorageSettingsProps): React.JSX.Element {
   const { t } = useTranslation();
-  const storedEndpoint =
-    typeof settings?.['s3.endpoint'] === 'string' ? settings['s3.endpoint'] : '';
-  const storedBucket = typeof settings?.['s3.bucket'] === 'string' ? settings['s3.bucket'] : '';
-  const stored: StoredStorage = {
-    provider: storageProviderOf(settings?.['s3.provider']),
-    endpoint: storedEndpoint,
-    tab: storageTabOf(settings?.['s3.provider'], storedEndpoint),
-    configured: storedBucket.trim() !== '',
-  };
+  const stored = storedStorageOf(settings);
   const [tabParam, setTab] = useTab(stored.tab, STORAGE_TAB_PARAM);
   // An unknown id falls back to the tab of the stored provider.
   const tab = storageTabParam(tabParam) ?? stored.tab;
@@ -315,6 +307,18 @@ export function StorageSettings({ settings }: StorageSettingsProps): React.JSX.E
       </CardContent>
     </Card>
   );
+}
+
+/** The storage the settings name now. */
+function storedStorageOf(settings: Record<string, unknown> | undefined): StoredStorage {
+  const endpoint = typeof settings?.['s3.endpoint'] === 'string' ? settings['s3.endpoint'] : '';
+  const bucket = typeof settings?.['s3.bucket'] === 'string' ? settings['s3.bucket'] : '';
+  return {
+    provider: storageProviderOf(settings?.['s3.provider']),
+    endpoint,
+    tab: storageTabOf(settings?.['s3.provider'], endpoint),
+    configured: bucket.trim() !== '',
+  };
 }
 
 /** A setter for one field of the form values. */
@@ -400,7 +404,17 @@ function StorageProviderForm({
   const id = (name: string): string => `storage-${tab}-${name}`;
 
   const saveMutation = useMutation({
-    mutationFn: (body: StorageSaveBody) => api.put('/v1/settings/s3', body),
+    // The provider, address, bucket and keys are one connection, saved as a
+    // whole: an unedited field goes as it is stored now, not as it was loaded.
+    mutationFn: async (sentProof: FactorProof | null) => {
+      const now = await api.get<Record<string, unknown> | undefined>('/v1/settings');
+      const storedNow = now == null ? stored : storedStorageOf(now);
+      const current =
+        now != null && storedNow.tab === tab
+          ? mergeOntoStored(values, base, loadedValues(tab, now, storedNow))
+          : values;
+      return api.put('/v1/settings/s3', storageSaveBody(tab, current, base, storedNow, sentProof));
+    },
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
     },
@@ -452,8 +466,7 @@ function StorageProviderForm({
       setProofAsked(true);
       return;
     }
-    const body = storageSaveBody(tab, values, base, stored, needsProof ? proof : null);
-    saveMutation.mutate(body, {
+    saveMutation.mutate(needsProof ? proof : null, {
       onSuccess: () => {
         // The reload never returns the keys: clear what was typed.
         takeLoad({ ...values, accessKeyId: '', secretAccessKey: '' });

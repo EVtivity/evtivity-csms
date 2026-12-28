@@ -390,7 +390,7 @@ describe('computeEvseLimits', () => {
   });
 });
 
-describe('per-phase split of the station limit (owner decision 3)', () => {
+describe('per-phase split of the station limit', () => {
   const singles = [
     session({ sessionId: 'ses_a', evseNumber: 1, phases: 'L1' }),
     session({ sessionId: 'ses_b', evseNumber: 2, transactionId: 'tx-2', phases: 'L2' }),
@@ -626,7 +626,7 @@ describe('W-only stations and unit boxes (A3, I2)', () => {
   });
 });
 
-describe('unit box continuous limit (M1, owner decision 2026-11-30)', () => {
+describe('unit box continuous limit (M1)', () => {
   const ac = { unitId: 'u1', kind: 'ac' as const, maxCurrentA: 32, phases: 3, maxPowerKw: null };
   const dc = {
     unitId: 'u2',

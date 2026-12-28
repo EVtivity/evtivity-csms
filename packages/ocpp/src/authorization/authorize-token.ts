@@ -14,6 +14,7 @@
  * AUTHORIZE_CONTEXT_RULES.
  */
 
+import { isTokenBlocked, isTokenExpired, isTokenUsable } from '@evtivity/lib/token-usable';
 import { eq, and, ne, or, type SQL } from 'drizzle-orm';
 import { cardMayAuthorizeVehicleId } from '@evtivity/lib/vehicle-id';
 import { CARD_MONTHLY_LIMIT_REASON as CARD_MONTHLY_LIMIT } from '@evtivity/lib/fleet-card';
@@ -442,19 +443,6 @@ function blockedReason(row: TokenRow | undefined): string {
   return 'inactive';
 }
 
-function isExpired(row: TokenRow, now: Date): boolean {
-  return row.expiresAt != null && row.expiresAt.getTime() <= now.getTime();
-}
-
-/**
- * A token is refused when it is inactive or revoked, and when its driver
- * account is deactivated: deactivating a driver deactivates the tokens, but a
- * token reactivated or added later must not charge on a closed account.
- */
-function isBlocked(row: TokenRow): boolean {
-  return !row.isActive || row.revokedAt != null || row.driverIsActive === false;
-}
-
 /**
  * The rejection of driver token rows none of which is usable (each is blocked,
  * expired, or both), in the context's precedence: `expired_first` expires when
@@ -466,8 +454,8 @@ function rejectRows(
   rules: AuthorizeContextRules,
   now: Date,
 ): AuthorizeDecision {
-  const expired = rows.find((r) => isExpired(r, now));
-  const blocked = rows.find(isBlocked);
+  const expired = rows.find((r) => isTokenExpired(r, now));
+  const blocked = rows.find(isTokenBlocked);
   if (rules.rejectPrecedence === 'expired_first' ? expired != null : blocked == null) {
     return rejectedToken(expired, 'expired', 'expired_at');
   }
@@ -558,7 +546,7 @@ async function resolveUntyped(
   const cards = await countingCards(input, tokens);
   if (cards.counting.length > 0) {
     const now = new Date();
-    const usable = cards.counting.find((t) => !isBlocked(t) && !isExpired(t, now));
+    const usable = cards.counting.find((t) => isTokenUsable(t, now));
     if (usable != null) return acceptedToken(usable, false);
     return rejectRows(cards.counting, rules, now);
   }
@@ -622,8 +610,7 @@ async function resolveTyped(
   const cards = await countingCards(input, picked.rows);
   if (cards.yielded && cards.counting.length === 0) return vehicleDecides(input);
   const now = new Date();
-  const token =
-    cards.counting.find((t) => !isBlocked(t) && !isExpired(t, now)) ?? cards.counting[0];
+  const token = cards.counting.find((t) => isTokenUsable(t, now)) ?? cards.counting[0];
 
   if (token == null) {
     const byDriverId = await resolveDriverId(input, rules);
@@ -655,7 +642,7 @@ async function resolveTyped(
     };
   }
 
-  if (isBlocked(token) || isExpired(token, now)) return rejectRows([token], rules, now);
+  if (!isTokenUsable(token, now)) return rejectRows([token], rules, now);
   return acceptedToken(token, true);
 }
 

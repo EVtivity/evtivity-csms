@@ -62,6 +62,8 @@ interface AuthState {
   isAuthenticated: boolean;
   isHydrating: boolean;
   apiDown: boolean;
+  /** The last sign-out got no answer: the session of this browser may still be open. */
+  signOutNotConfirmed: boolean;
   /** The Mode (light or dark). */
   theme: Theme;
   /** The theme (Default, Soft, High Contrast). */
@@ -107,11 +109,15 @@ interface AuthState {
   applyDistanceUnitLocal: (unit: 'miles' | 'km') => void;
 }
 
+/** The newest `refreshDriver`: an older one that is still on its way does not count. */
+let lastRefresh = 0;
+
 export const useAuth = create<AuthState>((set, get) => ({
   driver: null,
   isAuthenticated: false,
   isHydrating: true,
   apiDown: false,
+  signOutNotConfirmed: false,
   theme: resolveInitialTheme(),
   uiTheme: storedUiTheme(),
   mfaPending: null,
@@ -147,6 +153,8 @@ export const useAuth = create<AuthState>((set, get) => ({
       theme: loginData.driver.themePreference,
       uiTheme,
       isAuthenticated: true,
+      apiDown: false,
+      signOutNotConfirmed: false,
       mfaPending: null,
     });
     api.post('/v1/portal/access-logs', { action: 'login' }).catch(() => {});
@@ -171,6 +179,8 @@ export const useAuth = create<AuthState>((set, get) => ({
       theme: driver.themePreference,
       uiTheme,
       isAuthenticated: true,
+      apiDown: false,
+      signOutNotConfirmed: false,
       mfaPending: null,
       mfaEnrollment: null,
     });
@@ -191,13 +201,17 @@ export const useAuth = create<AuthState>((set, get) => ({
 
   logout: async () => {
     api.post('/v1/portal/access-logs', { action: 'logout' }).catch(() => {});
+    let confirmed = true;
     try {
       await api.post('/v1/portal/auth/logout', {});
     } catch (err) {
       // Clear state even if the server call fails
+      // A 401 says that the session was over already.
+      confirmed = err instanceof ApiError && err.status === 401;
       console.warn('Logout request failed, clearing the local session anyway', err);
     }
     get().endLocalSession();
+    set({ signOutNotConfirmed: !confirmed });
   },
 
   endLocalSession: () => {
@@ -237,7 +251,11 @@ export const useAuth = create<AuthState>((set, get) => ({
         });
       })
       .catch((err: unknown) => {
-        if (err instanceof TypeError || (err instanceof ApiError && err.isServerDown)) {
+        if (
+          err instanceof TypeError ||
+          // Too many requests from this network: the session may still be good.
+          (err instanceof ApiError && (err.isServerDown || err.status === 429))
+        ) {
           set({ apiDown: true, isHydrating: false });
           return;
         }
@@ -246,9 +264,13 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   refreshDriver: async () => {
-    if (get().driver == null) return;
+    const before = get().driver;
+    if (before == null) return;
+    const refresh = ++lastRefresh;
     try {
-      set({ driver: await api.get<Driver>('/v1/portal/auth/me') });
+      const driver = await api.get<Driver>('/v1/portal/auth/me');
+      // A profile saved, or a sign-out, meanwhile is newer than this answer.
+      if (refresh === lastRefresh && get().driver === before) set({ driver });
     } catch (err) {
       console.warn('The driver could not be loaded again', err);
     }

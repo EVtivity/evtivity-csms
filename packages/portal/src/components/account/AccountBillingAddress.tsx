@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SavedMessage } from '@/components/saved-message';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { Label } from '@/components/ui/label';
 import { SaveError } from '@/components/ui/field-error';
@@ -53,6 +54,13 @@ function toForm(address: DriverBillingAddress | undefined): FormState {
   return form;
 }
 
+/** What the API takes: trimmed values, null for an empty field. */
+function toBody(form: FormState): DriverBillingAddress {
+  const body = {} as DriverBillingAddress;
+  for (const { key } of FIELDS) body[key] = form[key].trim() === '' ? null : form[key].trim();
+  return body;
+}
+
 /** True when no address line is set (the name alone is not an address). */
 function isAddressEmpty(address: DriverBillingAddress | undefined): boolean {
   return FIELDS.every(({ key }) => key === 'billingName' || (address?.[key] ?? null) == null);
@@ -73,14 +81,12 @@ export function AccountBillingAddress(): React.JSX.Element | null {
     staleTime: 60_000,
   });
   const address = data?.billingAddress ?? undefined;
-  const [form, setForm] = useState<FormState>(() => toForm(address));
+  const [form, setForm, takeNextLoad, base] = useLoadedValues(toForm(address), undefined, {
+    recordId: driver?.id ?? '',
+  });
   const [message, setMessage] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setForm(toForm(address));
-  }, [address]);
 
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   async function handleSubmit(e: React.FormEvent): Promise<void> {
@@ -88,13 +94,13 @@ export function AccountBillingAddress(): React.JSX.Element | null {
     setMessage('');
     setSaved(false);
     setSaving(true);
-    const body = {} as Record<FieldKey, string | null>;
-    for (const { key } of FIELDS) {
-      const value = form[key].trim();
-      body[key] = value === '' ? null : value;
-    }
     try {
-      await api.patch('/v1/portal/driver/billing-address', body);
+      // Only the edited fields: one an operator or the app changed meanwhile stays.
+      await api.patch(
+        '/v1/portal/driver/billing-address',
+        changedFields(toBody(form), toBody(base)),
+      );
+      takeNextLoad(form);
       await queryClient.invalidateQueries({ queryKey: ['portal-driver-billing'] });
       setSaved(true);
     } catch (err) {

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
@@ -19,7 +20,6 @@ import { useToast } from '@/components/ui/toast';
 import { parseMajorInputToCents } from '@evtivity/lib/currency';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
-import { paymentStatusVariant } from '@/lib/status-variants';
 import { SessionNoPaymentReason, type NoPaymentReasonContext } from './SessionNoPaymentReason';
 import { SessionOwedNotice, type SessionOwed } from './SessionOwedNotice';
 import { SessionPaymentAttention, type AttentionPayment } from './SessionPaymentAttention';
@@ -45,6 +45,8 @@ export interface PaymentRecord extends AttentionPayment {
   preAuthAmountCents: number | null;
   capturedAmountCents: number | null;
   refundedAmountCents: number;
+  /** What can still be refunded (the server counts refunds that are pending or unanswered). */
+  refundableCents: number;
   failureReason: string | null;
   /** Operation an asynchronous provider (Adyen) has not confirmed yet. */
   pendingOperation?: 'capture' | 'cancel' | 'adjust' | null;
@@ -87,14 +89,6 @@ const PAYMENT_SOURCE_I18N: Record<string, string> = {
   terminal: 'payments.sources.terminal',
   operator: 'payments.sources.operator',
 };
-
-/** Captured minus refunded, counting refunds still pending at the provider (as the API does). */
-function refundableCents(payment: PaymentRecord): number {
-  const pending = (payment.providerRefunds ?? [])
-    .filter((r) => r.state === 'pending')
-    .reduce((sum, r) => sum + r.amountCents, 0);
-  return (payment.capturedAmountCents ?? 0) - payment.refundedAmountCents - pending;
-}
 
 function Row({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -188,7 +182,7 @@ export function SessionPaymentTab({
 
   function handleRefundConfirm(): boolean {
     if (payment == null) return false;
-    const remaining = refundableCents(payment);
+    const remaining = payment.refundableCents;
     const reason = refundReason.trim();
     if (reason === '') {
       setReasonError(t('sessions.refundReasonRequired'));
@@ -277,7 +271,7 @@ export function SessionPaymentTab({
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Row label={t('payments.paymentStatus')}>
-                <Badge variant={paymentStatusVariant(payment.status)}>
+                <Badge variant={operatorTone('payment', payment.status)}>
                   {t(
                     (PAYMENT_STATUS_I18N[payment.status] ??
                       payment.status) as 'payments.statuses.pending',
@@ -349,7 +343,7 @@ export function SessionPaymentTab({
                 access={canRefund}
                 label={t('sessions.refund')}
                 onClick={() => {
-                  const remaining = refundableCents(payment);
+                  const remaining = payment.refundableCents;
                   setRefundAmount((remaining / 100).toFixed(2));
                   setRefundReason('');
                   refundMutation.reset();

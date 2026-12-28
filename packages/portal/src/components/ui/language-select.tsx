@@ -1,17 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LANGUAGE_NAMES, UI_LANGUAGES } from '@evtivity/lib/languages';
 import { useTranslation } from 'react-i18next';
 import { Select } from '@/components/ui/select';
 import { loadLanguage } from '@/i18n/index';
 
-const LANGUAGES = [
-  { code: 'en', label: 'English' },
-  { code: 'de', label: 'Deutsch' },
-  { code: 'es', label: 'Español' },
-  { code: 'zh', label: '简体中文' },
-  { code: 'zh-TW', label: '繁體中文' },
-] as const;
+const LANGUAGES = UI_LANGUAGES.map((code) => ({ code, label: LANGUAGE_NAMES[code] }));
 
 interface LanguageSelectProps {
   className?: string | undefined;

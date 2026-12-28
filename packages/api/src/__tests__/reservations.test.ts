@@ -67,11 +67,8 @@ vi.mock('../middleware/rbac.js', () => ({
 
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
-  isStationLevelUnavailable: (
-    await vi.importActual<typeof import('../../../database/src/lib/station-status.js')>(
-      '../../../database/src/lib/station-status.js',
-    )
-  ).isStationLevelUnavailable,
+  isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
+    .isStationLevelUnavailable,
   db: {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),

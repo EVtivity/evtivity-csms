@@ -20,7 +20,7 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
@@ -72,10 +72,11 @@ function rangeError(value: number, min: number, max: number, t: TFunction): stri
   return undefined;
 }
 
-function useSecuritySave<T>(path: string) {
+/** A save sends the edited fields only; the API keeps the others. */
+function useSecuritySave<T extends object>(path: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: T) => api.put<{ success: boolean }>(path, body),
+    mutationFn: (body: Partial<T>) => api.put<{ success: boolean }>(path, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['security-settings'] });
       // Open password forms and their rule checklists read the public policy.
@@ -91,7 +92,7 @@ function PasswordPolicyCard({ settings, canWrite }: CardProps): React.JSX.Elemen
     [settings],
   );
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [values, setValues] = useLoadedValues<PasswordPolicy>(loaded, () => {
+  const [values, setValues, , base] = useLoadedValues<PasswordPolicy>(loaded, () => {
     setHasSubmitted(false);
   });
   const mutation = useSecuritySave<PasswordPolicy>('/v1/security/password-policy');
@@ -121,7 +122,7 @@ function PasswordPolicyCard({ settings, canWrite }: CardProps): React.JSX.Elemen
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    mutation.mutate(values, {
+    mutation.mutate(changedFields(values, base), {
       onSuccess: () => {
         setHasSubmitted(false);
         markSaved(values);
@@ -212,7 +213,7 @@ function SessionLifetimesCard({ settings, canWrite }: CardProps): React.JSX.Elem
     [settings],
   );
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [values, setValues] = useLoadedValues<SessionLifetimes>(loaded, () => {
+  const [values, setValues, , base] = useLoadedValues<SessionLifetimes>(loaded, () => {
     setHasSubmitted(false);
   });
   const mutation = useSecuritySave<SessionLifetimes>('/v1/security/sessions');
@@ -240,7 +241,7 @@ function SessionLifetimesCard({ settings, canWrite }: CardProps): React.JSX.Elem
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    mutation.mutate(values, {
+    mutation.mutate(changedFields(values, base), {
       onSuccess: () => {
         setHasSubmitted(false);
         markSaved(values);

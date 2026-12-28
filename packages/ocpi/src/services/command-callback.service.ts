@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/lib';
 import crypto from 'node:crypto';
 import { client, db, ocpiCommands, ocpiPartners } from '@evtivity/database';
 import {
@@ -21,7 +22,6 @@ import { config } from '../lib/config.js';
 import type { OcpiCommandType, OcpiCommandResult, OcpiCommandResultType } from '../types/ocpi.js';
 
 const logger = createLogger('ocpi-command-callback');
-const COMMAND_TIMEOUT_MS = 30_000;
 const CLEANUP_INTERVAL_MS = 10_000;
 /** Answered commands are kept this long, then pruned by the sweep. */
 const COMMAND_RETENTION_DAYS = 7;
@@ -154,7 +154,7 @@ export class OcpiCommandCallbackService {
       tokenData: input.tokenData ?? null,
       remoteStartId: input.remoteStartId ?? null,
       authorizationReference: input.authorizationReference ?? null,
-      expiresAt: new Date(Date.now() + COMMAND_TIMEOUT_MS),
+      expiresAt: new Date(Date.now() + OCPP_COMMAND_RESPONSE_TIMEOUT_MS),
     });
   }
 

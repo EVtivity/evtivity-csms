@@ -214,13 +214,8 @@ describe('AdyenSettings', () => {
       expect(putMock).toHaveBeenCalledTimes(1);
     });
     const body = putMock.mock.calls[0]?.[1] as Record<string, unknown>;
-    expect(body).toMatchObject({
-      merchantAccount: 'EVtivityECOM',
-      environment: 'test',
-      webhookPassword: 'new-password',
-      hmacKey: '',
-    });
-    expect(body).not.toHaveProperty('apiKey');
+    // The edited fields only: the merchant account and the keys stay as stored.
+    expect(body).toEqual({ webhookPassword: 'new-password', hmacKey: '' });
   });
 
   it('requires the live URL prefix in live mode', async () => {

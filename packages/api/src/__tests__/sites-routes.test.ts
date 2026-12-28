@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { calendarDateIn } from '../lib/date-range.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
@@ -31,6 +32,7 @@ function makeChain() {
     'offset',
     'innerJoin',
     'leftJoin',
+    '$dynamic',
     'groupBy',
     'values',
     'returning',
@@ -244,6 +246,10 @@ vi.mock('@evtivity/database', async () => ({
   },
   sites: {},
   vendors: {},
+  vehicles: {},
+  isLocalControllerEnabled: () => Promise.resolve(false),
+  siteCapacityKwSql: (siteId: string) => `SITE_CAPACITY(${siteId})`,
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
   sitePaymentConfigs: {},
   paymentRecords: {},
   pgErrorCode: (err: unknown) => (err as { code?: string } | null)?.code,
@@ -310,6 +316,7 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
   const { z } = await import('zod');
   const actual = await importOriginal<typeof import('@evtivity/lib')>();
   return {
+    AppError: actual.AppError,
     ValidationError: actual.ValidationError,
     isValidTimezone: actual.isValidTimezone,
     zonedDay: actual.zonedDay,
@@ -350,6 +357,7 @@ vi.mock('../services/site-import.service.js', () => ({
     connectorsCreated: 0,
     connectorsUpdated: 0,
     errors: [],
+    problems: [],
   }),
 }));
 
@@ -575,6 +583,8 @@ describe('Site routes - handler logic', () => {
       expect(lists).toEqual([
         ['sit_a', 'sit_b'],
         ['sit_a', 'sit_c'],
+        // The rows of the page chosen from them.
+        expect.anything(),
       ]);
     });
 
@@ -1032,7 +1042,7 @@ describe('Site routes - handler logic', () => {
 
       it('recomputes the tree in the update transaction with loadManagement:write', async () => {
         mockSiteHasTree.mockResolvedValue(true);
-        setupDbResults([usSite], [{ ...usSite, country: 'DE' }]);
+        setupDbResults([usSite], [{ country: 'US' }], [{ ...usSite, country: 'DE' }]);
         const response = await patchCountry('DE');
         expect(response.statusCode, response.body).toBe(200);
         expect(mockRecomputeCapacity).toHaveBeenCalledWith(
@@ -1045,7 +1055,7 @@ describe('Site routes - handler logic', () => {
 
       it('lets a site without load management equipment change its country with sites:write', async () => {
         lacksLoadManagementWrite();
-        setupDbResults([usSite], [{ ...usSite, country: 'DE' }]);
+        setupDbResults([usSite], [{ country: 'US' }], [{ ...usSite, country: 'DE' }]);
         const response = await patchCountry('DE');
         expect(response.statusCode).toBe(200);
       });
@@ -1053,10 +1063,30 @@ describe('Site routes - handler logic', () => {
       it('lets a country change that keeps the default pass with sites:write', async () => {
         lacksLoadManagementWrite();
         mockSiteHasTree.mockResolvedValue(true);
-        setupDbResults([usSite], [{ ...usSite, country: 'CA' }]);
+        setupDbResults([usSite], [{ country: 'US' }], [{ ...usSite, country: 'CA' }]);
         const response = await patchCountry('CA');
         expect(response.statusCode).toBe(200);
         expect(mockSiteHasTree).not.toHaveBeenCalledWith(VALID_SITE_ID, expect.anything());
+      });
+
+      it('decides on the country another change stored meanwhile, read under the site lock', async () => {
+        mockSiteHasTree.mockResolvedValue(true);
+        // Read as the US, Germany by the time of the lock: back to the US moves the default.
+        setupDbResults([usSite], [{ country: 'DE' }], [usSite]);
+        expect((await patchCountry('US')).statusCode).toBe(200);
+        expect(mockRecomputeCapacity).toHaveBeenCalledWith(
+          expect.anything(),
+          VALID_SITE_ID,
+          expect.anything(),
+          { countryBefore: 'DE' },
+        );
+        mockRecomputeCapacity.mockClear();
+        vi.mocked(databaseModule.db.update).mockClear();
+        lacksLoadManagementWrite();
+        setupDbResults([usSite], [{ country: 'DE' }], [usSite]);
+        expect((await patchCountry('US')).statusCode).toBe(403);
+        expect(mockRecomputeCapacity).not.toHaveBeenCalled();
+        expect(vi.mocked(databaseModule.db.update)).not.toHaveBeenCalled();
       });
     });
 
@@ -1271,7 +1301,7 @@ describe('Site routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(409);
-      expect(response.json().code).toBe('DUPLICATE_SITE_NAME');
+      expect(response.json()).toMatchObject({ code: 'DUPLICATE_SITE_NAME', field: 'name' });
     });
 
     it("re-renders the site's station screens when its display language changes", async () => {
@@ -1393,7 +1423,7 @@ describe('Site routes - handler logic', () => {
       expect(response.statusCode).toBe(400);
       expect(response.json()).toMatchObject({
         code: 'VALIDATION_ERROR',
-        message: 'Latitude must be a number in [-90, 90]',
+        message: 'Latitude must be a number from -90 to 90',
       });
     });
 
@@ -1696,6 +1726,13 @@ describe('Site routes - handler logic', () => {
         connectorCount: 0,
         connectorTypes: null,
         underMaintenance: false,
+        offlineViaLocalController: false,
+        isSimulator: true,
+        siteFreeVendEnabled: true,
+        aiInsightsSuppressed: true,
+        unitCount: 1,
+        units: [{ id: 'sun_1', name: 'Box 1', connectorTypes: ['CCS2'] }],
+        unassignedConnectorTypes: [],
       };
       // 1: site exists, 2: data, 3: count
       setupDbResults([{ id: VALID_SITE_ID }], [stationRow], [{ count: 1 }]);
@@ -1715,6 +1752,13 @@ describe('Site routes - handler logic', () => {
       // The site Stations tab shows the Vendor column of the shared stations table.
       expect(body.data[0].vendorId).toBe('vnd_1');
       expect(body.data[0].vendorName).toBe('ABB');
+      // And its badges and units.
+      expect(body.data[0]).toMatchObject({
+        isSimulator: true,
+        siteFreeVendEnabled: true,
+        aiInsightsSuppressed: true,
+        units: [{ name: 'Box 1' }],
+      });
       // Conformance test stations are never listed at a site.
       expect(databaseModule.isOperatorStation).toHaveBeenCalled();
     });
@@ -1774,7 +1818,10 @@ describe('Site routes - handler logic', () => {
 
   describe('GET /v1/sites/:id/energy-history', () => {
     it('returns daily energy history', async () => {
-      setupDbResults([{ timezone: 'America/New_York' }], [{ date: '2025-01-01', energyWh: 10000 }]);
+      setupDbResults(
+        [{ timezone: 'America/New_York' }],
+        [{ date: calendarDateIn(new Date(), 'America/New_York'), energyWh: 10000 }],
+      );
 
       const response = await app.inject({
         method: 'GET',
@@ -1784,7 +1831,11 @@ describe('Site routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       const body = response.json();
-      expect(body).toHaveLength(1);
+      expect(body).toHaveLength(8);
+      // A day without charging is 0, not left out: the chart drew a line across it.
+      expect(body.map((d: { energyWh: number }) => d.energyWh)).toEqual([
+        0, 0, 0, 0, 0, 0, 0, 10000,
+      ]);
       expect(body[0]).toHaveProperty('date');
       expect(body[0]).toHaveProperty('energyWh');
     });
@@ -1920,6 +1971,15 @@ describe('Site routes - handler logic', () => {
         startedAt: '2024-01-01T00:00:00.000Z',
         endedAt: null,
         freeVend: false,
+        guestSessionToken: null,
+        vehicleId: 'veh_1',
+        vehicleName: '2024 Tesla Model 3',
+        vehicleIdValue: '92D50A693F80',
+        vehicleIdType: 'MacAddress',
+        vehicleIdSource: 'id_token',
+        autocharge: true,
+        checkBilling: true,
+        rebillStatus: 'manual',
       };
       setupDbResults([session], [{ count: 1 }]);
 
@@ -1933,6 +1993,15 @@ describe('Site routes - handler logic', () => {
       const body = response.json();
       expect(body).toHaveProperty('data');
       expect(body).toHaveProperty('total');
+      expect(body.data[0]).toMatchObject({
+        vehicleName: '2024 Tesla Model 3',
+        vehicleCapture: { value: '92D50A693F80', type: 'MacAddress', source: 'id_token' },
+        autocharge: true,
+        checkBilling: true,
+        rebillStatus: 'manual',
+        isGuestSession: false,
+      });
+      expect(body.data[0]).not.toHaveProperty('vehicleIdValue');
       // Sessions of conformance test stations are never listed.
       expect(databaseModule.inOperatorStation).toHaveBeenCalledWith(
         databaseModule.chargingSessions.stationId,
@@ -2277,6 +2346,14 @@ describe('Site routes - handler logic', () => {
         // The layout popup offers its simulator actions only for a simulator station.
         isSimulator: false,
       });
+      // The EVSEs and connectors come in the order of their numbers.
+      const { db, evses, connectors } = await import('@evtivity/database');
+      const columns = vi.mocked(db.select).mock.results.flatMap((r) => {
+        const chain = r.value as unknown as Record<'from' | 'orderBy', ReturnType<typeof vi.fn>>;
+        const table: unknown = chain.from.mock.calls[0]?.[0];
+        return table === evses || table === connectors ? [chain.orderBy.mock.calls.length] : [];
+      });
+      expect(columns.slice(-2)).toEqual([1, 1]);
     });
 
     it('adds where each station stands, its charging kind and the cellular flag', async () => {

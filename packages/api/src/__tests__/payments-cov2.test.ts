@@ -214,6 +214,7 @@ const {
 });
 
 vi.mock('@evtivity/payments', async () => ({
+  companyPreAuthAmountCents: () => Promise.resolve(15000),
   // Pure URL matching: the real implementation.
   partitionWebhookEndpoints: (await import('../../../payments/src/webhook-endpoint-url.js'))
     .partitionWebhookEndpoints,

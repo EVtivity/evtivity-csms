@@ -145,7 +145,7 @@ function GuestPaymentForm({
           <span className="h-px flex-1 bg-border" />
         </div>
       )}
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div className="space-y-2">
           <span className="block text-sm font-medium leading-6">{t('guest.card')}</span>
           <div className="rounded-lg border border-input p-3">

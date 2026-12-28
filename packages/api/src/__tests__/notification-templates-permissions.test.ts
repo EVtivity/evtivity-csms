@@ -55,9 +55,8 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
 }));
 
-vi.mock('@evtivity/database', () => ({
-  getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
-  db: {
+vi.mock('@evtivity/database', () => {
+  const db: Record<string, unknown> = {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => {
       mockInsert();
@@ -79,15 +78,21 @@ vi.mock('@evtivity/database', () => ({
       mockDelete();
       return makeChain();
     }),
-  },
-  notifications: {},
-  notificationTemplates: {},
-  driverEventSettings: {},
-  ocppEventSettings: {},
-  settings: {},
-  notificationTemplateAuditLog: {},
-  writeAudit: vi.fn(() => Promise.resolve()),
-}));
+  };
+  db['execute'] = vi.fn(() => Promise.resolve([]));
+  db['transaction'] = (work: (tx: unknown) => Promise<unknown>) => work(db);
+  return {
+    getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
+    db,
+    notifications: {},
+    notificationTemplates: {},
+    driverEventSettings: {},
+    ocppEventSettings: {},
+    settings: {},
+    notificationTemplateAuditLog: {},
+    writeAudit: vi.fn(() => Promise.resolve()),
+  };
+});
 
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),

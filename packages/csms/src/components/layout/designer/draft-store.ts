@@ -133,6 +133,41 @@ export async function deleteDraft(storage: DraftStorage, siteKey: string): Promi
   await storage.delete(draftKey(siteKey));
 }
 
+/** Unsaved changes with the elements this version could not read. */
+export interface KeptDraft {
+  draft: DesignDraft;
+  skipped: SkippedElement[];
+}
+
+// Changes from before another save wait for the user's answer under a key of their
+// own, so the changes of the open drawing never write over them.
+const olderKey = (siteKey: string): string => `older:${siteKey}`;
+
+/** The older changes this browser keeps for a site as stored (read them with `olderDrafts`); null when none. */
+export async function storedOlder(storage: DraftStorage, siteKey: string): Promise<unknown> {
+  try {
+    return (await storage.get(olderKey(siteKey))) ?? null;
+  } catch (err) {
+    console.warn('Reading the older layout changes kept in this browser failed', err);
+    return null;
+  }
+}
+
+/** Keeps the older changes of a site; an empty list deletes them. */
+export async function saveOlder(
+  storage: DraftStorage,
+  siteKey: string,
+  older: readonly KeptDraft[],
+): Promise<void> {
+  if (older.length === 0) await storage.delete(olderKey(siteKey));
+  else {
+    await storage.set(
+      olderKey(siteKey),
+      older.map((o) => JSON.parse(draftToJson(o.draft, o.skipped)) as unknown),
+    );
+  }
+}
+
 /** Saves the draft locally, the elements this version could not read included as they were. */
 export async function saveDraft(
   storage: DraftStorage,
@@ -154,12 +189,13 @@ export function exportDraft(draft: DesignDraft, skipped: readonly SkippedElement
 export function importDraft(
   text: string,
   siteKey: string,
-): { ok: true; draft: DesignDraft; skipped: SkippedElement[] } | { ok: false; reason: string } {
+):
+  | { ok: true; draft: DesignDraft; skipped: SkippedElement[] }
+  | { ok: false; reason: 'notJson' | 'notDraft' | 'otherSite' } {
   const raw = tryParseJson(text);
-  if (raw === undefined) return { ok: false, reason: 'not a JSON file' };
+  if (raw === undefined) return { ok: false, reason: 'notJson' };
   const read = readDraft(raw);
-  if (!read.ok) return read;
-  if (read.draft.siteKey !== siteKey)
-    return { ok: false, reason: 'the draft belongs to another site' };
+  if (!read.ok) return { ok: false, reason: 'notDraft' };
+  if (read.draft.siteKey !== siteKey) return { ok: false, reason: 'otherSite' };
   return read;
 }

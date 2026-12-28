@@ -82,7 +82,12 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps): 
     if (open) setPage(1);
   }, [open]);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-notifications', page, pageSize],
     queryFn: () =>
       api.get<NotificationsResponse>(

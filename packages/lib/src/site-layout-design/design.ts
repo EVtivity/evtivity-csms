@@ -13,14 +13,16 @@ import { canonicalJson } from '../canonical-json.js';
 import { angleDeg, pointSchema } from './geometry.js';
 import { DESIGNER_SITE_TYPES } from './site-types.js';
 import { designSettingsSchema, type DesignSettings } from './settings.js';
-import type { ElementKind } from './kinds.js';
-import type { DesignFloor } from './floor.js';
+import { isElementKind, type ElementKind } from './kinds.js';
+import { FLOOR_NAME_MAX, type DesignFloor } from './floor.js';
 import {
   CURRENT_VERSION,
   UPGRADERS,
   checkElementForWrite,
+  elementFault,
   readElement,
   readElements,
+  type ElementFault,
   type ReadResult,
   type UpgraderChains,
 } from './versions.js';
@@ -59,7 +61,7 @@ const planSchema = z.strictObject({
 /** A floor as stored; its elements are read one by one (`readElements`). */
 const storedFloorSchema = z.strictObject({
   id,
-  name: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(FLOOR_NAME_MAX),
   level: z.number().int().min(-20).max(200),
   facingDeg: z.number().min(0).lt(360),
   elements: z.array(z.unknown()).max(20000),
@@ -175,9 +177,18 @@ export function designToStored(
   return withSkippedElements(design, skipped);
 }
 
+/** Why a design cannot be stored, for the page to say in the user's language. */
+export type DesignRefusal =
+  /** One item of the drawing. */
+  | { reason: ElementFault; floorId: string; elementId: string; kind: ElementKind }
+  /** More floors, items or corners than a design may hold. */
+  | { reason: 'tooMuch' }
+  /** Anything else: nothing the drawing on the page can lead to. */
+  | { reason: 'unknown' };
+
 export type DesignWriteResult =
   | { ok: true; design: StoredSiteLayoutDesign }
-  | { ok: false; field: string; detail: string };
+  | { ok: false; field: string; detail: string; refusal: DesignRefusal };
 
 /** The most polygon and polyline points a design may hold in all (checked before any shape check). */
 export const MAX_DESIGN_POINTS = 200_000;
@@ -202,12 +213,34 @@ function elementIdOf(el: unknown): string | null {
   return typeof id === 'string' ? id : null;
 }
 
+function refusalOf(floorId: string, el: unknown): DesignRefusal {
+  const elementId = elementIdOf(el);
+  const kind = (el as { kind?: unknown } | null)?.kind;
+  return elementId == null || !isElementKind(kind)
+    ? { reason: 'unknown' }
+    : { reason: elementFault(el), floorId, elementId, kind };
+}
+
 /** Unreadable elements that may still be stored when they were stored before. */
 const KEEPABLE: ReadonlySet<Extract<ReadResult, { ok: false }>['reason']> = new Set([
   'newer_version',
   'unknown_kind',
   'no_upgrader',
 ]);
+
+/**
+ * The elements a save sends back though this release cannot read them: those
+ * the server holds already (`storedOnes`). It refuses any other, an item of an
+ * imported file or one whose shape cannot be stored, so a save leaves those out.
+ */
+export function skippedToStore(
+  skipped: readonly SkippedElement[],
+  storedOnes: readonly SkippedElement[],
+): SkippedElement[] {
+  const keyOf = (s: SkippedElement) => `${s.floorId} ${canonicalJson(s.raw)}`;
+  const known = new Set(storedOnes.map(keyOf));
+  return skipped.filter((s) => KEEPABLE.has(s.reason) && known.has(keyOf(s)));
+}
 
 function fieldOf(path: readonly PropertyKey[]): string {
   let field = '';
@@ -245,13 +278,21 @@ export function checkDesignForWrite(
       ok: false,
       field: fieldOf(issue?.path ?? []),
       detail: issue?.message ?? 'not a site layout design',
+      refusal: {
+        reason: issue?.code === 'too_big' && issue.origin === 'array' ? 'tooMuch' : 'unknown',
+      },
     };
   }
   const seen = new Set<string>();
   let points = 0;
   for (const [i, f] of parsed.data.floors.entries()) {
     if (seen.has(f.id)) {
-      return { ok: false, field: `floors[${String(i)}].id`, detail: 'two floors share an id' };
+      return {
+        ok: false,
+        field: `floors[${String(i)}].id`,
+        detail: 'two floors share an id',
+        refusal: { reason: 'unknown' },
+      };
     }
     seen.add(f.id);
     const ids = new Set<string>();
@@ -264,6 +305,7 @@ export function checkDesignForWrite(
           ok: false,
           field: `floors[${String(i)}].elements[${String(j)}].id`,
           detail: 'two elements of the floor share an id',
+          refusal: { reason: 'unknown' },
         };
       }
       ids.add(id);
@@ -274,6 +316,7 @@ export function checkDesignForWrite(
       ok: false,
       field: 'floors',
       detail: `the design holds more than ${String(MAX_DESIGN_POINTS)} shape points`,
+      refusal: { reason: 'tooMuch' },
     };
   }
   // The stored copies left to match, per floor id and canonical JSON.
@@ -314,6 +357,7 @@ export function checkDesignForWrite(
         ok: false,
         field: `floors[${String(i)}].elements[${String(j)}]`,
         detail: read.detail,
+        refusal: refusalOf(f.id, el),
       };
     }
     floors.push({ ...f, elements });

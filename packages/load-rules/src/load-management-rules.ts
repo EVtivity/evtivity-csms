@@ -982,11 +982,17 @@ function nodePhases(node: HierarchyNode): number {
     : Math.max(1, node.phases);
 }
 
-/** The stored DC minimums of the stations under `node` other than `exceptId`, kW. */
+/** A stored minimum power as it counts: at most the known maximum power of its station (`ownMinimumKw`). */
+function countedMinimumKw(station: Pick<StationPowerInfo, 'configuredMinPowerKw' | 'maxPowerKw'>) {
+  const kw = Math.max(0, station.configuredMinPowerKw ?? 0);
+  return station.maxPowerKw > 0 ? Math.min(kw, station.maxPowerKw) : kw;
+}
+
+/** The DC minimums of the stations under `node` other than `exceptId`, kW. */
 function otherDcMinimumsKw(node: HierarchyNode, exceptId: string): number {
   let sum = 0;
   for (const s of node.stations) {
-    if (s.id !== exceptId && s.hasDcEvse === true) sum += Math.max(0, s.configuredMinPowerKw ?? 0);
+    if (s.id !== exceptId && s.hasDcEvse === true) sum += countedMinimumKw(s);
   }
   for (const child of node.children) sum += otherDcMinimumsKw(child, exceptId);
   return sum;
@@ -1018,7 +1024,8 @@ export function dcMinimumPowerKw(
 
 /**
  * Why a DC minimum power of `kw` cannot be saved for `station`:
- * `no_dc` for a station without a DC EVSE, else the
+ * `no_dc` for a station without a DC EVSE, `station_max` above the known
+ * maximum power of the station (`maxPowerKw`, 0: not known), else the
  * tightest circuit, panel, transformer or DC unit box whose continuous
  * capacity it does not fit, together with the DC minimums of the other
  * stations under that node, a DC charger drawing it evenly over the node's
@@ -1026,10 +1033,17 @@ export function dcMinimumPowerKw(
  */
 export function dcMinimumSaveProblem(
   roots: readonly HierarchyNode[],
-  station: Pick<StationPowerInfo, 'id' | 'hasDcEvse' | 'unitBudgets'>,
+  station: Pick<StationPowerInfo, 'id' | 'hasDcEvse' | 'unitBudgets' | 'maxPowerKw'>,
   kw: number,
-): { kind: 'no_dc' } | ({ kind: 'capacity'; capacityKw: number } & PhaseFitProblem) | null {
+):
+  | { kind: 'no_dc' }
+  | { kind: 'station_max'; maxKw: number }
+  | ({ kind: 'capacity'; capacityKw: number } & PhaseFitProblem)
+  | null {
   if (station.hasDcEvse !== true) return { kind: 'no_dc' };
+  if (station.maxPowerKw > 0 && kw > station.maxPowerKw + EPSILON_KW) {
+    return { kind: 'station_max', maxKw: station.maxPowerKw };
+  }
   const problems: Array<PhaseFitProblem & { capacityKw: number }> = [];
   const consider = (problem: PhaseFitProblem & { capacityKw: number }): void => {
     problems.push(problem);

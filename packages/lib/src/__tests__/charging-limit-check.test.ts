@@ -6,6 +6,7 @@ import {
   buildTestProfileRequest,
   compositeEquals,
   compositeGate,
+  closeOpenSteps,
   compositeHolds,
   compositeReading,
   emptyStep,
@@ -18,6 +19,7 @@ import {
   limitCheckStepOrder,
   limitMethodStatus,
   passedMethod,
+  shapeOutcome,
   shapePassed,
   shapeStepIds,
   slotConflicts,
@@ -511,5 +513,68 @@ describe('limitMethodStatus', () => {
         newestFinished: finished(null, { status: 'cancelled' }),
       }),
     ).toBe('not_checked');
+  });
+});
+
+describe('shapeOutcome', () => {
+  const accepted = step('station_limit', 'passed');
+  const update = (state: LimitCheckStep['state'], code = 'x') => ({
+    ...step('station_limit_update', state),
+    summary: { code, params: {} },
+  });
+
+  it('is the result of the limit change once the station accepted the method', () => {
+    for (const state of ['failed', 'conflict', 'warning'] as const) {
+      const steps = [
+        accepted,
+        update(state, 'not_replaced'),
+        step('station_limit_pause', 'skipped'),
+      ];
+      expect(shapeOutcome(steps, 'station_limit')).toEqual({
+        state,
+        summary: { code: 'not_replaced', params: {} },
+      });
+      expect(shapePassed(steps, 'station_limit')).toBe(false);
+    }
+  });
+
+  it('is passed only with both steps, whatever the pause step says', () => {
+    const steps = [accepted, update('passed'), step('station_limit_pause', 'warning')];
+    expect(shapeOutcome(steps, 'station_limit')?.state).toBe('passed');
+    expect(
+      shapeOutcome([accepted, update('skipped', 'skipped_lm_holds_slot')], 'station_limit')?.state,
+    ).toBe('passed');
+  });
+
+  it('still runs while the limit change waits, and keeps the state of a method not accepted', () => {
+    expect(shapeOutcome([accepted, update('pending')], 'station_limit')?.state).toBe('running');
+    expect(shapeOutcome([accepted, update('running')], 'station_limit')?.state).toBe('running');
+    for (const state of ['pending', 'skipped', 'failed'] as const) {
+      const steps = [step('station_limit', state), update('skipped')];
+      expect(shapeOutcome(steps, 'station_limit')?.state).toBe(state);
+    }
+    expect(shapeOutcome([accepted], 'connector_default_l1')).toBeNull();
+  });
+});
+
+describe('closeOpenSteps', () => {
+  it('leaves nothing running in a run that ended before its last step', () => {
+    const steps = closeOpenSteps(
+      [
+        step('station_limit', 'passed'),
+        step('station_limit_update', 'running'),
+        step('connector_default_l1', 'pending'),
+        step('follows_change', 'pending'),
+      ],
+      NOW.toISOString(),
+    );
+    expect(steps.map((s) => s.state)).toEqual(['passed', 'skipped', 'skipped', 'pending']);
+    expect(steps[1]).toMatchObject({
+      summary: { code: 'skipped_check_ended' },
+      finishedAt: NOW.toISOString(),
+    });
+    // Accepted, but its limit change never finished: neither passed nor running.
+    expect(shapeOutcome(steps, 'station_limit')?.state).toBe('skipped');
+    expect(shapePassed(steps, 'station_limit')).toBe(false);
   });
 });

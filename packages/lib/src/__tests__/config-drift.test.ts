@@ -109,6 +109,13 @@ describe('findTemplateTargetConfiguration', () => {
     const target = row({ component: 'OCPP', variable: 'HeartbeatInterval', value: '300' });
     expect(findTemplateTargetConfiguration([target], '', 'HeartbeatInterval')).toBe(target);
   });
+
+  it('matches an OCPP 1.6 template that repeats the key as its component (Free Vend)', () => {
+    const target = row({ component: 'OCPP', variable: 'LocalPreAuthorize', value: 'true' });
+    expect(
+      findTemplateTargetConfiguration([target], 'LocalPreAuthorize', 'LocalPreAuthorize'),
+    ).toBe(target);
+  });
 });
 
 describe('configTemplateTarget', () => {

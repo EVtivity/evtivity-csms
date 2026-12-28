@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { getMock, postMock, toastMock, permission, writeTextMock } = vi.hoisted(() => ({
@@ -16,8 +16,12 @@ const { getMock, postMock, toastMock, permission, writeTextMock } = vi.hoisted((
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number }) =>
-      options?.count != null ? `${key}:${String(options.count)}` : key,
+    t: (key: string, options?: { count?: number; email?: string }) =>
+      options?.count != null
+        ? `${key}:${String(options.count)}`
+        : options?.email != null
+          ? `${key}:${options.email}`
+          : key,
   }),
 }));
 
@@ -105,13 +109,14 @@ function mockGets(account: SitePayoutAccount, contactEmail: string | null = 'hos
   });
 }
 
-function renderCard(paymentsEnabled = false): void {
+function renderCard(usesOwnSettings = false): QueryClient {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <SitePayoutAccountCard siteId="sit_1" paymentsEnabled={paymentsEnabled} />
+      <SitePayoutAccountCard siteId="sit_1" usesOwnSettings={usesOwnSettings} />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 beforeEach(() => {
@@ -132,6 +137,19 @@ afterEach(() => {
 });
 
 describe('SitePayoutAccountCard', () => {
+  it('says that an active account gets no money while the site uses the company settings', async () => {
+    mockGets(ACTIVE);
+    renderCard(false);
+    expect(await screen.findByText('payments.payoutAccountNotUsedWarning')).toBeTruthy();
+    expect(screen.getByText('payments.payoutAccountNotUsed')).toBeTruthy();
+    expect(screen.queryByText('payments.payoutAccountStatusHelp.active')).toBeNull();
+    cleanup();
+    renderCard(true);
+    expect(await screen.findByText('payments.payoutAccountStatusHelp.active')).toBeTruthy();
+    expect(screen.queryByText('payments.payoutAccountNotUsed')).toBeNull();
+    expect(screen.queryByText('payments.payoutAccountNotUsedWarning')).toBeNull();
+  });
+
   it('creates the Stripe account with the contact email prefilled from the site', async () => {
     mockGets(NONE);
     postMock.mockResolvedValue({ ...ONBOARDING, status: 'onboarding', invite: null });
@@ -275,12 +293,66 @@ describe('SitePayoutAccountCard', () => {
       expect((emailButton as HTMLButtonElement).disabled).toBe(false);
     });
     fireEvent.click(emailButton);
-    fireEvent.click(screen.getByRole('button', { name: /payments\.payoutAccountEmailSend/ }));
+    const send = screen.getByRole('button', { name: /payments\.payoutAccountEmailSend/ });
+    await waitFor(() => {
+      expect((send as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(send);
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/sites/sit_1/payout-account/invite', {
         send: 'email',
       });
     });
+  });
+
+  it('reads the contact email again when the question opens, and sends only then', async () => {
+    mockGets(ONBOARDING);
+    renderCard();
+    const emailButton = await screen.findByRole('button', {
+      name: /payments\.payoutAccountEmailContact/,
+    });
+    await waitFor(() => {
+      expect((emailButton as HTMLButtonElement).disabled).toBe(false);
+    });
+    // Changed elsewhere since: nothing told this page.
+    let answer: (site: unknown) => void = () => undefined;
+    getMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.click(emailButton);
+    const dialog = await screen.findByRole('dialog');
+    const send = within(dialog).getByRole('button', { name: /payments\.payoutAccountEmailSend/ });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+    answer({ id: 'sit_1', contactEmail: 'new@example.com' });
+    await waitFor(() => {
+      expect(dialog.textContent).toContain('payments.payoutAccountEmailBody:new@example.com');
+    });
+    expect((send as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says so when the contact email is removed while the question is open', async () => {
+    mockGets(ONBOARDING);
+    const queryClient = renderCard();
+    const emailButton = await screen.findByRole('button', {
+      name: /payments\.payoutAccountEmailContact/,
+    });
+    await waitFor(() => {
+      expect((emailButton as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(emailButton);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('payments.payoutAccountEmailBody');
+    mockGets(ONBOARDING, null);
+    await queryClient.invalidateQueries({ queryKey: ['sites', 'sit_1'] });
+    await waitFor(() => {
+      expect(dialog.textContent).not.toContain('payments.payoutAccountEmailBody');
+    });
+    expect(dialog.textContent).toContain('payments.payoutAccountNoContactEmail');
+    const send = within(dialog).getByRole('button', { name: /payments\.payoutAccountEmailSend/ });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('disables Email site contact when the site has no contact email', async () => {
@@ -317,5 +389,19 @@ describe('SitePayoutAccountCard', () => {
     renderCard();
     expect(await screen.findByText('payments.payoutAccountNone')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('reads the settings with the account again when a link is refused', async () => {
+    mockGets(ONBOARDING);
+    const client = renderCard(true);
+    await screen.findByText('payments.payoutAccountCopyLink');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    postMock.mockRejectedValue(new ApiError(409, { code: 'PAYOUT_ACCOUNT_NOT_READY' }));
+    fireEvent.click(screen.getByRole('button', { name: 'payments.payoutAccountCopyLink' }));
+    await waitFor(() => {
+      // The field Connected Account ID reads this one.
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['all-payment-configs'] });
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites', 'sit_1', 'payout-account'] });
   });
 });

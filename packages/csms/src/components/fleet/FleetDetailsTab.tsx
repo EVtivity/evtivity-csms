@@ -15,7 +15,9 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { StatTile } from '@/components/ui/stat-tile';
 import { EnergyChart } from '@/components/charts/EnergyChart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { api } from '@/lib/api';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
+import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { formatEnergy, formatDurationMinutes, sessionSuccessText } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useSavedToast } from '@/components/saved-message';
@@ -52,6 +54,13 @@ interface FleetDetailsTabProps {
   fleet: Fleet;
 }
 
+function fleetForm(fleet: Fleet) {
+  return {
+    name: fleet.name,
+    description: fleet.description ?? '',
+  };
+}
+
 export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React.JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -64,12 +73,22 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
   const timezone = useUserTimezone();
 
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [form, setForm, , base] = useLoadedValues(fleetForm(fleet), undefined, {
+    recordId: editing ? fleet.id : 'closed',
+  });
+  const { name, description } = form;
+  const setField = fieldSetter(setForm);
+  const setName = setField('name');
+  const setDescription = setField('description');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const { data: metrics } = useQuery({
+  const {
+    data: metrics,
+    isLoadingError: metricsError,
+    error: metricsFailure,
+    refetch: refetchMetrics,
+  } = useQuery({
     queryKey: ['fleets', fleetId, 'metrics'],
     queryFn: () => api.get<FleetMetrics>(`/v1/fleets/${fleetId}/metrics`),
     refetchInterval: 60_000,
@@ -109,8 +128,6 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
   });
 
   function startEdit(): void {
-    setName(fleet.name);
-    setDescription(fleet.description ?? '');
     setHasSubmitted(false);
     updateMutation.reset();
     setEditing(true);
@@ -130,7 +147,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    updateMutation.mutate({ name, description });
+    updateMutation.mutate(changedFields(form, base));
   }
 
   const driverCount = driversResponse?.total ?? 0;
@@ -205,11 +222,22 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
             <DescriptionItem label={t('common.lastUpdated')}>
               {formatDateTime(fleet.updatedAt, timezone)}
             </DescriptionItem>
-            <DescriptionItem label={t('fleets.totalDrivers')}>{driverCount}</DescriptionItem>
+            <DescriptionItem label={t('fleets.totalDrivers')}>
+              {driversResponse?.total ?? t('common.na')}
+            </DescriptionItem>
           </DescriptionList>
         )}
       </TabPanel>
 
+      {metricsError && (
+        <TabPanel
+          title={t('fleets.metrics')}
+          isError
+          {...(metricsFailure instanceof ApiError && metricsFailure.status === 404
+            ? { errorMessage: getErrorMessage(metricsFailure, t) }
+            : { onRetry: () => void refetchMetrics() })}
+        />
+      )}
       {metrics != null && (
         <TabPanel title={t('fleets.metrics')}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
@@ -230,7 +258,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
         </TabPanel>
       )}
 
-      {energyData != null && energyData.length > 0 && <EnergyChart data={energyData} />}
+      {energyData?.some((day) => day.energyWh > 0) === true && <EnergyChart data={energyData} />}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

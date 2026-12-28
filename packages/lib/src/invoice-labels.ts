@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { UI_LANGUAGES } from './languages.js';
+
 /**
  * Labels of the invoice PDF in the five supported languages: the defaults an
  * invoice template starts from (operators change them per template). The
@@ -8,7 +10,7 @@
  * wording of both in step. Browser-safe (`@evtivity/lib/invoice-labels`).
  */
 
-export const INVOICE_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
+export const INVOICE_LANGUAGES = UI_LANGUAGES;
 export type InvoiceLanguage = (typeof INVOICE_LANGUAGES)[number];
 
 /** The columns a template can show in the line table, in no particular order. */

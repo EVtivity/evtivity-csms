@@ -34,6 +34,21 @@ describe('looseStationIdPattern', () => {
     expect(finds('cs 95', 'CS-0095')).toBe(true);
   });
 
+  // "CS-0001" found all 1,111 stations whose number starts with 1.
+  it('takes a number typed with leading zeros as the whole number', () => {
+    expect(finds('CS-0001', 'CS-0001')).toBe(true);
+    expect(finds('CS-0001', 'CS-1')).toBe(true);
+    expect(finds('CS-0001', 'CS-0001-B')).toBe(true);
+    expect(finds('CS-0001', 'CS-1293')).toBe(false);
+    expect(finds('CS-0001', 'CS-0012')).toBe(false);
+    expect(finds('cs 01', 'CS-0191')).toBe(false);
+  });
+
+  it('finds the start of a number typed without leading zeros', () => {
+    expect(finds('cs 12', 'CS-1293')).toBe(true);
+    expect(finds('cs 12', 'CS-0012')).toBe(true);
+  });
+
   it('reads no part of the text as a pattern', () => {
     expect(looseStationIdPattern('.*(a|b)[1]$')).toBeNull();
     expect(looseStationIdPattern('a.b-1')).toBe('a[^[:alnum:]]*b[^[:alnum:]]*0*1');

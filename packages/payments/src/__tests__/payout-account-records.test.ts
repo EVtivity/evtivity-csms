@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 interface Call {
-  kind: 'select' | 'update';
+  kind: 'select' | 'update' | 'insert';
   fields?: unknown;
   set?: Record<string, unknown>;
   where?: unknown;
@@ -36,6 +36,12 @@ const h = vi.hoisted(() => {
     select: (fields?: unknown) => builder({ kind: 'select', fields }),
     selectDistinct: (fields?: unknown) => builder({ kind: 'select', fields }),
     update: () => builder({ kind: 'update' }),
+    insert: () => ({
+      values: (set: Record<string, unknown>) => {
+        calls.push({ kind: 'insert', set });
+        return { onConflictDoNothing: () => Promise.resolve() };
+      },
+    }),
   };
   db['transaction'] = (fn: (tx: unknown) => Promise<unknown>) => fn(db);
   return { calls, results, db, writeAudit: vi.fn() };
@@ -70,8 +76,11 @@ vi.mock('drizzle-orm', () => ({
   }),
 }));
 
+vi.mock('../settings.js', () => ({ companyPreAuthAmountCents: () => Promise.resolve(15000) }));
+
 import {
   countSitesWithPayoutAccount,
+  ensureSitePaymentConfig,
   findSitePayoutAccount,
   payoutAccountIds,
   setPayoutAccountId,
@@ -117,6 +126,13 @@ describe('payout account records (P4: payout_account_id plus its stripe_* copy)'
       ],
     });
     expect(await storeCreatedPayoutAccount('s1', 'acct_2')).toBe(false);
+  });
+
+  it('makes the settings of a site with the hold of the company, switched off', async () => {
+    await ensureSitePaymentConfig('s1');
+    expect(h.calls).toEqual([
+      { kind: 'insert', set: { siteId: 's1', isEnabled: false, preAuthAmountCents: 15000 } },
+    ]);
   });
 
   it('sets and clears the account id when it changed', async () => {

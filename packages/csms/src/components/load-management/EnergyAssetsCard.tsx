@@ -162,7 +162,7 @@ export function EnergyAssetsCard({
                   <TableCell>{ratingText(asset)}</TableCell>
                   <TableCell>{connectionText(asset)}</TableCell>
                   <TableCell>
-                    <div className="space-y-1">
+                    <div className="min-w-40 max-w-56 space-y-1 whitespace-normal">
                       <Badge variant={supplyStateVariant(asset.supply.state)}>
                         {t(supplyStateKey(asset.supply.state))}
                       </Badge>
@@ -209,7 +209,7 @@ export function EnergyAssetsCard({
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="space-y-0.5">
+                    <div className="min-w-40 max-w-56 space-y-0.5 whitespace-normal">
                       <p>
                         <FormulaFigure
                           label={t('loadManagement.columns.credit')}
@@ -268,7 +268,7 @@ export function EnergyAssetsCard({
         <>
           <EnergyAssetForm
             siteId={siteId}
-            asset={editing}
+            asset={assets.find((a) => a.id === editing?.id) ?? editing}
             transformers={transformers}
             panels={panels}
             simulatedAllowed={simulatedAllowed}

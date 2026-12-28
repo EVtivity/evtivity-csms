@@ -9,16 +9,18 @@ interface HoursOfOperationFieldProps {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  error?: React.ReactNode;
 }
 
 export function HoursOfOperationField({
   id,
   value,
   onChange,
+  error,
 }: HoursOfOperationFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <FormField id={id} label={t('sites.hoursOfOperation')}>
+    <FormField id={id} label={t('sites.hoursOfOperation')} error={error}>
       <Textarea
         id={id}
         value={value}

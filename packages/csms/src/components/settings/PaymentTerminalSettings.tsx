@@ -83,7 +83,12 @@ interface TestConnectionResult {
 export function PaymentTerminalSettings(): React.JSX.Element {
   const { t } = useTranslation();
   const canWrite = useHasPermission('settings.payment:write');
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: PAYMENT_TERMINAL_SETTINGS_KEY,
     queryFn: () => api.get<PaymentTerminalSettingsResponse>('/v1/settings/payment-terminals'),
   });

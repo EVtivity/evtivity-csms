@@ -80,11 +80,12 @@ describe('portal api refresh and action logging', () => {
     expect(window.location.href).toBe('/dashboard');
   });
 
-  it('redirects with a reason when the refresh request throws', async () => {
+  it('stays on the page when the renewal gets no answer: the session may be good', async () => {
+    const before = window.location.href;
     fetchMock.mockResolvedValueOnce(res(401)).mockRejectedValueOnce(new TypeError('offline'));
 
-    await expect(api.get('/v1/portal/sessions')).rejects.toMatchObject({ status: 401 });
-    expect(window.location.href).toBe('/login?reason=session_expired');
+    await expect(api.get('/v1/portal/sessions')).rejects.toThrow(new TypeError('offline'));
+    expect(window.location.href).toBe(before);
   });
 
   it('logs a mutation with masked secrets and a singular resource name', async () => {

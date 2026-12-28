@@ -7,6 +7,7 @@
 // and its history.
 
 import { useState } from 'react';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, KeyRound } from 'lucide-react';
@@ -77,7 +78,12 @@ export function DepotSystemDetail({
   const { t } = useTranslation();
   const [tab, setTab] = useTab('details', 'depotTab');
   const activeTab = (DETAIL_TABS as readonly string[]).includes(tab) ? tab : 'details';
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: depotSystemKey(id),
     queryFn: () => api.get<DepotSystem>(`/v1/depot-systems/${encodeURIComponent(id)}`),
   });
@@ -117,7 +123,7 @@ export function DepotSystemDetail({
           </TabsList>
           <TabsContent value="details" className="mt-4 space-y-6">
             <ConnectionCard system={data} canWrite={canWrite} />
-            <SettingsCard key={data.updatedAt} system={data} canWrite={canWrite} />
+            <SettingsCard key={data.id} system={data} canWrite={canWrite} />
             {canWrite && <SignInCard system={data} onDeleted={onBack} />}
           </TabsContent>
           <TabsContent value="refused" className="mt-4">
@@ -255,9 +261,16 @@ function SettingsCard({
   const { t } = useTranslation();
   const invalidate = useInvalidate(system.id);
   const proof = useProofStep();
-  const loaded = depotSystemFormOf(system);
-  const [values, setValues] = useState<DepotSystemFormValues>(loaded);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  // The switch, a new password and other users write the same record: a reload
+  // changes only the untouched fields, and a save sends only the edited ones.
+  const [values, setValues, takeNextLoad, loaded] = useLoadedValues<DepotSystemFormValues>(
+    depotSystemFormOf(system),
+    () => {
+      setHasSubmitted(false);
+    },
+    { recordId: system.id },
+  );
   const errors = depotSystemFormErrors(values, t, false);
   const sitesChanged = values.siteIds.join(',') !== loaded.siteIds.join(',');
   const timingsChanged = DEPOT_TIMING_FIELDS.some(
@@ -292,8 +305,14 @@ function SettingsCard({
     if (values.name !== loaded.name) body['name'] = values.name.trim();
     if (values.systemType !== loaded.systemType) body['systemType'] = values.systemType;
     if (sitesChanged) Object.assign(body, { siteIds: values.siteIds }, proofBody(proof));
-    if (timingsChanged) Object.assign(body, depotTimingsBody(values));
-    save.mutate(body);
+    if (timingsChanged) {
+      Object.assign(body, changedFields(depotTimingsBody(values), depotTimingsBody(loaded)));
+    }
+    save.mutate(body, {
+      onSuccess: () => {
+        takeNextLoad(values);
+      },
+    });
   }
 
   return (
@@ -547,7 +566,12 @@ export const IDENTIFIER_CSV_HEADERS = [
 
 function Identifiers({ system }: { system: DepotSystem }): React.JSX.Element {
   const { t } = useTranslation();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: depotSystemIdentifiersKey(system.id),
     queryFn: () =>
       api.get<DepotSystemIdentifiers>(

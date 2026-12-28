@@ -46,7 +46,7 @@ describe('EInvoiceCard', () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringMatching(/\/v1\/invoices\/inv_1\/einvoice$/),
-        { credentials: 'include' },
+        expect.objectContaining({ credentials: 'include' }),
       );
     });
   });

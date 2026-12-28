@@ -108,6 +108,12 @@ vi.mock('@evtivity/payments', () => ({
   authorizeSessionHold: vi.fn(),
 }));
 
+// Who may start at a reserved EVSE is tested in the payments package.
+const { mockReservationAccess } = vi.hoisted(() => ({ mockReservationAccess: vi.fn() }));
+vi.mock('@evtivity/payments/reservation-access', () => ({
+  reservationAccess: mockReservationAccess,
+}));
+
 vi.mock('../lib/payments.js', () => ({
   activePaymentProvider: vi.fn().mockResolvedValue(null),
   paymentContext: vi.fn(() => ({})),
@@ -170,6 +176,7 @@ describe('Check-status endpoint', () => {
 
   beforeEach(() => {
     setupDbResults();
+    mockReservationAccess.mockReset().mockResolvedValue({ refusal: null, own: null });
     mockTriggerAndWaitForStatus.mockReset();
     mockTriggerAndWaitForStatus.mockResolvedValue({ status: 'available' });
   });
@@ -209,6 +216,34 @@ describe('Check-status endpoint', () => {
     });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ error: 'Station is offline', code: 'STATION_OFFLINE' });
+  });
+
+  // Reservation, then cable, then payment.
+  it.each([
+    ['CONNECTOR_RESERVED', 403],
+    ['RESERVATION_BUFFER_ACTIVE', 409],
+  ])('answers %s before a cached status and before the station is asked', async (code, status) => {
+    const station = { id: VALID_STATION_ID, stationId: `CS-${code}`, isOnline: true };
+    const request = {
+      method: 'POST' as const,
+      url: `/portal/chargers/CS-${code}/evse/2/check-status`,
+      headers: { authorization: `Bearer ${driverToken}` },
+    };
+    // A status is cached from a check before the reservation.
+    setupDbResults([station], [{ connector_id: 1 }]);
+    expect((await app.inject(request)).statusCode).toBe(200);
+    expect(mockTriggerAndWaitForStatus).toHaveBeenCalledTimes(1);
+
+    mockReservationAccess.mockResolvedValue({ refusal: code, own: null });
+    setupDbResults([station]);
+    const response = await app.inject(request);
+    expect(response.statusCode).toBe(status);
+    expect(response.json().code).toBe(code);
+    expect(mockReservationAccess).toHaveBeenLastCalledWith(
+      { stationOcppId: `CS-${code}`, evseId: 2 },
+      DRIVER_ID,
+    );
+    expect(mockTriggerAndWaitForStatus).toHaveBeenCalledTimes(1);
   });
 
   it('returns 404 when connector not found', async () => {

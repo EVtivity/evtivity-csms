@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isTokenUsable } from '@evtivity/lib/token-usable';
 import { ocpiTokenTypeOf as sharedOcpiTokenTypeOf } from '@evtivity/lib';
 import type { OcpiToken, OcpiTokenType, OcpiVersion } from '../types/ocpi.js';
 
@@ -35,17 +36,9 @@ export function ocpiTokenTypeOf(tokenType: string): OcpiTokenType {
 export function transformToken(input: TokenTransformInput, version: OcpiVersion): OcpiToken {
   const { token, countryCode, partyId } = input;
 
-  // Mirror the same usability check the OCPP authorize handlers apply: a
-  // card is only `valid` while active, not revoked, and not expired. Without
-  // this, revoked or expired cards round-trip to partners as valid and
-  // partners then attempt to authorize charging that the CSMS rejects at
-  // the OCPP layer — drivers see an inconsistent experience.
-  const now = Date.now();
-  const valid =
-    !token.tombstone &&
-    token.isActive &&
-    token.revokedAt == null &&
-    (token.expiresAt == null || token.expiresAt.getTime() > now);
+  // Valid only while our own stations accept it, else a driver is accepted by a partner and
+  // refused here. The driver account is part of `isActive` (emsp-tokens.ts).
+  const valid = !token.tombstone && isTokenUsable({ ...token, driverIsActive: null }, new Date());
 
   const result: OcpiToken = {
     country_code: countryCode,

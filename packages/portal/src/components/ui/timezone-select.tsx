@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Select } from '@/components/ui/select';
-import { TIMEZONE_OPTIONS } from '@/lib/timezone';
+import { useTranslation } from 'react-i18next';
+import { timezoneOptions } from '@evtivity/lib/timezone-options';
 
 interface TimezoneSelectProps {
   id?: string | undefined;
@@ -14,11 +15,7 @@ interface TimezoneSelectProps {
   disabled?: boolean | undefined;
 }
 
-/**
- * The IANA time zones of TIMEZONE_OPTIONS. A value outside the list (a zone set
- * through the API) stays selectable, so the form never changes it unseen. The
- * CSMS holds its own copy.
- */
+/** The time zones of `@evtivity/lib/timezone-options`; a stored one outside the list stays selectable. */
 export function TimezoneSelect({
   id,
   invalid,
@@ -27,7 +24,7 @@ export function TimezoneSelect({
   onChange,
   disabled,
 }: TimezoneSelectProps): React.JSX.Element {
-  const listed = TIMEZONE_OPTIONS.some((opt) => opt.value === value);
+  const { i18n } = useTranslation();
   return (
     <Select
       id={id}
@@ -39,8 +36,7 @@ export function TimezoneSelect({
         onChange(e.target.value);
       }}
     >
-      {!listed && value !== '' && <option value={value}>{value}</option>}
-      {TIMEZONE_OPTIONS.map((opt) => (
+      {timezoneOptions(i18n.language, value).map((opt) => (
         <option key={opt.value} value={opt.value}>
           {opt.label}
         </option>

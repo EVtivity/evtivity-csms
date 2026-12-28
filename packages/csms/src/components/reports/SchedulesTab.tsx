@@ -1,11 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Pagination } from '@/components/ui/pagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -33,13 +35,11 @@ import {
   FinanceReportFilters,
   readFinanceFilterValues,
   reportFiltersFor,
-  type FinanceFilterValues,
 } from '@/components/reports/FinanceReportFilters';
 import {
   STATION_FILTER_KEYS,
   StationReportFilters,
   readStationFilterValues,
-  type StationFilterValues,
 } from '@/components/reports/StationReportFilters';
 import { ReportPeriodField } from '@/components/reports/ReportPeriodField';
 import type { ReportPeriod } from '@evtivity/lib/report-period';
@@ -85,6 +85,29 @@ const DAY_KEYS = [
   'saturday',
 ] as const;
 
+const emailList = (typed: string): string[] =>
+  typed
+    .split(',')
+    .map((email) => email.trim())
+    .filter((email) => email !== '');
+
+function scheduleForm(schedule: Schedule | null) {
+  return {
+    name: schedule?.name ?? '',
+    reportType: schedule?.reportType ?? '',
+    format: schedule?.format ?? '',
+    frequency: schedule?.frequency ?? FREQUENCIES[0],
+    dayOfWeek: schedule?.dayOfWeek ?? 0,
+    dayOfMonth: schedule?.dayOfMonth ?? 1,
+    recipientEmails: (schedule?.recipientEmails ?? []).join(', '),
+    dateFrom: schedule?.filters?.['dateFrom'] ?? '',
+    dateTo: schedule?.filters?.['dateTo'] ?? '',
+    reportPeriod: schedule?.reportPeriod ?? periodOfFrequency(FREQUENCIES[0]),
+    financeFilters: readFinanceFilterValues(schedule?.filters ?? null),
+    stationFilters: readStationFilterValues(schedule?.filters ?? null),
+  };
+}
+
 export function SchedulesTab(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -95,18 +118,36 @@ export function SchedulesTab(): React.JSX.Element {
   const [deleteId, setDeleteId] = useState<number | null>(null);
 
   // Form state
-  const [name, setName] = useState('');
-  const [reportType, setReportType] = useState('');
-  const [format, setFormat] = useState('');
-  const [frequency, setFrequency] = useState<string>(FREQUENCIES[0]);
-  const [dayOfWeek, setDayOfWeek] = useState<number>(0);
-  const [dayOfMonth, setDayOfMonth] = useState<number>(1);
-  const [recipientEmails, setRecipientEmails] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>(periodOfFrequency(FREQUENCIES[0]));
-  const [financeFilters, setFinanceFilters] = useState<FinanceFilterValues>({});
-  const [stationFilters, setStationFilters] = useState<StationFilterValues>({});
+  const [form, setForm, , base] = useLoadedValues(scheduleForm(editingSchedule), undefined, {
+    recordId: dialogOpen ? String(editingSchedule?.id ?? 'new') : 'closed',
+  });
+  const {
+    name,
+    reportType,
+    format,
+    frequency,
+    dayOfWeek,
+    dayOfMonth,
+    recipientEmails,
+    dateFrom,
+    dateTo,
+    reportPeriod,
+    financeFilters,
+    stationFilters,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setName = setField('name');
+  const setReportType = setField('reportType');
+  const setFormat = setField('format');
+  const setFrequency = setField('frequency');
+  const setDayOfWeek = setField('dayOfWeek');
+  const setDayOfMonth = setField('dayOfMonth');
+  const setRecipientEmails = setField('recipientEmails');
+  const setDateFrom = setField('dateFrom');
+  const setDateTo = setField('dateTo');
+  const setReportPeriod = setField('reportPeriod');
+  const setFinanceFilters = setField('financeFilters');
+  const setStationFilters = setField('stationFilters');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const {
@@ -219,18 +260,6 @@ export function SchedulesTab(): React.JSX.Element {
   });
 
   function resetForm(): void {
-    setName('');
-    setReportType('');
-    setFormat('');
-    setFrequency(FREQUENCIES[0]);
-    setDayOfWeek(0);
-    setDayOfMonth(1);
-    setRecipientEmails('');
-    setDateFrom('');
-    setDateTo('');
-    setReportPeriod(periodOfFrequency(FREQUENCIES[0]));
-    setFinanceFilters({});
-    setStationFilters({});
     setHasSubmitted(false);
     createMutation.reset();
     updateMutation.reset();
@@ -250,28 +279,21 @@ export function SchedulesTab(): React.JSX.Element {
 
   function openEdit(schedule: Schedule): void {
     setEditingSchedule(schedule);
-    setName(schedule.name);
-    setReportType(schedule.reportType);
-    setFormat(schedule.format);
-    setFrequency(schedule.frequency);
-    setDayOfWeek(schedule.dayOfWeek ?? 0);
-    setDayOfMonth(schedule.dayOfMonth ?? 1);
-    setRecipientEmails(schedule.recipientEmails.join(', '));
-    setDateFrom(schedule.filters?.['dateFrom'] ?? '');
-    setDateTo(schedule.filters?.['dateTo'] ?? '');
-    setReportPeriod(schedule.reportPeriod);
-    setFinanceFilters(readFinanceFilterValues(schedule.filters));
-    setStationFilters(readStationFilterValues(schedule.filters));
     setDialogOpen(true);
   }
+
+  const recipients = emailList(recipientEmails);
 
   function getScheduleValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (name.trim() === '') {
       errors.name = t('validation.required');
     }
-    if (recipientEmails.trim() === '') {
+    const wrong = recipients.find((email) => !isEmailAddress(email));
+    if (recipients.length === 0) {
       errors.recipientEmails = t('validation.required');
+    } else if (wrong != null) {
+      errors.recipientEmails = `${t('validation.email')}: ${wrong}`;
     }
     if (reportPeriod === 'custom' && dateFrom !== '' && dateTo !== '' && dateFrom > dateTo) {
       errors.dateRange = t('reports.dateRangeReversed');
@@ -281,53 +303,63 @@ export function SchedulesTab(): React.JSX.Element {
 
   const scheduleErrors = getScheduleValidationErrors();
 
+  function scheduleBody(values: typeof form) {
+    const type = values.reportType !== '' ? values.reportType : (offered[0]?.type ?? '');
+    const typeFormats = reportTypeFormats(reportTypes, type);
+    // An edit keeps the schedule's filters the form does not show; only Custom sends dates.
+    const shown: readonly string[] = ['dateFrom', 'dateTo', ...STATION_FILTER_KEYS];
+    const kept: Record<string, string> = {
+      ...Object.fromEntries(
+        Object.entries(editingSchedule?.filters ?? {}).filter(([key]) => !shown.includes(key)),
+      ),
+      ...values.stationFilters,
+    };
+    if (values.reportPeriod === 'custom') {
+      if (values.dateFrom) kept['dateFrom'] = values.dateFrom;
+      if (values.dateTo) kept['dateTo'] = values.dateTo;
+    }
+    return {
+      name: values.name,
+      reportType: type,
+      // The stored format stays while the types are not loaded.
+      format: typeFormats.includes(values.format)
+        ? values.format
+        : (typeFormats[0] ?? values.format),
+      frequency: values.frequency,
+      // Only the filters the selected type takes are sent; while the types are not loaded
+      // the stored filters stay as they are.
+      filters:
+        reportTypes.length === 0
+          ? kept
+          : reportFiltersFor(
+              kept,
+              reportTypeFilters(reportTypes, type),
+              values.financeFilters,
+              DASHBOARD_REPORT_FILTERS,
+            ),
+      reportPeriod: values.reportPeriod,
+      recipientEmails: emailList(values.recipientEmails),
+      ...(values.frequency === 'weekly' ? { dayOfWeek: values.dayOfWeek } : {}),
+      ...(values.frequency === 'monthly' ? { dayOfMonth: values.dayOfMonth } : {}),
+    };
+  }
+
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(scheduleErrors).length > 0 || selectedType === '') return;
-    // An edit keeps the schedule's filters the form does not show; only Custom sends dates.
-    const shown: readonly string[] = ['dateFrom', 'dateTo', ...STATION_FILTER_KEYS];
-    const base: Record<string, string> = Object.fromEntries(
-      Object.entries(editingSchedule?.filters ?? {}).filter(([key]) => !shown.includes(key)),
-    );
-    Object.assign(base, stationFilters);
-    if (reportPeriod === 'custom') {
-      if (dateFrom) base['dateFrom'] = dateFrom;
-      if (dateTo) base['dateTo'] = dateTo;
-    }
-    // Only the filters the selected type takes are sent; while the types are not loaded
-    // the stored filters stay as they are.
-    const filters =
-      reportTypes.length === 0
-        ? base
-        : reportFiltersFor(base, typeFilters, financeFilters, DASHBOARD_REPORT_FILTERS);
-
-    const emails = recipientEmails
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-
-    const body: Record<string, unknown> = {
-      name,
-      reportType: selectedType,
-      format: selectedFormat,
-      frequency,
-      filters,
-      reportPeriod,
-      recipientEmails: emails,
-    };
-
-    if (frequency === 'weekly') {
-      body['dayOfWeek'] = dayOfWeek;
-    }
-    if (frequency === 'monthly') {
-      body['dayOfMonth'] = dayOfMonth;
-    }
-
     if (editingSchedule != null) {
-      updateMutation.mutate({ id: editingSchedule.id, body });
+      const edited = changedFields(scheduleBody(form), scheduleBody(base));
+      updateMutation.mutate({
+        id: editingSchedule.id,
+        // The filters belong to the report type, so a new type sends them too.
+        body: {
+          ...edited,
+          ...(edited.reportType != null ? { filters: scheduleBody(form).filters } : {}),
+        },
+      });
     } else {
-      createMutation.mutate(body);
+      createMutation.mutate(scheduleBody(form));
     }
   }
 

@@ -43,10 +43,12 @@ import {
   normalizeEvccid,
   normalizeVin,
   vehicleIdColumn,
+  tokenVehicleIdCandidates,
 } from '@evtivity/lib/vehicle-id';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
 import { ValidationError } from '@evtivity/lib';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
+import { assignableSessionVehicle } from '../lib/session-vehicle-choice.js';
 import { tokenVehicleIdKeySql } from '../lib/token-vehicle-id-sql.js';
 
 const PG_CHECK_VIOLATION = '23514';
@@ -798,36 +800,6 @@ export async function claimSessionVehicleId(
 }
 
 /**
- * The vehicles an operator may assign to a session: a session with a driver
- * takes the driver's own vehicle or a vehicle of a driver in a fleet the
- * session's driver belongs to; only a session without a driver takes a vehicle
- * of a driver in any fleet that holds the session's station.
- */
-export function assignableSessionVehicle(
-  vehicleId: string,
-  session: { driverId: string | null; stationId: string },
-): SQL | undefined {
-  return and(
-    eq(vehicles.id, vehicleId),
-    session.driverId != null
-      ? or(
-          eq(vehicles.driverId, session.driverId),
-          sql`EXISTS (
-            SELECT 1 FROM fleet_drivers owner_fd
-            JOIN fleet_drivers session_fd ON session_fd.fleet_id = owner_fd.fleet_id
-            WHERE owner_fd.driver_id = ${vehicles.driverId}
-              AND session_fd.driver_id = ${session.driverId}
-          )`,
-        )
-      : sql`EXISTS (
-          SELECT 1 FROM fleet_drivers fd
-          JOIN fleet_stations fs ON fs.fleet_id = fd.fleet_id
-          WHERE fd.driver_id = ${vehicles.driverId} AND fs.station_id = ${session.stationId}
-        )`,
-  );
-}
-
-/**
  * Sets the vehicle of an active session by hand (route-aware charging: a bus
  * that plugged in without a card of its own). The vehicle belongs to the
  * session's driver or to a driver of a fleet the session's driver belongs to;
@@ -1015,4 +987,15 @@ export async function setDriverSessionVehicle(
     }
   }
   return { vehicleId: args.vehicleId, changed: result.changed };
+}
+
+/** Whether a vehicle of any driver holds the value as its VIN or EVCCID, in any spelling. */
+export async function isKnownVehicleId(value: string): Promise<boolean> {
+  const candidates = tokenVehicleIdCandidates(value);
+  const [hit] = await db
+    .select({ id: vehicles.id })
+    .from(vehicles)
+    .where(or(inArray(vehicles.vin, candidates), inArray(vehicles.evccid, candidates)))
+    .limit(1);
+  return hit != null;
 }

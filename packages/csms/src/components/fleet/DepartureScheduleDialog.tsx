@@ -23,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { isoWeekdayNames } from '@/lib/depot-time';
@@ -84,6 +85,19 @@ export function targetBody(values: TargetFormValues): Record<string, unknown> {
       ? { targetEnergyKwh: value }
       : { targetSocPercent: value, targetSocMaxPercent: max === '' ? null : Number(max) }),
     priority: Number(values.priority),
+  };
+}
+
+/** The edited target fields: the kind with its values (the API takes them together), the priority alone. */
+export function changedTarget(
+  values: TargetFormValues,
+  base: TargetFormValues,
+): Record<string, unknown> {
+  const { priority, ...target } = targetBody(values);
+  const { priority: loadedPriority, ...loadedTarget } = targetBody(base);
+  return {
+    ...(JSON.stringify(target) !== JSON.stringify(loadedTarget) ? target : {}),
+    ...(priority !== loadedPriority ? { priority } : {}),
   };
 }
 
@@ -244,6 +258,31 @@ export function DepartureScheduleDialog({
   );
 }
 
+function scheduleForm(schedule: DepartureSchedule | null) {
+  return {
+    vehicleId: schedule?.vehicleId ?? '',
+    siteId: schedule?.siteId ?? '',
+    days: schedule?.daysOfWeek ?? [1, 2, 3, 4, 5],
+    time: schedule?.departureTime ?? '',
+    target: targetValues(schedule ?? undefined),
+    validFrom: schedule?.validFrom ?? '',
+    validTo: schedule?.validTo ?? '',
+    isActive: schedule?.isActive ?? true,
+    notes: schedule?.notes ?? '',
+  };
+}
+
+function scheduleBody(form: ReturnType<typeof scheduleForm>) {
+  return {
+    siteId: form.siteId,
+    daysOfWeek: [...form.days].sort((a, b) => a - b),
+    departureTime: form.time,
+    validFrom: form.validFrom === '' ? null : form.validFrom,
+    validTo: form.validTo === '' ? null : form.validTo,
+    notes: form.notes.trim() === '' ? null : form.notes.trim(),
+  };
+}
+
 function ScheduleForm({
   fleetId,
   schedule,
@@ -259,15 +298,20 @@ function ScheduleForm({
   const savedToast = useSavedToast();
   const queryClient = useQueryClient();
   const editing = schedule != null;
-  const [vehicleId, setVehicleId] = useState(schedule?.vehicleId ?? '');
-  const [siteId, setSiteId] = useState(schedule?.siteId ?? '');
-  const [days, setDays] = useState<number[]>(schedule?.daysOfWeek ?? [1, 2, 3, 4, 5]);
-  const [time, setTime] = useState(schedule?.departureTime ?? '');
-  const [target, setTarget] = useState<TargetFormValues>(targetValues(schedule ?? undefined));
-  const [validFrom, setValidFrom] = useState(schedule?.validFrom ?? '');
-  const [validTo, setValidTo] = useState(schedule?.validTo ?? '');
-  const [isActive, setIsActive] = useState(schedule?.isActive ?? true);
-  const [notes, setNotes] = useState(schedule?.notes ?? '');
+  const [form, setForm, , base] = useLoadedValues(scheduleForm(schedule), undefined, {
+    recordId: schedule?.id ?? 'new',
+  });
+  const { vehicleId, siteId, days, time, target, validFrom, validTo, isActive, notes } = form;
+  const setField = fieldSetter(setForm);
+  const setVehicleId = setField('vehicleId');
+  const setSiteId = setField('siteId');
+  const setDays = setField('days');
+  const setTime = setField('time');
+  const setTarget = setField('target');
+  const setValidFrom = setField('validFrom');
+  const setValidTo = setField('validTo');
+  const setIsActive = setField('isActive');
+  const setNotes = setField('notes');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const weekdays = isoWeekdayNames();
 
@@ -301,18 +345,15 @@ function ScheduleForm({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    const body: Record<string, unknown> = {
-      siteId,
-      daysOfWeek: [...days].sort((a, b) => a - b),
-      departureTime: time,
-      validFrom: validFrom === '' ? null : validFrom,
-      validTo: validTo === '' ? null : validTo,
-      notes: notes.trim() === '' ? null : notes.trim(),
-      ...targetBody(target),
-    };
-    if (editing) body['isActive'] = isActive;
-    else body['vehicleId'] = vehicleId;
-    mutation.mutate(body);
+    if (!editing) {
+      mutation.mutate({ ...scheduleBody(form), ...targetBody(target), vehicleId });
+      return;
+    }
+    mutation.mutate({
+      ...changedFields(scheduleBody(form), scheduleBody(base)),
+      ...changedTarget(target, base.target),
+      ...(isActive !== base.isActive ? { isActive } : {}),
+    });
   }
 
   return (
@@ -373,9 +414,7 @@ function ScheduleForm({
                   id={`schedule-day-${String(day)}`}
                   checked={days.includes(day)}
                   onChange={(e) => {
-                    setDays((prev) =>
-                      e.target.checked ? [...prev, day] : prev.filter((d) => d !== day),
-                    );
+                    setDays(e.target.checked ? [...days, day] : days.filter((d) => d !== day));
                   }}
                 />
                 <Label htmlFor={`schedule-day-${String(day)}`}>{name}</Label>

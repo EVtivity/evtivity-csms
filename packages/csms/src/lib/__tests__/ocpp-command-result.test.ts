@@ -102,6 +102,27 @@ describe('commandResultLines', () => {
     ]);
   });
 
+  it.each([
+    [{ listVersion: 3 }, 'success', 'The local list on the station has version 3.'],
+    [{ versionNumber: 3 }, 'success', 'The local list on the station has version 3.'],
+    [{ versionNumber: 0 }, 'info', 'The station has no local list.'],
+    [{ listVersion: -1 }, 'info', 'The station has no local list.'],
+  ])('says the local list version of %j', (response, tone, text) => {
+    expect(
+      commandResultLines({ status: 'accepted', action: 'GetLocalListVersion', response }, t),
+    ).toEqual([{ tone, text }]);
+  });
+
+  it('does not call an OCPP 1.6 connector it cannot unlock an unknown command', () => {
+    const response = { status: 'NotSupported' };
+    expect(
+      commandResultLines({ status: 'accepted', action: 'UnlockConnector', response }, t)[0]?.text,
+    ).toBe('The station does not have this connector or cannot unlock it.');
+    expect(
+      commandResultLines({ status: 'accepted', action: 'TriggerMessage', response }, t)[0]?.text,
+    ).toBe('The station does not support this command.');
+  });
+
   it('tells a queued, unanswered and failed command apart', () => {
     expect(lines(undefined, 'queued')[0]?.tone).toBe('warning');
     expect(lines(undefined, 'timeout')[0]?.text).toBe('The station did not answer in time.');

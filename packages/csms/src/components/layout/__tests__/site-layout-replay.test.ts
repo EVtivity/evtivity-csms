@@ -9,10 +9,13 @@ import {
   replayLastMinute,
   replayMoment,
   sessionAt,
+  withoutLiveSupply,
+  withoutTerminalState,
   type ReplayDay,
 } from '../site-layout-replay';
 import type { LayoutStation } from '../StationCard';
-import { stationDisplayState } from '@/lib/station-display-state';
+import type { HierarchyLinkNode } from '../site-layout-links';
+import { stationDisplayState } from '@evtivity/lib/charger-status';
 
 const FROM = '2026-10-30T04:00:00.000Z';
 const TO = '2026-10-31T03:59:59.999Z';
@@ -98,6 +101,16 @@ describe('day replay', () => {
   it('maps OCPP connector statuses to the layout spelling', () => {
     expect(normalizeConnectorStatus('Charging')).toBe('occupied');
     expect(normalizeConnectorStatus('SuspendedEV')).toBe('occupied');
+    // The stored spelling: a car whose charging paused stays on its charger in the replay.
+    for (const stored of [
+      'suspended_ev',
+      'suspended_evse',
+      'idle',
+      'ev_connected',
+      'discharging',
+    ]) {
+      expect(normalizeConnectorStatus(stored), stored).toBe('occupied');
+    }
     expect(normalizeConnectorStatus('Faulted')).toBe('faulted');
     expect(normalizeConnectorStatus(null)).toBe('unknown');
   });
@@ -129,6 +142,45 @@ describe('day replay', () => {
     expect(frame.stations[0]?.displayMessage).toBeNull();
     expect(frame.stations[0]?.inMaintenance).toBe(false);
     expect(frame.stations[1]?.isOnline).toBe(false);
+  });
+
+  it('shows nothing of now: screen, price, signal, reservation, supply or terminal state', () => {
+    const live = (id: string): LayoutStation => ({
+      ...station(id),
+      screenMessage: { text: 'Hello', source: 'display_message' },
+      priceDisplay: { currency: 'EUR', pricePerKwh: 0.5, pricePerMinute: null },
+      signal: { bars: 3, dbm: -80 },
+      reservation: { startsAt: null, endsAt: iso(20) },
+      maintenanceWindow: { startsAt: null, endsAt: iso(20) },
+    });
+    for (const s of replayFrame(day, [live('a'), live('b')], at(8), at(23)).stations) {
+      expect(s).toMatchObject({
+        displayMessage: null,
+        screenMessage: null,
+        priceDisplay: null,
+        signal: null,
+        reservation: null,
+        maintenanceWindow: null,
+      });
+    }
+    const node = (id: string, childPanels: HierarchyLinkNode[] = []): HierarchyLinkNode => ({
+      id,
+      name: id,
+      breakerRatingAmps: 100,
+      maxContinuousKw: 50,
+      circuits: [],
+      childPanels,
+      energyAssets: [{ id: `${id}_bat`, type: 'battery', supply: { state: 'fresh', creditKw: 9 } }],
+    });
+    const [root] = withoutLiveSupply([node('p1', [node('p2')])]);
+    const none = { state: 'none', creditKw: 0 };
+    expect(root?.energyAssets?.[0]?.supply).toEqual(none);
+    expect(root?.ownFixedKw).toBe(0);
+    expect(root?.childPanels[0]?.energyAssets?.[0]?.supply).toEqual(none);
+    const terminal = { id: 't', name: 'T', stationId: 'a', evseNumber: 1, hasDisplay: true };
+    expect(
+      withoutTerminalState(new Map([['a', [{ ...terminal, online: true }]]])).get('a'),
+    ).toEqual([{ ...terminal, online: null }]);
   });
 
   it('draws the replayed session with the car, driver and port it had, as live', () => {

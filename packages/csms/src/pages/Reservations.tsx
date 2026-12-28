@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { reservationStatusLabel } from '@/lib/reservation-status-label';
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
@@ -25,14 +26,14 @@ import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { RESERVATION_SORT_KEYS } from '@/components/ReservationsTable';
 import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { reservationStatusVariant } from '@/lib/status-variants';
-import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
 
 interface Reservation {
@@ -55,24 +56,7 @@ interface Reservation {
   sessionStartedAt?: string | null;
 }
 
-function getStatusLabel(status: string, t: (key: string) => string): string {
-  switch (status) {
-    case 'active':
-      return t('reservations.active');
-    case 'scheduled':
-      return t('reservations.scheduled');
-    case 'in_use':
-      return t('reservations.in_use');
-    case 'used':
-      return t('reservations.used');
-    case 'cancelled':
-      return t('reservations.cancelled');
-    case 'expired':
-      return t('reservations.expired');
-    default:
-      return status;
-  }
-}
+const FILTER_KEYS = ['status', 'siteId', 'stationId'] as const;
 
 export function Reservations(): React.JSX.Element {
   const { t } = useTranslation();
@@ -80,9 +64,7 @@ export function Reservations(): React.JSX.Element {
   const canPickStations = useCanPickStations();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
-  const [statusFilter, setStatusFilter] = useState('');
-  const [siteFilter, setSiteFilter] = useState('');
-  const [stationFilter, setStationFilter] = useState('');
+  const urlFilters = useUrlFilters(FILTER_KEYS);
 
   const sort = useListSort(RESERVATION_SORT_KEYS);
   const listSearch = useUrlSearch();
@@ -90,6 +72,8 @@ export function Reservations(): React.JSX.Element {
     total: listTotal,
     data: reservations,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -99,9 +83,9 @@ export function Reservations(): React.JSX.Element {
     'reservations',
     '/v1/reservations',
     {
-      status: statusFilter,
-      siteId: siteFilter,
-      stationId: stationFilter,
+      status: urlFilters.values.status,
+      siteId: urlFilters.values.siteId,
+      stationId: urlFilters.values.stationId,
       ...sort.params,
     },
     { search: listSearch },
@@ -139,11 +123,10 @@ export function Reservations(): React.JSX.Element {
               <FormField id="field-sites-title" label={t('sites.title')} as="custom">
                 <SiteCombobox
                   aria-label={t('sites.title')}
-                  value={siteFilter}
+                  value={urlFilters.values.siteId}
                   placeholder={t('reservations.allSites')}
                   onChange={(id) => {
-                    setSiteFilter(id);
-                    setStationFilter('');
+                    urlFilters.set({ siteId: id, stationId: '' });
                     setPage(1);
                   }}
                 />
@@ -153,11 +136,11 @@ export function Reservations(): React.JSX.Element {
               <FormField id="field-stations-title" label={t('stations.title')} as="custom">
                 <StationIdCombobox
                   aria-label={t('stations.title')}
-                  value={stationFilter}
-                  siteId={siteFilter}
+                  value={urlFilters.values.stationId}
+                  siteId={urlFilters.values.siteId}
                   placeholder={t('reservations.allStations')}
                   onChange={(id) => {
-                    setStationFilter(id);
+                    urlFilters.set({ stationId: id });
                     setPage(1);
                   }}
                 />
@@ -166,9 +149,9 @@ export function Reservations(): React.JSX.Element {
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
-                value={statusFilter}
+                value={urlFilters.values.status}
                 onChange={(e) => {
-                  setStatusFilter(e.target.value);
+                  urlFilters.set({ status: e.target.value });
                   setPage(1);
                 }}
               >
@@ -184,9 +167,9 @@ export function Reservations(): React.JSX.Element {
           </>
         );
         const activeFilterCount =
-          (siteFilter !== '' ? 1 : 0) +
-          (stationFilter !== '' ? 1 : 0) +
-          (statusFilter !== '' ? 1 : 0);
+          (urlFilters.values.siteId !== '' ? 1 : 0) +
+          (urlFilters.values.stationId !== '' ? 1 : 0) +
+          (urlFilters.values.status !== '' ? 1 : 0);
         return (
           <Card>
             <CardContent className="p-4">
@@ -196,9 +179,7 @@ export function Reservations(): React.JSX.Element {
                 filters={filters}
                 activeCount={activeFilterCount}
                 onClearAll={() => {
-                  setSiteFilter('');
-                  setStationFilter('');
-                  setStatusFilter('');
+                  urlFilters.clear();
                   setPage(1);
                 }}
                 gridClassName="md:grid-cols-2 lg:grid-cols-4"
@@ -243,6 +224,11 @@ export function Reservations(): React.JSX.Element {
                   <LoadingState />
                 </TableStateRow>
               )}
+              {isError && (
+                <TableStateRow colSpan={8}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
+              )}
               {reservations?.map((r) => (
                 <TableRow
                   key={r.id}
@@ -282,8 +268,8 @@ export function Reservations(): React.JSX.Element {
                     )}
                   </TableCell>
                   <TableCell data-testid="row-click-target">
-                    <Badge variant={reservationStatusVariant(r.status)}>
-                      {getStatusLabel(r.status, t as (key: string) => string)}
+                    <Badge variant={operatorTone('reservation', r.status)}>
+                      {reservationStatusLabel(r.status, t)}
                     </Badge>
                   </TableCell>
                   <TableCell className="whitespace-nowrap">

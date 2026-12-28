@@ -41,7 +41,7 @@ export function portalPrimitiveProblems(source: string): string[] {
   const toggleRow =
     /rounded-md border p-3[^"]*"[^>]*>(?:(?!<\/div>\s*<\/div>)[\s\S]){0,600}?<Toggle\b/g;
   for (const m of source.matchAll(toggleRow)) out.push(`toggle-row:${line(m.index)}`);
-  for (const m of source.matchAll(/TIMEZONE_OPTIONS\.map|<option value="(?:miles|km)"/g)) {
+  for (const m of source.matchAll(/timezoneOptions\([^)]*\)\.map|<option value="(?:miles|km)"/g)) {
     out.push(`unit-or-zone-list:${line(m.index)}`);
   }
   return out;
@@ -89,7 +89,7 @@ describe('portal primitives guard', () => {
         '<div className="flex items-center justify-between gap-3 rounded-md border p-3">\n<p>A</p>\n<Toggle checked />\n</div>',
       ),
     ).toEqual(['toggle-row:1']);
-    expect(portalPrimitiveProblems('{TIMEZONE_OPTIONS.map((o) => o)}')).toEqual([
+    expect(portalPrimitiveProblems('{timezoneOptions(language, value).map((o) => o)}')).toEqual([
       'unit-or-zone-list:1',
     ]);
     expect(portalPrimitiveProblems('<option value="km">km</option>')).toEqual([

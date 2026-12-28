@@ -113,7 +113,7 @@ import {
 } from './site-layout-scene-station-slots';
 import { type Palette, type SceneStation, type StationObject } from './site-layout-scene-types';
 
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { STATUS_COLORS } from '@evtivity/lib/charger-status';
 import type { ConnectorKind } from './site-layout-connectors';
 import { installCables } from './site-layout-scene-cables';
 import { installConnectors } from './site-layout-scene-connectors';
@@ -985,7 +985,7 @@ export function buildIdleChargerModel(
   },
 ): { group: THREE.Group; dispose: () => void } {
   // The status light in the available color, as an idle station shows it.
-  const lightColor = STATUS_COLORS['available'] ?? options.plateColor;
+  const lightColor = STATUS_COLORS.available;
   const region = options.region ?? 'us';
   const scn = {} as SceneCtx;
   // No sign, ring or overlay is drawn here: the theme colors are never read.

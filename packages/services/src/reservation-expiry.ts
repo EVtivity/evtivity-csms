@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DOWN_STATUSES, PLUGGED_IN_STATUSES } from '@evtivity/lib/charger-status';
+import { OPEN_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import {
   alertStationWatchersIfAvailable,
   client,
@@ -64,14 +66,6 @@ export interface ExpiredReservation {
 }
 
 /**
- * The expiry UPDATE: status `expired` and, in the same statement, the no-show
- * fee `due` when one applies (G10): the hold was active, the station accepted
- * it (G5), it has a driver and no linked session (G12), and its fee was not
- * waived (G13). A crash after this statement leaves the fee for the next
- * settle run. `FOR UPDATE SKIP LOCKED` and the status guard give each row one
- * winner, which audits and notifies.
- */
-/**
  * Why a reservation expired, for its `expired` audit row: only `no_show` is a
  * hold the driver did not use (the fee is due); the others are not no-shows
  * and raise no `reservation_no_show` insight.
@@ -84,13 +78,75 @@ function expiryReason(r: ExpiredRow): ReservationExpiryReason {
   return 'no_show';
 }
 
+/** An accepted start with the reservation has no transaction yet. */
+function waitingStart() {
+  return client`
+    EXISTS (
+      SELECT 1 FROM charging_sessions s
+      WHERE s.reservation_id = reservations.id AND s.status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM transaction_events te WHERE te.session_id = s.id)
+    )`;
+}
+
+/**
+ * A start with the reservation (`r`) that drops the no-show fee: a car was plugged in at
+ * its EVSE, or the station or this system failed. A driver at home can bring about the
+ * other ones, so they drop nothing alone: a start the station refused, a credit card that
+ * was declined or belongs to a provider that is no longer set up, and a start the station
+ * accepted that got no car (`EVConnectTimeout`) or was stopped before one
+ * (`GhostRecovered`). Those last two are also written when nobody knows what the station
+ * said, so the command log decides. A reason not named here is not the driver's.
+ */
+function cameOrFailedForUs() {
+  return client`
+    EXISTS (
+      SELECT 1 FROM charging_sessions s
+      WHERE s.reservation_id = r.id
+        AND (${carOrFaultAtStart()} OR NOT (
+          COALESCE(s.stopped_reason, '') IN ('RemoteStartRejected', 'PreAuthDeclined', 'PaymentProviderUnavailable')
+          OR COALESCE(s.stopped_reason, '') IN ('EVConnectTimeout', 'GhostRecovered') AND EXISTS (
+            SELECT 1 FROM station_audit_log a
+            WHERE a.station_id = s.station_id
+              AND a.created_at >= s.created_at
+              AND a.action = 'command_dispatched'
+              AND a.after->>'action' = 'RequestStartTransaction'
+              AND a.after->>'sessionId' = s.id
+              AND a.after->>'outcome' = 'Accepted'
+          )
+        ))
+    )`;
+}
+
+/**
+ * The status history of the EVSE of the start (`s`): a car was plugged in at the start or
+ * after it while the reservation (`r`) held, or the connector was out of service while the
+ * start ran.
+ */
+function carOrFaultAtStart() {
+  return client`
+    EXISTS (
+      SELECT 1 FROM evses e
+      JOIN port_status_log l ON l.station_id = e.station_id AND l.evse_id = e.evse_id
+      WHERE e.id = s.evse_id
+        AND (l.new_status IN ${client([...PLUGGED_IN_STATUSES])} AND l.created_at <= r.expires_at
+          OR l.new_status IN ${client([...DOWN_STATUSES])} AND l.created_at <= s.ended_at)
+        AND (l.created_at >= s.created_at OR NOT EXISTS (
+          SELECT 1 FROM port_status_log n
+          WHERE n.station_id = l.station_id AND n.evse_id = l.evse_id
+            AND n.connector_id IS NOT DISTINCT FROM l.connector_id
+            AND n.id > l.id AND n.created_at < s.created_at
+        ))
+    )`;
+}
+
 async function runExpiry(where: 'due' | { stationUuid: string; reservationOcppId: number }) {
   const rows =
     where === 'due'
       ? await client<ExpiredRow[]>`
           WITH pre AS (
             SELECT id, status AS prior_status FROM reservations
-            WHERE status IN ('active', 'scheduled') AND expires_at < now()
+            WHERE status IN ${client([...OPEN_RESERVATION_STATUSES])} AND expires_at < now()
+              AND NOT ${waitingStart()}
             FOR UPDATE SKIP LOCKED
           )
           ${expiryUpdate()}`
@@ -99,7 +155,8 @@ async function runExpiry(where: 'due' | { stationUuid: string; reservationOcppId
             SELECT id, status AS prior_status FROM reservations
             WHERE reservation_id = ${where.reservationOcppId}
               AND station_id = ${where.stationUuid}
-              AND status IN ('active', 'scheduled')
+              AND status IN ${client([...OPEN_RESERVATION_STATUSES])}
+              AND NOT ${waitingStart()}
             FOR UPDATE SKIP LOCKED
           )
           ${expiryUpdate()}`;
@@ -119,6 +176,19 @@ async function runExpiry(where: 'due' | { stationUuid: string; reservationOcppId
   );
 }
 
+/**
+ * The expiry UPDATE: status `expired` and, in the same statement, the no-show
+ * fee `due` when one applies (G10): the hold was active, the station accepted
+ * it (G5), it has a driver, the station reported no transaction with it (the end
+ * the CSMS makes for a start the station does not know is none), and its fee was
+ * not waived (G13). A start that still waits for the car keeps
+ * the reservation open until it is a transaction or closed, at most the
+ * connection timeout of the station: the next run expires it (`waitingStart`).
+ * A driver whose car was plugged in, or whose start failed for the charger or this
+ * system, pays nothing (`waived`, `cameOrFailedForUs`). A crash after this
+ * statement leaves the fee for the next settle run. `FOR UPDATE SKIP LOCKED` and the status guard give each row one
+ * winner, which audits and notifies.
+ */
 function expiryUpdate() {
   return client`
     , updated AS (
@@ -130,9 +200,12 @@ function expiryUpdate() {
               AND r.station_ack_at IS NOT NULL
               AND r.no_show_fee_state = 'none'
               AND NOT EXISTS (
-                SELECT 1 FROM charging_sessions s WHERE s.reservation_id = r.id
+                SELECT 1 FROM charging_sessions s
+                JOIN transaction_events te ON te.session_id = s.id
+                WHERE s.reservation_id = r.id
+                  AND (te.event_type <> 'ended' OR s.end_request_reason IS NULL)
               )
-            THEN 'due'
+            THEN CASE WHEN ${cameOrFailedForUs()} THEN 'waived' ELSE 'due' END
             ELSE r.no_show_fee_state
           END,
           updated_at = now()

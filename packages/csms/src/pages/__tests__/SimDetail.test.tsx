@@ -543,7 +543,6 @@ describe('SimDetail Edit dialog', () => {
       expect(apiMock.patch).toHaveBeenCalledWith('/v1/sims/sim_1', {
         label: 'Spare 2',
         notes: null,
-        imsi: '234500000000001',
       });
     });
     await waitFor(() => {

@@ -5,8 +5,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { TreeNodeIcon } from './TreeNodeIcon';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import type { InfrastructureSelection } from './load-management-types';
 import {
   evseDefaultsOnly,
@@ -16,7 +14,8 @@ import {
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
 import type { EvseLimitView, StationLimitView } from './evse-limit-text';
-import { unitBudgetsQueryKey, type UnitBudgetUnit } from './unit-budget-types';
+import { matchesSearch } from './tree-search';
+import { useStationUnits } from './use-station-units';
 import type { MaxPowerParts } from './station-formulas';
 import type { StationLimitIssue } from '@evtivity/load-rules/station-limit-status';
 import { stationLimitStatusLabel } from './StationLimitStatusBadge';
@@ -65,7 +64,8 @@ export interface CircuitStationStatus {
   /** The station groups its EVSEs in units: a sub-row per unit shows its budget. */
   usesUnits?: boolean;
   /** Charging kind of the station, from its in-service connectors. */
-  chargingKind?: 'ac' | 'dc';
+  /** Null while no connector of the station has a type. */
+  chargingKind?: 'ac' | 'dc' | null;
   /** When the applied limits were last sent to the station (ISO 8601). */
   limitAppliedAt?: string | null;
   /** The station limit, when load management holds the station by one station limit. */
@@ -99,12 +99,6 @@ export function stationOnEvseDefaults(station: CircuitStationStatus): boolean {
   );
 }
 
-interface UnitBudgetsReply {
-  stationId: string;
-  defaultPhases: number | null;
-  units: UnitBudgetUnit[];
-}
-
 /** One station row of the thread: its glyphs, chevron, name, status and its units. */
 function CircuitStationRow({
   siteId,
@@ -124,19 +118,13 @@ function CircuitStationRow({
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(true);
   const filtering = filter.trim() !== '';
-  const unitsQuery = useQuery({
-    queryKey: unitBudgetsQueryKey(siteId, station.id),
-    queryFn: () =>
-      api.get<UnitBudgetsReply>(`/v1/sites/${siteId}/stations/${station.id}/unit-budgets`),
-    staleTime: 30_000,
-    enabled: station.usesUnits === true,
-  });
+  const unitsQuery = useStationUnits(siteId, station);
   const units = unitsQuery.data?.units ?? [];
-  const unitMatches = (name: string): boolean =>
-    filter.trim() === '' || name.toLowerCase().includes(filter.trim().toLowerCase());
-  const visible =
-    !filtering || unitMatches(station.stationId) || units.some((u) => unitMatches(u.name));
-  if (!visible) return <></>;
+  // A station found by its own name keeps every unit.
+  const shownUnits = matchesSearch(filter, station.stationId)
+    ? units
+    : units.filter((unit) => matchesSearch(filter, unit.name));
+  if (!matchesSearch(filter, station.stationId) && shownUnits.length === 0) return <></>;
 
   return (
     <li>
@@ -190,7 +178,7 @@ function CircuitStationRow({
           </span>
         </button>
       </div>
-      {unitsQuery.isError && (
+      {unitsQuery.isLoadingError && (
         <SaveError
           data-testid={`circuit-station-units-error-${station.stationId}`}
           className="ml-7"
@@ -200,33 +188,31 @@ function CircuitStationRow({
       )}
       {(expanded || filtering) && units.length > 0 && (
         <ul className="ml-4" data-testid={`circuit-station-units-${station.stationId}`}>
-          {units
-            .filter((unit) => unitMatches(unit.name))
-            .map((unit) => (
-              <li key={unit.unitId}>
-                <button
-                  type="button"
-                  data-testid={`circuit-station-unit-${unit.unitId}`}
-                  onClick={() => {
-                    onSelect({ kind: 'unit', id: unit.unitId, stationId: station.id });
-                  }}
-                  aria-current={selectedUnitId === unit.unitId ? 'true' : undefined}
-                  className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
-                    selectedUnitId === unit.unitId
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground hover:bg-muted'
-                  }`}
-                >
-                  <TreeNodeIcon kind="unit" />
-                  <span className="min-w-0 truncate">{unit.name}</span>
-                  {station.isOnline ? (
-                    <StationStatusBadge status={unit.status ?? 'unknown'} size="sm" />
-                  ) : (
-                    <StationOnlineBadge isOnline={false} size="sm" />
-                  )}
-                </button>
-              </li>
-            ))}
+          {shownUnits.map((unit) => (
+            <li key={unit.unitId}>
+              <button
+                type="button"
+                data-testid={`circuit-station-unit-${unit.unitId}`}
+                onClick={() => {
+                  onSelect({ kind: 'unit', id: unit.unitId, stationId: station.id });
+                }}
+                aria-current={selectedUnitId === unit.unitId ? 'true' : undefined}
+                className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
+                  selectedUnitId === unit.unitId
+                    ? 'bg-accent text-foreground'
+                    : 'text-muted-foreground hover:bg-muted'
+                }`}
+              >
+                <TreeNodeIcon kind="unit" />
+                <span className="min-w-0 truncate">{unit.name}</span>
+                {station.isOnline ? (
+                  <StationStatusBadge status={unit.status ?? 'unknown'} size="sm" />
+                ) : (
+                  <StationOnlineBadge isOnline={false} size="sm" />
+                )}
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </li>

@@ -14,6 +14,7 @@ import { EditButton } from '@/components/edit-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { useToast } from '@/components/ui/toast';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -59,19 +60,34 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
   const canWritePayments = useHasPermission('payments:write');
   const canWrite = canWriteFleets && canWritePayments;
   const [editing, setEditing] = useState(false);
-  const [limit, setLimit] = useState('');
-  const [percent, setPercent] = useState('');
   const [errors, setErrors] = useState<{ limit?: string; percent?: string }>({});
 
   const queryKey = ['fleets', fleetId, 'credit-limit'];
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey,
     queryFn: () => api.get<FleetCreditLimit>(`/v1/fleets/${fleetId}/credit-limit`),
     staleTime: 30_000,
   });
 
+  const [{ limit, percent }, setForm, , base] = useLoadedValues(
+    {
+      limit: data?.creditLimitCents != null ? centsToMajorInput(data.creditLimitCents) : '',
+      percent: String(data?.warningPercent ?? ''),
+    },
+    undefined,
+    { recordId: editing ? fleetId : 'closed' },
+  );
+  const setField = fieldSetter(setForm);
+  const setLimit = setField('limit');
+  const setPercent = setField('percent');
+
   const mutation = useMutation({
-    mutationFn: (body: { creditLimitCents: number | null; warningPercent: number }) =>
+    mutationFn: (body: { creditLimitCents?: number | null; warningPercent?: number }) =>
       api.patch<FleetCreditLimit>(`/v1/fleets/${fleetId}/credit-limit`, body),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKey, updated);
@@ -89,8 +105,6 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
 
   function startEdit(): void {
     if (data == null) return;
-    setLimit(data.creditLimitCents != null ? centsToMajorInput(data.creditLimitCents) : '');
-    setPercent(String(data.warningPercent));
     setErrors({});
     setEditing(true);
   }
@@ -111,7 +125,15 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
     }
     setErrors(next);
     if (next.limit != null || next.percent != null) return;
-    mutation.mutate({ creditLimitCents: limitCents, warningPercent });
+    mutation.mutate(
+      changedFields(
+        { creditLimitCents: limitCents, warningPercent },
+        {
+          creditLimitCents: base.limit === '' ? null : parseMajorInputToCents(base.limit),
+          warningPercent: Number(base.percent),
+        },
+      ),
+    );
   }
 
   const currency = data?.exposure.currency ?? '';

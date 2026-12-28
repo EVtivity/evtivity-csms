@@ -133,6 +133,24 @@ describe('allocateZone', () => {
     expect(retryKw).toBeLessThanOrEqual(30 + 1e-6);
   });
 
+  it('names the sessions at 0 A that wait for limits to be confirmed, without a pause', async () => {
+    const zoneOf = (second: AppliedAllocation[]) =>
+      allocateZone({
+        strategy: 'equal_share',
+        hierarchy: zone(25, ['a', 'b']),
+        previous: [...accepted(['a'], 0), ...second],
+        storedLimits: new Map(),
+        nowMs: NOW,
+      });
+    // B may still draw its whole 22 kW: the 3 kW left cannot carry the 6 A of A,
+    // and B itself waits until its limit is confirmed.
+    const waiting = await zoneOf([]);
+    expect([...(waiting.waitingSessionIds ?? [])].sort()).toEqual(['a-1', 'b-1']);
+    expect([...(waiting.pauses ?? new Map()).keys()]).toEqual([]);
+    // Once B confirmed its limit, nobody waits.
+    expect((await zoneOf(accepted(['b'], 12.5))).waitingSessionIds).toBeUndefined();
+  });
+
   it('allocates nothing for an empty zone', async () => {
     const result = await allocateZone({
       strategy: 'equal_share',

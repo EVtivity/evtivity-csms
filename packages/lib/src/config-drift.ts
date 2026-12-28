@@ -17,8 +17,8 @@ export interface ReportedConfiguration {
   value: string | null;
 }
 
-// OCPP 1.6 templates have no component; GetConfiguration values are stored
-// under the 'OCPP' component.
+// OCPP 1.6 templates have no component, or repeat the key as the component (the
+// Free Vend templates); GetConfiguration values are stored under the 'OCPP' component.
 const OCPP16_COMPONENT = 'OCPP';
 
 /**
@@ -35,7 +35,7 @@ export function findTemplateTargetConfiguration<T extends ReportedConfiguration>
   variable: string,
   variableInstance?: string | null,
 ): T | undefined {
-  const storedComponent = component === '' ? OCPP16_COMPONENT : component;
+  const storedComponent = component === '' || component === variable ? OCPP16_COMPONENT : component;
   const instance = variableInstance ?? null;
   return rows.find(
     (r) =>

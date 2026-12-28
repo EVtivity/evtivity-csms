@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { floatingHost, type FloatingHost } from '@/lib/floating-host';
 import { cn } from '@/lib/utils';
 
 export interface TooltipProps {
@@ -21,10 +22,16 @@ function Tooltip({
   className,
   triggerClassName,
 }: TooltipProps): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
+  // Where it is drawn, from the moment it opens; null while closed.
+  const [host, setHost] = React.useState<FloatingHost | null>(null);
+  const open = host != null;
   const [coords, setCoords] = React.useState({ top: 0, left: 0 });
   const triggerRef = React.useRef<HTMLSpanElement>(null);
   const tooltipRef = React.useRef<HTMLDivElement>(null);
+
+  function show(): void {
+    if (triggerRef.current != null) setHost(floatingHost(triggerRef.current));
+  }
 
   React.useEffect(() => {
     if (!open || triggerRef.current == null) return;
@@ -65,35 +72,31 @@ function Tooltip({
       <span
         ref={triggerRef}
         className={cn('inline-flex', triggerClassName)}
-        onMouseEnter={() => {
-          setOpen(true);
-        }}
+        onMouseEnter={show}
         onMouseLeave={() => {
-          setOpen(false);
+          setHost(null);
         }}
-        onFocus={() => {
-          setOpen(true);
-        }}
+        onFocus={show}
         onBlur={() => {
-          setOpen(false);
+          setHost(null);
         }}
       >
         {children}
       </span>
-      {open &&
+      {host != null &&
         createPortal(
           <div
             ref={tooltipRef}
             role="tooltip"
             className={cn(
-              'fixed z-50 max-w-xs rounded-md bg-foreground px-3 py-1.5 text-xs text-background animate-fade-in',
+              'fixed max-w-xs rounded-md bg-foreground px-3 py-1.5 text-xs text-background animate-fade-in',
               className,
             )}
-            style={{ top: coords.top, left: coords.left }}
+            style={{ zIndex: host.layer, top: coords.top, left: coords.left }}
           >
             {content}
           </div>,
-          document.body,
+          host.container,
         )}
     </>
   );

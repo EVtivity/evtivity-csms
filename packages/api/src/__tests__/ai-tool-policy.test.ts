@@ -12,6 +12,7 @@ import {
   isMoneyShapedKey,
   MONEY_FIELDS_REVIEWED,
   policyCoverageProblems,
+  strictNullProblems,
 } from '../services/ai/tools/catalog-checks.js';
 import {
   AI_TOOL_POLICY,
@@ -25,6 +26,7 @@ import {
 import { chatbotToolset, supportToolset } from '../services/ai/surfaces/toolsets.js';
 import { prepareToolCall } from '../services/ai/tools/execute.js';
 import { isSecretShapedKey } from '@evtivity/ai/redact';
+import { AI_SCOPE_FIELDS } from '@evtivity/lib/ai-stream';
 
 const ALL_CATEGORIES = [...new Set(AI_TOOL_CATALOG.map((t) => t.category))];
 const SUPPORT_CASE = {
@@ -155,6 +157,17 @@ describe('AI tool policy and catalog', () => {
     );
   });
 
+  it('no strict tool has a field that is optional and takes null', () => {
+    expect(strictNullProblems(AI_TOOL_CATALOG)).toEqual([]);
+    const base = AI_TOOL_CATALOG.find(
+      (t) => t.operationId === 'updateStationLoadLimitSettings',
+    ) as AiCatalogTool;
+    expect(base.strict).toBe(false);
+    expect(strictNullProblems([{ ...base, strict: true }])).toEqual([
+      `${base.name}: strict, and 'method' is optional and takes null`,
+    ]);
+  });
+
   it('no assistant write can set an outbound destination', () => {
     for (const [id, field] of [
       ['createReportSchedule', 'recipientEmails'],
@@ -188,7 +201,7 @@ describe('AI tool policy and catalog', () => {
     }
   });
 
-  it('hides driver and site email and phone from assistant writes (owner decision 2026-10-23)', () => {
+  it('hides driver and site email and phone from assistant writes', () => {
     for (const [id, fields] of [
       ['createDriver', ['email', 'phone']],
       ['updateDriver', ['email', 'phone']],
@@ -332,6 +345,24 @@ describe('AI tool policy and catalog', () => {
       expect(mcpOffers(op), op).toBe(false);
     }
   });
+
+  it.each(['createSiteMaintenanceEvent', 'updateSiteMaintenanceEvent', 'addMaintenanceStations'])(
+    'the assistant never says itself what a maintenance window meets: %s',
+    (operationId) => {
+      expect(toolPolicy(operationId)).toMatchObject({
+        exposure: 'write',
+        omit: ['expectedImpact'],
+      });
+      const tool = AI_TOOL_CATALOG.find((t) => t.operationId === operationId);
+      expect(tool?.bodyParams).not.toContain('expectedImpact');
+      const toolset = chatbotToolset([tool?.category ?? ''], AI_TOOL_CATALOG);
+      const call = prepareToolCall(toolset, tool?.name ?? '', {
+        siteId: 'sit_000000000001',
+        expectedImpact: { sessions: 9999, reservations: 9999 },
+      });
+      expect(call).toMatchObject({ ok: false, refusal: { reason: 'unavailable' } });
+    },
+  );
 
   it('the assistant never changes whether the portal lists a station (portal listing)', () => {
     expect(toolPolicy('updateStation').exposure).toBe('write');
@@ -584,5 +615,17 @@ describe('AI tool policy and catalog', () => {
 
   it('updateDriver never sends invoiceTemplateId (review L-2)', () => {
     expect(toolPolicy('updateDriver').omit).toContain('invoiceTemplateId');
+  });
+
+  it('every scope field the confirmation card reads is an argument of its tool', () => {
+    for (const [name, { field }] of Object.entries(AI_SCOPE_FIELDS)) {
+      const tool = AI_TOOL_CATALOG.find((t) => t.name === name);
+      expect(tool?.bodyParams, name).toContain(field);
+    }
+  });
+
+  it('no assistant write says what a page had loaded: `base` makes the save a merge', () => {
+    const offered = AI_TOOL_CATALOG.filter((t) => t.bodyParams.includes('base'));
+    expect(offered.map((t) => t.name)).toEqual([]);
   });
 });

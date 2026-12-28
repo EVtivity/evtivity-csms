@@ -25,7 +25,6 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/lib/timezone', () => ({
   formatDateTime: (value: string) => value,
-  TIMEZONE_OPTIONS: [{ value: 'UTC', label: 'UTC' }],
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/components/avatar/AvatarField', () => ({

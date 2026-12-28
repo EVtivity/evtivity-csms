@@ -14,7 +14,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { cn } from '@/lib/utils';
 import SiteLayout3D from '../SiteLayout3D';
 import type { LayoutTerminal } from '../layout-terminals';
-import type { LayoutInsight } from '../site-layout-data';
+import type { LayoutInsight, LoadManagementStation } from '../site-layout-data';
 import type { SceneController } from '../site-layout-scene-types';
 import { fetchSiteLayoutDesign, siteLayoutDesignKey } from './design-api';
 import { openingDraft, type ServerDesign } from './design-open';
@@ -40,6 +40,8 @@ export interface DesignerViewerProps {
   loadManaged: boolean;
   currentDrawKw: (stationId: string) => number | undefined;
   allocatedLimitKw: (stationId: string) => number | null | undefined;
+  /** The load management stations, for the most a charger can draw; not the window with their bars. */
+  powerStations?: readonly LoadManagementStation[] | undefined;
   stageClassName: string;
   /** False while the stage is off screen: the scene pauses. */
   active: boolean;
@@ -55,6 +57,7 @@ export function DesignerViewer({
   loadManaged,
   currentDrawKw,
   allocatedLimitKw,
+  powerStations,
   stageClassName,
   active,
   fitKey,
@@ -66,14 +69,15 @@ export function DesignerViewer({
     queryFn: () => fetchSiteLayoutDesign(siteId),
   });
   useEffect(() => {
-    if (design.isError) {
+    if (design.isLoadingError) {
       console.warn(
         'Loading the saved site layout failed, showing the generated layout',
         design.error,
       );
     }
-  }, [design.isError, design.error]);
-  const server: ServerDesign | undefined = design.data ?? (design.isError ? NO_DESIGN : undefined);
+  }, [design.isLoadingError, design.error]);
+  const server: ServerDesign | undefined =
+    design.data ?? (design.isLoadingError ? NO_DESIGN : undefined);
 
   // The design opens once per site and saved design: a live station update
   // gives a new site object and must not open it again.
@@ -134,6 +138,7 @@ export function DesignerViewer({
       fitKey={fitKey}
       currentDrawKw={currentDrawKw}
       allocatedLimitKw={allocatedLimitKw}
+      powerStations={powerStations}
       onUnavailable={onUnavailable}
       designed={scene.designed}
       stationPoses={scene.stationPoses}

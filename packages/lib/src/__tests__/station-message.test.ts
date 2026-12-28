@@ -365,6 +365,42 @@ describe('renderStationMessage', () => {
       expect(mod.__mocks.selectFn).toHaveBeenCalledTimes(1);
     });
 
+    it('reads a template once for renders that miss the cache together', async () => {
+      const { whereFn } = await dbMocks();
+      clearStationMessageCache();
+      whereFn.mockClear();
+      await setBody('{{stationOcppId}}');
+      const texts = await Promise.all(
+        ['CS-1', 'CS-2', 'CS-3'].map((stationOcppId) =>
+          renderStationMessage('available', { ...baseContext, stationOcppId }, 'en'),
+        ),
+      );
+      expect(texts).toEqual(['CS-1', 'CS-2', 'CS-3']);
+      expect(whereFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not share a read that began before the templates changed', async () => {
+      const { whereFn } = await dbMocks();
+      clearStationMessageCache();
+      let answerOld: (rows: unknown[]) => void = () => undefined;
+      whereFn.mockClear();
+      whereFn.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerOld = resolve;
+        }),
+      );
+      const before = renderStationMessage('available', baseContext, 'en');
+      await vi.waitFor(() => {
+        expect(whereFn).toHaveBeenCalledTimes(1);
+      });
+      clearStationMessageCache();
+      await setBody('new', new Date(2026, 0, 2));
+      expect(await renderStationMessage('available', baseContext, 'en')).toBe('new');
+      answerOld([{ body: 'old', updatedAt: new Date(2026, 0, 1) }]);
+      expect(await before).toBe('old');
+      expect(await renderStationMessage('available', baseContext, 'en')).toBe('new');
+    });
+
     it('re-fetches after TTL expiry but reuses the compiled template when updatedAt is unchanged', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
@@ -623,21 +659,10 @@ describe('station formatters', () => {
     expect(formatStationElapsed(start, 'en', minutes(65))).toBe('1h 5m');
     expect(formatStationElapsed(start, 'en', minutes(120))).toBe('2h 0m');
     expect(formatStationElapsed(start, 'en', 0)).toBe('0m');
-    // Other languages use the narrow unit names of the runtime's CLDR data, which
-    // change between Node releases (German narrow hours: "1 Std." in CLDR 47,
-    // "1h" in CLDR 48). Compare with Intl itself, not a fixed string.
-    const narrow = (locale: string, duration: { hours?: number; minutes: number }): string =>
-      new Intl.DurationFormat(locale, { style: 'narrow', minutesDisplay: 'always' }).format(
-        duration,
-      );
-    for (const language of ['de', 'es', 'zh', 'zh-TW'] as const) {
-      const elapsed = formatStationElapsed(start, language, minutes(65));
-      expect(elapsed).toBe(narrow(language, { hours: 1, minutes: 5 }));
-      expect(elapsed).not.toBe('1h 5m');
-    }
-    expect(formatStationElapsed(start.toISOString(), 'es', minutes(12))).toBe(
-      narrow('es', { minutes: 12 }),
-    );
+    // The words of `duration-text.ts`.
+    expect(formatStationElapsed(start, 'de', minutes(65))).toBe('1 Std. 5 Min.');
+    expect(formatStationElapsed(start.toISOString(), 'es', minutes(12))).toBe('12 min');
+    expect(formatStationElapsed(start, 'zh-TW', minutes(65))).toBe('1小時5分鐘');
   });
 
   it('formats no elapsed time without a start or for a future start', () => {

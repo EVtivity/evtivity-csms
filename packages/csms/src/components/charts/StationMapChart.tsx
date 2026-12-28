@@ -125,7 +125,7 @@ export function StationMapChart({ info }: { info?: string }): React.JSX.Element 
           <MapPin className="h-4 w-4" />
           {mapError}
         </div>
-      ) : siteLocationsQuery.isError ? (
+      ) : siteLocationsQuery.isLoadingError ? (
         <div
           data-testid="station-map-placeholder"
           className="flex h-96 items-center justify-center"

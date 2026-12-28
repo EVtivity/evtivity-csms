@@ -90,9 +90,8 @@ describe('ConnectorStatus decimal ratings', () => {
     fireEvent.submit(power.closest('form') as HTMLFormElement);
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/stations/sta_1/evses/1', {
-        connectors: [
-          { connectorId: 1, connectorType: 'Type2', maxPowerKw: 11.5, maxCurrentAmps: 16.5 },
-        ],
+        // Only the edited values: the type another user changed meanwhile stays.
+        connectors: [{ connectorId: 1, maxPowerKw: 11.5, maxCurrentAmps: 16.5 }],
       });
     });
   });

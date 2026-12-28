@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { OPEN_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { writeDriverEmail } from './driver-email.service.js';
 import { clearDriverTraces, readDriverTraces } from './driver-erasure-traces.js';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
@@ -73,7 +74,7 @@ async function cancelErasedDriverReservations(driverId: string, log: Logger): Pr
     .where(
       and(
         eq(reservations.driverId, driverId),
-        inArray(reservations.status, ['scheduled', 'active']),
+        inArray(reservations.status, [...OPEN_RESERVATION_STATUSES]),
       ),
     );
   let cancelled = 0;

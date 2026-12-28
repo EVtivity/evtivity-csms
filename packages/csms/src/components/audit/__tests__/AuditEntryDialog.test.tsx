@@ -198,4 +198,14 @@ describe('AuditEntryDialog', () => {
     }
     expect(cells[1]?.textContent).toBe(userAgent);
   });
+
+  it('says that no field changed when the entry holds values, and that it holds none otherwise', () => {
+    renderDialog(entry({ before: { name: 'A' }, after: { name: 'A' } }));
+    expect(screen.getByTestId('audit-no-changes').textContent).toBe('audit.noFieldChanged');
+    fireEvent.click(screen.getByText('audit.showUnchanged'));
+    expect(screen.getByTestId('audit-field-name')).toBeTruthy();
+    cleanup();
+    renderDialog(entry({ before: {}, after: {} }));
+    expect(screen.getByTestId('audit-no-changes').textContent).toBe('audit.noChanges');
+  });
 });

@@ -50,7 +50,7 @@ export function StationQrTab({
   const {
     data: connectorsData,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['stations', stationId, 'connectors'],

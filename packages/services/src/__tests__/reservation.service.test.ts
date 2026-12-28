@@ -35,6 +35,7 @@ const h = vi.hoisted(() => {
     lockedQueue: [] as unknown[][],
     stored,
     settings: { enabled: true, maxHours: 24, activeSessionCheckHours: 0 },
+    underMaintenance: false,
     publish: vi.fn(async (..._args: unknown[]) => undefined),
     publishOcppCommand: vi.fn(async (..._args: unknown[]) => undefined),
     sendOcppCommandAndWait: vi.fn(),
@@ -208,7 +209,10 @@ vi.mock('@evtivity/lib', () => ({
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: () => ({ publish: h.publish }) }));
 vi.mock('../ocpp-command.js', () => ({ sendOcppCommandAndWait: h.sendOcppCommandAndWait }));
 vi.mock('../reservation-cancel.js', () => ({ applyReservationCancellation: h.applyCancel }));
-vi.mock('../maintenance-check.js', () => ({ assertNoMaintenanceConflict: h.maintenanceCheck }));
+vi.mock('../maintenance-check.js', () => ({
+  assertNoMaintenanceConflict: h.maintenanceCheck,
+  isUnderMaintenance: () => Promise.resolve(h.underMaintenance),
+}));
 vi.mock('../reservation-notify.js', async () => {
   const actual = await vi.importActual<typeof import('../reservation-notify.js')>(
     '../reservation-notify.js',
@@ -309,6 +313,7 @@ beforeEach(() => {
   h.settings.enabled = true;
   h.settings.maxHours = 24;
   h.settings.activeSessionCheckHours = 0;
+  h.underMaintenance = false;
   h.applyCancel.mockResolvedValue(cancelled);
 });
 
@@ -460,6 +465,71 @@ describe('createReservation', () => {
     expect(created.status).toBe('active');
   });
 
+  it.each([
+    ['unavailable for the window of now', 'unavailable', HOUR, null, undefined],
+    ['out of service at once', 'unavailable', 0, null, 'STATION_NO_FREE_CONNECTOR'],
+    ['disabled by hand as well', 'unavailable', HOUR, 'operator', 'STATION_NO_FREE_CONNECTOR'],
+    ['still charging a car', 'occupied', HOUR, null, 'STATION_NO_FREE_CONNECTOR'],
+  ])(
+    'during maintenance, a later time at a station %s',
+    async (_name, status, inMs, disabledReason, code) => {
+      h.settings.activeSessionCheckHours = 3;
+      h.underMaintenance = true;
+      queue('sites', [{ reservationsEnabled: true }]);
+      queue('connectors', [{ evseId: 'evs_1', status }]);
+      queue('chargingStations', [{ disabledReason }]);
+      const create = createReservation({
+        station,
+        driverId: null,
+        ...(inMs > 0 && { startsAt: new Date(Date.now() + inMs) }),
+        expiresAt: new Date(Date.now() + 2 * HOUR),
+        actor: operator,
+      });
+      if (code == null) expect((await create).status).toBe('scheduled');
+      else await expect(create).rejects.toMatchObject({ statusCode: 409, code });
+    },
+  );
+
+  it.each([
+    ['held until the later start', 'reserved', [['evs_1', 60]], 60, undefined],
+    ['held for the whole station until then', 'reserved', [[null, 30]], 60, undefined],
+    ['held beyond the later start', 'reserved', [['evs_1', 90]], 60, 'EVSE_ALREADY_RESERVED'],
+    [
+      'held by two, one beyond it',
+      'reserved',
+      [
+        ['evs_1', 30],
+        [null, 90],
+      ],
+      60,
+      'EVSE_ALREADY_RESERVED',
+    ],
+    ['held on another EVSE only', 'reserved', [['evs_2', 30]], 60, 'EVSE_ALREADY_RESERVED'],
+    ['reserved without a known reservation', 'reserved', [], 60, 'EVSE_ALREADY_RESERVED'],
+    ['held, for a start of now', 'reserved', [['evs_1', 30]], 0, 'EVSE_ALREADY_RESERVED'],
+    ['charging a car, whatever is reserved', 'occupied', [['evs_1', 30]], 60, 'EVSE_IN_USE'],
+  ] as const)('an EVSE %s', async (_name, status, holds, startsInMinutes, code) => {
+    h.settings.activeSessionCheckHours = 3;
+    queue('sites', [{ reservationsEnabled: true }]);
+    queue('evses', [{ id: 'evs_1' }]);
+    queue('connectors', [{ evseId: 'evs_1', status }]);
+    const now = Date.now();
+    queue(
+      'reservations',
+      holds.map(([evseId, endsIn]) => ({ evseId, expiresAt: new Date(now + endsIn * 60_000) })),
+    );
+    const create = createReservation({
+      station,
+      evseOcppId: 1,
+      driverId: null,
+      ...(startsInMinutes > 0 && { startsAt: new Date(now + startsInMinutes * 60_000) }),
+      expiresAt: new Date(now + 3 * HOUR),
+      actor: operator,
+    });
+    if (code == null) expect((await create).status).toBe('scheduled');
+    else await expect(create).rejects.toMatchObject({ statusCode: 409, code });
+  });
+
   it('refuses a whole station when every EVSE has a connector in use', async () => {
     h.settings.activeSessionCheckHours = 2;
     queue('sites', [{ reservationsEnabled: true }]);
@@ -475,7 +545,7 @@ describe('createReservation', () => {
         expiresAt: new Date(Date.now() + HOUR),
         actor: operator,
       }),
-    ).rejects.toMatchObject({ statusCode: 409, code: 'EVSE_IN_USE' });
+    ).rejects.toMatchObject({ statusCode: 409, code: 'STATION_NO_FREE_CONNECTOR' });
   });
 
   it('TC-RES-01: a fleet slot requires fleet membership', async () => {
@@ -1572,12 +1642,23 @@ describe('reassignReservation', () => {
     h.sendOcppCommandAndWait.mockReset();
   });
 
-  it('TC-RES-19: a busy EVSE on the new station answers 409 EVSE_IN_USE', async () => {
+  it.each([
+    ['occupied', 'EVSE_IN_USE'],
+    ['suspended_ev', 'EVSE_IN_USE'],
+    ['reserved', 'EVSE_ALREADY_RESERVED'],
+    ['unavailable', 'EVSE_OUT_OF_SERVICE'],
+    ['faulted', 'EVSE_OUT_OF_SERVICE'],
+    ['unavailable, reserved, occupied', 'EVSE_IN_USE'],
+    ['faulted, available, reserved', 'EVSE_ALREADY_RESERVED'],
+  ])('TC-RES-19: a new EVSE that is %s answers 409 %s', async (statuses, code) => {
     h.settings.activeSessionCheckHours = 2;
     queue('reservations', loaded(row()));
     queue('sites', [{ reservationsEnabled: true }]);
     queue('evses', [{ id: 'evs_9' }]);
-    queue('connectors', [{ status: 'occupied' }]);
+    queue(
+      'connectors',
+      statuses.split(', ').map((status) => ({ status })),
+    );
     await expect(
       reassignReservation({
         reservationDbId: 'rsv_1',
@@ -1585,7 +1666,7 @@ describe('reassignReservation', () => {
         newEvseOcppId: 1,
         actor: operator,
       }),
-    ).rejects.toMatchObject({ statusCode: 409, code: 'EVSE_IN_USE' });
+    ).rejects.toMatchObject({ statusCode: 409, code });
     expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
   });
 });

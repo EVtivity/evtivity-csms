@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { VEHICLE_YEAR_PATTERN } from '@evtivity/lib/vehicle-year';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, sql, asc, desc } from 'drizzle-orm';
@@ -41,9 +42,6 @@ const vehicleItem = z
   })
   .loose();
 
-/** No car is older; the portal's form is stricter (1990 to next year). */
-const VEHICLE_YEAR = /^(?:19|20)\d{2}$/;
-
 const vehicleIdFields = {
   vin: z
     .string()
@@ -64,7 +62,7 @@ const updateVehicleBody = z.object({
   model: z.string().min(1).max(100).optional().describe('Vehicle model'),
   year: z
     .string()
-    .regex(VEHICLE_YEAR)
+    .regex(VEHICLE_YEAR_PATTERN)
     .nullable()
     .optional()
     .describe('Model year (4 digits, 1900 to 2099). Null removes it.'),
@@ -103,7 +101,11 @@ function portalVehicle(
 const createVehicleBody = z.object({
   make: z.string().min(1).max(100).describe('Vehicle manufacturer'),
   model: z.string().min(1).max(100).describe('Vehicle model'),
-  year: z.string().regex(VEHICLE_YEAR).optional().describe('Model year (4 digits, 1900 to 2099)'),
+  year: z
+    .string()
+    .regex(VEHICLE_YEAR_PATTERN)
+    .optional()
+    .describe('Model year (4 digits, 1900 to 2099)'),
   ...vehicleAppearanceBodyFields,
   ...vehicleIdFields,
 });

@@ -27,6 +27,7 @@ const { state, patchMock, getMock } = vi.hoisted(() => ({
     theme: 'light',
     uiTheme: 'default',
     hydrate: vi.fn(),
+    refreshDriver: vi.fn(() => Promise.resolve()),
     applyLanguageLocal: vi.fn(() => Promise.resolve()),
     applyTimezoneLocal: vi.fn(),
     applyThemeLocal: vi.fn(),
@@ -83,9 +84,9 @@ describe('AccountPersonalInfo theme and mode', () => {
     await waitFor(() => {
       expect(state.applyUiThemeLocal).toHaveBeenCalledWith('high-contrast');
     });
-    expect(patchMock).toHaveBeenCalledWith(
-      '/v1/portal/driver/profile',
-      expect.objectContaining({ uiTheme: 'high-contrast', themePreference: 'light' }),
-    );
+    // Only the edited field: what an operator changed in the profile meanwhile stays.
+    expect(patchMock).toHaveBeenCalledWith('/v1/portal/driver/profile', {
+      uiTheme: 'high-contrast',
+    });
   });
 });

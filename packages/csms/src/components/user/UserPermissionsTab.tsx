@@ -11,6 +11,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
 import { PermissionEditor } from '@/components/PermissionEditor';
 import { rolePermissionCeiling } from '@/lib/permission-ceiling';
+import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SaveError } from '@/components/ui/field-error';
 import {
@@ -43,7 +44,6 @@ export function UserPermissionsTab({
   const queryClient = useQueryClient();
 
   const [editingPermissions, setEditingPermissions] = useState(false);
-  const [editPermissions, setEditPermissions] = useState<string[]>([]);
   // Granting a permission takes a fresh proof of the signed-in account; removing does not.
   const { data: mfaStatus } = useMfaStatus();
   const proofKinds = mfaStatus?.factorProofKinds ?? [];
@@ -55,19 +55,29 @@ export function UserPermissionsTab({
   const {
     data: userPermissions = [],
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: ['users', userId, 'permissions'],
     queryFn: () => api.get<string[]>(`/v1/users/${userId}/permissions`),
   });
 
+  const [editPermissions, setEditPermissions, , base] = useLoadedValues<string[]>(
+    userPermissions,
+    undefined,
+    { recordId: editingPermissions ? userId : 'closed' },
+  );
   const grants = editingPermissions && editPermissions.some((p) => !userPermissions.includes(p));
   const needsProof = grants && proofKinds.length > 0;
 
   const permissionsMutation = useMutation({
+    // The API applies the difference from the loaded list (`base`): a
+    // permission another user gave or took meanwhile stays.
     mutationFn: (body: { permissions: string[]; proof?: FactorProof }) =>
-      api.put<string[]>(`/v1/users/${userId}/permissions`, body),
+      api.put<string[]>(`/v1/users/${userId}/permissions`, {
+        ...body,
+        base: { permissions: base },
+      }),
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
     },
@@ -79,7 +89,6 @@ export function UserPermissionsTab({
   });
 
   function startEditPermissions(): void {
-    setEditPermissions([...userPermissions]);
     setEditingPermissions(true);
     setProof(null);
     setProofFailure(null);

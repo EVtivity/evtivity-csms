@@ -4,6 +4,7 @@
 import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { db, siteAuditLog, sitePaymentConfigs, writeAudit } from '@evtivity/database';
 import { auditActorOf } from './context.js';
+import { companyPreAuthAmountCents } from './settings.js';
 import type { PaymentAuditContext } from './context.js';
 import type { PayoutAccountState, PayoutAccountStatus } from './types.js';
 
@@ -59,7 +60,11 @@ export async function findSitePayoutAccount(siteId: string): Promise<SitePayoutA
 export async function ensureSitePaymentConfig(siteId: string): Promise<void> {
   await db
     .insert(sitePaymentConfigs)
-    .values({ siteId, isEnabled: false })
+    .values({
+      siteId,
+      isEnabled: false,
+      preAuthAmountCents: await companyPreAuthAmountCents(),
+    })
     .onConflictDoNothing({ target: sitePaymentConfigs.siteId });
 }
 

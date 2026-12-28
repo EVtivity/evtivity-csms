@@ -16,6 +16,7 @@ import {
   validateStationPassword,
   type Ocpp201NetworkInterface,
 } from '@evtivity/lib';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
 import {
   LC_CERTIFICATE_TYPE,
   LC_OPERATOR_CA_SETTING_KEY,
@@ -873,21 +874,16 @@ async function afterDelegationChange(
     WHERE station_id = ${localControllerId}
   `;
   await clearControllerRateUnits(client, localControllerId);
-  const [row] = await db
-    .select({ configuredFunctions: localControllers.configuredFunctions })
-    .from(localControllers)
-    .where(eq(localControllers.stationId, localControllerId));
-  const current = parseLocalControllerFunctions(row?.configuredFunctions ?? null).filter(
-    (fn) => fn !== 'Proxy' && fn !== 'LocalLoadBalancing',
+  await changeLocalControllerFunctions(
+    localControllerId,
+    (stored) => {
+      const current = stored.filter((fn) => fn !== 'Proxy' && fn !== 'LocalLoadBalancing');
+      if (delegated) return [...current, 'LocalLoadBalancing'];
+      return current.length > 0 ? current : [...DEFAULT_LOCAL_CONTROLLER_FUNCTIONS];
+    },
+    ctx,
+    { onlyWhenChanged: true },
   );
-  const next = delegated
-    ? [...current, 'LocalLoadBalancing']
-    : current.length > 0
-      ? current
-      : [...DEFAULT_LOCAL_CONTROLLER_FUNCTIONS];
-  if (localControllerFunctionsValue(next) !== row?.configuredFunctions) {
-    await setLocalControllerFunctions(localControllerId, next, ctx);
-  }
 }
 
 /**
@@ -1075,31 +1071,61 @@ export interface FunctionsChange {
 }
 
 /**
- * Sets the functions the CSMS gives the controller (F69): stored first, so
- * the controller gets them at its next boot when it is offline now, then sent
- * with SetVariables while it is online. Proxy is never combined with another
- * function ([LC-WP] LC03.FR.030).
+ * Sets the functions the CSMS gives the controller (F69). With `base`, the
+ * functions the caller loaded, only the ones added to it or removed from it
+ * change, so a function a delegation or another person set meanwhile stays.
  */
 export async function setLocalControllerFunctions(
   localControllerId: string,
   functions: readonly string[],
   ctx: LocalControllerContext,
+  base?: readonly string[],
 ): Promise<FunctionsChange> {
-  const value = localControllerFunctionsValue(functions);
-  if (value == null) {
-    throw new ValidationError('Choose at least one function; Proxy cannot be combined', {
-      field: 'functions',
-    });
-  }
+  const change = await changeLocalControllerFunctions(
+    localControllerId,
+    (stored) => (base == null ? functions : mergeEdits<readonly string[]>(functions, base, stored)),
+    ctx,
+  );
+  if (change == null) throw new Error('The functions of the local controller were not written');
+  return change;
+}
+
+/**
+ * Changes the functions as they are stored under the row lock: stored first, so
+ * the controller gets them at its next boot when it is offline now, then sent
+ * with SetVariables while it is online. Proxy is never combined with another
+ * function ([LC-WP] LC03.FR.030). Null when nothing changed (`onlyWhenChanged`).
+ */
+async function changeLocalControllerFunctions(
+  localControllerId: string,
+  edit: (stored: readonly string[]) => readonly string[],
+  ctx: LocalControllerContext,
+  { onlyWhenChanged = false } = {},
+): Promise<FunctionsChange | null> {
   const controller = await loadLocalController(localControllerId);
-  const [before] = await db
-    .select({ configuredFunctions: localControllers.configuredFunctions })
-    .from(localControllers)
-    .where(eq(localControllers.stationId, localControllerId));
-  await db
-    .update(localControllers)
-    .set({ configuredFunctions: value, updatedAt: new Date() })
-    .where(eq(localControllers.stationId, localControllerId));
+  const written = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ configuredFunctions: localControllers.configuredFunctions })
+      .from(localControllers)
+      .where(eq(localControllers.stationId, localControllerId))
+      .for('update');
+    const next = localControllerFunctionsValue(
+      edit(parseLocalControllerFunctions(row?.configuredFunctions ?? null)),
+    );
+    if (next == null) {
+      throw new ValidationError('Choose at least one function; Proxy cannot be combined', {
+        field: 'functions',
+      });
+    }
+    if (onlyWhenChanged && next === row?.configuredFunctions) return null;
+    await tx
+      .update(localControllers)
+      .set({ configuredFunctions: next, updatedAt: new Date() })
+      .where(eq(localControllers.stationId, localControllerId));
+    return { before: row, value: next };
+  });
+  if (written == null) return null;
+  const { before, value } = written;
   const delivery = controller.isOnline
     ? await sendConfiguredFunctions(send, localControllerId, controller.stationId, value, ctx.log)
     : null;

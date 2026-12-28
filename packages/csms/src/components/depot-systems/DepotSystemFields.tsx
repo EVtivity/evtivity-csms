@@ -13,7 +13,7 @@ import { Collapsible } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { LoadingState, EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { api } from '@/lib/api';
 import {
   DEPOT_TIMING_FIELDS,
@@ -127,8 +127,11 @@ async function readAllSites(): Promise<SiteOption[]> {
 export function useDepotSiteOptions(): {
   sites: { id: string; name: string }[];
   isLoading: boolean;
+  /** The sites could not be read, so nobody knows whether there is a Depot site. */
+  isError: boolean;
+  retry: () => void;
 } {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: DEPOT_SITE_OPTIONS_KEY,
     queryFn: readAllSites,
   });
@@ -136,7 +139,14 @@ export function useDepotSiteOptions(): {
     .filter((s) => s.siteType === 'depot')
     .map((s) => ({ id: s.id, name: s.name }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return { sites, isLoading };
+  return {
+    sites,
+    isLoading,
+    isError: isLoadingError,
+    retry: () => {
+      void refetch();
+    },
+  };
 }
 
 export function DepotSystemFields({
@@ -155,7 +165,7 @@ export function DepotSystemFields({
   disabled?: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const { sites, isLoading } = useDepotSiteOptions();
+  const { sites, isLoading, isError, retry } = useDepotSiteOptions();
   // A stored depot that is no Depot site any more still shows, so it can be removed.
   const shownSites = [
     ...sites,
@@ -223,6 +233,8 @@ export function DepotSystemFields({
         <legend className="mb-2 text-sm font-medium leading-6">{t('depotSystems.depots')}</legend>
         {isLoading ? (
           <LoadingState />
+        ) : isError ? (
+          <ErrorState onRetry={retry} />
         ) : shownSites.length === 0 ? (
           <EmptyState>{t('depotSystems.noDepotSites')}</EmptyState>
         ) : (

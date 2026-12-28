@@ -55,7 +55,8 @@ describe.each([
     page: <SiteCreate />,
     fill: () => {
       type('common.name', 'North');
-      type('sites.contactEmail', 'ada@');
+      // An address the form takes and the server refuses.
+      type('sites.contactEmail', 'ada@refused.example');
     },
     label: 'sites.contactEmail',
     field: 'contactEmail',

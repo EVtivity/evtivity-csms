@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { reservationStatusLabel } from '@/lib/reservation-status-label';
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useNavigate } from 'react-router';
 import { useCanOpenPath } from '@/navigation/route-access';
 import { EntityLink } from '@/components/entity-link';
@@ -25,7 +27,6 @@ import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useState } from 'react';
 import { ListFilterBar } from '@/components/FilterBar';
-import { reservationStatusVariant } from '@/lib/status-variants';
 
 /** The sort keys of `GET /v1/reservations` (`reservationListSort` in the API). */
 export const RESERVATION_SORT_KEYS = [
@@ -56,25 +57,6 @@ interface Reservation {
   createdAt: string;
   sessionId: string | null;
   sessionStartedAt?: string | null;
-}
-
-function getStatusLabel(status: string, t: (key: string) => string): string {
-  switch (status) {
-    case 'active':
-      return t('reservations.active');
-    case 'scheduled':
-      return t('reservations.scheduled');
-    case 'in_use':
-      return t('reservations.in_use');
-    case 'used':
-      return t('reservations.used');
-    case 'cancelled':
-      return t('reservations.cancelled');
-    case 'expired':
-      return t('reservations.expired');
-    default:
-      return status;
-  }
 }
 
 interface ReservationsTableProps {
@@ -228,8 +210,8 @@ export function ReservationsTable({
                   )}
                 </TableCell>
                 <TableCell data-testid="row-click-target">
-                  <Badge variant={reservationStatusVariant(r.status)}>
-                    {getStatusLabel(r.status, t as (key: string) => string)}
+                  <Badge variant={operatorTone('reservation', r.status)}>
+                    {reservationStatusLabel(r.status, t)}
                   </Badge>
                 </TableCell>
                 <TableCell className="whitespace-nowrap">

@@ -29,7 +29,13 @@ export function LegalDocument(): React.JSX.Element {
   const lang = toUiLanguage(i18n.language);
   const { key = '' } = useParams<{ key: string }>();
   const { companyName, companyLogo, branding } = useAuthBranding();
-  const { data, isLoading, isError, error, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['content', 'legal', key, lang],
     queryFn: () =>
       api.get<LegalDocumentContent>(`/v1/portal/content/${encodeURIComponent(key)}?lang=${lang}`),

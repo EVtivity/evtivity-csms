@@ -37,7 +37,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { api } from '@/lib/api';
 import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { SiteTimeZone } from '@/lib/site-timezone';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -196,7 +197,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
   const {
     data: response,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: [...fleetReservationsKey(fleetId), page, limit, listSort.params],
@@ -223,13 +224,9 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
       if (data.failed > 0) setCreateResult(data);
     },
     onError: (error) => {
-      const message =
-        error instanceof ApiError
-          ? ((error.body as Record<string, string> | null)?.error ?? error.message)
-          : error.message;
       toast({
         title: t('common.error'),
-        description: message,
+        description: getErrorMessage(error, t),
         variant: 'destructive',
       });
     },
@@ -248,13 +245,9 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
       });
     },
     onError: (error) => {
-      const message =
-        error instanceof ApiError
-          ? ((error.body as Record<string, string> | null)?.error ?? error.message)
-          : error.message;
       toast({
         title: t('common.error'),
-        description: message,
+        description: getErrorMessage(error, t),
         variant: 'destructive',
       });
     },
@@ -476,6 +469,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
           </DialogHeader>
 
           <form
+            noValidate
             className="grid gap-4"
             onSubmit={(e) => {
               e.preventDefault();

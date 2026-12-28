@@ -15,11 +15,10 @@ import { api } from '@/lib/api';
 import { ChargerHeading } from '@/components/ChargerHeading';
 import { PortCard, PortGrid } from '@/components/PortCard';
 import { formatDate } from '@/lib/utils';
-import { isStartable, portDisplayStatus } from '@/lib/connector-status';
+import { isStartable, portDisplayStatus, evseDisplayStatus } from '@evtivity/lib/charger-status';
 import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { EmptyState } from '@/components/ui/content-state';
-import { evseDisplayStatus } from '@evtivity/lib/evse-status';
 import { chargerUnitQuery } from '@/lib/station-units';
 
 interface ConnectorItem {

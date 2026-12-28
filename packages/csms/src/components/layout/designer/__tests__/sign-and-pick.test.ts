@@ -16,7 +16,10 @@ import { ENGLISH_SIGN_TEXTS } from '../../regions/us/site-layout-sign-faces';
 import { ROAD_SIGNS, defaultSignText, type RoadSignFace } from '../../regions/road-signs';
 import { buildElement, type BuilderScene } from '../builders';
 import { createPlanSymbols } from '../plan-symbols';
-import { screenPixels } from '../scene-api';
+import { signLines } from '../sign-text';
+import { pictured, screenPixels } from '../scene-api';
+import { paintRoadSign } from '../road-sign-faces';
+import { PALETTE, paletteElement } from '../palette-defaults';
 import { textsOf, withText } from '../shape-ops';
 
 /** The texts written on canvases since the last sign was built. */
@@ -160,6 +163,24 @@ describe('road signs', () => {
     );
   });
 
+  it('refuses a text too long for the sign and never cuts it', () => {
+    const typed = { id: 's', kind: 'road_sign', geometry: at, face: 'exit' } as DesignElement;
+    const standard = (): string => 'EXIT';
+    const longest = 'x'.repeat(textsOf(typed, standard)[0]?.max ?? 0);
+    expect(longest).toHaveLength(40);
+    expect(withText(typed, 'signText', longest, standard)).toMatchObject({ text: longest });
+    expect(withText(typed, 'signText', `${longest}x`, standard)).toBeNull();
+  });
+
+  it('breaks a long text into three lines of about the same length', () => {
+    expect(signLines('Deliveries Monday to Friday until 5 p.m.')).toEqual([
+      'Deliveries',
+      'Monday to Friday',
+      'until 5 p.m.',
+    ]);
+    expect(signLines('RESERVED PARKING')).toEqual(['RESERVED', 'PARKING']);
+  });
+
   it('picks the signs by country', () => {
     const of = (country: string | null): RoadSignSet => roadSignSet({ country });
     expect([of('Germany'), of('FR'), of('Nederland'), of('United Kingdom'), of('GB')]).toEqual([
@@ -271,6 +292,17 @@ describe('the plan symbol of an element', () => {
     const far = points({ id: 't', kind: 'tree', geometry: at }).map((p) => Math.hypot(p.x, p.z));
     expect(far.length).toBeGreaterThan(20);
     expect(Math.max(...far) - Math.min(...far)).toBeLessThan(0.01);
+  });
+
+  it('draws a sign on a wall, in front of it and as wide as its plate', () => {
+    const sign = { id: 'w', kind: 'wall_sign', text: 'EV', mountM: 2.1, geometry: at };
+    const box = new THREE.Box3().setFromPoints(points(sign));
+    expect(box.max.x - box.min.x).toBeCloseTo(0.457, 2);
+    expect(box.min.z).toBeCloseTo(0, 3);
+    expect(box.max.z).toBeCloseTo(0.2, 3);
+    // Turned to face +x (a wall sign faces its own +z).
+    const turned = points({ ...sign, geometry: { ...at, angleDeg: -90 } });
+    expect(Math.max(...turned.map((p) => p.x))).toBeCloseTo(0.2, 3);
   });
 
   it('draws a slanted fence along its line, not as the box round it', () => {
@@ -395,5 +427,51 @@ describe('the picture of a palette tile', () => {
     const out = Array.from(screenPixels(linear, 1, 2));
     expect(out.slice(0, 4)).toEqual([255, 255, 255, 128]);
     expect(out.slice(4)).toEqual([128, 128, 128, 255]);
+  });
+});
+
+describe('the green parking legend of the US', () => {
+  it('keeps the longest line inside its green frame', () => {
+    const widths: number[] = [];
+    let inside = 0;
+    const ctx = {
+      lineWidth: 0,
+      fillRect: () => undefined,
+      strokeRect(_x: number, _y: number, w: number) {
+        inside = w - this.lineWidth;
+      },
+      fillText: (_s: string, _x: number, _y: number, max: number) => widths.push(max),
+    };
+    paintRoadSign(
+      ctx as unknown as CanvasRenderingContext2D,
+      'us-permissive',
+      300,
+      450,
+      'ENTRANCE FOR EVERY CUSTOMER',
+    );
+    expect(widths.length).toBeGreaterThan(0);
+    for (const max of widths) expect(max).toBeLessThan(inside);
+  });
+});
+
+describe('tile pictures', () => {
+  it('shows a short piece of a thin line, everything else whole', () => {
+    const lengths = new Map(
+      Object.values(PALETTE)
+        .flat()
+        .flatMap((t) => {
+          const e = paletteElement(t, { x: 0, z: 0 }, 'p', 'Label');
+          const shown = pictured(e);
+          if (shown === e || shown.geometry.type !== 'polyline') return [];
+          const [a, b] = shown.geometry.points;
+          return a == null || b == null ? [] : [[t.key, Math.hypot(b.x - a.x, b.z - a.z)] as const];
+        }),
+    );
+    expect(Object.fromEntries(lengths)).toEqual({
+      wall: 3,
+      fence: 3,
+      'fence:chain_link': 3,
+      curb: 1,
+    });
   });
 });

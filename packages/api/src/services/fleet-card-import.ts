@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { storedTokenValue } from '@evtivity/lib/rfid-card-number';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db, drivers, fleetDrivers } from '@evtivity/database';
 import { ValidationError } from '@evtivity/lib';
@@ -179,11 +180,11 @@ export async function importFleetCards(
   const result: FleetCardImportResult = { created: 0, refused: [] };
   for (const { cells, line } of dataRows) {
     try {
-      const idToken = cellOf(cells, 'idToken');
-      if (idToken === '') throw new RowRefusal('idToken', 'missing');
-      if (idToken.length > 255) throw new RowRefusal('idToken', 'invalid');
       const typeCell = cellOf(cells, 'tokenType');
       const tokenType = typeCell === '' ? 'ISO14443' : typeCell;
+      const idToken = storedTokenValue(cellOf(cells, 'idToken'), tokenType);
+      if (idToken === '') throw new RowRefusal('idToken', 'missing');
+      if (idToken.length > 255) throw new RowRefusal('idToken', 'invalid');
       if (!(PORTAL_ID_TOKEN_TYPES as readonly string[]).includes(tokenType)) {
         throw new RowRefusal('tokenType', 'invalid');
       }

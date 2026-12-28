@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { TreeNodeIcon } from './TreeNodeIcon';
@@ -12,6 +13,8 @@ import { isTransformerNode, type TransformerItem } from './load-management-types
 import { EmptyState } from '@/components/ui/content-state';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { matchesSearch as matches } from './tree-search';
+import { stationUnitsQuery } from './use-station-units';
 
 interface UnmanagedLoad {
   id: number;
@@ -127,10 +130,25 @@ export function PanelTree({
     document.getElementById(`lm-station-${focusStationId}`)?.scrollIntoView({ block: 'center' });
   }, [focusStationId]);
 
+  const filtering = filter.trim() !== '';
   const assignedIds = getAssignedStationIds(hierarchy);
-  const stationsNotOnCircuit = stations
-    .filter((s) => !assignedIds.has(s.id))
-    .filter((s) => matches(filter, s.stationId));
+  const allNotOnCircuit = stations.filter((s) => !assignedIds.has(s.id));
+  const stationsNotOnCircuit = allNotOnCircuit.filter((s) => matches(filter, s.stationId));
+  // The search also finds a station by the name of one of its units.
+  const unitStations = stations.filter((s) => s.usesUnits === true && assignedIds.has(s.id));
+  const unitQueries = useQueries({
+    queries: unitStations.map((s) => ({ ...stationUnitsQuery(siteId, s.id), enabled: filtering })),
+  });
+  const search: TreeSearch = {
+    filter,
+    unitNames: new Map(
+      unitStations.map((s, i): [string, string[] | null] => {
+        const query = unitQueries[i];
+        const loading = query?.isPending !== false;
+        return [s.id, loading ? null : (query.data?.units ?? []).map((u) => u.name)];
+      }),
+    ),
+  };
   const inTree = treeTransformerIds(hierarchy);
   const unlinkedTransformers = transformers
     .filter((tx) => !inTree.has(tx.id))
@@ -142,8 +160,12 @@ export function PanelTree({
     focusStationId,
     transformers,
     stations,
-    filter,
+    search,
   };
+  const nothingFound =
+    filtering &&
+    unlinkedTransformers.length === 0 &&
+    !hierarchy.some((node) => nodeMatches(search, node));
 
   return (
     <div className="min-w-0 space-y-4">
@@ -167,7 +189,13 @@ export function PanelTree({
         <div className="min-w-0" data-testid="stations-not-on-circuit">
           {stationsNotOnCircuit.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">
-              {t('loadManagement.stationsNotOnCircuitEmpty')}
+              {t(
+                stations.length === 0
+                  ? 'sites.noStationsAtSite'
+                  : allNotOnCircuit.length === 0
+                    ? 'loadManagement.stationsNotOnCircuitEmpty'
+                    : 'loadManagement.noSearchMatches',
+              )}
             </p>
           ) : (
             <div className="space-y-1">
@@ -209,6 +237,10 @@ export function PanelTree({
 
       {view === 'onCircuit' && hierarchy.length === 0 && (
         <EmptyState>{t('loadManagement.noPanels')}</EmptyState>
+      )}
+
+      {view === 'onCircuit' && hierarchy.length > 0 && nothingFound && (
+        <EmptyState>{t('loadManagement.noSearchMatches')}</EmptyState>
       )}
 
       {view === 'onCircuit' && unlinkedTransformers.length > 0 && (
@@ -253,40 +285,41 @@ interface TreeContext {
   focusStationId: string | null;
   transformers: TransformerItem[];
   stations: StationStatus[];
+  search: TreeSearch;
+}
+
+/** The search text and the unit names of each station with units, null while they load. */
+interface TreeSearch {
   filter: string;
+  unitNames: ReadonlyMap<string, readonly string[] | null>;
 }
 
-/** A text matches the search filter; an empty filter matches everything. */
-function matches(filter: string, text: string): boolean {
-  return filter.trim() === '' || text.toLowerCase().includes(filter.trim().toLowerCase());
+/** What a found node passes on: everything below it stays, so nothing filters there. */
+function below(ctx: TreeContext, name: string): TreeContext {
+  return matches(ctx.search.filter, name) ? { ...ctx, search: { ...ctx.search, filter: '' } } : ctx;
 }
 
-function loadMatches(filter: string, load: UnmanagedLoad): boolean {
-  return matches(filter, load.name);
+function loadMatches(search: TreeSearch, load: UnmanagedLoad): boolean {
+  return matches(search.filter, load.name);
 }
 
 /** A node or circuit shows during a search when its own name or a child matches. */
-function circuitMatches(
-  filter: string,
-  circuit: CircuitStatus,
-  stations: StationStatus[],
-): boolean {
-  if (matches(filter, circuit.name)) return true;
-  if (circuit.unmanagedLoads.some((load) => loadMatches(filter, load))) return true;
-  // A station with units may hold a matching unit name; the unit rows filter
-  // themselves inside CircuitStationTable.
-  return circuit.stations.some(
-    (station) =>
-      matches(filter, station.stationId) ||
-      stations.find((s) => s.id === station.id)?.usesUnits === true,
-  );
+function circuitMatches(search: TreeSearch, circuit: CircuitStatus): boolean {
+  if (matches(search.filter, circuit.name)) return true;
+  if (circuit.unmanagedLoads.some((load) => loadMatches(search, load))) return true;
+  return circuit.stations.some((station) => {
+    if (matches(search.filter, station.stationId)) return true;
+    const units = search.unitNames.get(station.id);
+    // While the units load, one of them may still match.
+    return units === null || units?.some((name) => matches(search.filter, name)) === true;
+  });
 }
 
-function nodeMatches(filter: string, node: PanelStatus, stations: StationStatus[]): boolean {
-  if (matches(filter, node.name)) return true;
-  if (node.circuits.some((circuit) => circuitMatches(filter, circuit, stations))) return true;
-  if (node.unmanagedLoads.some((load) => loadMatches(filter, load))) return true;
-  return node.childPanels.some((child) => nodeMatches(filter, child, stations));
+function nodeMatches(search: TreeSearch, node: PanelStatus): boolean {
+  if (matches(search.filter, node.name)) return true;
+  if (node.circuits.some((circuit) => circuitMatches(search, circuit))) return true;
+  if (node.unmanagedLoads.some((load) => loadMatches(search, load))) return true;
+  return node.childPanels.some((child) => nodeMatches(search, child));
 }
 
 function TreeNodeView({ ctx, node }: { ctx: TreeContext; node: PanelStatus }): React.JSX.Element {
@@ -355,8 +388,9 @@ function TransformerNode({
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(true);
   const selected = ctx.selection?.kind === 'transformer' && ctx.selection.id === node.id;
-  const filtering = ctx.filter.trim() !== '';
-  if (filtering && !nodeMatches(ctx.filter, node, ctx.stations)) return <></>;
+  const filtering = ctx.search.filter.trim() !== '';
+  if (filtering && !nodeMatches(ctx.search, node)) return <></>;
+  const childCtx = below(ctx, node.name);
 
   return (
     <div data-testid={`transformer-node-${node.id}`}>
@@ -370,7 +404,7 @@ function TransformerNode({
           setExpanded(!expanded);
         }}
         render={() => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+          <span className="flex min-w-0 items-center gap-2 text-sm">
             <TreeNodeIcon kind="transformer" />
             <span className="min-w-0 truncate font-medium">{node.name}</span>
           </span>
@@ -379,7 +413,7 @@ function TransformerNode({
       {(expanded || filtering) && node.childPanels.length > 0 && (
         <div className="ml-4">
           {node.childPanels.map((child) => (
-            <TreeNodeView key={child.id} ctx={ctx} node={child} />
+            <TreeNodeView key={child.id} ctx={childCtx} node={child} />
           ))}
         </div>
       )}
@@ -392,8 +426,9 @@ function PanelNode({ ctx, panel }: { ctx: TreeContext; panel: PanelStatus }): Re
   const selected = ctx.selection?.kind === 'panel' && ctx.selection.id === panel.id;
   const hasChildren =
     panel.circuits.length > 0 || panel.childPanels.length > 0 || panel.unmanagedLoads.length > 0;
-  const filtering = ctx.filter.trim() !== '';
-  if (filtering && !nodeMatches(ctx.filter, panel, ctx.stations)) return <></>;
+  const filtering = ctx.search.filter.trim() !== '';
+  if (filtering && !nodeMatches(ctx.search, panel)) return <></>;
+  const childCtx = below(ctx, panel.name);
 
   return (
     <div>
@@ -407,7 +442,7 @@ function PanelNode({ ctx, panel }: { ctx: TreeContext; panel: PanelStatus }): Re
           setExpanded(!expanded);
         }}
         render={() => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+          <span className="flex min-w-0 items-center gap-2 text-sm">
             <TreeNodeIcon kind="panel" />
             <span className="min-w-0 truncate">{panel.name}</span>
           </span>
@@ -416,13 +451,13 @@ function PanelNode({ ctx, panel }: { ctx: TreeContext; panel: PanelStatus }): Re
       {(expanded || filtering) && hasChildren && (
         <div className="ml-4">
           {panel.circuits.map((circuit) => (
-            <CircuitNode key={circuit.id} ctx={ctx} circuit={circuit} />
+            <CircuitNode key={circuit.id} ctx={childCtx} circuit={circuit} />
           ))}
           {panel.unmanagedLoads.map((load) => (
-            <UnmanagedLoadItem key={load.id} ctx={ctx} load={load} />
+            <UnmanagedLoadItem key={load.id} ctx={childCtx} load={load} />
           ))}
           {panel.childPanels.map((child) => (
-            <TreeNodeView key={child.id} ctx={ctx} node={child} />
+            <TreeNodeView key={child.id} ctx={childCtx} node={child} />
           ))}
         </div>
       )}
@@ -441,14 +476,13 @@ function CircuitNode({
   const [expanded, setExpanded] = useState(true);
   const selected = ctx.selection?.kind === 'circuit' && ctx.selection.id === circuit.id;
   const hasChildren = circuit.stations.length > 0 || circuit.unmanagedLoads.length > 0;
-  const filtering = ctx.filter.trim() !== '';
+  const filtering = ctx.search.filter.trim() !== '';
   const mergedStations = circuit.stations.map((station) => ({
     ...station,
     ...ctx.stations.find((s) => s.id === station.id),
   }));
-  if (filtering && !circuitMatches(ctx.filter, circuit, ctx.stations)) {
-    return <></>;
-  }
+  if (filtering && !circuitMatches(ctx.search, circuit)) return <></>;
+  const childCtx = below(ctx, circuit.name);
 
   return (
     <div>
@@ -494,14 +528,14 @@ function CircuitNode({
             <CircuitStationTable
               siteId={ctx.siteId}
               stations={mergedStations}
-              filter={ctx.filter}
+              filter={childCtx.search.filter}
               selectedId={ctx.selection?.kind === 'station' ? ctx.selection.id : null}
               selectedUnitId={ctx.selection?.kind === 'unit' ? ctx.selection.id : null}
               onSelect={ctx.onSelect}
             />
           )}
           {circuit.unmanagedLoads.map((load) => (
-            <UnmanagedLoadItem key={load.id} ctx={ctx} load={load} />
+            <UnmanagedLoadItem key={load.id} ctx={childCtx} load={load} />
           ))}
         </div>
       )}
@@ -517,18 +551,22 @@ function UnmanagedLoadItem({
   load: UnmanagedLoad;
 }): React.JSX.Element {
   const selected = ctx.selection?.kind === 'unmanaged' && ctx.selection.id === String(load.id);
-  if (!matches(ctx.filter, load.name)) return <></>;
+  if (!loadMatches(ctx.search, load)) return <></>;
   return (
-    <div>
+    <div
+      className={`flex w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
+        selected ? 'bg-accent' : 'hover:bg-muted'
+      }`}
+    >
+      {/* The place of the chevron, so the icon lines up with the rows beside it. */}
+      <span className="w-5 shrink-0" aria-hidden="true" />
       <button
         type="button"
         onClick={() => {
           ctx.onSelect({ kind: 'unmanaged', id: String(load.id) });
         }}
         aria-current={selected ? 'true' : undefined}
-        className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
-          selected ? 'bg-accent' : 'hover:bg-muted'
-        }`}
+        className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
         <TreeNodeIcon kind="unmanaged" />
         <span className="min-w-0 truncate">{load.name}</span>

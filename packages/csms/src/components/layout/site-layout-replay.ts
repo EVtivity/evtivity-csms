@@ -6,6 +6,13 @@
 // stations of a moment, so the 2D and 3D views draw a replayed moment exactly
 // like a live one. No three.js here.
 
+import {
+  PLUGGED_IN_STATUSES,
+  isStatusIn,
+  parseConnectorStatus,
+} from '@evtivity/lib/charger-status';
+import type { LayoutTerminal } from './layout-terminals';
+import type { HierarchyLinkNode } from './site-layout-links';
 import type { LayoutSession, LayoutSessionDriver, LayoutStation } from './StationCard';
 
 export interface ReplayConnector {
@@ -55,21 +62,11 @@ export const REPLAY_BUCKET_MS = 5 * 60_000;
 export const REPLAY_SPEEDS = [5, 15, 60] as const;
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
 
-/** Connector statuses that mean a car is plugged in, as the layout reply names them. */
-const PLUGGED = new Set([
-  'occupied',
-  'charging',
-  'preparing',
-  'finishing',
-  'suspendedev',
-  'suspendedevse',
-]);
-
 /** A connector status of the replay (OCPP or stored spelling) in the layout's lowercase form. */
 export function normalizeConnectorStatus(status: string | null): string {
   if (status == null) return 'unknown';
-  const s = status.toLowerCase();
-  return PLUGGED.has(s) ? 'occupied' : s;
+  const known = parseConnectorStatus(status);
+  return isStatusIn(PLUGGED_IN_STATUSES, known) ? 'occupied' : (known ?? status.toLowerCase());
 }
 
 function lastBefore<T extends { at: string }>(changes: readonly T[], at: number): T | null {
@@ -141,14 +138,25 @@ export interface ReplayFrame {
   power: Map<string, { currentDrawKw: number; allocatedLimitKw: number | null }>;
 }
 
+/** What the live layout says of now, which the replay does not know for its day. */
+const NOT_REPLAYED = {
+  displayMessage: null,
+  screenMessage: null,
+  priceDisplay: null,
+  signal: null,
+  inMaintenance: false,
+  reservation: null,
+  maintenanceWindow: null,
+} satisfies Partial<LayoutStation>;
+
 /**
  * The layout at moment `at` (ms) of a replayed day: each station's online
  * state, connector statuses, a session's energy so far and its power draw.
  * Stations the replay does not cover keep their layout but show offline.
  * The session carries the car and driver the replay returned (as live, by
  * permission) and plugs in at the EVSE it ran on, so a dual-port pedestal
- * shows the car at the right port. Live-only data (display message,
- * maintenance, running cost) is left out. `now` ends sessions still open on
+ * shows the car at the right port. Live-only data (`NOT_REPLAYED`,
+ * the running cost) is left out. `now` ends sessions still open on
  * today's replay.
  */
 export function replayFrame(
@@ -165,9 +173,8 @@ export function replayFrame(
     if (r == null) {
       return {
         ...station,
+        ...NOT_REPLAYED,
         isOnline: false,
-        displayMessage: null,
-        inMaintenance: false,
         session: null,
       };
     }
@@ -265,16 +272,38 @@ export function replayFrame(
     });
     return {
       ...station,
+      ...NOT_REPLAYED,
       status,
       statusReason: null,
       isOnline: online,
-      inMaintenance: false,
-      displayMessage: null,
       session: session != null ? replayLayoutSession(session) : null,
       evses,
     };
   });
   return { stations: frame, power };
+}
+
+/** The hierarchy without what flows now: no supply of batteries and solar, no fixed load. */
+export function withoutLiveSupply(nodes: readonly HierarchyLinkNode[]): HierarchyLinkNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    ownFixedKw: 0,
+    circuits: node.circuits.map((circuit) => ({ ...circuit, unmanagedLoads: [] })),
+    energyAssets: node.energyAssets?.map((asset) => ({
+      ...asset,
+      supply: { state: 'none' as const, creditKw: 0 },
+    })),
+    childPanels: withoutLiveSupply(node.childPanels),
+  }));
+}
+
+/** The payment terminals without their state of now. */
+export function withoutTerminalState(
+  terminals: ReadonlyMap<string, readonly LayoutTerminal[]>,
+): Map<string, LayoutTerminal[]> {
+  return new Map(
+    [...terminals].map(([id, list]) => [id, list.map((t) => ({ ...t, online: null }))]),
+  );
 }
 
 /** The moment of `minute` (0 to 1439) into a replayed day. */

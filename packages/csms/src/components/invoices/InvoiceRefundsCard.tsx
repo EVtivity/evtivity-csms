@@ -46,7 +46,11 @@ export function InvoiceRefundsCard({
   timezone: string;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
-  const { data, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['invoices', invoiceId, 'refunds'],
     queryFn: () => api.get<InvoiceRefundRow[]>(`/v1/invoices/${invoiceId}/refunds`),
   });

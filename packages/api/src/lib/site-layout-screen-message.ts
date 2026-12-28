@@ -6,6 +6,7 @@
 // state (while station messages are on), else a welcome with the company name.
 // The text is rendered in the viewer's language, not the station's.
 
+import { CABLE_ONLY_STATUSES, SUSPENDED_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { eq, inArray } from 'drizzle-orm';
 import {
   db,
@@ -20,8 +21,8 @@ import {
   getStationMessageBrandLine,
   getStationMessagePricingFormat,
   isStationMessageEnabled,
-  loadStationEvseKinds,
-  resolveStationDisplayPricing,
+  loadStationsEvseKinds,
+  resolveStationsDisplayPricing,
 } from '@evtivity/database';
 import type { StationDisplayPricing } from '@evtivity/database';
 import { chargingKindsOf } from '@evtivity/lib/tariff-scope';
@@ -91,7 +92,6 @@ const TRANSACTION_STATES: ReadonlySet<ScreenState> = new Set([
   'suspended',
   'discharging',
 ]);
-const OCCUPIED_STATUSES = new Set(['occupied', 'preparing', 'ev_connected', 'finishing']);
 
 /**
  * The station message template a station shows now, by the push rules: a
@@ -108,13 +108,14 @@ export function screenTemplateState(
   const statuses = s.connectorStatuses;
   if (s.hasActiveSession) {
     if (statuses.includes('charging')) return 'charging';
-    if (statuses.includes('suspended_ev') || statuses.includes('suspended_evse')) {
+    if (statuses.some((c) => isStatusIn(SUSPENDED_STATUSES, c))) {
       return 'suspended';
     }
     if (statuses.includes('discharging')) return 'discharging';
   }
   if (statuses.includes('reserved')) return 'reserved';
-  if (!s.hasActiveSession && statuses.some((c) => OCCUPIED_STATUSES.has(c))) return 'occupied';
+  if (!s.hasActiveSession && statuses.some((c) => isStatusIn(CABLE_ONLY_STATUSES, c)))
+    return 'occupied';
   return 'available';
 }
 
@@ -163,37 +164,31 @@ export async function layoutIdleTariffs(
   // The charging kinds are part of the key: a station's idle screen shows its
   // only kind's price, the price AC and DC agree on, else both (AC and DC
   // tariffs).
-  const kindsOf = new Map(
-    await Promise.all(
-      stationIds.map(
-        async (id) =>
-          [id, chargingKindsOf([...(await loadStationEvseKinds(client, id)).values()])] as const,
-      ),
-    ),
-  );
+  const evseKinds = await loadStationsEvseKinds(client, stationIds);
   const byKey = new Map<string, string[]>();
   for (const id of stationIds) {
-    const key = `${groupOf.get(id) ?? ''}|${(kindsOf.get(id) ?? []).join(',')}`;
+    const key = `${groupOf.get(id) ?? ''}|${chargingKindsOf([...(evseKinds.get(id)?.values() ?? [])]).join(',')}`;
     const list = byKey.get(key) ?? [];
     list.push(id);
     byKey.set(key, list);
   }
-  await Promise.all(
-    [...byKey.values()].map(async (ids) => {
-      const first = ids[0];
-      if (first == null) return;
-      let pricing: StationDisplayPricing = { tariff: null, byKind: null };
-      try {
-        pricing = await resolveStationDisplayPricing(client, first);
-      } catch (err: unknown) {
-        log.warn(
-          { err, stationId: first },
-          'Screen message tariff lookup failed, showing no prices',
-        );
-      }
-      for (const id of ids) result.set(id, pricing);
-    }),
-  );
+  const groups = [...byKey.values()];
+  let pricing = new Map<string, StationDisplayPricing>();
+  try {
+    pricing = await resolveStationsDisplayPricing(
+      client,
+      groups.flatMap((ids) => ids.slice(0, 1)),
+    );
+  } catch (err: unknown) {
+    log.warn(
+      { err, stationIds: groups.map((ids) => ids[0]) },
+      'Screen message tariff lookup failed, showing no prices',
+    );
+  }
+  for (const ids of groups) {
+    const shown = pricing.get(ids[0] ?? '') ?? { tariff: null, byKind: null };
+    for (const id of ids) result.set(id, shown);
+  }
   return result;
 }
 

@@ -111,6 +111,7 @@ interface Station {
   siteHoursOfOperation: string | null;
   siteTimezone: string | null;
   siteFreeVendEnabled: boolean;
+  underMaintenance?: boolean;
   dataPlan: DataPlan | null;
   effectiveDataPlan: DataPlan;
   dataPlanSource: DataPlanSource;
@@ -180,7 +181,7 @@ export function StationDetail(): React.JSX.Element {
   const {
     data: connectorsData,
     isLoading: connectorsLoading,
-    isError: connectorsError,
+    isLoadingError: connectorsError,
     refetch: refetchConnectors,
   } = useQuery({
     queryKey: ['stations', id, 'connectors'],
@@ -191,7 +192,7 @@ export function StationDetail(): React.JSX.Element {
   const {
     data: units,
     isLoading: unitsLoading,
-    isError: unitsError,
+    isLoadingError: unitsError,
     refetch: refetchUnits,
   } = useQuery({
     queryKey: ['stations', id, 'units'],
@@ -369,7 +370,11 @@ export function StationDetail(): React.JSX.Element {
           }
           description={
             availabilityConfirm === 'available'
-              ? t('stations.enableStationDescription')
+              ? t(
+                  station.underMaintenance === true
+                    ? 'stations.enableStationInMaintenance'
+                    : 'stations.enableStationDescription',
+                )
               : t('stations.disableStationDescription')
           }
           confirmLabel={
@@ -512,7 +517,7 @@ export function StationDetail(): React.JSX.Element {
               data={connectorsData}
               isLoading={connectorsLoading || unitsLoading}
               isError={connectorsError}
-              unitsError={unitsError && units == null}
+              unitsError={unitsError}
               onRetry={() => {
                 void refetchConnectors();
                 void refetchUnits();

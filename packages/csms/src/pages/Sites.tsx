@@ -3,8 +3,12 @@
 
 import { useState, useRef } from 'react';
 import { ListPageHeader } from '@/components/ui/list-page-header';
-import { API_BASE_URL } from '@/lib/config';
-import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
+import {
+  SITE_IMPORT_COLUMNS,
+  type SiteImportColumn,
+  type SiteImportProblem,
+} from '@evtivity/lib/site-import';
+import { csvTableProblem, readCsvTable } from '@/lib/csv-parse';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,16 +33,18 @@ import { ListFilterBar } from '@/components/FilterBar';
 import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { api, ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
+import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { formatNumber } from '@/lib/formatting';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
-import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 
 interface Site {
   id: string;
@@ -52,7 +58,7 @@ interface Site {
   loadManagementEnabled: boolean;
   underMaintenance: boolean;
   aiInsightsSuppressed?: boolean;
-  maxPowerKw: string | null;
+  maxPowerKw: number | null;
   totalDrawKw: string;
   createdAt: string;
 }
@@ -66,11 +72,13 @@ interface ImportResult {
   evsesUpdated: number;
   connectorsCreated: number;
   connectorsUpdated: number;
-  errors: string[];
+  problems: SiteImportProblem[];
 }
 
 /** The sort keys of `GET /v1/sites` (`siteListSort` in the API, `lib/sorts/site-list-sort.ts`). */
 const SITE_SORT_KEYS = ['name', 'location', 'stationCount', 'loadManagement', 'createdAt'] as const;
+
+const FILTER_KEYS = ['location', 'loadManagement', 'aiInsights'] as const;
 
 export function Sites(): React.JSX.Element {
   const timezone = useUserTimezone();
@@ -85,9 +93,7 @@ export function Sites(): React.JSX.Element {
   const [importRows, setImportRows] = useState<Record<string, unknown>[]>([]);
   const [importFilename, setImportFilename] = useState('');
   const [updateExisting, setUpdateExisting] = useState(false);
-  const [locationFilter, setLocationFilter] = useState('');
-  const [loadManagementFilter, setLoadManagementFilter] = useState('');
-  const [aiInsightsFilter, setAiInsightsFilter] = useState('');
+  const urlFilters = useUrlFilters(FILTER_KEYS);
 
   const { data: filterOptions } = useQuery({
     queryKey: ['sites-filter-options'],
@@ -95,7 +101,9 @@ export function Sites(): React.JSX.Element {
       api.get<{ locations: { city: string; state: string }[] }>('/v1/sites/filter-options'),
   });
 
-  const [locationCity, locationState] = locationFilter ? locationFilter.split('|') : ['', ''];
+  const [locationCity, locationState] = urlFilters.values.location
+    ? urlFilters.values.location.split('|')
+    : ['', ''];
   const listSort = useListSort(SITE_SORT_KEYS);
 
   const listSearch = useUrlSearch();
@@ -103,6 +111,8 @@ export function Sites(): React.JSX.Element {
     total: listTotal,
     data: sites,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -114,8 +124,8 @@ export function Sites(): React.JSX.Element {
     {
       city: locationCity ?? '',
       state: locationState ?? '',
-      loadManagement: loadManagementFilter,
-      aiInsights: aiInsightsFilter,
+      loadManagement: urlFilters.values.loadManagement,
+      aiInsights: urlFilters.values.aiInsights,
       ...listSort.params,
     },
     { search: listSearch },
@@ -130,44 +140,27 @@ export function Sites(): React.JSX.Element {
     },
   });
 
+  function downloadCsv(path: string, filename: string): void {
+    downloadApiFile(path, filename).catch((err: unknown) => {
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+    });
+  }
+
   function handleExport(): void {
     // The export applies the same filters as the list on screen.
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (locationCity) params.set('city', locationCity);
     if (locationState) params.set('state', locationState);
-    if (loadManagementFilter) params.set('loadManagement', loadManagementFilter);
-    if (aiInsightsFilter) params.set('aiInsights', aiInsightsFilter);
+    if (urlFilters.values.loadManagement)
+      params.set('loadManagement', urlFilters.values.loadManagement);
+    if (urlFilters.values.aiInsights) params.set('aiInsights', urlFilters.values.aiInsights);
     const query = params.toString();
-    const url = `${API_BASE_URL}/v1/sites/export${query ? `?${query}` : ''}`;
-    void fetch(url, { credentials: 'include' })
-      .then(async (res) => {
-        if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-        return res.blob();
-      })
-      .then((blob) => {
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'sites.csv';
-        link.click();
-        URL.revokeObjectURL(link.href);
-      })
-      .catch((err: unknown) => {
-        toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-      });
+    downloadCsv(`/v1/sites/export${query ? `?${query}` : ''}`, 'sites.csv');
   }
 
   function handleDownloadTemplate(): void {
-    const url = `${API_BASE_URL}/v1/sites/export/template`;
-    void fetch(url, { credentials: 'include' })
-      .then((res) => res.blob())
-      .then((blob) => {
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'sites-template.csv';
-        link.click();
-        URL.revokeObjectURL(link.href);
-      });
+    downloadCsv('/v1/sites/export/template', 'sites-template.csv');
   }
 
   function handleImportFile(e: React.ChangeEvent<HTMLInputElement>): void {
@@ -176,34 +169,20 @@ export function Sites(): React.JSX.Element {
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = readCsvText(event.target?.result as string);
-      const lines = text.trim().split('\n');
-      const header = lines[0];
-      if (!header) return;
-
-      const columns = parseCsvLine(header);
-      const rows = lines.slice(1).map((line) => {
-        const parts = parseCsvLine(line);
-        const row: Record<string, unknown> = {};
-        row['siteName'] = parts[columns.indexOf('siteName')] ?? '';
-        row['stationId'] = parts[columns.indexOf('stationId')] || undefined;
-        row['stationModel'] = parts[columns.indexOf('stationModel')] || undefined;
-        row['stationSerialNumber'] = parts[columns.indexOf('stationSerialNumber')] || undefined;
-        row['stationStatus'] = parts[columns.indexOf('stationStatus')] || undefined;
-        const evseIdStr = parts[columns.indexOf('evseId')];
-        row['evseId'] = evseIdStr ? Number(evseIdStr) : undefined;
-        const connectorIdStr = parts[columns.indexOf('connectorId')];
-        row['connectorId'] = connectorIdStr ? Number(connectorIdStr) : undefined;
-        row['connectorType'] = parts[columns.indexOf('connectorType')] || undefined;
-        const maxPowerStr = parts[columns.indexOf('maxPowerKw')];
-        row['maxPowerKw'] = maxPowerStr ? Number(maxPowerStr) : undefined;
-        const maxCurrentStr = parts[columns.indexOf('maxCurrentAmps')];
-        row['maxCurrentAmps'] = maxCurrentStr ? Number(maxCurrentStr) : undefined;
-        row['stationVendor'] = parts[columns.indexOf('stationVendor')] || undefined;
-        // true or false; the server refuses any other value for the row.
-        row['stationUsesUnits'] = parts[columns.indexOf('stationUsesUnits')]?.trim() || undefined;
-        return row;
-      });
+      const table = readCsvTable(event.target?.result as string);
+      const problem = csvTableProblem(table, 'siteName');
+      if (problem != null) {
+        toast({
+          title: t(problem, { filename: file.name, column: 'siteName' }),
+          variant: 'destructive',
+        });
+        return;
+      }
+      // The API checks every cell and names a wrong one with its row.
+      const names = Object.keys(SITE_IMPORT_COLUMNS) as SiteImportColumn[];
+      const rows = table.rows.map((row) =>
+        Object.fromEntries(names.map((name) => [name, row[name] || undefined])),
+      );
 
       setImportRows(rows);
       setImportFilename(file.name);
@@ -300,7 +279,12 @@ export function Sites(): React.JSX.Element {
               ? [t('sites.connectorsUpdated', { count: importMutation.data.connectorsUpdated })]
               : []),
           ]}
-          errors={importMutation.data.errors}
+          errors={importMutation.data.problems.map((problem) => {
+            const text = t(`sites.importProblems.${problem.reason}`, { ...problem });
+            return problem.row == null
+              ? text
+              : t('sites.importRow', { row: problem.row, problem: text });
+          })}
         />
       )}
 
@@ -319,9 +303,9 @@ export function Sites(): React.JSX.Element {
             <FormField id="field-sites-location" label={t('sites.location')} as="custom">
               <Select
                 aria-label={t('sites.location')}
-                value={locationFilter}
+                value={urlFilters.values.location}
                 onChange={(e) => {
-                  setLocationFilter(e.target.value);
+                  urlFilters.set({ location: e.target.value });
                   setPage(1);
                 }}
               >
@@ -340,9 +324,9 @@ export function Sites(): React.JSX.Element {
             >
               <Select
                 aria-label={t('sites.loadManagementFilter')}
-                value={loadManagementFilter}
+                value={urlFilters.values.loadManagement}
                 onChange={(e) => {
-                  setLoadManagementFilter(e.target.value);
+                  urlFilters.set({ loadManagement: e.target.value });
                   setPage(1);
                 }}
               >
@@ -358,9 +342,9 @@ export function Sites(): React.JSX.Element {
             >
               <Select
                 aria-label={t('sites.aiInsights.label')}
-                value={aiInsightsFilter}
+                value={urlFilters.values.aiInsights}
                 onChange={(e) => {
-                  setAiInsightsFilter(e.target.value);
+                  urlFilters.set({ aiInsights: e.target.value });
                   setPage(1);
                 }}
               >
@@ -372,9 +356,9 @@ export function Sites(): React.JSX.Element {
           </>
         );
         const activeFilterCount =
-          (locationFilter !== '' ? 1 : 0) +
-          (loadManagementFilter !== '' ? 1 : 0) +
-          (aiInsightsFilter !== '' ? 1 : 0);
+          (urlFilters.values.location !== '' ? 1 : 0) +
+          (urlFilters.values.loadManagement !== '' ? 1 : 0) +
+          (urlFilters.values.aiInsights !== '' ? 1 : 0);
         return (
           <Card>
             <CardContent className="p-4">
@@ -384,9 +368,7 @@ export function Sites(): React.JSX.Element {
                 filters={filters}
                 activeCount={activeFilterCount}
                 onClearAll={() => {
-                  setLocationFilter('');
-                  setLoadManagementFilter('');
-                  setAiInsightsFilter('');
+                  urlFilters.clear();
                   setPage(1);
                 }}
                 gridClassName="md:grid-cols-4"
@@ -425,6 +407,11 @@ export function Sites(): React.JSX.Element {
                   <LoadingState />
                 </TableStateRow>
               )}
+              {isError && (
+                <TableStateRow colSpan={6}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
+              )}
               {sites?.map((site) => (
                 <TableRow
                   key={site.id}
@@ -456,9 +443,9 @@ export function Sites(): React.JSX.Element {
                       <span className="font-medium">
                         {formatNumber(Number(site.totalDrawKw), 1)} kW
                       </span>
-                      {site.maxPowerKw != null && Number(site.maxPowerKw) > 0 && (
+                      {site.maxPowerKw != null && site.maxPowerKw > 0 && (
                         <span className="text-muted-foreground">
-                          / {Number(site.maxPowerKw)} kW
+                          / {formatNumber(site.maxPowerKw, 1)} kW
                         </span>
                       )}
                     </span>

@@ -36,6 +36,7 @@ const fee = {
   preAuthAmountCents: null,
   capturedAmountCents: 1190,
   refundedAmountCents: 0,
+  refundableCents: 1190,
   failureReason: null,
   pendingOperation: null,
   providerRefunds: [],

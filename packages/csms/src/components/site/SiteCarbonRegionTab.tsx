@@ -46,7 +46,7 @@ export function SiteCarbonRegionTab({ site, siteId }: SiteCarbonRegionTabProps):
   const {
     data: carbonFactors,
     isLoading: factorsLoading,
-    isError: factorsError,
+    isLoadingError: factorsError,
     refetch: refetchFactors,
   } = useQuery({
     queryKey: ['carbon-factors'],

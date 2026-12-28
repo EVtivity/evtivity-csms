@@ -140,7 +140,12 @@ export function FleetCardHistoryDialog({
   const { page, setPage, pageSize, pageCount } = useListPage();
   const query = new URLSearchParams({ page: String(page), limit: String(pageSize) });
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['fleets', fleetId, 'cards', card.id, 'history', page, pageSize],
     queryFn: () =>
       api.get<{ data: FleetCardHistoryEntry[]; total: number }>(

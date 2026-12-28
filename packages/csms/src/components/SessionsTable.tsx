@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorSessionTone } from '@evtivity/lib/record-status';
+import { operatorSessionLabel } from '@/lib/session-status-label';
 import { memo } from 'react';
 import { useNavigate } from 'react-router';
 import { useCanOpenPath } from '@/navigation/route-access';
@@ -18,7 +20,6 @@ import {
 } from '@/components/ui/table';
 import { formatDuration, formatNumber, formatCents } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
-import { sessionStatusVariant } from '@/lib/status-variants';
 import type { ColumnMeta, ColumnVisibility } from '@/lib/column-visibility';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
@@ -398,15 +399,8 @@ export const SessionsTable = memo(function SessionsTable({
                 )}
                 {isVisible('status') && (
                   <TableCell data-testid="row-click-target">
-                    <Badge
-                      variant={sessionStatusVariant(
-                        session.status,
-                        session.status === 'active' && session.idleStartedAt != null,
-                      )}
-                    >
-                      {session.status === 'active' && session.idleStartedAt != null
-                        ? t('status.idle')
-                        : t(`status.${session.status}`, { defaultValue: session.status })}
+                    <Badge variant={operatorSessionTone(session)}>
+                      {operatorSessionLabel(t, session)}
                     </Badge>
                     {session.rebillStatus === 'manual' && (
                       <Badge variant="warning" className="ml-2">

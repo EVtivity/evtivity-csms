@@ -143,7 +143,7 @@ function maxCurrentLabel(conns: ConnectorSummary[]): string | null {
     if (c.maxCurrentAmps != null && c.maxCurrentAmps > max) max = c.maxCurrentAmps;
   }
   if (max === 0) return null;
-  return `${formatConnectorCurrentAmps(max)}A`;
+  return `${formatConnectorCurrentAmps(max)} A`;
 }
 
 // Connector-summary row reused by both the nearby and search station cards.
@@ -274,7 +274,7 @@ export function StationSearchList({
   // A partner tab picked before the choice went away falls back to our network.
   const tab: SearchTab = roamingEnabled ? pickedTab : 'local';
 
-  const { data: nearbyStations, isError: nearbyError } = useQuery({
+  const { data: nearbyStations, isLoadingError: nearbyError } = useQuery({
     queryKey: ['charger-nearby', location?.lat, location?.lng],
     queryFn: () => {
       if (location == null) return Promise.resolve([]);
@@ -289,7 +289,7 @@ export function StationSearchList({
   const {
     data: results,
     isLoading: searchLoading,
-    isError: searchError,
+    isLoadingError: searchError,
     refetch: refetchSearch,
   } = useQuery({
     queryKey: ['charger-search', debouncedQuery],
@@ -329,6 +329,12 @@ export function StationSearchList({
   const showNearby =
     tab === 'local' && query.length < 2 && nearbyStations != null && nearbyStations.length > 0;
 
+  // The field has no visible label, so the placeholder is its name too.
+  const searchLabel =
+    tab === 'local'
+      ? (searchPlaceholder ?? t('chargerSearch.searchPlaceholder'))
+      : t('chargerSearch.roamingSearchPlaceholder');
+
   return (
     <div className="flex flex-1 min-h-0 flex-col gap-4">
       {backTo != null ? (
@@ -354,11 +360,8 @@ export function StationSearchList({
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           className="pl-9"
-          placeholder={
-            tab === 'local'
-              ? (searchPlaceholder ?? t('chargerSearch.searchPlaceholder'))
-              : t('chargerSearch.roamingSearchPlaceholder')
-          }
+          aria-label={searchLabel}
+          placeholder={searchLabel}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

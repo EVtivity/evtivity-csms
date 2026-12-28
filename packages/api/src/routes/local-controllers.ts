@@ -362,6 +362,13 @@ const functionsBody = z
       .min(1)
       .max(LOCAL_CONTROLLER_FUNCTIONS.length)
       .describe('Functions to set; Proxy cannot be combined with another function'),
+    base: z
+      .object({ functions: z.array(z.string()).describe('The functions the caller loaded') })
+      .strict()
+      .optional()
+      .describe(
+        'What the caller loaded. With it only the functions added to it or removed from it change, so a function a delegation or another person set meanwhile stays. Left out, `functions` replaces the list',
+      ),
   })
   .strict();
 
@@ -1154,12 +1161,12 @@ export function localControllerRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof idParams>;
-      const { functions } = request.body as z.infer<typeof functionsBody>;
+      const { functions, base } = request.body as z.infer<typeof functionsBody>;
       if ((await controllerSite(request, id)) == null) {
         await sendNotFound(reply);
         return;
       }
-      return setLocalControllerFunctions(id, functions, ctxOf(request));
+      return setLocalControllerFunctions(id, functions, ctxOf(request), base?.functions);
     },
   );
 

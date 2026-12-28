@@ -25,30 +25,47 @@ export interface PhoneInput {
   toSend: string;
   /** True when the field holds text that is not a valid phone number. */
   invalid: boolean;
+  /** True when the field holds another number than the stored one. */
+  edited: boolean;
 }
 
 /**
  * A driver's phone field: formatted as typed for the company country (a
  * national number gets its country code when the field is left), sent in
  * E.164. Deleting keeps the text as it is, so a grouping character never
- * blocks a backspace.
+ * blocks a backspace. A number nobody edited follows the stored one.
  */
 export function usePhoneInput(initial: string | null | undefined): PhoneInput {
   const country = useCompanyCountry();
-  const [text, setText] = useState<string | null>(null);
-  const value =
-    text ?? (initial == null || initial === '' ? '' : formatPhoneForField(initial, country));
+  const stored = initial ?? '';
+  // The typed text, with the stored number it was typed over.
+  const [typed, setTyped] = useState<{ text: string; over: string } | null>(null);
+  const numberIn = (text: string): string => phoneForCountry(text, country) ?? text.trim();
+  const shown = (number: string): string =>
+    number === '' ? '' : formatPhoneForField(number, country);
+  if (typed != null && typed.over !== stored) {
+    // Another number was stored: only a number the driver changed stays, until it is the stored one.
+    const number = numberIn(typed.text);
+    if (number === numberIn(shown(typed.over)) || number === numberIn(shown(stored))) {
+      setTyped(null);
+    }
+  }
+  const value = typed?.text ?? shown(stored);
   const e164 = phoneForCountry(value, country);
-  const blank = value.trim() === '';
+  const toSend = numberIn(value);
   return {
     value,
     onChange: (next) => {
-      setText(next.length > value.length ? formatPhoneAsTyped(next, country) : next);
+      setTyped({
+        text: next.length > value.length ? formatPhoneAsTyped(next, country) : next,
+        over: typed?.over ?? stored,
+      });
     },
     onBlur: () => {
-      setText(formatPhoneForField(value, country));
+      if (typed != null) setTyped({ ...typed, text: formatPhoneForField(value, country) });
     },
-    toSend: blank ? '' : (e164 ?? value.trim()),
-    invalid: !blank && e164 == null,
+    toSend,
+    invalid: value.trim() !== '' && e164 == null,
+    edited: toSend !== numberIn(shown(stored)),
   };
 }

@@ -6,6 +6,8 @@ import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { clearNotificationSettingsCache, clearStationMessageCache } from '@evtivity/lib';
 import {
   clearAiSettingsCache,
+  clearAutochargeCache,
+  clearFreeVendCache,
   clearDriverRfidSelfServiceCache,
   clearSessionsAtOnceCache,
   clearStationUnitsFeatureCache,
@@ -38,6 +40,8 @@ interface CacheInvalidateMessage {
     | 'station_units'
     | 'local_controller'
     | 'ai_settings'
+    | 'free_vend'
+    | 'autocharge'
     | 'legal_documents'
     | 'driver_active';
   userId?: string;
@@ -75,6 +79,10 @@ interface CacheInvalidateMessage {
  *
  * `sessions_at_once` comes from a save of `rfid.sessionsAtOncePerCard`: every
  * pod drops its cached value (the OCPP server reads it at Authorize).
+ *
+ * `free_vend` comes from a Free Vend switch and `autocharge` from a change of
+ * the Autocharge setting or a site's own value; both come when a station moves
+ * to another site. Every pod drops the values it cached per station.
  *
  * `station_units` comes from a save of `stationUnits.enabled`: every pod
  * drops its cached value, so the unit controls follow the switch at once.
@@ -130,6 +138,12 @@ export async function startCacheInvalidateListener(
         return;
       case 'sessions_at_once':
         clearSessionsAtOnceCache();
+        return;
+      case 'free_vend':
+        clearFreeVendCache();
+        return;
+      case 'autocharge':
+        clearAutochargeCache();
         return;
       case 'station_units':
         clearStationUnitsFeatureCache();

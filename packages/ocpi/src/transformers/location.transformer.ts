@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ocpiEvseStatus } from '@evtivity/lib/charger-status';
 import { isDcConnector } from '@evtivity/lib';
 import {
   connectorElectrical,
@@ -141,27 +142,6 @@ export interface LocationTransformInput {
   };
 }
 
-const EVSE_STATUS_MAP: Record<string, OcpiEVSEStatus> = {
-  available: 'AVAILABLE',
-  occupied: 'CHARGING',
-  charging: 'CHARGING',
-  // A plugged-in EV in a transaction holds the EVSE (OCPI 8.4.26 CHARGING:
-  // "in use"), whether or not energy flows.
-  preparing: 'CHARGING',
-  ev_connected: 'CHARGING',
-  suspended_ev: 'CHARGING',
-  suspended_evse: 'CHARGING',
-  // The transaction ended but the EV is still plugged in: the EVSE cannot be
-  // used until it leaves (BLOCKED: "not accessible because of a physical
-  // barrier, i.e. a car").
-  finishing: 'BLOCKED',
-  reserved: 'RESERVED',
-  unavailable: 'INOPERATIVE',
-  faulted: 'OUTOFORDER',
-  idle: 'CHARGING',
-  discharging: 'CHARGING',
-};
-
 /**
  * The OCPI tariff ids of a station's connectors: one
  * list for every connector, or one per charging kind (`ac`, `dc`) when the
@@ -220,24 +200,12 @@ function transformConnector(
   return result;
 }
 
-function deriveEvseStatus(connectors: ConnectorRow[]): OcpiEVSEStatus {
-  if (connectors.length === 0) return 'UNKNOWN';
-  const statuses = connectors.map((c) => EVSE_STATUS_MAP[c.status] ?? 'UNKNOWN');
-  if (statuses.includes('OUTOFORDER')) return 'OUTOFORDER';
-  if (statuses.includes('CHARGING')) return 'CHARGING';
-  if (statuses.includes('BLOCKED')) return 'BLOCKED';
-  if (statuses.includes('RESERVED')) return 'RESERVED';
-  if (statuses.includes('INOPERATIVE')) return 'INOPERATIVE';
-  if (statuses.includes('AVAILABLE')) return 'AVAILABLE';
-  return 'UNKNOWN';
-}
-
 function evseStatus(evse: EvseRow, underMaintenance: boolean, removed: boolean): OcpiEVSEStatus {
   if (removed || evse.removed === true) return 'REMOVED';
   if (underMaintenance || evse.stationLevelUnavailable) return 'INOPERATIVE';
   // The last reported connector status of a disconnected station is stale.
   if (evse.stationOnline === false) return 'UNKNOWN';
-  return deriveEvseStatus(evse.connectors);
+  return ocpiEvseStatus(evse.connectors.map((c) => c.status));
 }
 
 function latest(dates: Array<Date | undefined>): Date {

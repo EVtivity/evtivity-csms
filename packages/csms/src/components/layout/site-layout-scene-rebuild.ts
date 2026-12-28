@@ -405,7 +405,8 @@ export function installRebuild(scn: RebuildCtx): void {
     const nodeY = 1.0;
     for (const seg of scn.layout.links.segments) {
       const points = seg.points.map((p: Point) => scn.lotPoint(p, LINK_Y));
-      scn.site.add(scn.buildLink(points, seg.kind, seg.id, seg.flowId));
+      const still = seg.kind === 'supply' && seg.flowing !== true;
+      scn.site.add(scn.buildLink(points, seg.kind, seg.id, seg.flowId, still));
       // A battery or solar run that gives supply now: the green charge flow
       // along it, from the asset toward the equipment it feeds.
       if (seg.kind === 'supply' && seg.flowing === true) {

@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { focusFirstInvalid } from '@/lib/focus-invalid';
+import { isEmailAddress } from '@evtivity/lib/email-address';
+import { focusFirstInvalid } from '@evtivity/lib/focus-invalid';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -99,7 +100,7 @@ export function Register(): React.JSX.Element {
       errors['lastName'] = t('validation.maxLength', { max: NAME_MAX_LENGTH });
     }
     if (email.trim() === '') errors['email'] = t('validation.required');
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors['email'] = t('validation.email');
+    else if (!isEmailAddress(email)) errors['email'] = t('validation.email');
     else if (email.length > EMAIL_MAX_LENGTH) {
       errors['email'] = t('validation.maxLength', { max: EMAIL_MAX_LENGTH });
     }
@@ -124,10 +125,7 @@ export function Register(): React.JSX.Element {
     e.preventDefault();
     const form = e.currentTarget as HTMLElement;
     setHasSubmitted(true);
-    if (hasErrors) {
-      focusFirstInvalid(form);
-      return;
-    }
+    if (hasErrors) return;
     setError('');
     setServerFieldErrors({});
     setServerMissing(null);
@@ -137,7 +135,7 @@ export function Register(): React.JSX.Element {
       await register({
         firstName,
         lastName,
-        email,
+        email: email.trim(),
         password,
         ...(phone.toSend !== '' ? { phone: phone.toSend } : {}),
         // The new account keeps the language the visitor uses in the portal.
@@ -146,7 +144,7 @@ export function Register(): React.JSX.Element {
         ...(recaptchaToken != null ? { recaptchaToken } : {}),
         legalAcceptances: legalAcceptancesFor(owedLegal),
       });
-      setSubmittedEmail(email);
+      setSubmittedEmail(email.trim());
     } catch (err: unknown) {
       const code = getApiErrorCode(err);
       const fieldErrors = code === 'VALIDATION_ERROR' ? registerFieldErrors(err, t) : {};
@@ -196,7 +194,7 @@ export function Register(): React.JSX.Element {
 
   // The form shows only once the features confirm registration is open, as the sign-in link,
   // and the legal documents to accept are known.
-  if (registration.state !== 'open' || legalVersions.isLoading || legalVersions.isError) {
+  if (registration.state !== 'open' || legalVersions.isLoading || legalVersions.isLoadingError) {
     return (
       <AuthLayout>
         <AuthCardHeader title={t('auth.createAccount')} />

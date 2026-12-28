@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -330,7 +331,7 @@ export function StationChargingNeedsTab({
       <TabPanel
         title={t('stations.chargingNeedsTab')}
         isLoading={needsQuery.isLoading}
-        isError={needsQuery.isError}
+        isError={needsQuery.isLoadingError}
         onRetry={() => {
           void needsQuery.refetch();
         }}
@@ -376,7 +377,7 @@ export function StationChargingNeedsTab({
       <TabPanel
         title={t('stationChargingNeeds.schedulesTitle')}
         isLoading={schedulesQuery.isLoading}
-        isError={schedulesQuery.isError}
+        isError={schedulesQuery.isLoadingError}
         onRetry={() => {
           void schedulesQuery.refetch();
         }}
@@ -441,7 +442,7 @@ export function StationChargingNeedsTab({
       <TabPanel
         title={t('stationChargingNeeds.monitorsTitle')}
         isLoading={rulesQuery.isLoading}
-        isError={rulesQuery.isError}
+        isError={rulesQuery.isLoadingError}
         onRetry={() => {
           void rulesQuery.refetch();
         }}
@@ -449,16 +450,20 @@ export function StationChargingNeedsTab({
         emptyMessage={t('stationChargingNeeds.noMonitors')}
         actions={
           canWrite ? (
-            <CreateButton
-              access={canWrite}
-              label={t('stationChargingNeeds.addMonitor')}
-              disabled={!isOnline}
-              title={isOnline ? undefined : t('stationChargingNeeds.stationOffline')}
-              onClick={() => {
-                setHasSubmitted(false);
-                setCreateOpen(true);
-              }}
-            />
+            <DisabledWithReason
+              reason={t('stationChargingNeeds.stationOffline')}
+              active={!isOnline}
+            >
+              <CreateButton
+                access={canWrite}
+                label={t('stationChargingNeeds.addMonitor')}
+                disabled={!isOnline}
+                onClick={() => {
+                  setHasSubmitted(false);
+                  setCreateOpen(true);
+                }}
+              />
+            </DisabledWithReason>
           ) : undefined
         }
       >

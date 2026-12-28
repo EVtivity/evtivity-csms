@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES, isRefundablePayment } from '@evtivity/lib/record-status';
 import { driverTokenStatus, type DriverTokenStatus } from '@evtivity/lib/id-token-types';
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -81,8 +82,6 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | Tx;
 
 const FROM_PENDING: PaymentStatus[] = ['pending'];
-/** The payment counts as collected. */
-export const COLLECTED: PaymentStatus[] = ['captured', 'partially_refunded'];
 const FROM_HOLD: PaymentStatus[] = ['pre_authorized'];
 /** A webhook failure moves only an open payment (F8). */
 const FAILABLE: PaymentStatus[] = ['pending', 'pre_authorized'];
@@ -898,7 +897,7 @@ async function removeCharge(
   },
   audit: PaymentAuditContext,
 ): Promise<PaymentRecord | null> {
-  if (!COLLECTED.includes(record.status)) return null;
+  if (!isRefundablePayment(record.status)) return null;
   const { paymentId, by } = input;
   const left = chargesWithout(record, paymentId);
   if (left == null) return null;
@@ -1133,7 +1132,7 @@ export async function markTopUpCharged(
     .where(
       and(
         eq(paymentRecords.id, id),
-        inArray(paymentRecords.status, ['captured', 'partially_refunded', 'refunded', 'failed']),
+        inArray(paymentRecords.status, [...COLLECTED_PAYMENT_STATUSES, 'failed']),
         openCallKeyIs(input.key),
       ),
     )
@@ -1179,7 +1178,7 @@ export async function recordLateTopUp(
     .where(
       and(
         eq(paymentRecords.id, id),
-        inArray(paymentRecords.status, ['captured', 'partially_refunded', 'refunded', 'failed']),
+        inArray(paymentRecords.status, [...COLLECTED_PAYMENT_STATUSES, 'failed']),
         sql`${paymentRecords.metadata} -> 'notTaken' ? ${key}`,
         sql`NOT coalesce(${paymentRecords.metadata} -> 'topUps', '[]'::jsonb) @> ${listed}::jsonb`,
       ),
@@ -1780,7 +1779,7 @@ export function noteTakenRefused(
 ): Promise<PaymentRecord | null> {
   return db.transaction(async (tx) => {
     const record = await lockRecord(tx, id);
-    if (record == null || !COLLECTED.includes(record.status)) return null;
+    if (record == null || !isRefundablePayment(record.status)) return null;
     const answer = openAnswerAbout(record, report);
     if (answer == null || answer.refused != null) return null;
     const refused = { at: new Date().toISOString(), reason: reason.slice(0, 300) };

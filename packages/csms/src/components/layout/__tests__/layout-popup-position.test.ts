@@ -37,4 +37,50 @@ describe('layoutPopupPosition', () => {
     expect(p.left).toBe(400 + POPUP_MARGIN);
     expect(p.top).toBe(800 + POPUP_MARGIN);
   });
+
+  // The stage of the Layout tab beside the menu, and the window Live OCPP Commands in it:
+  // 176 px from the right edge, 38rem wide at most and 100% - 30rem.
+  it.each([
+    [1440, 900, 1136],
+    [1280, 800, 976],
+  ])('stands beside an open window and inside the stage at %s x %s', (_w, height, width) => {
+    const stage = { left: 0, top: 0, width, height: height - 220 };
+    const right = width - 176;
+    const window = { left: right - Math.min(608, width - 480), right, top: 112, bottom: 432 };
+    const tall = { width: 280, height: 420 };
+    // Wherever the station stands on the stage.
+    for (let x = 0; x <= width; x += 40) {
+      for (let y = 0; y <= stage.height; y += 40) {
+        const at = layoutPopupPosition(
+          { left: x - 60, right: x + 60, top: y, bottom: y },
+          tall,
+          stage,
+          18,
+          window,
+        );
+        const overlaps =
+          at.left < window.right &&
+          at.left + tall.width > window.left &&
+          at.top < window.bottom &&
+          at.top + tall.height > window.top;
+        expect(overlaps, `${String(x)},${String(y)}`).toBe(false);
+        expect(at.left).toBeGreaterThanOrEqual(POPUP_MARGIN);
+        expect(at.left + tall.width).toBeLessThanOrEqual(width - POPUP_MARGIN);
+        expect(at.top).toBeGreaterThanOrEqual(POPUP_MARGIN);
+        expect(at.top + tall.height).toBeLessThanOrEqual(stage.height - POPUP_MARGIN);
+      }
+    }
+  });
+
+  it('keeps its place beside the station where a window leaves no room, as on a phone', () => {
+    const at = (window: { left: number; right: number; top: number; bottom: number } | null) =>
+      layoutPopupPosition(
+        { left: 100, right: 140, top: 200, bottom: 200 },
+        size,
+        { left: 0, top: 0, width: 360, height: 640 },
+        18,
+        window,
+      );
+    expect(at({ left: 12, right: 348, top: 88, bottom: 376 })).toEqual(at(null));
+  });
 });

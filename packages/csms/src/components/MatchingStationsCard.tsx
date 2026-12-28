@@ -81,7 +81,7 @@ export function MatchingStationsCard({
   const {
     data: matchingStations,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: [...queryKey, page, limit, statusFilter, cardSort],

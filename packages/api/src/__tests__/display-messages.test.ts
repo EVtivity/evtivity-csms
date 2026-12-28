@@ -1131,8 +1131,8 @@ describe('Display message routes', () => {
             stationOcppId: 'STATION-001',
           },
         ],
-        // 2. update after clear (does not use returning, no result needed)
-        [],
+        // 2. the row the clear changed
+        [{ id: VALID_MESSAGE_ID }],
       );
 
       const responsePromise = app.inject({
@@ -1167,6 +1167,7 @@ describe('Display message routes', () => {
         facts: { ocppMessageId: 1 },
         notes: 'ClearDisplayMessage (Accepted)',
       });
+      expect(mockPublish.mock.calls.filter((c) => c[0] === 'csms_events')).toHaveLength(1);
     });
 
     it('returns 400 when station rejects clear (non-Accepted response)', async () => {

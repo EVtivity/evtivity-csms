@@ -20,7 +20,7 @@ describe('restrictionErrors', () => {
     expect(restrictionErrors('dayTime', fields)).toEqual({
       startTime: 'validation.required',
       endTime: 'validation.required',
-      days: 'validation.selectRequired',
+      days: 'validation.dayRequired',
     });
     expect(restrictionErrors('dayTime', { ...fields, allDay: true, days: [1] })).toEqual({});
     expect(restrictionErrors('seasonal', fields)).toEqual({
@@ -53,5 +53,27 @@ describe('restrictionFieldsOf', () => {
     const filled = restrictionFieldsOf(stored);
     expect(restrictionErrors(type, filled)).toEqual({});
     expect(buildRestrictions(type, filled)).toEqual(stored);
+  });
+
+  it('refuses a window that ends when it starts, as the API does', () => {
+    const same = { ...fields, startTime: '16:00', endTime: '16:00' };
+    expect(restrictionErrors('time', same)).toEqual({ endTime: 'validation.timesDiffer' });
+    expect(restrictionErrors('dayTime', { ...same, days: [1] })).toEqual({
+      endTime: 'validation.timesDiffer',
+    });
+    expect(restrictionErrors('dayTime', { ...same, days: [1], allDay: true })).toEqual({});
+    expect(restrictionErrors('time', { ...same, endTime: '16:01' })).toEqual({});
+  });
+
+  it('refuses a season day that no year has, and takes 29 February', () => {
+    for (const day of ['02-30', '04-31', '11-31', '13-01', '02-00']) {
+      expect(restrictionErrors('seasonal', { ...fields, startDate: day, endDate: day })).toEqual({
+        startDate: 'validation.invalidValue',
+        endDate: 'validation.invalidValue',
+      });
+    }
+    expect(
+      restrictionErrors('seasonal', { ...fields, startDate: '02-29', endDate: '12-31' }),
+    ).toEqual({});
   });
 });

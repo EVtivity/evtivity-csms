@@ -168,7 +168,7 @@ describe('START_SESSION', () => {
     const res = await post('START_SESSION', START);
     expect(res.json()).toMatchObject({
       status_code: 1000,
-      data: { result: 'REJECTED', timeout: 30 },
+      data: { result: 'REJECTED', timeout: 35 },
     });
     expect(mockDispatch).not.toHaveBeenCalled();
   });
@@ -346,7 +346,7 @@ describe('STOP_SESSION', () => {
     const res = await post('STOP_SESSION', STOP, '2.3.0');
     expect(res.json()).toMatchObject({
       status_code: 1000,
-      data: { result: 'ACCEPTED', timeout: 30 },
+      data: { result: 'ACCEPTED', timeout: 35 },
     });
     expect(mockRegister).toHaveBeenCalledWith({
       commandId: 'cmd-1',
@@ -377,13 +377,13 @@ describe('RESERVE_NOW', () => {
     expect(res.json()).toMatchObject({ status_message: 'Invalid ReserveNow command' });
   });
 
-  it('always answers REJECTED and dispatches nothing (owner decision)', async () => {
+  it('always answers REJECTED and dispatches nothing', async () => {
     mockFindEvseByUid.mockResolvedValue(EVSE);
     dbResults = [VALID_TOKEN, PUBLISHED, NO_MAINTENANCE, [STATION_ROW]];
     const res = await post('RESERVE_NOW', { ...RESERVE, evse_uid: EVSE.evseDbId });
     expect(res.json()).toMatchObject({
       status_code: 1000,
-      data: { result: 'REJECTED', timeout: 30 },
+      data: { result: 'REJECTED', timeout: 35 },
     });
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(mockRegister).not.toHaveBeenCalled();
@@ -404,7 +404,7 @@ describe('CANCEL_RESERVATION', () => {
     });
     expect(res.json()).toMatchObject({
       status_code: 1000,
-      data: { result: 'REJECTED', timeout: 30 },
+      data: { result: 'REJECTED', timeout: 35 },
     });
     expect(mockDispatch).not.toHaveBeenCalled();
   });

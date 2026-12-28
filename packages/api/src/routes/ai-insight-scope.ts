@@ -13,7 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_MODES } from '@evtivity/lib/ai-insights';
 import { authorize } from '../middleware/rbac.js';
-import { rejectUnknownBodyKeys, zodSchema } from '../lib/zod-schema.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { errorWith, badRequestWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -68,7 +68,7 @@ const scopeStation = z
   .loose();
 
 const updateScopeBody = z.object({
-  mode: modeField,
+  mode: modeField.optional().describe('all or selected. Left out keeps the stored mode'),
   sites: z
     .array(
       z.object({
@@ -170,12 +170,12 @@ export function aiInsightScopeRoutes(app: FastifyInstance): void {
     '/settings/ai/insights-scope',
     {
       onRequest: [authorize('settings.system:write', 'settings.ai:write')],
-      preValidation: [rejectUnknownBodyKeys(updateScopeBody)],
+      preValidation: [refuseUnmeantFields(updateScopeBody)],
       schema: {
         tags: ['Settings'],
         summary: 'Update the AI insights scope',
         description:
-          'Sets the mode and, for selected, the sites to select or unselect and the stations to turn on or off (only the listed ones change). Switching to all selects every site and turns every station on. A site or station that leaves the scope gets no new insight or worker action; its open insights are dismissed and its waiting actions expire. Needs settings.system:write and settings.ai:write. Users with access to every site only.',
+          'Sets the mode (left out, it stays) and, for selected, the sites to select or unselect and the stations to turn on or off (only the listed ones change). Switching to all selects every site and turns every station on. A site or station that leaves the scope gets no new insight or worker action; its open insights are dismissed and its waiting actions expire. Needs settings.system:write and settings.ai:write. Users with access to every site only.',
         operationId: 'updateAiInsightScope',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateScopeBody),
@@ -186,7 +186,7 @@ export function aiInsightScopeRoutes(app: FastifyInstance): void {
             [ERROR_CODES.VALIDATION_ERROR],
             {
               details: z
-                .object({ ids: z.array(z.string()).describe('The ids at fault') })
+                .object({ ids: z.array(z.string()).optional().describe('The ids at fault') })
                 .optional(),
             },
           ),

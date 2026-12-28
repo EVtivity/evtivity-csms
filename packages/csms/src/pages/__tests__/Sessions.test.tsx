@@ -147,6 +147,24 @@ describe('Sessions list', () => {
     );
   });
 
+  it('tells of sessions without an electricity cost only while the list has some', async () => {
+    let left = 1;
+    apiMock.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith('/v1/sessions?') && left > 0
+          ? { data: [SESSION], total: left }
+          : { data: [], total: 0 },
+      ),
+    );
+    renderPage('/sessions?costMissing=true');
+    expect(await screen.findByTestId('sessions-cost-missing-notice')).toBeDefined();
+    cleanup();
+    left = 0;
+    renderPage('/sessions?costMissing=true');
+    await screen.findByTestId('empty-state');
+    expect(screen.queryByTestId('sessions-cost-missing-notice')).toBeNull();
+  });
+
   it('sorts the list on the server when a header is clicked', async () => {
     apiMock.get.mockImplementation((url: string) =>
       url.startsWith('/v1/sessions?')
@@ -272,8 +290,9 @@ describe('Sessions list filters and export', () => {
     renderPage('/sessions?driverId=drv_1&from=2026-03-05&to=2026-03-05&search=cs%20955');
     const wanted = {
       driverId: 'drv_1',
-      from: '2026-03-05T00:00:00.000Z',
-      to: '2026-03-05T23:59:59.999Z',
+      fromDay: '2026-03-05',
+      toDay: '2026-03-05',
+      timeZone: 'UTC',
       search: 'cs 955',
     };
     await waitFor(() => {

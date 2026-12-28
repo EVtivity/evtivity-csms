@@ -17,7 +17,7 @@ export function currentMonth(now: Date = new Date()): string {
 
 /** A period (YYYY-MM or a YYYY-MM-DD first day) as month and year, e.g. "September 2026". */
 export function formatPeriodMonth(period: string | null | undefined, locale: string): string {
-  if (period == null || period === '') return '--';
+  if (period == null || period === '') return '-';
   const parsed = new Date(`${period.slice(0, 7)}-01T00:00:00Z`);
   if (Number.isNaN(parsed.getTime())) return period;
   return new Intl.DateTimeFormat(locale, {

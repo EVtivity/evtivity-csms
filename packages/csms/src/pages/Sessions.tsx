@@ -43,11 +43,6 @@ import {
 } from '@/components/picker-lookups';
 import { useCanReadSource } from '@/navigation/route-access';
 
-interface Site {
-  id: string;
-  name: string;
-}
-
 export function Sessions(): React.JSX.Element {
   const { t } = useTranslation();
   const canPickSites = useCanPickSites();
@@ -90,7 +85,7 @@ export function Sessions(): React.JSX.Element {
   const { data: selectedSite } = useQuery({
     queryKey: [canReadSites ? 'sites' : 'sites-lookup', filterSiteId],
     queryFn: () =>
-      api.get<Pick<Site, 'name'>>(
+      api.get<{ name: string; timezone?: string | null }>(
         canReadSites
           ? `/v1/sites/${encodeURIComponent(filterSiteId)}`
           : SITE_LOOKUP.itemPath(filterSiteId),
@@ -107,14 +102,14 @@ export function Sessions(): React.JSX.Element {
     if (filterStatus !== '') params.status = filterStatus;
     if (filterDriverId !== '') params.driverId = filterDriverId;
     if (filterCostMissing) params.costMissing = 'true';
-    return { ...params, ...range.apiParams };
+    return { ...params, ...range.dayParams };
   }, [
     filterSiteId,
     filterStationId,
     filterStatus,
     filterDriverId,
     filterCostMissing,
-    range.apiParams,
+    range.dayParams,
     listSort.params,
   ]);
   const filterSiteName = filterSiteId !== '' ? selectedSite?.name : undefined;
@@ -335,7 +330,8 @@ export function Sessions(): React.JSX.Element {
         </p>
       )}
 
-      {filterCostMissing && (
+      {/* Only beside the sessions it speaks of: none left, nothing to recalculate. */}
+      {filterCostMissing && listTotal > 0 && (
         <Alert variant="warning" data-testid="sessions-cost-missing-notice">
           <AlertTriangle />
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
@@ -345,7 +341,11 @@ export function Sessions(): React.JSX.Element {
                 : t('sessions.costMissingSelectSite')}
             </span>
             {filterSiteName != null && (
-              <RecalculateElectricityCostAction siteId={filterSiteId} siteName={filterSiteName} />
+              <RecalculateElectricityCostAction
+                siteId={filterSiteId}
+                siteName={filterSiteName}
+                timezone={selectedSite?.timezone}
+              />
             )}
           </AlertDescription>
         </Alert>

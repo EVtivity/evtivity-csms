@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { driverTone } from '@evtivity/lib/record-status';
 import { supportSystemMessageLabel } from '@/lib/support-system-message';
 import { PageHeader } from '@/components/PageHeader';
 import { useRef, useState } from 'react';
@@ -110,11 +111,12 @@ export function SupportCaseDetail(): React.JSX.Element {
   const messageMutation = useMutation({
     mutationFn: (body: { body: string }) =>
       api.post<Message>(`/v1/portal/support-cases/${id ?? ''}/messages`, body),
-    onSuccess: () => {
+    onSuccess: (_message, sent) => {
       // The new message is the newest: show page 1.
       setMessagePage(1);
       void queryClient.invalidateQueries({ queryKey: ['portal-support-case', id] });
-      setMessageBody('');
+      // What was typed while the message was on its way stays.
+      setMessageBody((typed) => (typed === sent.body ? '' : typed));
     },
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t, 'supportCases.sendFailed') });
@@ -189,7 +191,9 @@ export function SupportCaseDetail(): React.JSX.Element {
           subtitle={
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">{caseDetail.caseNumber}</span>
-              <Badge>{t(`supportCases.statuses.${caseDetail.status}`)}</Badge>
+              <Badge variant={driverTone('supportCase', caseDetail.status)}>
+                {t(`supportCases.statuses.${caseDetail.status}`)}
+              </Badge>
             </div>
           }
           onBack={backToList}
@@ -317,7 +321,7 @@ export function SupportCaseDetail(): React.JSX.Element {
       {isEnded && <InfoNote className="mb-2">{t('supportCases.reopenNote')}</InfoNote>}
 
       {/* Message input */}
-      <form onSubmit={handleSendMessage} className="flex items-end gap-2 border-t pt-3">
+      <form noValidate onSubmit={handleSendMessage} className="flex items-end gap-2 border-t pt-3">
         {/* One line is the 48 px of the Send button beside it; the field grows
               with its text and the button stays on its bottom edge. */}
         <Textarea

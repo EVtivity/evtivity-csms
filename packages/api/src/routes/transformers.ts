@@ -171,9 +171,26 @@ export const transformerItem = z
   })
   .loose();
 
-const validationError = errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR], {
-  field: z.string().optional().describe('The input to fix'),
-});
+const FIELD_TO_FIX = { field: z.string().optional().describe('The input to fix') };
+
+const validationError = errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR], FIELD_TO_FIX);
+
+const updateError = errorWith(
+  'Validation error, or a change the panels the transformer feeds do not allow',
+  [
+    ERROR_CODES.VALIDATION_ERROR,
+    ERROR_CODES.TRANSFORMER_FEEDS_PANEL,
+    ERROR_CODES.ENERGY_ASSET_NEEDS_THREE_PHASES,
+  ],
+  {
+    ...FIELD_TO_FIX,
+    details: z
+      .object({ panels: z.string().optional().describe('The names of the panels it feeds') })
+      .loose()
+      .optional()
+      .describe('TRANSFORMER_FEEDS_PANEL: the panels to change first'),
+  },
+);
 
 // --- Helpers ---
 
@@ -323,14 +340,14 @@ export function transformerRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Update a transformer',
         description:
-          'Changes the rating, power factor or loading limit recompute the capacity. A change that would break a panel it feeds (an unrated transformer, a kind or feeding panel the panel cannot take) answers 400.',
+          'Changes the rating, power factor or loading limit recompute the capacity. A change that would break a panel it feeds (an unrated transformer, a kind or feeding panel the panel cannot take) answers 400, as does a change to one phase while a three-phase battery or solar array is connected.',
         operationId: 'updateTransformer',
         security: [{ bearerAuth: [] }],
         params: zodSchema(transformerIdParam),
         body: zodSchema(updateTransformerBody),
         response: {
           200: itemResponse(transformerItem),
-          400: validationError,
+          400: updateError,
           404: errorWith('Transformer not found', [ERROR_CODES.TRANSFORMER_NOT_FOUND]),
         },
       },
@@ -374,7 +391,7 @@ export function transformerRoutes(app: FastifyInstance): void {
       if (body.sortOrder != null) set.sortOrder = body.sortOrder;
 
       const result = await withTreeValidation(reply, () =>
-        updateTransformer({ siteId, transformerId, existing, set }, loadTreeContext(request)),
+        updateTransformer({ siteId, transformerId, set }, loadTreeContext(request)),
       );
       if (result.refused) return;
       if (result.value == null) {

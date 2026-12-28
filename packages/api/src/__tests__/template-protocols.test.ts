@@ -8,10 +8,12 @@ import {
   chargingProfileOcpp201Refusal,
   chargingProfileTemplateCondition,
   chargingProfileTemplateProtocols,
-  templateProtocolCondition,
   templateReachesProtocol,
-  templateStationProtocols,
 } from '../lib/template-protocols.js';
+import {
+  templateProtocolCondition,
+  templateStationProtocols,
+} from '@evtivity/services/config-push';
 
 describe('chargingProfileTemplateProtocols', () => {
   const template = (extra: Record<string, unknown> = {}) => ({

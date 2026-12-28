@@ -34,6 +34,9 @@ import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { formatRatePerKwh } from '@/lib/formatting';
 import { SaveButton } from '@/components/save-button';
 import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -115,6 +118,31 @@ function buildRestrictions(form: FormState): RateRestrictions | null {
   }
 }
 
+function rateForm(rate: ElectricityRate): FormState {
+  return {
+    name: rate.name,
+    ratePerKwh: String(rate.ratePerKwh),
+    type: restrictionTypeOf(rate.restrictions),
+    startTime: rate.restrictions?.timeRange?.startTime ?? EMPTY_FORM.startTime,
+    endTime: rate.restrictions?.timeRange?.endTime ?? EMPTY_FORM.endTime,
+    daysOfWeek: rate.restrictions?.daysOfWeek ?? EMPTY_FORM.daysOfWeek,
+    startDate: rate.restrictions?.dateRange?.startDate ?? EMPTY_FORM.startDate,
+    endDate: rate.restrictions?.dateRange?.endDate ?? EMPTY_FORM.endDate,
+  };
+}
+
+function rateBody(form: FormState): {
+  name: string;
+  ratePerKwh: number;
+  restrictions: RateRestrictions | null;
+} {
+  return {
+    name: form.name.trim(),
+    ratePerKwh: Number(form.ratePerKwh),
+    restrictions: buildRestrictions(form),
+  };
+}
+
 /** What the form still needs: an empty rate is no rate of 0, that has to be typed. */
 function formErrors(form: FormState, t: TFunction): Record<string, string> {
   const errors: Record<string, string> = {};
@@ -157,9 +185,7 @@ export function SiteElectricityRatesTab({
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ElectricityRate | null>(null);
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [submitted, setSubmitted] = useState(false);
-  const errors = submitted ? formErrors(form, t) : {};
   const [deleteTarget, setDeleteTarget] = useState<ElectricityRate | null>(null);
 
   const queryKey = ['site-electricity-rates', siteId];
@@ -176,6 +202,14 @@ export function SiteElectricityRatesTab({
     refetch,
   } = usePaginatedQuery<ElectricityRate>(queryKey, `/v1/sites/${siteId}/electricity-rates`);
   const rates = pageRates ?? [];
+
+  // The rate as the list holds it now, else as it was opened.
+  const rate = editing == null ? null : (rates.find((r) => r.id === editing.id) ?? editing);
+  const [form, setForm, , base] = useLoadedValues<FormState>(
+    rate == null ? EMPTY_FORM : rateForm(rate),
+    undefined,
+    { recordId: dialogOpen ? String(editing?.id ?? 'new') : 'closed' },
+  );
 
   // A delete that empties the last page steps back to the page before it.
   useEffect(() => {
@@ -202,16 +236,12 @@ export function SiteElectricityRatesTab({
   }
 
   const saveMutation = useMutation({
-    mutationFn: (payload: {
-      name: string;
-      ratePerKwh: number;
-      restrictions: RateRestrictions | null;
-    }) =>
+    mutationFn: () =>
       editing == null
-        ? api.post<ElectricityRate>(`/v1/sites/${siteId}/electricity-rates`, payload)
+        ? api.post<ElectricityRate>(`/v1/sites/${siteId}/electricity-rates`, rateBody(form))
         : api.patch<ElectricityRate>(
             `/v1/sites/${siteId}/electricity-rates/${String(editing.id)}`,
-            payload,
+            changedFields(rateBody(form), rateBody(base)),
           ),
     onSuccess: () => {
       toast({
@@ -222,9 +252,12 @@ export function SiteElectricityRatesTab({
       setDialogOpen(false);
       invalidate();
     },
-    onError: (err: unknown) => {
-      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-    },
+  });
+  // A refusal of the server shows at its field.
+  const { errors, saveError } = useFormErrors(saveMutation, submitted ? formErrors(form, t) : {}, {
+    name: form.name,
+    ratePerKwh: form.ratePerKwh,
+    restrictions: buildRestrictions(form),
   });
 
   const deleteMutation = useMutation({
@@ -237,30 +270,22 @@ export function SiteElectricityRatesTab({
     },
     onError: (err: unknown) => {
       toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+      // A rate that somebody else deleted meanwhile leaves the list.
+      invalidate();
     },
   });
 
   function openCreate(): void {
     setEditing(null);
-    setForm(EMPTY_FORM);
     setSubmitted(false);
+    saveMutation.reset();
     setDialogOpen(true);
   }
 
   function openEdit(rate: ElectricityRate): void {
     setEditing(rate);
     setSubmitted(false);
-    const type = restrictionTypeOf(rate.restrictions);
-    setForm({
-      name: rate.name,
-      ratePerKwh: String(rate.ratePerKwh),
-      type,
-      startTime: rate.restrictions?.timeRange?.startTime ?? '09:00',
-      endTime: rate.restrictions?.timeRange?.endTime ?? '17:00',
-      daysOfWeek: rate.restrictions?.daysOfWeek ?? [1, 2, 3, 4, 5],
-      startDate: rate.restrictions?.dateRange?.startDate ?? '06-01',
-      endDate: rate.restrictions?.dateRange?.endDate ?? '09-30',
-    });
+    saveMutation.reset();
     setDialogOpen(true);
   }
 
@@ -277,11 +302,7 @@ export function SiteElectricityRatesTab({
     e.preventDefault();
     setSubmitted(true);
     if (Object.keys(formErrors(form, t)).length > 0) return;
-    saveMutation.mutate({
-      name: form.name.trim(),
-      ratePerKwh: Number(form.ratePerKwh),
-      restrictions: buildRestrictions(form),
-    });
+    saveMutation.mutate();
   }
 
   return (
@@ -445,6 +466,7 @@ export function SiteElectricityRatesTab({
                       type="button"
                       variant={form.daysOfWeek.includes(day) ? 'default' : 'outline'}
                       size="sm"
+                      aria-pressed={form.daysOfWeek.includes(day)}
                       onClick={() => {
                         toggleDay(day);
                       }}
@@ -485,6 +507,7 @@ export function SiteElectricityRatesTab({
               </div>
             )}
 
+            {saveMutation.isError && saveError != null && <SaveError error={saveError} />}
             <DialogFooter>
               <CancelButton
                 onClick={() => {

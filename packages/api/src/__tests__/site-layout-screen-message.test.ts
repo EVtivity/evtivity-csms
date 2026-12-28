@@ -20,7 +20,7 @@ vi.mock('@evtivity/database', () => {
   };
   return {
     // AC and DC tariffs: the charging kind readers (tested in the database package).
-    loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
+    loadStationsEvseKinds: vi.fn(() => Promise.resolve(new Map())),
     startChargingKinds: vi.fn(() => Promise.resolve([null])),
     loadEvseChargingKind: vi.fn(() => Promise.resolve(null)),
     resolvableKind: vi.fn(() => null),
@@ -36,7 +36,7 @@ vi.mock('@evtivity/database', () => {
     getStationMessageBrandLine: () => Promise.resolve(''),
     getStationMessagePricingFormat: () => Promise.resolve('compact'),
     isStationMessageEnabled: mocks.enabled,
-    resolveStationDisplayPricing: mocks.tariff,
+    resolveStationsDisplayPricing: mocks.tariff,
   };
 });
 
@@ -71,12 +71,19 @@ function station(over: Partial<ScreenStation> = {}): ScreenStation {
   };
 }
 
+/** The same display pricing for every station asked. */
+function mockPricing(pricing: object): void {
+  mocks.tariff.mockImplementation((_sql: unknown, ids: string[]) =>
+    Promise.resolve(new Map(ids.map((id) => [id, pricing]))),
+  );
+}
+
 beforeEach(() => {
   mocks.enabled.mockResolvedValue(true);
   mocks.render.mockImplementation((state: string, ctx: { stationOcppId: string }) =>
     Promise.resolve(`${state} ${ctx.stationOcppId}`),
   );
-  mocks.tariff.mockResolvedValue({ tariff: null, byKind: null });
+  mockPricing({ tariff: null, byKind: null });
   mocks.rows.mockReturnValue([]);
 });
 
@@ -238,7 +245,8 @@ describe('resolveLayoutScreenMessages', () => {
       opts,
     );
     // Stations a and b share the site's pricing; c has its own group.
-    expect(mocks.tariff).toHaveBeenCalledTimes(2);
+    expect(mocks.tariff).toHaveBeenCalledTimes(1);
+    expect(mocks.tariff).toHaveBeenCalledWith(expect.anything(), ['a', 'c']);
     // a and b have the same state and context, so one render serves both.
     expect(mocks.render.mock.calls.filter((c) => c[0] === 'unavailable')).toHaveLength(1);
     expect(result.get('a')?.text).toBe('Unavailable');
@@ -253,7 +261,7 @@ describe('resolveLayoutScreenMessages', () => {
       idleFeePricePerMinute: null,
       taxRate: '0',
     });
-    mocks.tariff.mockResolvedValue({
+    mockPricing({
       tariff: tariff('0.30'),
       byKind: { ac: tariff('0.30'), dc: tariff('0.55') },
     });

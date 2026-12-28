@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { ExportButton } from '@/components/export-button';
 import { HelpTip } from '@/components/ui/help-tip';
 import { useToast } from '@/components/ui/toast';
-import { API_BASE_URL } from '@/lib/config';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 
@@ -32,10 +31,7 @@ export function SessionExportButton({
   async function exportList(): Promise<void> {
     const query = params.toString();
     try {
-      const headers = await downloadApiFile(
-        `${API_BASE_URL}${path}${query !== '' ? `?${query}` : ''}`,
-        fileName,
-      );
+      const headers = await downloadApiFile(`${path}${query !== '' ? `?${query}` : ''}`, fileName);
       const limits = headers.get(EXPORT_LIMITED_HEADER)?.split(',') ?? [];
       if (limits.length === 0) return;
       toast({

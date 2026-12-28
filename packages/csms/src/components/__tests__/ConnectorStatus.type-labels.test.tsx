@@ -92,9 +92,7 @@ describe('ConnectorStatus connector type names', () => {
     fireEvent.submit(select.closest('form') as HTMLFormElement);
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/stations/sta_1/evses/1', {
-        connectors: [
-          { connectorId: 1, connectorType: 'Type1', maxPowerKw: 7.4, maxCurrentAmps: 32 },
-        ],
+        connectors: [{ connectorId: 1, connectorType: 'Type1' }],
       });
     });
   });

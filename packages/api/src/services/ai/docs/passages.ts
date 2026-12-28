@@ -12,13 +12,14 @@
  * `-1`, `-2`), counted over every heading of the page.
  */
 
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 export const DOCS_PASSAGES_VERSION = 2;
 
 /** Languages the website serves, in file order. */
-export const DOCS_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
+export const DOCS_LANGUAGES = UI_LANGUAGES;
 export type DocsLanguage = (typeof DOCS_LANGUAGES)[number];
 
 /** Longest section text; a longer section is split at paragraphs into parts with the same anchor. */

@@ -27,7 +27,7 @@ import { MERGED_BODY_BOX } from '../site-layout-scene-merge';
 
 /** Over the paving, paint and floor plan; drawn without depth, so it covers the models. */
 const SYMBOL_Y = 0.05;
-/** A standing element is at least this tall; lower ones (paving, spaces, paint) get no symbol. */
+/** A standing element reaches at least this high (a sign on a wall too); lower ones (paving, spaces, paint) get no symbol. */
 const STANDING_M = 0.4;
 /** A part of a model lower than this is on the ground (paving, paint, a wheel stop): not in its footprint. */
 const GROUND_PART_M = 0.25;
@@ -172,7 +172,7 @@ function footprintOf(
   o: THREE.Object3D,
   /** The object whose frame the box is in (the station, for one of its charger bodies). */
   frame: THREE.Object3D = o,
-): { box: Footprint; heightM: number } | null {
+): { box: Footprint; topM: number } | null {
   // Measured right after a rebuild too, before the first draw has set the matrices.
   frame.updateWorldMatrix(true, true);
   o.updateWorldMatrix(true, true);
@@ -219,7 +219,7 @@ function footprintOf(
   if (box.isEmpty()) return null;
   return {
     box: { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z },
-    heightM: box.max.y - box.min.y,
+    topM: box.max.y,
   };
 }
 
@@ -464,7 +464,7 @@ export function createPlanSymbols(
   scene.add(group);
 
   // Footprints and charger symbols are measured once per object: a rebuild makes new objects.
-  const measured = new WeakMap<THREE.Object3D, Array<{ box: Footprint; heightM: number }>>();
+  const measured = new WeakMap<THREE.Object3D, Array<{ box: Footprint; topM: number }>>();
   const symbols = new WeakMap<THREE.Object3D, ChargerSymbol[]>();
   // The triangles of an element's outlines, worked out once too.
   const faces = new WeakMap<THREE.Object3D, number[][][]>();
@@ -563,7 +563,7 @@ export function createPlanSymbols(
         measured.set(o, fs);
       }
       for (const f of fs) {
-        if (category === 'element' && f.heightM < STANDING_M) continue;
+        if (category === 'element' && f.topM < STANDING_M) continue;
         const shape = o.userData[PLAN_SHAPE] as PlanShape | undefined;
         if (shape != null) {
           const crown = 'crown' in shape;

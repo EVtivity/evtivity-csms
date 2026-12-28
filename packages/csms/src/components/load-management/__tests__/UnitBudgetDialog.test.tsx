@@ -22,6 +22,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
+const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
+vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
+
 import { ApiError } from '@/lib/api';
 import { UnitBudgetDialog } from '../UnitBudgetDialog';
 import type { UnitBudgetUnit } from '../unit-budget-types';
@@ -130,6 +133,8 @@ describe('UnitBudgetDialog', () => {
     await waitFor(() => {
       expect(onClose).toHaveBeenCalled();
     });
+    // Said as in the panel, circuit, transformer, load and battery forms.
+    expect(toastMock).toHaveBeenCalledWith({ variant: 'success', title: 'common.saved' });
   });
 
   it('sends the phases picked', async () => {
@@ -189,7 +194,7 @@ describe('UnitBudgetDialog', () => {
     });
   });
 
-  it('shows a stored Continuous Load (%) with its help text and sends it', async () => {
+  it('shows a stored Continuous Load (%) with its help text and sends the edited field only', async () => {
     apiMock.put.mockResolvedValue({});
     renderDialog({
       ...AC_UNIT,
@@ -205,14 +210,12 @@ describe('UnitBudgetDialog', () => {
     expect(field.value).toBe('100');
     expect(field.getAttribute('aria-describedby')).toContain('unit-budget-continuous-load-help');
     expect(screen.getByText('loadManagement.continuousLoadHelp')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('loadManagement.unitBudgetMaxCurrent'), {
+      target: { value: '40' },
+    });
     save();
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalledWith(URL, {
-        kind: 'ac',
-        maxCurrentA: 32,
-        phases: 3,
-        continuousLoadPercent: 100,
-      });
+      expect(apiMock.put).toHaveBeenCalledWith(URL, { maxCurrentA: 40 });
     });
   });
 
@@ -249,13 +252,55 @@ describe('UnitBudgetDialog', () => {
     });
     save();
     await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(URL, { continuousLoadPercent: null });
+    });
+  });
+
+  it('asks for the circuit phases again with null', async () => {
+    apiMock.put.mockResolvedValue({});
+    renderDialog({
+      ...AC_UNIT,
+      budget: { kind: 'ac', maxCurrentA: 32, phases: 1, maxPowerKw: null },
+    });
+    fireEvent.change(screen.getByLabelText('loadManagement.unitBudgetPhases'), {
+      target: { value: '' },
+    });
+    save();
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(URL, { phases: null });
+    });
+  });
+
+  it('sends the whole limit when the connectors ask for the other kind', async () => {
+    apiMock.put.mockResolvedValue({});
+    renderDialog({
+      ...AC_UNIT,
+      chargingKind: 'dc',
+      budget: { kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null },
+    });
+    fireEvent.change(screen.getByLabelText('loadManagement.unitBudgetMaxPower'), {
+      target: { value: '50' },
+    });
+    save();
+    await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith(URL, {
-        kind: 'ac',
-        maxCurrentA: 32,
-        phases: 3,
+        kind: 'dc',
+        maxPowerKw: 50,
         continuousLoadPercent: null,
       });
     });
+  });
+
+  it('calls the rating of a DC unit a power rating, not a fuse', () => {
+    renderDialog({
+      ...AC_UNIT,
+      chargingKind: 'dc',
+      budget: { kind: 'dc', maxCurrentA: null, phases: null, maxPowerKw: 100 },
+    });
+    expect(screen.getByText('loadManagement.unitBudgetDescriptionPower')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'loadManagement.unitBudgetRemovePower' }),
+    ).toBeTruthy();
   });
 
   it('removes an existing budget', async () => {

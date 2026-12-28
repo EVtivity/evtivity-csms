@@ -159,7 +159,7 @@ describe('join decisions (invariant I3)', () => {
     expect(joinSkipsMemberList(null)).toBe(false);
   });
 
-  it('delegates a panel only to a controller with the EVtivity extension (owner decision D1)', () => {
+  it('delegates a panel only to a controller with the EVtivity extension', () => {
     expect(mayDelegateToController('evtivity')).toBe(true);
     expect(mayDelegateToController('standard')).toBe(false);
     expect(mayDelegateToController(null)).toBe(false);

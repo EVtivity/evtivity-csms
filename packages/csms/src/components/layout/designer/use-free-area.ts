@@ -11,7 +11,7 @@ import type { StageInsets } from '../site-layout-scene-camera';
 import type { SiteScene } from '../site-layout-scene-types';
 
 type Edge = keyof StageInsets;
-interface Box {
+export interface Box {
   left: number;
   top: number;
   right: number;
@@ -34,6 +34,45 @@ export function insetsOf(stage: Box, covers: ReadonlyArray<{ edge: Edge; box: Bo
   return out;
 }
 
+/** What the panels over the stage cover, in px from each edge. */
+function coveredOf(stage: HTMLElement): StageInsets {
+  const covers = [...stage.querySelectorAll<HTMLElement>('[data-stage-edge]')].map((el) => ({
+    edge: el.dataset['stageEdge'] as Edge,
+    box: el.getBoundingClientRect(),
+  }));
+  return insetsOf(stage.getBoundingClientRect(), covers);
+}
+
+/** The least space a bar or menu keeps from the panels and the stage's sides, in px. */
+const EDGE_PX = 8;
+
+/** The part of the stage round `el` that no panel covers and the window shows, in px of the window. */
+export function freeBoxRound(el: HTMLElement): Box | null {
+  const stage = el.closest<HTMLElement>('[data-designer-stage]');
+  if (stage == null) return null;
+  const box = stage.getBoundingClientRect();
+  const covered = coveredOf(stage);
+  return {
+    left: Math.max(0, box.left + covered.left) + EDGE_PX,
+    top: Math.max(0, box.top + covered.top) + EDGE_PX,
+    right: Math.min(window.innerWidth, box.right - covered.right) - EDGE_PX,
+    bottom: Math.min(window.innerHeight, box.bottom - covered.bottom) - EDGE_PX,
+  };
+}
+
+/**
+ * The middle of what no panel covers, where a new item goes: its handles and measurements then
+ * lie on the drawing. The middle of the whole stage when the panels leave nothing free.
+ */
+export function freeMiddle(stage: HTMLElement): { clientX: number; clientY: number } {
+  const free = freeBoxRound(stage);
+  const box =
+    free != null && free.right > free.left && free.bottom > free.top
+      ? free
+      : stage.getBoundingClientRect();
+  return { clientX: (box.left + box.right) / 2, clientY: (box.top + box.bottom) / 2 };
+}
+
 /**
  * Tells the scene the free area now and whenever a panel opens, folds or
  * changes its size; `measure` does so at once (a new scene, before its first fit).
@@ -48,11 +87,7 @@ export function useFreeArea(
     const stage = stageRef.current;
     const scene = sceneRef.current;
     if (stage == null || scene == null) return;
-    const covers = [...stage.querySelectorAll<HTMLElement>('[data-stage-edge]')].map((el) => ({
-      edge: el.dataset['stageEdge'] as Edge,
-      box: el.getBoundingClientRect(),
-    }));
-    scene.setFreeArea(insetsOf(stage.getBoundingClientRect(), covers));
+    scene.setFreeArea(coveredOf(stage));
   }, [stageRef, sceneRef]);
   useEffect(() => {
     const stage = stageRef.current;

@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -16,6 +17,9 @@ vi.mock('react-i18next', () => ({
 }));
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('@/lib/api', () => ({ api: { get, put }, ApiError: class ApiError extends Error {} }));
+vi.mock('@/lib/auth', () => ({
+  useAuth: (select: (s: unknown) => unknown) => select({ driver: { id: 'drv_1' } }),
+}));
 
 import {
   AccountNotificationPrefs,
@@ -23,6 +27,17 @@ import {
 } from '../account/AccountNotificationPrefs';
 
 afterEach(cleanup);
+
+let queryClient: QueryClient;
+
+function mount(): void {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountNotificationPrefs />
+    </QueryClientProvider>,
+  );
+}
 
 const on = { enabled: true, mandatory: false };
 const off = { enabled: false, mandatory: false };
@@ -54,7 +69,7 @@ const all = (channel: string) =>
 describe('AccountNotificationPrefs', () => {
   it('shows each event per channel, grouped, with a mandatory row locked on', async () => {
     get.mockResolvedValue(prefs());
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(cell('session.Started', 'sms').checked).toBe(false);
     });
@@ -71,7 +86,7 @@ describe('AccountNotificationPrefs', () => {
   it('saves only the changed event choices', async () => {
     get.mockResolvedValue(prefs());
     put.mockResolvedValue(prefs());
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(cell('session.Started', 'email').checked).toBe(true);
     });
@@ -87,7 +102,7 @@ describe('AccountNotificationPrefs', () => {
   it('turns every optional event of a channel off with All, leaving a mandatory one on', async () => {
     get.mockResolvedValue(prefs());
     put.mockResolvedValue(prefs());
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(all('email').checked).toBe(true);
     });
@@ -107,9 +122,60 @@ describe('AccountNotificationPrefs', () => {
     });
   });
 
+  it('keeps one event the driver turned on again after All was turned off', async () => {
+    get.mockResolvedValue(prefs());
+    put.mockResolvedValue(prefs());
+    mount();
+    await waitFor(() => {
+      expect(all('email').checked).toBe(true);
+    });
+    fireEvent.click(all('email'));
+    fireEvent.click(cell('invoice.Sent', 'email'));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    // The switch turns every event off on the server: the one that stays on is named.
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith('/v1/portal/driver/notification-preferences', {
+        emailEnabled: false,
+        events: [
+          { eventType: 'session.Started', channel: 'email', enabled: false },
+          { eventType: 'invoice.Sent', channel: 'email', enabled: true },
+        ],
+      });
+    });
+  });
+
+  it('keeps an unsaved choice and shows a change made in the app', async () => {
+    get.mockResolvedValue(prefs());
+    put.mockResolvedValue(prefs());
+    mount();
+    await waitFor(() => {
+      expect(cell('session.Started', 'email').checked).toBe(true);
+    });
+    fireEvent.click(cell('session.Started', 'email'));
+    // The driver turns the SMS of an invoice off in the app, and the page reads again.
+    get.mockResolvedValue(
+      prefs({
+        events: prefs().events.map((e) =>
+          e.eventType === 'invoice.Sent' ? { ...e, sms: off } : e,
+        ),
+      }),
+    );
+    await queryClient.invalidateQueries();
+    await waitFor(() => {
+      expect(cell('invoice.Sent', 'sms').checked).toBe(false);
+    });
+    expect(cell('session.Started', 'email').checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(put).toHaveBeenLastCalledWith('/v1/portal/driver/notification-preferences', {
+        events: [{ eventType: 'session.Started', channel: 'email', enabled: false }],
+      });
+    });
+  });
+
   it('shows the All checkbox mixed when some events are on', async () => {
     get.mockResolvedValue(prefs());
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(all('sms').indeterminate).toBe(true);
     });
@@ -117,7 +183,7 @@ describe('AccountNotificationPrefs', () => {
 
   it('hides a channel the operator has not configured', async () => {
     get.mockResolvedValue(prefs({ channels: { email: true, sms: false, push: true } }));
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(cell('session.Started', 'email')).toBeTruthy();
     });
@@ -126,7 +192,7 @@ describe('AccountNotificationPrefs', () => {
 
   it('says so when no channel is configured', async () => {
     get.mockResolvedValue(prefs({ channels: { email: false, sms: false, push: true } }));
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(screen.getByText('notificationPrefs.noChannels')).toBeTruthy();
     });
@@ -137,7 +203,7 @@ describe('AccountNotificationPrefs', () => {
   it('shows the refusal of a save', async () => {
     get.mockResolvedValue(prefs());
     put.mockRejectedValue(new Error('refused'));
-    render(<AccountNotificationPrefs />);
+    mount();
     await waitFor(() => {
       expect(cell('invoice.Sent', 'sms').checked).toBe(true);
     });
@@ -150,7 +216,7 @@ describe('AccountNotificationPrefs', () => {
 
   it('announces a load failure as a form error', async () => {
     get.mockRejectedValue(new Error('down'));
-    render(<AccountNotificationPrefs />);
+    mount();
     const error = await screen.findByText('profile.preferencesFailed');
     expect(error.getAttribute('role')).toBe('alert');
   });

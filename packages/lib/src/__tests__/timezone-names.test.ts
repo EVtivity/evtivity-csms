@@ -3,7 +3,7 @@
 
 // Against the Postgres the app ships with: 247-time-zone-names (api).
 
-import { readFileSync } from 'node:fs';
+import { timezoneOptions } from '../timezone-options.js';
 import { describe, expect, it } from 'vitest';
 import { OLD_TIMEZONE_NAMES, currentTimezone } from '../timezone-names.js';
 import { zoneOffsetMs } from '../timezone.js';
@@ -32,13 +32,9 @@ describe('currentTimezone', () => {
     }
   });
 
-  it.each(['csms/src/lib/timezone-options.ts', 'portal/src/lib/timezone.ts'])(
-    'the choices of %s are current names',
-    (file) => {
-      const source = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-      const values = [...source.matchAll(/value: '([^']+)'/g)].map((m) => m[1] ?? '');
-      expect(values.length).toBeGreaterThan(50);
-      for (const value of values) expect(currentTimezone(value), value).toBe(value);
-    },
-  );
+  it('the choices of the forms are current names', () => {
+    const values = timezoneOptions('en').map((o) => o.value);
+    expect(values.length).toBeGreaterThan(50);
+    for (const value of values) expect(currentTimezone(value), value).toBe(value);
+  });
 });

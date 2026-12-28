@@ -6,6 +6,7 @@
 // list as soon as it is settled. The notice "Payments Need Attention" (`@evtivity/payments`)
 // tells the same states once each; `sessionSettler` is the rule for open holds.
 
+import { REFUNDABLE_PAYMENT_STATUSES, statusGroupSql } from '@evtivity/lib/record-status';
 import { sql, type SQL } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import type { OpenPaymentCall } from '@evtivity/database';
@@ -64,7 +65,9 @@ const DIFFERENCES = sql`(SELECT (d ->> 'paymentRecordId')::int
 /** What the provider said when it refused what an operator recorded as taken, until it is answered. */
 export function takenRefusedSql(payment: string): SQL<string | null> {
   const pr = sql.raw(payment);
-  return sql<string | null>`(CASE WHEN ${pr}.status IN ('captured', 'partially_refunded')
+  return sql<
+    string | null
+  >`(CASE WHEN ${pr}.status IN (${sql.raw(statusGroupSql(REFUNDABLE_PAYMENT_STATUSES))})
     THEN jsonb_path_query_first(${pr}.metadata -> 'taken',
       '$[*] ? (!exists(@.closed)).refused.reason') #>> '{}' END)`;
 }
@@ -133,7 +136,7 @@ export function paymentAttentionSql(
       THEN 'not_confirmed'
     -- The settlement job told operators; a later refund ends it. The state ends with the time
     -- the refund was asked (callState).
-    WHEN ${pr}.operator_told LIKE 'refused:%' AND ${pr}.status IN ('captured', 'partially_refunded')
+    WHEN ${pr}.operator_told LIKE 'refused:%' AND ${pr}.status IN (${sql.raw(statusGroupSql(REFUNDABLE_PAYMENT_STATUSES))})
       AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements(${pr}.provider_refunds) later
         WHERE later ->> 'state' IN ('pending', 'succeeded')

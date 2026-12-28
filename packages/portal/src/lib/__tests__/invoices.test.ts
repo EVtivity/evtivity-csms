@@ -3,28 +3,12 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api';
-import {
-  billToLines,
-  downloadInvoicePdf,
-  invoiceDiscountTotals,
-  invoiceStatusVariant,
-  lineListNet,
-} from '../invoices';
+import { billToLines, downloadInvoicePdf, invoiceDiscountTotals, lineListNet } from '../invoices';
 import type { PortalInvoiceLine } from '../invoices';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-describe('invoiceStatusVariant', () => {
-  it('shows paid as success, issued as info, credited as secondary and the rest as outline', () => {
-    expect(invoiceStatusVariant('paid')).toBe('success');
-    expect(invoiceStatusVariant('issued')).toBe('info');
-    expect(invoiceStatusVariant('credited')).toBe('secondary');
-    expect(invoiceStatusVariant('draft')).toBe('outline');
-    expect(invoiceStatusVariant('void')).toBe('outline');
-  });
 });
 
 describe('billToLines', () => {

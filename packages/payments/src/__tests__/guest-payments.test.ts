@@ -94,6 +94,7 @@ const m = vi.hoisted(() => {
     claimOpenCall: vi.fn(),
     holdTerms: vi.fn(),
     sessionFeeGrossCents: vi.fn(),
+    reservationAccess: vi.fn(),
   };
 });
 
@@ -139,6 +140,8 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   dispatchSystemNotification: m.dispatchSystemNotification,
 }));
+
+vi.mock('../reservation-access.js', () => ({ reservationAccess: m.reservationAccess }));
 
 vi.mock('../payment-records.js', () => ({
   findSessionRecord: m.findSessionRecord,
@@ -273,6 +276,7 @@ function receiptSession(overrides: Record<string, unknown> = {}): Record<string,
 beforeEach(() => {
   delete provider.minimumChargeCents;
   m.selectQueue.length = 0;
+  m.reservationAccess.mockReset().mockResolvedValue({ refusal: null, own: null });
   m.executeQueue.length = 0;
   m.executed.length = 0;
   m.updates.length = 0;
@@ -1535,12 +1539,27 @@ describe('authorizeGuestHold', () => {
     );
   });
 
+  it('cancels the hold when the Buffer Time of a reservation began meanwhile', async () => {
+    m.reservationAccess.mockResolvedValue({ refusal: 'RESERVATION_BUFFER_ACTIVE', own: null });
+
+    expect(await authorizeGuestHold(input, deps)).toEqual({
+      outcome: 'evse_in_use',
+      holdReleased: true,
+      reservation: 'RESERVATION_BUFFER_ACTIVE',
+    });
+    // Asked as a guest: nobody's reservation is his, whatever address he typed.
+    expect(m.reservationAccess).toHaveBeenCalledWith(expect.anything(), null, expect.anything());
+    expect(m.inserts).toHaveLength(0);
+    expect(provider.cancelHold).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels the hold and stores nothing when another guest took the EVSE meanwhile', async () => {
     m.executeQueue.push([], [{ '?column?': 1 }]);
 
     expect(await authorizeGuestHold(input, deps)).toEqual({
       outcome: 'evse_in_use',
       holdReleased: true,
+      reservation: null,
     });
     expect(m.inserts).toHaveLength(0);
     expect(provider.cancelHold).toHaveBeenCalledWith({
@@ -2028,8 +2047,25 @@ describe('claimGuestStart (P10 Part B)', () => {
     m.selectQueue.push(PLACE, [{ paymentId: 'PSP1' }]);
     m.executeQueue.push([], [{ '?column?': 1 }]);
 
-    expect(await claimGuestStart('tok_1')).toEqual({ claim: 'evse_in_use', paymentId: 'PSP1' });
+    expect(await claimGuestStart('tok_1')).toEqual({
+      claim: 'evse_in_use',
+      paymentId: 'PSP1',
+      reservation: null,
+    });
     expect(m.updates.at(-1)?.values).toMatchObject({ status: 'failed' });
+  });
+
+  it('fails the session when a reservation began while the bank checked the card', async () => {
+    m.selectQueue.push(PLACE, [{ paymentId: 'PSP1' }]);
+    m.reservationAccess.mockResolvedValue({ refusal: 'CONNECTOR_RESERVED', own: null });
+
+    expect(await claimGuestStart('tok_1')).toEqual({
+      claim: 'evse_in_use',
+      paymentId: 'PSP1',
+      reservation: 'CONNECTOR_RESERVED',
+    });
+    expect(m.updates).toHaveLength(1);
+    expect(m.updates[0]?.values).toMatchObject({ status: 'failed' });
   });
 
   it('reports a start another request already sent, without asking for the EVSE', async () => {

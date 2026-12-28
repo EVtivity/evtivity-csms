@@ -45,6 +45,8 @@ export interface LinkCircuit {
   name: string;
   breakerRatingAmps: number;
   maxContinuousKw: number;
+  /** The other loads on it (heating, lights): part of its draw, no station's. */
+  unmanagedLoads?: ReadonlyArray<{ estimatedDrawKw?: number | string | undefined }> | undefined;
   stations: LinkStation[];
 }
 
@@ -63,6 +65,8 @@ export interface HierarchyLinkNode {
   maxContinuousKw: number;
   /** The node's draw now, kW (the allocation's own figure). */
   currentDrawKw?: number | undefined;
+  /** The fixed load at the node itself in kW: its unmanaged loads, battery charging. */
+  ownFixedKw?: number | undefined;
   circuits: LinkCircuit[];
   childPanels: HierarchyLinkNode[];
   /** The batteries and solar connected at this node, with their supply state. */
@@ -80,6 +84,8 @@ export interface LinkPanel {
   name: string;
   breakerRatingAmps: number;
   maxContinuousKw: number;
+  /** The fixed load at the panel itself in kW: its unmanaged loads, battery charging. */
+  ownFixedKw?: number | undefined;
   circuits: LinkCircuit[];
   childPanels: LinkPanel[];
   /**
@@ -120,6 +126,7 @@ export function linkHierarchy(
     name: node.name,
     breakerRatingAmps: node.breakerRatingAmps,
     maxContinuousKw: node.maxContinuousKw,
+    ownFixedKw: node.ownFixedKw,
     circuits: node.circuits,
     childPanels: childrenOf(node.childPanels),
   });
@@ -1953,7 +1960,8 @@ function flowShare(load: FlowLoad): number {
 /**
  * The live power on the load management links: a station link carries the
  * station's draw now, a circuit link the sum of its stations, a panel link
- * (parent to sub-panel) everything under the sub-panel. `drawKw` is the live
+ * (parent to sub-panel) everything under the sub-panel, each with the fixed
+ * load of the node itself, which fills a panel as a charging car does. `drawKw` is the live
  * draw by station id (the load management reply the layout already polls).
  */
 export function loadFlows(
@@ -1964,9 +1972,12 @@ export function loadFlows(
   const loads = new Map<string, FlowLoad>();
 
   function visit(panel: LinkPanel): number {
-    let total = 0;
+    let total = panel.ownFixedKw ?? 0;
     for (const circuit of panel.circuits) {
       let circuitDraw = 0;
+      for (const load of circuit.unmanagedLoads ?? []) {
+        circuitDraw += Number(load.estimatedDrawKw ?? 0);
+      }
       const perStation =
         circuit.stations.length > 0 ? circuit.maxContinuousKw / circuit.stations.length : null;
       for (const s of circuit.stations) {

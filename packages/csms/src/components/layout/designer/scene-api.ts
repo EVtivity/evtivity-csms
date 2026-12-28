@@ -14,7 +14,7 @@ import { SCENE_COLORS } from '../site-layout-colors';
 import { buildElement, type BuilderScene } from './builders';
 import { createPlanLayer, type PlanLayer, type PlanPicture } from './plan-layer';
 import { createPlanSymbols, type PlanSymbols } from './plan-symbols';
-import type { DesignElement } from '@evtivity/lib/site-layout-design';
+import type { DesignElement, ElementKind } from '@evtivity/lib/site-layout-design';
 
 /** The size of a palette tile picture, in px (drawn at twice that for sharp screens). */
 export const THUMBNAIL_PX = { width: 72, height: 54 };
@@ -223,7 +223,7 @@ export function designerSceneApi(parts: {
       const cacheKey = [key, dark ? 'dark' : 'light', region, roadSigns ?? region, words].join(':');
       const cached = thumbnails.get(cacheKey);
       if (cached !== undefined) return cached;
-      const picture = drawThumbnail(parts.builder, element, dark);
+      const picture = drawThumbnail(parts.builder, pictured(element), dark);
       thumbnails.set(cacheKey, picture);
       return picture;
     },
@@ -268,6 +268,27 @@ export function screenPixels(linear: Uint16Array, w: number, h: number): Uint8Cl
     }
   }
   return out;
+}
+
+/**
+ * How much of a thin line its tile picture shows, in meters: in a picture 72 px
+ * wide a whole 10 m curb is a hairline and a 30 m fence only its posts.
+ */
+const PICTURE_PIECE_M: Partial<Record<ElementKind, number>> = { wall: 3, fence: 3, curb: 1 };
+
+/** The element as its tile picture shows it: a thin line cut to a short piece. */
+export function pictured(element: DesignElement): DesignElement {
+  const pieceM = PICTURE_PIECE_M[element.kind];
+  if (pieceM == null || element.geometry.type !== 'polyline') return element;
+  const [from, to] = element.geometry.points;
+  if (from == null || to == null) return element;
+  const share = pieceM / Math.hypot(to.x - from.x, to.z - from.z);
+  if (share >= 1) return element;
+  const end = { x: from.x + (to.x - from.x) * share, z: from.z + (to.z - from.z) * share };
+  return {
+    ...element,
+    geometry: { ...element.geometry, points: [from, end] },
+  } as DesignElement;
 }
 
 /**

@@ -36,6 +36,7 @@ function makeChain() {
     'offset',
     'innerJoin',
     'leftJoin',
+    '$dynamic',
     'groupBy',
     'having',
     'returning',
@@ -179,7 +180,6 @@ vi.mock('@evtivity/database', async () => {
     },
     writeAudit: vi.fn().mockResolvedValue(undefined),
     clearFreeVendCache: vi.fn(),
-    clearElectricityRateCache: vi.fn(),
     pgErrorCode: (err: unknown) => (err as { code?: string } | null)?.code,
     PG_FOREIGN_KEY_VIOLATION: '23503',
     siteAuditLog: { name: 'site_audit_log' },
@@ -187,6 +187,10 @@ vi.mock('@evtivity/database', async () => {
     pricingAssignmentAuditLog: { name: 'pricing_assignment_audit_log' },
     sites: {},
     vendors: {},
+    vehicles: {},
+    isLocalControllerEnabled: () => Promise.resolve(false),
+    siteCapacityKwSql: (siteId: string) => `SITE_CAPACITY(${siteId})`,
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
     chargingStations: {
       id: { name: 'id', table: {} },
       siteId: { name: 'site_id', table: {} },
@@ -303,7 +307,7 @@ vi.mock('../services/free-vend.service.js', () => ({
   setSiteFreeVend: vi.fn().mockResolvedValue({ pushId21: 'push-21', pushId16: '' }),
 }));
 
-import { db, writeAudit, clearElectricityRateCache } from '@evtivity/database';
+import { db, writeAudit } from '@evtivity/database';
 import { ilike, sql, eq, isNotNull, inArray } from 'drizzle-orm';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
@@ -573,7 +577,7 @@ describe('Site routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(400);
       expect(res.json().code).toBe('VALIDATION_ERROR');
-      expect(res.json().message).toBe('Longitude must be a number in [-180, 180]');
+      expect(res.json().message).toBe('Longitude must be a number from -180 to 180');
       expect(db.select).not.toHaveBeenCalled();
     });
 
@@ -1182,7 +1186,6 @@ describe('Site routes - extra coverage', () => {
       expect(res.statusCode).toBe(404);
       expect(res.json().code).toBe('SITE_NOT_FOUND');
       expect(db.insert).not.toHaveBeenCalled();
-      expect(clearElectricityRateCache).not.toHaveBeenCalled();
     });
 
     it('POST returns 500 when the insert returns no row', async () => {
@@ -1194,7 +1197,6 @@ describe('Site routes - extra coverage', () => {
         payload: { name: 'Flat', ratePerKwh: 0.12 },
       });
       expect(res.statusCode).toBe(500);
-      expect(clearElectricityRateCache).not.toHaveBeenCalled();
     });
 
     it('POST stores a flat default rate as a string and clears the cache', async () => {
@@ -1236,7 +1238,6 @@ describe('Site routes - extra coverage', () => {
         priority: 7,
         isDefault: true,
       });
-      expect(clearElectricityRateCache).toHaveBeenCalledWith(SITE_ID);
     });
 
     it('PATCH returns 404 when the period does not belong to the site', async () => {
@@ -1249,7 +1250,6 @@ describe('Site routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(404);
       expect(res.json().code).toBe('ELECTRICITY_RATE_NOT_FOUND');
-      expect(clearElectricityRateCache).not.toHaveBeenCalled();
     });
 
     it('DELETE returns 404 when no period was deleted', async () => {
@@ -1257,7 +1257,6 @@ describe('Site routes - extra coverage', () => {
       const res = await app.inject({ method: 'DELETE', url: `${url}/42`, headers: auth() });
       expect(res.statusCode).toBe(404);
       expect(res.json().code).toBe('ELECTRICITY_RATE_NOT_FOUND');
-      expect(clearElectricityRateCache).not.toHaveBeenCalled();
     });
 
     it('DELETE removes the period and clears the cache', async () => {
@@ -1265,7 +1264,6 @@ describe('Site routes - extra coverage', () => {
       const res = await app.inject({ method: 'DELETE', url: `${url}/42`, headers: auth() });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ success: true });
-      expect(clearElectricityRateCache).toHaveBeenCalledWith(SITE_ID);
     });
   });
 

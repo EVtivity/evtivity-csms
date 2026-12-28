@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { COLLECTED_PAYMENT_STATUSES, isCollectedPayment } from '@evtivity/lib/record-status';
 import { standingPaymentSql } from '@evtivity/database';
 import { eq, and, sql, isNull, isNotNull, gte, lt, lte, asc, ne, inArray } from 'drizzle-orm';
 import type { AnyColumn, SQL } from 'drizzle-orm';
@@ -212,16 +213,6 @@ const sessionPaymentColumns = {
   paymentCapturedCents: paymentRecords.capturedAmountCents,
 };
 
-/**
- * Payment states in which the charge was collected. A later refund does not
- * reopen it: the driver paid, the refund is its own record.
- */
-const COLLECTED_PAYMENT_STATUSES: ReadonlySet<string> = new Set([
-  'captured',
-  'partially_refunded',
-  'refunded',
-]);
-
 export interface SessionPayment {
   finalCostCents: number;
   paymentStatus?: string | null;
@@ -238,7 +229,8 @@ export function isSessionCollected(session: SessionPayment): boolean {
   if (session.finalCostCents === 0) return true;
   return (
     session.paymentStatus != null &&
-    COLLECTED_PAYMENT_STATUSES.has(session.paymentStatus) &&
+    // A later refund does not reopen it: the driver paid, the refund is its own record.
+    isCollectedPayment(session.paymentStatus) &&
     (session.paymentCapturedCents ?? 0) >= session.finalCostCents
   );
 }
@@ -1128,7 +1120,7 @@ async function aggregatedInvoiceDraft(
       and(
         eq(paymentRecords.driverId, driverId),
         ne(paymentRecords.chargeType, 'session'),
-        inArray(paymentRecords.status, ['captured', 'partially_refunded', 'refunded']),
+        inArray(paymentRecords.status, [...COLLECTED_PAYMENT_STATUSES]),
         isNotNull(paymentRecords.capturedAmountCents),
         inRange(paymentRecords.createdAt),
         isNull(paymentRecords.invoiceId),

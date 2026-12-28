@@ -363,6 +363,27 @@ describe('OCPI partner routes', () => {
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({ action: 'updated' });
     });
 
+    it('keeps a role somebody else approved when the caller names what it loaded', async () => {
+      queue([partner({ approvedRoles: ['CPO', 'HUB'] })], [partner()]);
+      const res = await send('PATCH', `/v1/ocpi/partners/${ID}`, {
+        approvedRoles: ['EMSP'],
+        base: { approvedRoles: ['CPO'] },
+      });
+      expect(res.statusCode).toBe(200);
+      const set = callsOf('update', 'set')[0];
+      expect(set).toMatchObject({ approvedRoles: ['HUB', 'EMSP'] });
+      // EMSP is new: the partner gets what is published again.
+      expect(set?.['objectsUnsentAt']).toBeInstanceOf(Date);
+    });
+
+    it('names the locked row as the audit before', async () => {
+      queue([partner({ name: 'Theirs' })], [partner({ name: 'Theirs' })]);
+      await send('PATCH', `/v1/ocpi/partners/${ID}`, { allowRawToken: true });
+      expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
+        before: { name: 'Theirs' },
+      });
+    });
+
     it('keeps the stored token when the version URL does not change', async () => {
       queue([partner()], [partner()]);
       await send('PATCH', `/v1/ocpi/partners/${ID}`, {

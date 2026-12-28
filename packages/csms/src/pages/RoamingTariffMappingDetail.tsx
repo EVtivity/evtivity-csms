@@ -25,6 +25,7 @@ import type {
   TariffMappingBody,
   TariffMappingValues,
 } from '@/components/roaming/TariffMappingFields';
+import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useSavedToast } from '@/components/saved-message';
@@ -54,7 +55,6 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
   const canWrite = useHasPermission('roaming:write');
 
   const [editing, setEditing] = useState(false);
-  const [values, setValues] = useState<TariffMappingValues>(EMPTY_TARIFF_MAPPING);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -64,8 +64,14 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
     enabled: id != null,
   });
 
+  const [values, setValues, , base] = useLoadedValues<TariffMappingValues>(
+    mapping != null ? tariffMappingValues(mapping) : EMPTY_TARIFF_MAPPING,
+    undefined,
+    { recordId: editing ? (id ?? '') : 'closed' },
+  );
+
   const updateMutation = useMutation({
-    mutationFn: (body: TariffMappingBody) =>
+    mutationFn: (body: Partial<TariffMappingBody>) =>
       api.patch<TariffMapping>(`/v1/ocpi/tariff-mappings/${id ?? ''}`, body),
     onSuccess: () => {
       savedToast();
@@ -87,7 +93,6 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
   function startEdit(): void {
     if (mapping == null) return;
     updateMutation.reset();
-    setValues(tariffMappingValues(mapping));
     setHasSubmitted(false);
     setEditing(true);
   }
@@ -100,7 +105,7 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(tariffMappingErrors(values, null, t)).length > 0) return;
-    updateMutation.mutate(tariffMappingBody(values));
+    updateMutation.mutate(changedFields(tariffMappingBody(values), tariffMappingBody(base)));
   }
 
   if (isLoading) {

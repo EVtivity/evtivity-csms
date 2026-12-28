@@ -1343,7 +1343,7 @@ export function StationCommands({
   const {
     data: schemaData,
     isLoading: schemaLoading,
-    isError: schemaError,
+    isLoadingError: schemaError,
   } = useOcppSchema(advancedAction, schemaVersion);
   const resolvedFields = schemaData != null ? resolveFields(schemaData) : [];
 

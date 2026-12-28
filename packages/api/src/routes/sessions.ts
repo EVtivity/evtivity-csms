@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { pausedByField, sessionPausedBySql } from '../lib/session-list-state.js';
+import { refundableCents } from '@evtivity/lib/payment-refundable';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { EXPORT_LIMITED_HEADER } from '@evtivity/lib/session-export';
 import { z } from 'zod';
@@ -36,7 +38,6 @@ import {
   meterValues,
   guestSessions,
   sessionStatusEnum,
-  SESSION_REBILL_STATUSES,
   getCompanyCurrency,
   inOperatorStation,
   sessionAuditLog,
@@ -75,13 +76,18 @@ import {
 } from '../lib/session-charging-point.js';
 import { logTimeRangeQuery, parseLogTimeRange } from '../lib/date-range.js';
 import {
+  parseStartDays,
+  sessionExportRange,
+  startDaysQuery,
+  startedOnDays,
+} from '../lib/session-start-days.js';
+import {
   beforeExportRange,
   exportLimits,
   exportRangeCondition,
   FLEET_SESSION_EXPORT_MAX_DAYS,
   limitExportRows,
   SESSION_EXPORT_MAX_ROWS,
-  fleetSessionExportRange,
   fleetSessionsCsv,
 } from '../lib/fleet-session-export.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -94,7 +100,11 @@ import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { containsPattern } from '../lib/like-pattern.js';
 import { stationIdMatches } from '../lib/station-id-search.js';
-import { pendingOperationSchema, providerRefundsSchema } from '../lib/payment-provider-schemas.js';
+import {
+  pendingOperationSchema,
+  providerRefundsSchema,
+  refundableCentsField,
+} from '../lib/payment-provider-schemas.js';
 import { activePaymentProvider } from '../lib/payments.js';
 import { NO_PAYMENT_REASONS, noPaymentReason } from '../lib/session-no-payment-reason.js';
 import {
@@ -118,30 +128,21 @@ import {
 import { normalizeMacAddress } from '@evtivity/lib/vehicle-id';
 import * as vehicleService from '../services/vehicle.service.js';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
-import { allSessionsListSort, sessionVehicleNameSql } from '../lib/sorts/all-sessions-list-sort.js';
+import {
+  rebillStatusField,
+  sessionBillingColumns,
+  sessionBillingShape,
+  sessionVehicleCapture,
+  sessionVehicleColumns,
+  sessionVehicleShape,
+  withVehicleCapture,
+} from '../lib/session-list-columns.js';
+import { allSessionsListSort } from '../lib/sorts/all-sessions-list-sort.js';
 import {
   replyVehicleServiceError,
   sessionVehicleCaptureItem,
   vehicleClaimBody,
 } from '../lib/vehicle-response.js';
-
-/** The captured vehicle id of a session row, or null. */
-function sessionVehicleCapture(row: {
-  vehicleIdValue: string | null;
-  vehicleIdType: string | null;
-  vehicleIdSource: string | null;
-}): { value: string; type: string; source: string } | null {
-  return row.vehicleIdValue != null && row.vehicleIdType != null && row.vehicleIdSource != null
-    ? { value: row.vehicleIdValue, type: row.vehicleIdType, source: row.vehicleIdSource }
-    : null;
-}
-
-const rebillStatusField = z
-  .enum(SESSION_REBILL_STATUSES)
-  .nullable()
-  .describe(
-    'Operator re-bill of a session the CSMS gave up ending: in_progress, billed, or manual (to be billed outside the platform); null when never re-billed',
-  );
 
 const sessionListItem = z
   .object({
@@ -162,16 +163,13 @@ const sessionListItem = z
       .describe('Full driver name (first + last), null for guest sessions'),
     transactionId: z.string().nullable().describe('OCPP transaction id reported by the station'),
     status: z.enum(sessionStatusEnum.enumValues).describe('Session lifecycle state'),
-    checkBilling: z
-      .boolean()
-      .describe(
-        'True while an operator should check the billing: the station sent times or energy that cannot be right (or more power than the connector is rated for), and nobody marked the session as checked',
-      ),
+    ...sessionBillingShape,
     startedAt: z.coerce.date().describe('Timestamp when charging started'),
     endedAt: z.coerce
       .date()
       .nullable()
       .describe('Timestamp when charging stopped (null if active)'),
+    pausedBy: pausedByField.optional(),
     idleStartedAt: z.coerce
       .date()
       .nullable()
@@ -207,21 +205,10 @@ const sessionListItem = z
       .describe(
         'How the driver session is paid, decided once at its start: card, or account (billed to the fleet on its invoice, no card charged). Null for older sessions and for roaming, free vend, prepaid, guest and anonymous sessions.',
       ),
-    rebillStatus: rebillStatusField,
     isGuestSession: z
       .boolean()
       .describe('True when this is a guest (non-registered driver) session'),
-    vehicleId: z.string().nullable().describe('Vehicle linked to the session'),
-    vehicleName: z
-      .string()
-      .nullable()
-      .describe(
-        'Linked vehicle: year, make and model, else its license plate. A vehicle deleted since keeps the name it had',
-      ),
-    vehicleCapture: sessionVehicleCaptureItem,
-    autocharge: z
-      .boolean()
-      .describe('The session was authorized by an Autocharge vehicle (charge by plugging in)'),
+    ...sessionVehicleShape,
     createdAt: z.coerce.date().describe('Timestamp the session row was created in the CSMS'),
   })
   .loose();
@@ -274,6 +261,7 @@ const paymentRecordItem = z
       .describe('Failure description from the payment processor, null on success'),
     pendingOperation: pendingOperationSchema,
     providerRefunds: providerRefundsSchema,
+    refundableCents: refundableCentsField,
     openRequest: openRequestField,
     attention: paymentAttentionField,
   })
@@ -378,6 +366,7 @@ const sessionDetail = z
       .date()
       .nullable()
       .describe('Timestamp when charging stopped (null if active)'),
+    pausedBy: pausedByField.optional(),
     idleStartedAt: z.coerce
       .date()
       .nullable()
@@ -676,6 +665,7 @@ const sessionFilterRange = {
   to: logTimeRangeQuery.to.describe(
     'ISO datetime, sessions started at or before it; must not be before `from`',
   ),
+  ...startDaysQuery,
 };
 
 const sessionListQuery = paginationQuery.extend({
@@ -877,6 +867,7 @@ async function sessionFilterConditions(
   const range = parseLogTimeRange(filters);
   if (range.from != null) conditions.push(gte(chargingSessions.startedAt, range.from));
   if (range.to != null) conditions.push(lte(chargingSessions.startedAt, range.to));
+  conditions.push(startedOnDays(parseStartDays(filters)));
   if (status != null) {
     if (status === 'idling') {
       conditions.push(eq(chargingSessions.status, 'active'));
@@ -917,6 +908,7 @@ async function uncollectedInOtherCurrencies(
   return db
     .select({ currency, sessionCount })
     .from(chargingSessions)
+    .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
     .where(and(...conditions))
     .groupBy(currency)
     .orderBy(desc(sessionCount), currency);
@@ -961,11 +953,12 @@ export function sessionRoutes(app: FastifyInstance): void {
       let countQuery = db
         .select({ count: sql<number>`count(*)::int` })
         .from(chargingSessions)
+        // The start days are days at the site.
+        .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
         .$dynamic();
       if (search) {
         countQuery = countQuery
           .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
-          .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id));
       }
       const pageQuery = db
@@ -982,10 +975,11 @@ export function sessionRoutes(app: FastifyInstance): void {
           >`CASE WHEN ${drivers.firstName} IS NOT NULL THEN COALESCE(${drivers.firstName}, '') || ' ' || COALESCE(${drivers.lastName}, '') ELSE NULL END`,
           transactionId: chargingSessions.transactionId,
           status: chargingSessions.status,
-          checkBilling: sql<boolean>`(${chargingSessions.implausible} IS NOT NULL AND ${chargingSessions.implausibleCheckedAt} IS NULL)`,
+          ...sessionBillingColumns,
           startedAt: chargingSessions.startedAt,
           endedAt: chargingSessions.endedAt,
           idleStartedAt: chargingSessions.idleStartedAt,
+          pausedBy: sessionPausedBySql(),
           energyDeliveredWh: chargingSessions.energyDeliveredWh,
           co2AvoidedKg: chargingSessions.co2AvoidedKg,
           electricityCostCents: chargingSessions.electricityCostCents,
@@ -994,14 +988,8 @@ export function sessionRoutes(app: FastifyInstance): void {
           currency: sessionCurrencySql(),
           freeVend: chargingSessions.freeVend,
           billingMode: chargingSessions.billingMode,
-          rebillStatus: chargingSessions.rebillStatus,
           guestSessionToken: guestSessions.sessionToken,
-          vehicleId: chargingSessions.vehicleId,
-          vehicleName: sessionVehicleNameSql,
-          vehicleIdValue: chargingSessions.vehicleIdValue,
-          vehicleIdType: chargingSessions.vehicleIdType,
-          vehicleIdSource: chargingSessions.vehicleIdSource,
-          autocharge: chargingSessions.autocharge,
+          ...sessionVehicleColumns,
           createdAt: chargingSessions.createdAt,
         })
         .from(chargingSessions)
@@ -1024,19 +1012,10 @@ export function sessionRoutes(app: FastifyInstance): void {
         query.status === 'uncollected' ? uncollectedInOtherCurrencies(request, query) : undefined,
       ]);
       const total = countRows[0]?.count ?? 0;
-      const data = rows.map(
-        ({ guestSessionToken, vehicleIdValue, vehicleIdType, vehicleIdSource, ...rest }) => {
-          return {
-            ...rest,
-            vehicleCapture: sessionVehicleCapture({
-              vehicleIdValue,
-              vehicleIdType,
-              vehicleIdSource,
-            }),
-            isGuestSession: guestSessionToken != null,
-          };
-        },
-      );
+      const data = rows.map(({ guestSessionToken, ...row }) => ({
+        ...withVehicleCapture(row),
+        isGuestSession: guestSessionToken != null,
+      }));
 
       return {
         data,
@@ -1074,7 +1053,7 @@ export function sessionRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const filters = request.query as SessionFilters;
-      const range = fleetSessionExportRange(parseLogTimeRange(filters));
+      const range = sessionExportRange(filters);
       // The range is the export's own, below.
       const conditions = await sessionFilterConditions(request, {
         ...filters,
@@ -1189,6 +1168,7 @@ export function sessionRoutes(app: FastifyInstance): void {
           startedAt: chargingSessions.startedAt,
           endedAt: chargingSessions.endedAt,
           idleStartedAt: chargingSessions.idleStartedAt,
+          pausedBy: sessionPausedBySql(),
           energyDeliveredWh: chargingSessions.energyDeliveredWh,
           co2AvoidedKg: chargingSessions.co2AvoidedKg,
           electricityCostCents: chargingSessions.electricityCostCents,
@@ -1450,6 +1430,12 @@ export function sessionRoutes(app: FastifyInstance): void {
                 failureReason,
                 pendingOperation,
                 providerRefunds: providerRefunds ?? [],
+                refundableCents: refundableCents({
+                  capturedAmountCents,
+                  refundedAmountCents: refundedAmountCents ?? 0,
+                  providerRefunds,
+                  openCall,
+                }),
                 openRequest: openRequestOf(openCall),
                 attention:
                   attentionReason == null

@@ -80,6 +80,38 @@ describe('PopoverListbox', () => {
     expect(list.className).toContain('shadow-lg');
   });
 
+  it('lies above the layer its field is in', () => {
+    render(
+      <div style={{ zIndex: 1000 }}>
+        <section style={{ zIndex: 890 }}>
+          <Search />
+        </section>
+      </div>,
+    );
+    fireEvent.focus(screen.getByRole('combobox', { name: 'Find' }));
+    const list = screen.getByRole('listbox');
+    expect(list.parentElement).toBe(document.body);
+    // After the page in the same layer, so on top of it.
+    expect(Number(list.style.zIndex)).toBeGreaterThanOrEqual(1000);
+    cleanup();
+    render(<Search />);
+    fireEvent.focus(screen.getByRole('combobox', { name: 'Find' }));
+    expect(screen.getByRole('listbox').style.zIndex).toBe('50');
+  });
+
+  it('goes into the element in full screen with its field', () => {
+    render(
+      <div data-testid="stage">
+        <Search />
+      </div>,
+    );
+    const stage = screen.getByTestId('stage');
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: stage });
+    fireEvent.focus(screen.getByRole('combobox', { name: 'Find' }));
+    expect(stage.contains(screen.getByRole('listbox'))).toBe(true);
+    Reflect.deleteProperty(document, 'fullscreenElement');
+  });
+
   it('renders the list into the page body outside a dialog', () => {
     render(
       <div data-testid="card" className="overflow-hidden">

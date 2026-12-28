@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { SUPPORT_CASE_CATEGORIES } from '@evtivity/lib/support-case-options';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, desc, count, inArray } from 'drizzle-orm';
@@ -185,17 +186,7 @@ const attachmentIdParams = z.object({
 const createCaseBody = z.object({
   subject: z.string().min(1).max(255),
   description: z.string().min(1).max(5000),
-  category: z
-    .enum([
-      'billing_dispute',
-      'charging_failure',
-      'connector_damage',
-      'account_issue',
-      'payment_problem',
-      'reservation_issue',
-      'general_inquiry',
-    ])
-    .describe('Support case category'),
+  category: z.enum(SUPPORT_CASE_CATEGORIES).describe('Support case category'),
   sessionId: ID_PARAMS.sessionId.optional().describe('Related charging session ID'),
   stationId: z
     .string()

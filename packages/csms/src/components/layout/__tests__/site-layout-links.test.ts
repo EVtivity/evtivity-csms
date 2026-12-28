@@ -23,6 +23,7 @@ import {
   placePanels,
   supplyLinks,
   transformerLoads,
+  type LinkCircuit,
   type LinkPanel,
 } from '../site-layout-links';
 import { bayToWorld, lotOf, stationBackPoint } from '../site-layout-grid';
@@ -779,6 +780,22 @@ describe('live load flows', () => {
     expect(loads.get('c2')?.drawKw).toBe(230.4);
     expect(loads.get('sub')?.drawKw).toBe(230.4);
     expect(loads.get('main')?.drawKw).toBeCloseTo(270.2);
+  });
+
+  it('counts the other loads of a panel and of a circuit, up to the panel above', () => {
+    const c2: LinkCircuit = { ...circuit('c2', ['c']), unmanagedLoads: [{ estimatedDrawKw: 5 }] };
+    const sub: LinkPanel = { ...panel('sub', []), circuits: [c2], ownFixedKw: 226 };
+    const main: LinkPanel = { ...panel('main', [circuit('c1', ['a'])]), childPanels: [sub] };
+    const { loads, segments } = loadFlows([main], (id) => (id === 'a' ? 11 : 0));
+    expect(loads.get('c2')?.drawKw).toBe(5);
+    expect(loads.get('sub')?.drawKw).toBe(231);
+    expect(loads.get('main')?.drawKw).toBe(242);
+    expect(segments.get('panel:sub')).toBe(1);
+    // As the load management reply names it.
+    const node = { ...main, childPanels: [], ownFixedKw: 226, maxContinuousKw: 265.9 };
+    const [linked] = linkHierarchy([node], { stepDowns: true });
+    const own = loadFlows(linked == null ? [] : [linked], () => 0).loads.get('main');
+    expect(loadLevel(own?.drawKw ?? 0, own?.limitKw ?? null)).toBe('near');
   });
 
   it('scales each link by its share of the limit, 0 to 1', () => {

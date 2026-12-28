@@ -368,13 +368,13 @@ describe('payout account routes', () => {
 
     it('passes the service errors through', async () => {
       m.createPayoutInvite.mockRejectedValue(
-        new AppError('The site has no contact email address', 400, 'EMAIL_REQUIRED'),
+        new AppError('The site has no contact email address', 400, 'SITE_CONTACT_EMAIL_REQUIRED'),
       );
       const res = await inject('POST', `/sites/${SITE_ID}/payout-account/invite`, {
         send: 'email',
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().code).toBe('EMAIL_REQUIRED');
+      expect(res.json().code).toBe('SITE_CONTACT_EMAIL_REQUIRED');
     });
 
     it('validates the send mode', async () => {

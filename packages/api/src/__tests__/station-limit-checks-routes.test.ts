@@ -8,15 +8,14 @@ import type { FastifyInstance } from 'fastify';
 const { service, siteAccess, authorized, loadManagementRead, aiTool } = vi.hoisted(() => ({
   service: {
     startLimitCheck: vi.fn(),
-    runLimitCheck: vi.fn(),
+    beginLimitCheckRun: vi.fn(),
     cancelLimitCheck: vi.fn(),
-    applyLimitCheckMethod: vi.fn(),
     getLimitCheck: vi.fn(),
     readLimitCheck: vi.fn(),
     listLimitChecks: vi.fn(),
     stationLimitMethodStatus: vi.fn(),
     stationLoadManagementContext: vi.fn(),
-    stationLimitSwitchOver: vi.fn(),
+    limitCheckSwitchOver: vi.fn(),
     defaultLimitCheckDeps: vi.fn(() => ({})),
   },
   siteAccess: vi.fn(),
@@ -76,6 +75,7 @@ const check = {
   finishedAt: null,
   steps: [],
   awaitingConfirmation: true,
+  cancelRequested: false,
   pendingClears: [],
   result: null,
   appliedMethod: null,
@@ -107,15 +107,15 @@ describe('Charging Limit Check routes', () => {
     siteAccess.mockReset().mockResolvedValue(true);
   });
 
-  it('guards views with loadManagement:read, runs and apply with loadManagement:write, the status with smartCharging:read', () => {
-    expect(authorized.length).toBe(7);
+  it('guards views with loadManagement:read, runs with loadManagement:write, the status with smartCharging:read', () => {
+    expect(authorized.length).toBe(6);
     expect(authorized.filter((p) => p.join() === 'loadManagement:read')).toHaveLength(2);
-    expect(authorized.filter((p) => p.join() === 'loadManagement:write')).toHaveLength(4);
+    expect(authorized.filter((p) => p.join() === 'loadManagement:write')).toHaveLength(3);
     expect(authorized.filter((p) => p.join() === 'smartCharging:read')).toHaveLength(1);
     expect(authorized.some((p) => p.join() === 'smartCharging:write')).toBe(false);
   });
 
-  it('refuses a view, run or apply without the load management permission, both ways', async () => {
+  it('refuses a view or run without the load management permission, both ways', async () => {
     const as = (perms: string[]): { authorization: string } => ({
       authorization: `Bearer ${app.jwt.sign({ userId: USER, roleId: 'rol_1', perms } as never)}`,
     });
@@ -146,16 +146,8 @@ describe('Charging Limit Check routes', () => {
       payload: {},
     });
     expect(send.statusCode).toBe(403);
-    const apply = await app.inject({
-      method: 'POST',
-      url: `/stations/${STATION}/limit-checks/${CHECK}/apply`,
-      headers: as(['loadManagement:read', 'smartCharging:write']),
-      payload: { method: 'station_max' },
-    });
-    expect(apply.statusCode).toBe(403);
     expect(service.startLimitCheck).not.toHaveBeenCalled();
-    expect(service.runLimitCheck).not.toHaveBeenCalled();
-    expect(service.applyLimitCheckMethod).not.toHaveBeenCalled();
+    expect(service.beginLimitCheckRun).not.toHaveBeenCalled();
     expect(service.getLimitCheck).not.toHaveBeenCalled();
 
     service.getLimitCheck.mockResolvedValue(check);
@@ -173,14 +165,6 @@ describe('Charging Limit Check routes', () => {
       payload: {},
     });
     expect(runAllowed.statusCode).toBe(200);
-    service.applyLimitCheckMethod.mockResolvedValue({ ok: true, check });
-    const applyAllowed = await app.inject({
-      method: 'POST',
-      url: `/stations/${STATION}/limit-checks/${CHECK}/apply`,
-      headers: as(['loadManagement:write']),
-      payload: { method: 'station_max' },
-    });
-    expect(applyAllowed.statusCode).toBe(200);
   });
 
   it('starts without a shape choice: a shapes field reaches no service', async () => {
@@ -196,45 +180,10 @@ describe('Charging Limit Check routes', () => {
     expect(Object.keys(input).sort()).toEqual(['actor', 'stationId']);
   });
 
-  it('refuses Apply of the Whole-Station Limit on a box station balanced per EVSE with 409', async () => {
-    service.applyLimitCheckMethod.mockResolvedValue({ ok: false, error: 'evse_defaults_only' });
-    const res = await app.inject({
-      method: 'POST',
-      url: `/stations/${STATION}/limit-checks/${CHECK}/apply`,
-      headers: auth,
-      payload: { method: 'station_max' },
-    });
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE' });
-  });
-
-  it('applies the method named in the body and refuses a body without one', async () => {
-    service.applyLimitCheckMethod.mockResolvedValue({ ok: false, error: 'method_not_passed' });
-    const res = await app.inject({
-      method: 'POST',
-      url: `/stations/${STATION}/limit-checks/${CHECK}/apply`,
-      headers: auth,
-      payload: { method: 'evse_defaults_l1' },
-    });
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'LIMIT_CHECK_METHOD_NOT_PASSED' });
-    expect(service.applyLimitCheckMethod).toHaveBeenCalledWith(
-      {},
-      expect.objectContaining({ method: 'evse_defaults_l1', checkId: CHECK }),
-    );
-    const missing = await app.inject({
-      method: 'POST',
-      url: `/stations/${STATION}/limit-checks/${CHECK}/apply`,
-      headers: auth,
-      payload: {},
-    });
-    expect(missing.statusCode).toBe(400);
-    expect(service.applyLimitCheckMethod).toHaveBeenCalledTimes(1);
-  });
-
-  it('adds the switch-over to a run that applied a method', async () => {
-    service.getLimitCheck.mockResolvedValue({ ...check, appliedMethod: 'station_max' });
-    service.stationLimitSwitchOver.mockResolvedValue({
+  it('adds the switch-over of the run the service names', async () => {
+    const applied = { ...check, appliedMethod: 'station_max' };
+    service.getLimitCheck.mockResolvedValue(applied);
+    service.limitCheckSwitchOver.mockResolvedValue({
       managed: true,
       method: 'station_max',
       newLimits: { kind: 'station_limit', inForce: 1, total: 1, problems: [] },
@@ -247,14 +196,14 @@ describe('Charging Limit Check routes', () => {
       headers: auth,
     });
     expect(res.json()).toMatchObject({ switchOver: { oldLimitsWaiting: 2, done: false } });
-    service.getLimitCheck.mockResolvedValue(check);
+    expect(service.limitCheckSwitchOver).toHaveBeenCalledWith({}, applied);
+    service.limitCheckSwitchOver.mockResolvedValue(null);
     const none = await app.inject({
       method: 'GET',
       url: `/stations/${STATION}/limit-checks/${CHECK}`,
       headers: auth,
     });
     expect(none.json()).toMatchObject({ switchOver: null });
-    expect(service.stationLimitSwitchOver).toHaveBeenCalledTimes(1);
   });
 
   it('answers 404 for a station outside the caller sites before the service runs', async () => {
@@ -303,7 +252,7 @@ describe('Charging Limit Check routes', () => {
   });
 
   it('runs the sending steps with the confirmation flag and has no per-step send route', async () => {
-    service.runLimitCheck.mockResolvedValue({ ok: false, error: 'confirmation_required' });
+    service.beginLimitCheckRun.mockResolvedValue({ ok: false, error: 'confirmation_required' });
     const res = await app.inject({
       method: 'POST',
       url: `/stations/${STATION}/limit-checks/${CHECK}/run`,
@@ -312,11 +261,11 @@ describe('Charging Limit Check routes', () => {
     });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'LIMIT_CHECK_CONFIRMATION_REQUIRED' });
-    expect(service.runLimitCheck).toHaveBeenCalledWith(
-      {},
+    expect(service.beginLimitCheckRun).toHaveBeenCalledWith(
+      { signal: expect.any(AbortSignal) },
       expect.objectContaining({ confirmUnchecked: true, checkId: CHECK }),
     );
-    service.runLimitCheck.mockResolvedValue({ ok: false, error: 'step_not_ready' });
+    service.beginLimitCheckRun.mockResolvedValue({ ok: false, error: 'step_not_ready' });
     const notWaiting = await app.inject({
       method: 'POST',
       url: `/stations/${STATION}/limit-checks/${CHECK}/run`,
@@ -325,8 +274,8 @@ describe('Charging Limit Check routes', () => {
     });
     expect(notWaiting.statusCode).toBe(409);
     expect(notWaiting.json()).toMatchObject({ code: 'LIMIT_CHECK_STEP_NOT_READY' });
-    expect(service.runLimitCheck).toHaveBeenLastCalledWith(
-      {},
+    expect(service.beginLimitCheckRun).toHaveBeenLastCalledWith(
+      { signal: expect.any(AbortSignal) },
       expect.objectContaining({ confirmUnchecked: false }),
     );
     const stepRoute = await app.inject({
@@ -336,6 +285,58 @@ describe('Charging Limit Check routes', () => {
       payload: {},
     });
     expect(stepRoute.statusCode).toBe(404);
+  });
+
+  // The steps take minutes, longer than a proxy keeps a request open (504).
+  it('answers 202 with the running check before the steps end', async () => {
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    service.beginLimitCheckRun.mockResolvedValue({
+      ok: true,
+      check: { ...check, awaitingConfirmation: false },
+      ended,
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/stations/${STATION}/limit-checks/${CHECK}/run`,
+      headers: auth,
+      payload: {},
+    });
+    expect(res.statusCode).toBe(202);
+    expect(res.json()).toMatchObject({ id: CHECK, status: 'running', awaitingConfirmation: false });
+    end();
+    await ended;
+  });
+
+  it('ends the check that runs at a shutdown, and waits for its end', async () => {
+    const own = Fastify();
+    await registerAuth(own);
+    stationLimitCheckRoutes(own);
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    service.beginLimitCheckRun.mockResolvedValue({ ok: true, check, ended });
+    await own.inject({
+      method: 'POST',
+      url: `/stations/${STATION}/limit-checks/${CHECK}/run`,
+      headers: { authorization: `Bearer ${own.jwt.sign({ userId: USER, roleId: 'rol_1' })}` },
+      payload: {},
+    });
+    const { signal } = service.beginLimitCheckRun.mock.lastCall?.[0] as { signal: AbortSignal };
+    expect(signal.aborted).toBe(false);
+    let closed = false;
+    const closing = own.close().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    expect(signal.aborted).toBe(true);
+    end();
+    await closing;
+    expect(closed).toBe(true);
   });
 
   it('answers 404 LIMIT_CHECK_NOT_FOUND for an unknown run', async () => {
@@ -377,7 +378,7 @@ describe('Charging Limit Check routes', () => {
   it.each([
     ['station_not_idle', 'LIMIT_CHECK_STATION_NOT_IDLE'],
     ['no_profile_id', 'LIMIT_CHECK_NO_PROFILE_ID'],
-    ['check_outdated', 'LIMIT_CHECK_NOT_NEWEST'],
+    ['check_running', 'LIMIT_CHECK_RUNNING'],
   ])('answers 409 %s as %s', async (error, code) => {
     service.startLimitCheck.mockResolvedValue({ ok: false, error });
     const res = await app.inject({

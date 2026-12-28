@@ -58,11 +58,6 @@ export const AI_OPERATIONS: readonly AiCatalogOperation[] = [
     path: '/v1/received-payments/{id}/allocations',
   },
   { operationId: 'allowOwnSsoLink', method: 'POST', path: '/v1/users/me/sso-link' },
-  {
-    operationId: 'applyStationLimitCheck',
-    method: 'POST',
-    path: '/v1/stations/{id}/limit-checks/{checkId}/apply',
-  },
   { operationId: 'approveStation', method: 'POST', path: '/v1/stations/{id}/approve' },
   {
     operationId: 'archiveInvoiceTemplate',
@@ -1435,6 +1430,7 @@ export const AI_OPERATIONS: readonly AiCatalogOperation[] = [
     path: '/v1/stations/{id}/certificates/install',
   },
   { operationId: 'inviteDriverToPortal', method: 'POST', path: '/v1/drivers/{id}/portal-invite' },
+  { operationId: 'isKnownVehicleId', method: 'GET', path: '/v1/vehicles/known-id' },
   {
     operationId: 'issueOcpiPartnerRegistrationToken',
     method: 'POST',
@@ -3455,7 +3451,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        alertId: { type: 'integer', description: 'Alert ID' },
+        alertId: { type: 'integer', maximum: 2147483647, description: 'Alert ID' },
       },
       required: ['id', 'alertId'],
       additionalProperties: false,
@@ -3465,7 +3461,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        alertId: { type: 'integer', description: 'Alert ID' },
+        alertId: { type: 'integer', maximum: 2147483647, description: 'Alert ID' },
       },
       required: ['id', 'alertId'],
       additionalProperties: false,
@@ -3638,7 +3634,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
         connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
         connectorType: {
           type: 'string',
@@ -3664,7 +3665,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
         connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
         connectorType: {
           type: 'string',
@@ -4216,7 +4222,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           pattern: '^sta_[a-z0-9]{12}$',
           description: 'Charging station ID',
         },
-        id: { type: 'integer', minimum: 1, description: 'Display message ID' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Display message ID' },
       },
       required: ['stationId', 'id'],
       additionalProperties: false,
@@ -4230,7 +4236,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           pattern: '^sta_[a-z0-9]{12}$',
           description: 'Charging station ID',
         },
-        id: { type: 'integer', minimum: 1, description: 'Display message ID' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Display message ID' },
       },
       required: ['stationId', 'id'],
       additionalProperties: false,
@@ -4363,14 +4369,10 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Template name' },
-        description: { description: 'Template description', type: ['string', 'null'] },
-        ocppVersion: {
-          description: 'OCPP version',
-          type: ['string', 'null'],
-          enum: ['2.1', '1.6', null],
-        },
-        profileId: { description: 'OCPP charging profile ID', type: ['integer', 'null'] },
+        name: { type: 'string', minLength: 1, description: 'Template name' },
+        description: { description: 'Template description', type: 'string' },
+        ocppVersion: { description: 'OCPP version', type: 'string', enum: ['2.1', '1.6'] },
+        profileId: { description: 'OCPP charging profile ID', type: 'integer' },
         profilePurpose: {
           type: 'string',
           enum: [
@@ -4388,20 +4390,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         recurrencyKind: {
           description: 'Recurrency kind (required if Recurring)',
-          type: ['string', 'null'],
-          enum: ['Daily', 'Weekly', null],
+          type: 'string',
+          enum: ['Daily', 'Weekly'],
         },
-        stackLevel: { description: 'Stack level', type: ['integer', 'null'], minimum: 0 },
-        evseId: {
-          description: 'EVSE ID (0 for station-wide)',
-          type: ['integer', 'null'],
-          minimum: 0,
-        },
-        chargingRateUnit: {
-          description: 'Charging rate unit',
-          type: ['string', 'null'],
-          enum: ['W', 'A', null],
-        },
+        stackLevel: { description: 'Stack level', type: 'integer', minimum: 0 },
+        evseId: { description: 'EVSE ID (0 for station-wide)', type: 'integer', minimum: 0 },
+        chargingRateUnit: { description: 'Charging rate unit', type: 'string', enum: ['W', 'A'] },
         schedulePeriods: {
           minItems: 1,
           type: 'array',
@@ -4421,12 +4415,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
               },
               numberPhases: {
                 description: 'Number of phases (1-3). Optional.',
-                type: ['integer', 'null'],
+                type: 'integer',
                 minimum: 1,
                 maximum: 3,
               },
             },
-            required: ['startPeriod', 'limit', 'numberPhases'],
+            required: ['startPeriod', 'limit'],
             additionalProperties: false,
           },
           description: 'Charging schedule periods (ordered by ascending startPeriod)',
@@ -4434,44 +4428,36 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         startSchedule: {
           description:
             'Schedule start time (ISO 8601). Required: Absolute and Recurring profiles carry a start (OCPP 2.1 K01.FR.40)',
-          type: ['string', 'null'],
+          type: 'string',
+          format: 'date-time',
         },
-        duration: { description: 'Schedule duration in seconds', type: ['integer', 'null'] },
-        validFrom: { description: 'Profile validity start (ISO 8601)', type: ['string', 'null'] },
-        validTo: { description: 'Profile validity end (ISO 8601)', type: ['string', 'null'] },
+        duration: { description: 'Schedule duration in seconds', type: 'integer' },
+        validFrom: {
+          description: 'Profile validity start (ISO 8601)',
+          type: 'string',
+          format: 'date-time',
+        },
+        validTo: {
+          description: 'Profile validity end (ISO 8601)',
+          type: 'string',
+          format: 'date-time',
+        },
         targetFilter: {
+          nullable: true,
           description: 'Filter to select target stations',
-          type: ['object', 'null'],
+          type: 'object',
           properties: {
-            siteId: { type: ['string', 'null'] },
-            vendorId: { type: ['string', 'null'] },
-            model: { type: ['string', 'null'] },
+            siteId: { type: 'string' },
+            vendorId: { type: 'string' },
+            model: { type: 'string' },
           },
           additionalProperties: false,
-          required: ['siteId', 'vendorId', 'model'],
         },
       },
-      required: [
-        'name',
-        'description',
-        'ocppVersion',
-        'profileId',
-        'profilePurpose',
-        'profileKind',
-        'recurrencyKind',
-        'stackLevel',
-        'evseId',
-        'chargingRateUnit',
-        'schedulePeriods',
-        'startSchedule',
-        'duration',
-        'validFrom',
-        'validTo',
-        'targetFilter',
-      ],
+      required: ['name', 'profilePurpose', 'profileKind', 'schedulePeriods'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -4598,12 +4584,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Template name' },
-        description: { description: 'Template description', type: ['string', 'null'] },
+        name: { type: 'string', minLength: 1, maxLength: 255, description: 'Template name' },
+        description: { description: 'Template description', type: 'string', maxLength: 1000 },
         ocppVersion: {
           description: 'OCPP version for this template',
-          type: ['string', 'null'],
-          enum: ['2.1', '1.6', null],
+          type: 'string',
+          enum: ['2.1', '1.6'],
         },
         variables: {
           minItems: 1,
@@ -4612,43 +4598,46 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           items: {
             type: 'object',
             properties: {
-              component: { type: 'string' },
-              variable: { type: 'string' },
+              component: { type: 'string', maxLength: 100 },
+              variable: { type: 'string', minLength: 1, maxLength: 100 },
               variableInstance: {
                 description:
                   'OCPP 2.0.1 and 2.1 variable instance, such as Default for OCPPCommCtrlr.MessageTimeout or TransactionEvent for OCPPCommCtrlr.MessageAttempts. Null or absent: no instance. OCPP 1.6 templates have none',
-                type: ['string', 'null'],
+                nullable: true,
+                type: 'string',
+                minLength: 1,
+                maxLength: 50,
               },
-              value: { type: 'string' },
+              value: { type: 'string', maxLength: 2500 },
             },
-            required: ['component', 'variable', 'variableInstance', 'value'],
+            required: ['component', 'variable', 'value'],
             additionalProperties: false,
           },
           description: 'Variable definitions to set on target stations',
         },
         targetFilter: {
+          nullable: true,
           description: 'Filter to select target stations',
-          type: ['object', 'null'],
+          type: 'object',
           properties: {
-            siteId: { type: ['string', 'null'] },
-            vendorId: { type: ['string', 'null'] },
-            model: { type: ['string', 'null'] },
-            stationId: { type: ['string', 'null'] },
+            siteId: { type: 'string' },
+            vendorId: { type: 'string' },
+            model: { type: 'string' },
+            stationId: { type: 'string' },
             dataPlan: {
               description:
                 "Only stations whose effective data plan is this one (the station's own choice, else cellular for a confirmed SIM, else the site's plan, else wifi_or_wired)",
-              type: ['string', 'null'],
-              enum: ['wifi_or_wired', 'cellular', null],
+              type: 'string',
+              enum: ['wifi_or_wired', 'cellular'],
             },
           },
           additionalProperties: false,
-          required: ['siteId', 'vendorId', 'model', 'stationId', 'dataPlan'],
         },
       },
-      required: ['name', 'description', 'ocppVersion', 'variables', 'targetFilter'],
+      required: ['name', 'variables'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -4960,7 +4949,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^drv_[a-z0-9]{12}$', description: 'Driver ID' },
-        idToken: { type: 'string', description: 'Token identifier (e.g. RFID card UID)' },
+        idToken: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 255,
+          description: 'Token identifier (e.g. RFID card UID)',
+        },
         tokenType: {
           type: 'string',
           enum: [
@@ -4979,17 +4973,19 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           description: 'OCPP IdToken type (one of the OCPP 2.1 IdTokenEnumType values)',
         },
         label: {
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
           description:
             'Free-text label, e.g. "Pool RFID card, fleet 3", shown to the driver in the portal. At most 100 characters after trimming; control and invisible format characters (bidirectional controls, zero-width characters; a zero-width joiner only inside an emoji) answer 400 VALIDATION_ERROR; empty means no label',
         },
       },
-      required: ['id', 'idToken', 'tokenType', 'label'],
+      required: ['id', 'idToken', 'tokenType'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -5058,17 +5054,24 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^drv_[a-z0-9]{12}$', description: 'Driver ID' },
-        make: { type: 'string', description: 'Vehicle make (e.g. Tesla, BMW)' },
-        model: { type: 'string', description: 'Vehicle model (e.g. Model 3, i4)' },
-        year: {
-          description: 'Model year (4-digit)',
-          type: ['string', 'null'],
-          pattern: '^\\d{4}$',
+        make: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 100,
+          description: 'Vehicle make (e.g. Tesla, BMW)',
         },
-        licensePlate: { description: 'License plate number', type: ['string', 'null'] },
+        model: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 100,
+          description: 'Vehicle model (e.g. Model 3, i4)',
+        },
+        year: { description: 'Model year (4-digit)', type: 'string', pattern: '^(?:19|20)\\d{2}$' },
+        licensePlate: { description: 'License plate number', type: 'string', maxLength: 20 },
         color: {
           description: 'Vehicle color group. Null removes it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           enum: [
             'white',
             'black',
@@ -5085,7 +5088,8 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         bodyType: {
           description: 'Vehicle body type. Null removes it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           enum: [
             'sedan',
             'hatchback',
@@ -5100,54 +5104,45 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         batteryCapacityKwh: {
           description: 'Usable battery size in kWh (1 to 2000). Null removes it.',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           minimum: 1,
           maximum: 2000,
         },
         maxChargePowerKw: {
           description:
             'Power the vehicle accepts in kW (1 to 3750). Null removes it (the charger maximum).',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           minimum: 1,
           maximum: 3750,
         },
         acPhases: {
           description: 'AC phases the onboard charger uses (1 or 3). Null removes it (not known).',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           enum: [1, 3, null],
         },
         preconditioningPowerKw: {
           description:
             'Power in kW the vehicle draws while it preconditions (0.5 to 500). Null removes it.',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           minimum: 0.5,
           maximum: 500,
         },
         preconditioningMinutes: {
           description:
             'Length in minutes of a preconditioning window that names no start time (5 to 240)',
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 5,
           maximum: 240,
         },
       },
-      required: [
-        'id',
-        'make',
-        'model',
-        'year',
-        'licensePlate',
-        'color',
-        'bodyType',
-        'batteryCapacityKwh',
-        'maxChargePowerKw',
-        'acPhases',
-        'preconditioningPowerKw',
-        'preconditioningMinutes',
-      ],
+      required: ['id', 'make', 'model'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -5164,7 +5159,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           maxLength: 100,
           description: 'Vehicle model (e.g. Model 3, i4)',
         },
-        year: { description: 'Model year (4-digit)', type: 'string', pattern: '^\\d{4}$' },
+        year: { description: 'Model year (4-digit)', type: 'string', pattern: '^(?:19|20)\\d{2}$' },
         licensePlate: { description: 'License plate number', type: 'string', maxLength: 20 },
         color: {
           description: 'Vehicle color group. Null removes it.',
@@ -5423,6 +5418,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         departureAt: {
           type: 'string',
+          format: 'date-time',
           description: 'When the vehicle must be ready (ISO 8601), 5 minutes to 30 days ahead',
         },
         targetKind: {
@@ -5433,59 +5429,51 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         targetEnergyKwh: {
           description: 'Energy from the charger in kWh (0.1 to 2000), for an energy target',
-          type: ['number', 'null'],
+          type: 'number',
           minimum: 0.1,
           maximum: 2000,
         },
         targetSocPercent: {
           description:
             "Minimum state of charge in percent (1 to 100), for a soc target; needs the vehicle's battery capacity",
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         targetSocMaxPercent: {
           description:
             'Charge further up to this state of charge (the target to 100) from capacity no departure needs, for a soc target; null for none',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         expectedArrivalAt: {
           description:
             'When the vehicle is expected to plug in (ISO 8601), before the departure; the plan counts it from then. Null removes it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          format: 'date-time',
         },
         expectedArrivalSocPercent: {
           description:
             'State of charge expected at arrival (0 to 100), used until the vehicle reports one. Null removes it.',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 0,
           maximum: 100,
         },
         priority: {
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 10,
           description: '1 lowest to 10 highest (default 5): who charges first when power is short',
         },
       },
-      required: [
-        'id',
-        'vehicleId',
-        'siteId',
-        'departureAt',
-        'targetKind',
-        'targetEnergyKwh',
-        'targetSocPercent',
-        'targetSocMaxPercent',
-        'expectedArrivalAt',
-        'expectedArrivalSocPercent',
-        'priority',
-      ],
+      required: ['id', 'vehicleId', 'siteId', 'departureAt', 'targetKind'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -5651,19 +5639,26 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         validFrom: {
           description: 'First local date the schedule applies (YYYY-MM-DD), null for no start',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
         },
         validTo: {
           description: 'Last local date the schedule applies (YYYY-MM-DD), null for no end',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
         },
         isActive: {
           description: 'False stops new occurrences and cancels the upcoming ones (default true)',
-          type: ['boolean', 'null'],
+          type: 'boolean',
         },
-        notes: { description: 'Free text notes, at most 500 characters', type: ['string', 'null'] },
+        notes: {
+          description: 'Free text notes, at most 500 characters',
+          nullable: true,
+          type: 'string',
+          maxLength: 500,
+        },
         targetKind: {
           type: 'string',
           enum: ['energy', 'soc'],
@@ -5672,50 +5667,36 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         targetEnergyKwh: {
           description: 'Energy from the charger in kWh (0.1 to 2000), for an energy target',
-          type: ['number', 'null'],
+          type: 'number',
           minimum: 0.1,
           maximum: 2000,
         },
         targetSocPercent: {
           description:
             "Minimum state of charge in percent (1 to 100), for a soc target; needs the vehicle's battery capacity",
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         targetSocMaxPercent: {
           description:
             'Charge further up to this state of charge (the target to 100) from capacity no departure needs, for a soc target; null for none',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         priority: {
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 10,
           description: '1 lowest to 10 highest (default 5): who charges first when power is short',
         },
       },
-      required: [
-        'id',
-        'vehicleId',
-        'siteId',
-        'daysOfWeek',
-        'departureTime',
-        'validFrom',
-        'validTo',
-        'isActive',
-        'notes',
-        'targetKind',
-        'targetEnergyKwh',
-        'targetSocPercent',
-        'targetSocMaxPercent',
-        'priority',
-      ],
+      required: ['id', 'vehicleId', 'siteId', 'daysOfWeek', 'departureTime', 'targetKind'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -6422,7 +6403,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sit_[a-z0-9]{12}$', description: 'Site ID' },
-        name: { type: 'string', description: 'Rate period name' },
+        name: { type: 'string', minLength: 1, maxLength: 100, description: 'Rate period name' },
         ratePerKwh: {
           type: 'number',
           minimum: 0,
@@ -6432,10 +6413,11 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         restrictions: {
           description: 'When the period applies, or null/omitted for the default flat rate',
-          type: ['object', 'null'],
+          nullable: true,
+          type: 'object',
           properties: {
             timeRange: {
-              type: ['object', 'null'],
+              type: 'object',
               properties: {
                 startTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
                 endTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
@@ -6445,27 +6427,34 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             },
             daysOfWeek: {
               minItems: 1,
-              type: ['array', 'null'],
+              type: 'array',
               items: { type: 'integer', minimum: 0, maximum: 6 },
             },
             dateRange: {
-              type: ['object', 'null'],
+              type: 'object',
               properties: {
-                startDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
-                endDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
+                startDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
+                endDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
               },
               required: ['startDate', 'endDate'],
               additionalProperties: false,
             },
           },
           additionalProperties: false,
-          required: ['timeRange', 'daysOfWeek', 'dateRange'],
         },
       },
-      required: ['id', 'name', 'ratePerKwh', 'restrictions'],
+      required: ['id', 'name', 'ratePerKwh'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -6500,8 +6489,16 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             dateRange: {
               type: 'object',
               properties: {
-                startDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
-                endDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
+                startDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
+                endDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
               },
               required: ['startDate', 'endDate'],
               additionalProperties: false,
@@ -6538,30 +6535,26 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         siteId: { type: 'string', description: 'Site ID (e.g., sit_...)' },
         eventType: { type: 'string', enum: ['immediate', 'one_off'], description: 'Event type' },
-        plannedStartAt: { description: 'Planned start (ignored for immediate)', type: 'string' },
-        plannedEndAt: { description: 'Planned end', type: 'string' },
+        plannedStartAt: {
+          description: 'Planned start (ignored for immediate)',
+          type: 'string',
+          format: 'date-time',
+        },
+        plannedEndAt: { description: 'Planned end', type: 'string', format: 'date-time' },
         affectedStationIds: {
           description: 'Affected station IDs; null/empty = entire site',
-          type: ['array', 'null'],
+          nullable: true,
+          type: 'array',
           items: { type: 'string' },
         },
-        activeSessionPolicy: { type: ['string', 'null'], enum: ['ignore', 'stop_graceful', null] },
-        customMessage: { type: ['string', 'null'] },
-        reason: { type: ['string', 'null'] },
+        activeSessionPolicy: { type: 'string', enum: ['ignore', 'stop_graceful'] },
+        customMessage: { nullable: true, type: 'string', maxLength: 2000 },
+        reason: { nullable: true, type: 'string', maxLength: 500 },
       },
-      required: [
-        'siteId',
-        'eventType',
-        'plannedStartAt',
-        'plannedEndAt',
-        'affectedStationIds',
-        'activeSessionPolicy',
-        'customMessage',
-        'reason',
-      ],
+      required: ['siteId', 'eventType', 'plannedStartAt', 'plannedEndAt'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -6632,48 +6625,42 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         stationId: {
           type: 'string',
+          minLength: 1,
           pattern: '^[A-Za-z0-9*\\-_=:+|@.]{1,128}$',
           description:
             'OCPP identity of the station, the last part of the address it connects to: 1 to 128 letters, digits and * - _ = : + | @ .',
         },
-        model: { type: ['string', 'null'] },
-        serialNumber: { type: ['string', 'null'] },
-        vendorId: {
-          description: 'Vendor ID',
-          type: ['string', 'null'],
-          pattern: '^vnd_[a-z0-9]{12}$',
-        },
+        model: { type: 'string', maxLength: 255 },
+        serialNumber: { type: 'string', maxLength: 255 },
+        vendorId: { description: 'Vendor ID', type: 'string', pattern: '^vnd_[a-z0-9]{12}$' },
         siteId: {
           description: 'Site ID to assign the station to',
-          type: ['string', 'null'],
+          type: 'string',
           pattern: '^sit_[a-z0-9]{12}$',
         },
         ocppProtocol: {
           description: 'OCPP protocol version: ocpp1.6, ocpp2.0.1 or ocpp2.1 (defaults to ocpp1.6)',
-          type: ['string', 'null'],
-          enum: ['ocpp1.6', 'ocpp2.0.1', 'ocpp2.1', null],
+          type: 'string',
+          enum: ['ocpp1.6', 'ocpp2.0.1', 'ocpp2.1'],
         },
-        isSimulator: {
-          description: 'Whether this station is a simulator',
-          type: ['boolean', 'null'],
+        isSimulator: { description: 'Whether this station is a simulator', type: 'boolean' },
+        latitude: {
+          description: 'Station latitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
         },
-        latitude: { description: 'Station latitude', type: ['string', 'null'] },
-        longitude: { description: 'Station longitude', type: ['string', 'null'] },
+        longitude: {
+          description: 'Station longitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
       },
-      required: [
-        'stationId',
-        'model',
-        'serialNumber',
-        'vendorId',
-        'siteId',
-        'ocppProtocol',
-        'isSimulator',
-        'latitude',
-        'longitude',
-      ],
+      required: ['stationId'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -6698,8 +6685,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           enum: ['ocpp1.6', 'ocpp2.0.1', 'ocpp2.1'],
         },
         isSimulator: { description: 'Whether this station is a simulator', type: 'boolean' },
-        latitude: { description: 'Station latitude', type: 'string', maxLength: 20 },
-        longitude: { description: 'Station longitude', type: 'string', maxLength: 20 },
+        latitude: {
+          description: 'Station latitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
+        longitude: {
+          description: 'Station longitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
       },
       required: ['stationId'],
       additionalProperties: false,
@@ -6833,6 +6830,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
         name: {
           type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
           description:
@@ -6841,33 +6839,39 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         serialNumber: {
           description:
             'Serial number of the unit box, 1 to 64 characters after trimming, not unique. An empty string or null clears it; left out keeps it. Control and invisible format characters answer 400 VALIDATION_ERROR',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
         },
         ipAddress: {
           description:
             'IP address of the unit box, one IPv4 or IPv6 address without a port, prefix length or host name, stored in canonical form (RFC 5952 for IPv6). An empty string or null clears it; left out keeps it. Anything else answers 400 VALIDATION_ERROR (field ipAddress)',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 100,
         },
         model: {
           description:
             'Model of the unit box, 1 to 20 characters after trimming (the OCPP 1.6 chargePointModel length). CSMS users only. An empty string or null clears it; left out keeps it',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
         },
         evseIds: {
           description: 'OCPP EVSE IDs of the station that move into the new unit',
           maxItems: 1000,
-          type: ['array', 'null'],
+          type: 'array',
           items: { type: 'integer', minimum: 1 },
         },
       },
-      required: ['id', 'name', 'serialNumber', 'ipAddress', 'model', 'evseIds'],
+      required: ['id', 'name'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -7080,10 +7084,10 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         driverId: {
           description: 'Driver ID to assign this token to',
-          type: ['string', 'null'],
+          type: 'string',
           pattern: '^drv_[a-z0-9]{12}$',
         },
-        idToken: { type: 'string', description: 'Token identifier' },
+        idToken: { type: 'string', minLength: 1, maxLength: 255, description: 'Token identifier' },
         tokenType: {
           type: 'string',
           enum: [
@@ -7102,24 +7106,32 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           description: 'OCPP IdToken type',
         },
         label: {
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
           description:
             'Free-text label, e.g. "Pool RFID card, fleet 3", shown to the driver in the portal. At most 100 characters after trimming; control and invisible format characters (bidirectional controls, zero-width characters; a zero-width joiner only inside an emoji) answer 400 VALIDATION_ERROR; empty means no label',
         },
-        expiresAt: { description: 'Optional expiration timestamp', type: ['string', 'null'] },
+        expiresAt: {
+          description: 'Optional expiration timestamp',
+          nullable: true,
+          type: 'string',
+          format: 'date-time',
+        },
         vehicleId: {
           description:
             'Vehicle the card belongs to (a card per bus), a vehicle of the card driver; null for none. Another driver vehicle answers 400 VALIDATION_ERROR',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^veh_[a-z0-9]{12}$',
         },
       },
-      required: ['driverId', 'idToken', 'tokenType', 'label', 'expiresAt', 'vehicleId'],
+      required: ['idToken', 'tokenType'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -7315,14 +7327,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     bodyParams: [],
     parameters: {
       type: 'object',
-      properties: { id: { type: 'integer', minimum: 1, description: 'Alert rule ID' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Alert rule ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
     strict: true,
     validation: {
       type: 'object',
-      properties: { id: { type: 'integer', minimum: 1, description: 'Alert rule ID' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Alert rule ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
@@ -7396,14 +7412,28 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     bodyParams: [],
     parameters: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'Excluded downtime ID',
+        },
+      },
       required: ['id'],
       additionalProperties: false,
     },
     strict: true,
     validation: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'Excluded downtime ID',
+        },
+      },
       required: ['id'],
       additionalProperties: false,
     },
@@ -7485,14 +7515,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     bodyParams: [],
     parameters: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Report schedule ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
     strict: true,
     validation: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Report schedule ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
@@ -7555,7 +7589,11 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sit_[a-z0-9]{12}$', description: 'Site ID' },
-        periodId: { type: 'integer', description: 'Electricity rate period ID' },
+        periodId: {
+          type: 'integer',
+          maximum: 2147483647,
+          description: 'Electricity rate period ID',
+        },
       },
       required: ['id', 'periodId'],
       additionalProperties: false,
@@ -7565,7 +7603,11 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sit_[a-z0-9]{12}$', description: 'Site ID' },
-        periodId: { type: 'integer', description: 'Electricity rate period ID' },
+        periodId: {
+          type: 'integer',
+          maximum: 2147483647,
+          description: 'Electricity rate period ID',
+        },
       },
       required: ['id', 'periodId'],
       additionalProperties: false,
@@ -7630,8 +7672,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
-        connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
+        connectorId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP connector ID (integer)',
+        },
       },
       required: ['id', 'evseId', 'connectorId'],
       additionalProperties: false,
@@ -7641,8 +7693,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
-        connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
+        connectorId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP connector ID (integer)',
+        },
       },
       required: ['id', 'evseId', 'connectorId'],
       additionalProperties: false,
@@ -7663,7 +7725,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -7673,7 +7740,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -7694,7 +7766,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Station ID' },
-        imageId: { type: 'integer', minimum: 1, description: 'Image ID' },
+        imageId: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Image ID' },
       },
       required: ['id', 'imageId'],
       additionalProperties: false,
@@ -7704,7 +7776,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', minLength: 1, description: 'Station ID' },
-        imageId: { type: 'integer', minimum: 1, description: 'Image ID' },
+        imageId: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Image ID' },
       },
       required: ['id', 'imageId'],
       additionalProperties: false,
@@ -7727,6 +7799,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', description: 'Station ID' },
         ruleId: {
           type: 'integer',
+          maximum: 2147483647,
           description:
             'The id of the monitoring rule, as the list of rules returns it. Not its monitoringId, the number the station gave the monitor',
         },
@@ -7741,6 +7814,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', description: 'Station ID' },
         ruleId: {
           type: 'integer',
+          maximum: 2147483647,
           description:
             'The id of the monitoring rule, as the list of rules returns it. Not its monitoringId, the number the station gave the monitor',
         },
@@ -10271,14 +10345,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     bodyParams: [],
     parameters: {
       type: 'object',
-      properties: { id: { type: 'integer', minimum: 1, description: 'Tariff mapping ID' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Tariff mapping ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
     strict: true,
     validation: {
       type: 'object',
-      properties: { id: { type: 'integer', minimum: 1, description: 'Tariff mapping ID' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Tariff mapping ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
@@ -10855,6 +10933,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'part',
       'partnerId',
       'partnerName',
+      'pausedBy',
       'paymentId',
       'paymentSource',
       'pcid',
@@ -10872,6 +10951,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'rebillClaimedAt',
       'rebillStatus',
       'refundId',
+      'refundableCents',
       'refundedAmountCents',
       'releaseCents',
       'requestedAt',
@@ -10959,6 +11039,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'providerPaymentId',
       'providerPaymentMethodId',
       'refundId',
+      'refundableCents',
       'refundedAmountCents',
       'requestedAt',
       'sessionId',
@@ -11588,6 +11669,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'capacityKw',
       'cause',
       'chargingKind',
+      'circuitId',
       'continuousFactor',
       'continuousPercent',
       'continuousSource',
@@ -11800,6 +11882,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       additionalProperties: false,
     },
     responseFields: [
+      'activeSessionCount',
       'driverName',
       'endsAt',
       'id',
@@ -11840,6 +11923,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'createdAt',
       'createdByUserId',
       'customMessage',
+      'displayMessage',
       'endedAt',
       'eventType',
       'id',
@@ -17139,7 +17223,19 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     method: 'GET',
     pathTemplate: '/v1/fleets/{id}/sessions',
     pathParams: ['id'],
-    queryParams: ['page', 'limit', 'sort', 'order', 'from', 'to', 'driverId', 'tokenId'],
+    queryParams: [
+      'page',
+      'limit',
+      'sort',
+      'order',
+      'from',
+      'to',
+      'fromDay',
+      'toDay',
+      'timeZone',
+      'driverId',
+      'tokenId',
+    ],
     bodyParams: [],
     parameters: {
       type: 'object',
@@ -17170,6 +17266,20 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           type: ['string', 'null'],
           description: 'ISO datetime, sessions started at or before it; must not be before `from`',
         },
+        fromDay: {
+          type: ['string', 'null'],
+          description:
+            'First start day (YYYY-MM-DD), a calendar day in the time zone of the site of each session. Not together with from or to',
+        },
+        toDay: {
+          type: ['string', 'null'],
+          description: 'Last start day (YYYY-MM-DD), included; must not be before fromDay',
+        },
+        timeZone: {
+          type: ['string', 'null'],
+          description:
+            'IANA time zone of the days for a session without a site, with fromDay or toDay (default UTC)',
+        },
         driverId: {
           type: ['string', 'null'],
           pattern: '^drv_[a-z0-9]{12}$',
@@ -17184,7 +17294,20 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         id: { type: 'string', pattern: '^flt_[a-z0-9]{12}$', description: 'Fleet ID' },
       },
-      required: ['page', 'limit', 'sort', 'order', 'from', 'to', 'driverId', 'tokenId', 'id'],
+      required: [
+        'page',
+        'limit',
+        'sort',
+        'order',
+        'from',
+        'to',
+        'fromDay',
+        'toDay',
+        'timeZone',
+        'driverId',
+        'tokenId',
+        'id',
+      ],
       additionalProperties: false,
     },
     strict: true,
@@ -17213,6 +17336,23 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           type: 'string',
           format: 'date-time',
           description: 'ISO datetime, sessions started at or before it; must not be before `from`',
+        },
+        fromDay: {
+          type: 'string',
+          format: 'date',
+          description:
+            'First start day (YYYY-MM-DD), a calendar day in the time zone of the site of each session. Not together with from or to',
+        },
+        toDay: {
+          type: 'string',
+          format: 'date',
+          description: 'Last start day (YYYY-MM-DD), included; must not be before fromDay',
+        },
+        timeZone: {
+          type: 'string',
+          maxLength: 64,
+          description:
+            'IANA time zone of the days for a session without a site, with fromDay or toDay (default UTC)',
         },
         driverId: {
           type: 'string',
@@ -19078,6 +19218,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'providerPaymentId',
       'providerPaymentMethodId',
       'refundId',
+      'refundableCents',
       'refundedAmountCents',
       'requestedAt',
       'sessionId',
@@ -19828,6 +19969,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'providerPaymentId',
       'providerPaymentMethodId',
       'refundId',
+      'refundableCents',
       'refundedAmountCents',
       'requestedAt',
       'reservationId',
@@ -20104,6 +20246,9 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'costMissing',
       'from',
       'to',
+      'fromDay',
+      'toDay',
+      'timeZone',
       'sort',
       'order',
     ],
@@ -20165,6 +20310,20 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           type: ['string', 'null'],
           description: 'ISO datetime, sessions started at or before it; must not be before `from`',
         },
+        fromDay: {
+          type: ['string', 'null'],
+          description:
+            'First start day (YYYY-MM-DD), a calendar day in the time zone of the site of each session. Not together with from or to',
+        },
+        toDay: {
+          type: ['string', 'null'],
+          description: 'Last start day (YYYY-MM-DD), included; must not be before fromDay',
+        },
+        timeZone: {
+          type: ['string', 'null'],
+          description:
+            'IANA time zone of the days for a session without a site, with fromDay or toDay (default UTC)',
+        },
         sort: {
           type: ['string', 'null'],
           enum: [
@@ -20200,6 +20359,9 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         'costMissing',
         'from',
         'to',
+        'fromDay',
+        'toDay',
+        'timeZone',
         'sort',
         'order',
       ],
@@ -20260,6 +20422,23 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           format: 'date-time',
           description: 'ISO datetime, sessions started at or before it; must not be before `from`',
         },
+        fromDay: {
+          type: 'string',
+          format: 'date',
+          description:
+            'First start day (YYYY-MM-DD), a calendar day in the time zone of the site of each session. Not together with from or to',
+        },
+        toDay: {
+          type: 'string',
+          format: 'date',
+          description: 'Last start day (YYYY-MM-DD), included; must not be before fromDay',
+        },
+        timeZone: {
+          type: 'string',
+          maxLength: 64,
+          description:
+            'IANA time zone of the days for a session without a site, with fromDay or toDay (default UTC)',
+        },
         sort: {
           type: 'string',
           enum: [
@@ -20303,6 +20482,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'finalCostCents',
       'id',
       'idleStartedAt',
+      'pausedBy',
       'rebillStatus',
       'sessionCount',
       'siteName',
@@ -20716,15 +20896,21 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'finalCostCents',
       'id',
       'idleStartedAt',
+      'rebillStatus',
       'siteName',
       'siteTimezone',
+      'source',
       'startedAt',
       'stationId',
       'stationName',
       'status',
       'total',
       'transactionId',
+      'type',
       'unitName',
+      'value',
+      'vehicleId',
+      'vehicleName',
     ],
   },
   {
@@ -20812,6 +20998,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'id',
       'lastHeartbeat',
       'model',
+      'name',
       'ocppProtocol',
       'onboardingStatus',
       'securityProfile',
@@ -20821,6 +21008,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'status',
       'statusReason',
       'total',
+      'unitCount',
       'updatedAt',
       'vendorId',
       'vendorName',
@@ -31622,22 +31810,26 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        eventType: { type: 'string', description: 'Event type identifier' },
-        channel: { type: 'string', description: 'Notification delivery channel' },
-        language: { type: 'string', description: 'ISO language code' },
+        eventType: { type: 'string', maxLength: 255, description: 'Event type identifier' },
+        channel: { type: 'string', maxLength: 20, description: 'Notification delivery channel' },
+        language: { type: 'string', maxLength: 10, description: 'ISO language code' },
         subject: {
           description: 'Subject to render, at most 500 characters',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 500,
         },
         bodyHtml: {
           description: 'Body to render, at most 50000 characters',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 50000,
         },
       },
-      required: ['eventType', 'channel', 'language', 'subject', 'bodyHtml'],
+      required: ['eventType', 'channel', 'language'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -31944,7 +32136,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -31954,7 +32151,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32268,8 +32470,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
-        connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
+        connectorId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP connector ID (integer)',
+        },
       },
       required: ['id', 'evseId', 'connectorId'],
       additionalProperties: false,
@@ -32279,8 +32491,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
-        connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
+        connectorId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP connector ID (integer)',
+        },
       },
       required: ['id', 'evseId', 'connectorId'],
       additionalProperties: false,
@@ -32301,7 +32523,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32311,7 +32538,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32332,8 +32564,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
-        connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
+        connectorId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP connector ID (integer)',
+        },
       },
       required: ['id', 'evseId', 'connectorId'],
       additionalProperties: false,
@@ -32343,8 +32585,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
-        connectorId: { type: 'integer', minimum: 1, description: 'OCPP connector ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
+        connectorId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP connector ID (integer)',
+        },
       },
       required: ['id', 'evseId', 'connectorId'],
       additionalProperties: false,
@@ -32365,7 +32617,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32375,7 +32632,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32394,14 +32656,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     bodyParams: [],
     parameters: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Report schedule ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
     strict: true,
     validation: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Report schedule ID' },
+      },
       required: ['id'],
       additionalProperties: false,
     },
@@ -32421,7 +32687,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Station ID' },
-        imageId: { type: 'integer', minimum: 1, description: 'Image ID' },
+        imageId: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Image ID' },
       },
       required: ['id', 'imageId'],
       additionalProperties: false,
@@ -32431,7 +32697,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', minLength: 1, description: 'Station ID' },
-        imageId: { type: 'integer', minimum: 1, description: 'Image ID' },
+        imageId: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Image ID' },
       },
       required: ['id', 'imageId'],
       additionalProperties: false,
@@ -32452,7 +32718,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
         unitId: {
           description: 'Unit of the same station, or null to take the EVSE out of every unit',
           type: ['string', 'null'],
@@ -32467,7 +32738,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
         unitId: {
           nullable: true,
           description: 'Unit of the same station, or null to take the EVSE out of every unit',
@@ -32494,7 +32770,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32504,7 +32785,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
       },
       required: ['id', 'evseId'],
       additionalProperties: false,
@@ -32571,28 +32857,27 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Template ID' },
-        name: { type: ['string', 'null'] },
-        description: { type: ['string', 'null'] },
-        ocppVersion: { type: ['string', 'null'], enum: ['2.1', '1.6', null] },
-        profileId: { type: ['integer', 'null'] },
+        name: { type: 'string', minLength: 1 },
+        description: { nullable: true, type: 'string' },
+        ocppVersion: { type: 'string', enum: ['2.1', '1.6'] },
+        profileId: { type: 'integer' },
         profilePurpose: {
-          type: ['string', 'null'],
+          type: 'string',
           enum: [
             'ChargingStationMaxProfile',
             'TxDefaultProfile',
             'PriorityCharging',
             'LocalGeneration',
-            null,
           ],
         },
-        profileKind: { type: ['string', 'null'], enum: ['Absolute', 'Recurring', null] },
-        recurrencyKind: { type: ['string', 'null'], enum: ['Daily', 'Weekly', null] },
-        stackLevel: { type: ['integer', 'null'], minimum: 0 },
-        evseId: { type: ['integer', 'null'], minimum: 0 },
-        chargingRateUnit: { type: ['string', 'null'], enum: ['W', 'A', null] },
+        profileKind: { type: 'string', enum: ['Absolute', 'Recurring'] },
+        recurrencyKind: { nullable: true, type: 'string', enum: ['Daily', 'Weekly', null] },
+        stackLevel: { type: 'integer', minimum: 0 },
+        evseId: { type: 'integer', minimum: 0 },
+        chargingRateUnit: { type: 'string', enum: ['W', 'A'] },
         schedulePeriods: {
           minItems: 1,
-          type: ['array', 'null'],
+          type: 'array',
           items: {
             type: 'object',
             properties: {
@@ -32609,52 +32894,34 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
               },
               numberPhases: {
                 description: 'Number of phases (1-3). Optional.',
-                type: ['integer', 'null'],
+                type: 'integer',
                 minimum: 1,
                 maximum: 3,
               },
             },
-            required: ['startPeriod', 'limit', 'numberPhases'],
+            required: ['startPeriod', 'limit'],
             additionalProperties: false,
           },
         },
-        startSchedule: { type: ['string', 'null'] },
-        duration: { type: ['integer', 'null'] },
-        validFrom: { type: ['string', 'null'] },
-        validTo: { type: ['string', 'null'] },
+        startSchedule: { nullable: true, type: 'string', format: 'date-time' },
+        duration: { nullable: true, type: 'integer' },
+        validFrom: { nullable: true, type: 'string', format: 'date-time' },
+        validTo: { nullable: true, type: 'string', format: 'date-time' },
         targetFilter: {
-          type: ['object', 'null'],
+          nullable: true,
+          type: 'object',
           properties: {
-            siteId: { type: ['string', 'null'] },
-            vendorId: { type: ['string', 'null'] },
-            model: { type: ['string', 'null'] },
+            siteId: { type: 'string' },
+            vendorId: { type: 'string' },
+            model: { type: 'string' },
           },
           additionalProperties: false,
-          required: ['siteId', 'vendorId', 'model'],
         },
       },
-      required: [
-        'id',
-        'name',
-        'description',
-        'ocppVersion',
-        'profileId',
-        'profilePurpose',
-        'profileKind',
-        'recurrencyKind',
-        'stackLevel',
-        'evseId',
-        'chargingRateUnit',
-        'schedulePeriods',
-        'startSchedule',
-        'duration',
-        'validFrom',
-        'validTo',
-        'targetFilter',
-      ],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -32761,19 +33028,20 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         siteId: { type: 'string', description: 'Site ID' },
         panelId: { type: 'string', description: 'Panel ID' },
         circuitId: { type: 'string', description: 'Circuit ID' },
-        name: { type: ['string', 'null'] },
+        name: { type: 'string', minLength: 1, maxLength: 255 },
         phaseRotation: {
           description:
             'How the stations of this three-phase circuit are wired to the panel phases (RST: station L1 on panel L1, L2 on L2, L3 on L3; TRS: station L1 on L3, L2 on L1, L3 on L2; and so on), over what the stations report. Only on a circuit with three conductor phases. Null uses the rotation the stations report',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           enum: ['RST', 'RTS', 'SRT', 'STR', 'TRS', 'TSR', null],
         },
-        sortOrder: { type: ['integer', 'null'], minimum: 0, maximum: 10000 },
+        sortOrder: { type: 'integer', minimum: 0, maximum: 10000 },
       },
-      required: ['siteId', 'panelId', 'circuitId', 'name', 'phaseRotation', 'sortOrder'],
+      required: ['siteId', 'panelId', 'circuitId'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -32825,61 +33093,74 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Template ID' },
-        name: { type: ['string', 'null'] },
-        description: { type: ['string', 'null'] },
+        name: { type: 'string', minLength: 1, maxLength: 255 },
+        description: {
+          description: 'Template description; null clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
+        },
         ocppVersion: {
           description: 'OCPP version for this template',
-          type: ['string', 'null'],
-          enum: ['2.1', '1.6', null],
+          type: 'string',
+          enum: ['2.1', '1.6'],
         },
         variables: {
           minItems: 1,
           maxItems: 500,
-          type: ['array', 'null'],
+          type: 'array',
           items: {
             type: 'object',
             properties: {
-              component: { type: 'string' },
-              variable: { type: 'string' },
+              component: { type: 'string', maxLength: 100 },
+              variable: { type: 'string', minLength: 1, maxLength: 100 },
               variableInstance: {
                 description:
                   'OCPP 2.0.1 and 2.1 variable instance, such as Default for OCPPCommCtrlr.MessageTimeout or TransactionEvent for OCPPCommCtrlr.MessageAttempts. Null or absent: no instance. OCPP 1.6 templates have none',
-                type: ['string', 'null'],
+                nullable: true,
+                type: 'string',
+                minLength: 1,
+                maxLength: 50,
               },
-              value: { type: 'string' },
+              value: { type: 'string', maxLength: 2500 },
             },
-            required: ['component', 'variable', 'variableInstance', 'value'],
+            required: ['component', 'variable', 'value'],
             additionalProperties: false,
           },
         },
         targetFilter: {
-          type: ['object', 'null'],
+          nullable: true,
+          type: 'object',
           properties: {
-            siteId: { type: ['string', 'null'] },
-            vendorId: { type: ['string', 'null'] },
-            model: { type: ['string', 'null'] },
-            stationId: { type: ['string', 'null'] },
+            siteId: { type: 'string' },
+            vendorId: { type: 'string' },
+            model: { type: 'string' },
+            stationId: { type: 'string' },
             dataPlan: {
               description:
                 "Only stations whose effective data plan is this one (the station's own choice, else cellular for a confirmed SIM, else the site's plan, else wifi_or_wired)",
-              type: ['string', 'null'],
-              enum: ['wifi_or_wired', 'cellular', null],
+              type: 'string',
+              enum: ['wifi_or_wired', 'cellular'],
             },
           },
           additionalProperties: false,
-          required: ['siteId', 'vendorId', 'model', 'stationId', 'dataPlan'],
         },
       },
-      required: ['id', 'name', 'description', 'ocppVersion', 'variables', 'targetFilter'],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Template ID' },
         name: { type: 'string', minLength: 1, maxLength: 255 },
-        description: { type: 'string', maxLength: 1000 },
+        description: {
+          description: 'Template description; null clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
+        },
         ocppVersion: {
           description: 'OCPP version for this template',
           type: 'string',
@@ -32973,67 +33254,62 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', pattern: '^vdp_[a-z0-9]{12}$', description: 'Departure ID' },
         departureAt: {
           description: 'When the vehicle must be ready (ISO 8601), 5 minutes to 30 days ahead',
-          type: ['string', 'null'],
+          type: 'string',
+          format: 'date-time',
         },
         targetKind: {
-          type: ['string', 'null'],
-          enum: ['energy', 'soc', null],
+          type: 'string',
+          enum: ['energy', 'soc'],
           description:
             'energy: targetEnergyKwh from the charger; soc: targetSocPercent of the battery',
         },
         targetEnergyKwh: {
           description: 'Energy from the charger in kWh (0.1 to 2000), for an energy target',
-          type: ['number', 'null'],
+          type: 'number',
           minimum: 0.1,
           maximum: 2000,
         },
         targetSocPercent: {
           description:
             "Minimum state of charge in percent (1 to 100), for a soc target; needs the vehicle's battery capacity",
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         targetSocMaxPercent: {
           description:
             'Charge further up to this state of charge (the target to 100) from capacity no departure needs, for a soc target; null for none',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         expectedArrivalAt: {
           description:
             'When the vehicle is expected to plug in (ISO 8601), before the departure; the plan counts it from then. Null removes it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          format: 'date-time',
         },
         expectedArrivalSocPercent: {
           description:
             'State of charge expected at arrival (0 to 100), used until the vehicle reports one. Null removes it.',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 0,
           maximum: 100,
         },
         priority: {
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 10,
           description: '1 lowest to 10 highest (default 5): who charges first when power is short',
         },
       },
-      required: [
-        'id',
-        'departureAt',
-        'targetKind',
-        'targetEnergyKwh',
-        'targetSocPercent',
-        'targetSocMaxPercent',
-        'expectedArrivalAt',
-        'expectedArrivalSocPercent',
-        'priority',
-      ],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -33166,87 +33442,81 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', pattern: '^vds_[a-z0-9]{12}$', description: 'Departure schedule ID' },
         siteId: {
           description: 'Site (depot) the vehicle leaves from',
-          type: ['string', 'null'],
+          type: 'string',
           pattern: '^sit_[a-z0-9]{12}$',
         },
         daysOfWeek: {
           minItems: 1,
           maxItems: 7,
-          type: ['array', 'null'],
+          type: 'array',
           items: { type: 'integer', minimum: 1, maximum: 7 },
           description: 'ISO days of the week, 1 (Monday) to 7 (Sunday)',
         },
         departureTime: {
-          type: ['string', 'null'],
+          type: 'string',
           pattern: '^([01]\\d|2[0-3]):[0-5]\\d$',
           description: 'Departure time HH:MM, local time of the site',
         },
         validFrom: {
           description: 'First local date the schedule applies (YYYY-MM-DD), null for no start',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
         },
         validTo: {
           description: 'Last local date the schedule applies (YYYY-MM-DD), null for no end',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^\\d{4}-\\d{2}-\\d{2}$',
         },
         isActive: {
           description: 'False stops new occurrences and cancels the upcoming ones (default true)',
-          type: ['boolean', 'null'],
+          type: 'boolean',
         },
-        notes: { description: 'Free text notes, at most 500 characters', type: ['string', 'null'] },
+        notes: {
+          description: 'Free text notes, at most 500 characters',
+          nullable: true,
+          type: 'string',
+          maxLength: 500,
+        },
         targetKind: {
-          type: ['string', 'null'],
-          enum: ['energy', 'soc', null],
+          type: 'string',
+          enum: ['energy', 'soc'],
           description:
             'energy: targetEnergyKwh from the charger; soc: targetSocPercent of the battery',
         },
         targetEnergyKwh: {
           description: 'Energy from the charger in kWh (0.1 to 2000), for an energy target',
-          type: ['number', 'null'],
+          type: 'number',
           minimum: 0.1,
           maximum: 2000,
         },
         targetSocPercent: {
           description:
             "Minimum state of charge in percent (1 to 100), for a soc target; needs the vehicle's battery capacity",
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         targetSocMaxPercent: {
           description:
             'Charge further up to this state of charge (the target to 100) from capacity no departure needs, for a soc target; null for none',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 1,
           maximum: 100,
         },
         priority: {
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 1,
           maximum: 10,
           description: '1 lowest to 10 highest (default 5): who charges first when power is short',
         },
       },
-      required: [
-        'id',
-        'siteId',
-        'daysOfWeek',
-        'departureTime',
-        'validFrom',
-        'validTo',
-        'isActive',
-        'notes',
-        'targetKind',
-        'targetEnergyKwh',
-        'targetSocPercent',
-        'targetSocMaxPercent',
-        'priority',
-      ],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -33519,17 +33789,24 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         id: { type: 'string', pattern: '^drv_[a-z0-9]{12}$', description: 'Driver ID' },
         vehicleId: { type: 'string', pattern: '^veh_[a-z0-9]{12}$', description: 'Vehicle ID' },
-        make: { type: ['string', 'null'] },
-        model: { type: ['string', 'null'] },
+        make: { type: 'string', minLength: 1, maxLength: 100 },
+        model: { type: 'string', minLength: 1, maxLength: 100 },
         year: {
           description: 'Model year (4-digit). Null removes it.',
-          type: ['string', 'null'],
-          pattern: '^\\d{4}$',
+          nullable: true,
+          type: 'string',
+          pattern: '^(?:19|20)\\d{2}$',
         },
-        licensePlate: { description: 'License plate. Null removes it.', type: ['string', 'null'] },
+        licensePlate: {
+          description: 'License plate. Null removes it.',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
         color: {
           description: 'Vehicle color group. Null removes it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           enum: [
             'white',
             'black',
@@ -33546,7 +33823,8 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         bodyType: {
           description: 'Vehicle body type. Null removes it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           enum: [
             'sedan',
             'hatchback',
@@ -33561,55 +33839,45 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         batteryCapacityKwh: {
           description: 'Usable battery size in kWh (1 to 2000). Null removes it.',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           minimum: 1,
           maximum: 2000,
         },
         maxChargePowerKw: {
           description:
             'Power the vehicle accepts in kW (1 to 3750). Null removes it (the charger maximum).',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           minimum: 1,
           maximum: 3750,
         },
         acPhases: {
           description: 'AC phases the onboard charger uses (1 or 3). Null removes it (not known).',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           enum: [1, 3, null],
         },
         preconditioningPowerKw: {
           description:
             'Power in kW the vehicle draws while it preconditions (0.5 to 500). Null removes it.',
-          type: ['number', 'null'],
+          nullable: true,
+          type: 'number',
           minimum: 0.5,
           maximum: 500,
         },
         preconditioningMinutes: {
           description:
             'Length in minutes of a preconditioning window that names no start time (5 to 240)',
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 5,
           maximum: 240,
         },
       },
-      required: [
-        'id',
-        'vehicleId',
-        'make',
-        'model',
-        'year',
-        'licensePlate',
-        'color',
-        'bodyType',
-        'batteryCapacityKwh',
-        'maxChargePowerKw',
-        'acPhases',
-        'preconditioningPowerKw',
-        'preconditioningMinutes',
-      ],
+      required: ['id', 'vehicleId'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -33621,7 +33889,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           description: 'Model year (4-digit). Null removes it.',
           nullable: true,
           type: 'string',
-          pattern: '^\\d{4}$',
+          pattern: '^(?:19|20)\\d{2}$',
         },
         licensePlate: {
           description: 'License plate. Null removes it.',
@@ -33740,7 +34008,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        id: { type: 'integer', minimum: 1, description: 'Alert rule ID' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Alert rule ID' },
         minSeverity: { type: ['integer', 'null'], minimum: 0, maximum: 9 },
         isEnabled: { type: ['boolean', 'null'] },
         notifyChannel: { type: ['string', 'null'], enum: ['email', 'webhook', 'sms', 'log', null] },
@@ -33752,7 +34020,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     validation: {
       type: 'object',
       properties: {
-        id: { type: 'integer', minimum: 1, description: 'Alert rule ID' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Alert rule ID' },
         minSeverity: { type: 'integer', minimum: 0, maximum: 9 },
         isEnabled: { type: 'boolean' },
         notifyChannel: { type: 'string', enum: ['email', 'webhook', 'sms', 'log'] },
@@ -33842,7 +34110,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        id: { type: 'string' },
+        id: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'Excluded downtime ID',
+        },
         stationId: {
           type: ['string', 'null'],
           pattern: '^sta_[a-z0-9]{12}$',
@@ -33878,7 +34151,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     validation: {
       type: 'object',
       properties: {
-        id: { type: 'string' },
+        id: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'Excluded downtime ID',
+        },
         stationId: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
         evseId: { type: 'integer', minimum: 1, description: 'EVSE ID on the station' },
         reason: {
@@ -33991,7 +34269,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        id: { type: 'string' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Report schedule ID' },
         name: { type: 'string', minLength: 1, maxLength: 255 },
         reportType: {
           type: 'string',
@@ -34069,7 +34347,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     validation: {
       type: 'object',
       properties: {
-        id: { type: 'string' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Report schedule ID' },
         name: { type: 'string', minLength: 1, maxLength: 255 },
         reportType: {
           type: 'string',
@@ -34173,32 +34451,41 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', pattern: '^rsv_[a-z0-9]{12}$', description: 'Reservation ID' },
         driverId: {
           description: 'Driver ID',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^drv_[a-z0-9]{12}$',
         },
         evseId: {
           description: 'EVSE ID on the station',
-          type: ['integer', 'null'],
+          nullable: true,
+          type: 'integer',
           minimum: 0,
           maximum: 2147483647,
         },
         startsAt: {
           description:
             'ISO 8601 start date-time. Only a scheduled reservation can move its start; the current value and null are no change.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          format: 'date-time',
         },
-        expiresAt: { description: 'ISO 8601 expiration date-time', type: ['string', 'null'] },
+        expiresAt: {
+          description: 'ISO 8601 expiration date-time',
+          type: 'string',
+          format: 'date-time',
+        },
         tokenId: {
           description:
             'Driver token ID to bind, or null to unbind. Must belong to the same driver.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^dtk_[a-z0-9]{12}$',
         },
       },
-      required: ['id', 'driverId', 'evseId', 'startsAt', 'expiresAt', 'tokenId'],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -34554,56 +34841,11 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sit_[a-z0-9]{12}$', description: 'Site ID' },
-        periodId: { type: 'integer', description: 'Electricity rate period ID' },
-        name: { type: 'string', description: 'Rate period name' },
-        ratePerKwh: {
-          type: 'number',
-          minimum: 0,
-          maximum: 9999.999999,
-          description:
-            'Wholesale electricity rate per kWh in the company currency (major units, up to 6 decimals)',
+        periodId: {
+          type: 'integer',
+          maximum: 2147483647,
+          description: 'Electricity rate period ID',
         },
-        restrictions: {
-          description: 'When the period applies, or null/omitted for the default flat rate',
-          type: ['object', 'null'],
-          properties: {
-            timeRange: {
-              type: ['object', 'null'],
-              properties: {
-                startTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
-                endTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
-              },
-              required: ['startTime', 'endTime'],
-              additionalProperties: false,
-            },
-            daysOfWeek: {
-              minItems: 1,
-              type: ['array', 'null'],
-              items: { type: 'integer', minimum: 0, maximum: 6 },
-            },
-            dateRange: {
-              type: ['object', 'null'],
-              properties: {
-                startDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
-                endDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
-              },
-              required: ['startDate', 'endDate'],
-              additionalProperties: false,
-            },
-          },
-          additionalProperties: false,
-          required: ['timeRange', 'daysOfWeek', 'dateRange'],
-        },
-      },
-      required: ['id', 'periodId', 'name', 'ratePerKwh', 'restrictions'],
-      additionalProperties: false,
-    },
-    strict: true,
-    validation: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', pattern: '^sit_[a-z0-9]{12}$', description: 'Site ID' },
-        periodId: { type: 'integer', description: 'Electricity rate period ID' },
         name: { type: 'string', minLength: 1, maxLength: 100, description: 'Rate period name' },
         ratePerKwh: {
           type: 'number',
@@ -34613,7 +34855,8 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             'Wholesale electricity rate per kWh in the company currency (major units, up to 6 decimals)',
         },
         restrictions: {
-          description: 'When the period applies, or null/omitted for the default flat rate',
+          description:
+            'When the period applies; null for the default flat rate, left out: unchanged',
           nullable: true,
           type: 'object',
           properties: {
@@ -34634,8 +34877,16 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             dateRange: {
               type: 'object',
               properties: {
-                startDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
-                endDate: { type: 'string', pattern: '^(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' },
+                startDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
+                endDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
               },
               required: ['startDate', 'endDate'],
               additionalProperties: false,
@@ -34644,7 +34895,69 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           additionalProperties: false,
         },
       },
-      required: ['id', 'periodId', 'name', 'ratePerKwh'],
+      required: ['id', 'periodId'],
+      additionalProperties: false,
+    },
+    strict: false,
+    validation: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', pattern: '^sit_[a-z0-9]{12}$', description: 'Site ID' },
+        periodId: {
+          type: 'integer',
+          maximum: 2147483647,
+          description: 'Electricity rate period ID',
+        },
+        name: { type: 'string', minLength: 1, maxLength: 100, description: 'Rate period name' },
+        ratePerKwh: {
+          type: 'number',
+          minimum: 0,
+          maximum: 9999.999999,
+          description:
+            'Wholesale electricity rate per kWh in the company currency (major units, up to 6 decimals)',
+        },
+        restrictions: {
+          description:
+            'When the period applies; null for the default flat rate, left out: unchanged',
+          nullable: true,
+          type: 'object',
+          properties: {
+            timeRange: {
+              type: 'object',
+              properties: {
+                startTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+                endTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+              },
+              required: ['startTime', 'endTime'],
+              additionalProperties: false,
+            },
+            daysOfWeek: {
+              minItems: 1,
+              type: 'array',
+              items: { type: 'integer', minimum: 0, maximum: 6 },
+            },
+            dateRange: {
+              type: 'object',
+              properties: {
+                startDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
+                endDate: {
+                  type: 'string',
+                  pattern:
+                    '^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|[12]\\d))$',
+                },
+              },
+              required: ['startDate', 'endDate'],
+              additionalProperties: false,
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+      required: ['id', 'periodId'],
       additionalProperties: false,
     },
     responseFields: ['id', 'name', 'priority', 'ratePerKwh', 'siteId'],
@@ -34671,26 +34984,17 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         siteId: { type: 'string', description: 'Site ID' },
         id: { type: 'string', description: 'Maintenance event ID' },
-        plannedStartAt: { type: ['string', 'null'] },
-        plannedEndAt: { type: ['string', 'null'] },
-        affectedStationIds: { type: ['array', 'null'], items: { type: 'string' } },
-        activeSessionPolicy: { type: ['string', 'null'], enum: ['ignore', 'stop_graceful', null] },
-        customMessage: { type: ['string', 'null'] },
-        reason: { type: ['string', 'null'] },
+        plannedStartAt: { type: 'string', format: 'date-time' },
+        plannedEndAt: { type: 'string', format: 'date-time' },
+        affectedStationIds: { nullable: true, type: 'array', items: { type: 'string' } },
+        activeSessionPolicy: { type: 'string', enum: ['ignore', 'stop_graceful'] },
+        customMessage: { nullable: true, type: 'string', maxLength: 2000 },
+        reason: { nullable: true, type: 'string', maxLength: 500 },
       },
-      required: [
-        'siteId',
-        'id',
-        'plannedStartAt',
-        'plannedEndAt',
-        'affectedStationIds',
-        'activeSessionPolicy',
-        'customMessage',
-        'reason',
-      ],
+      required: ['siteId', 'id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -34756,28 +35060,31 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         model: {
           description:
             'Read-only once a BootNotification reported it: another value answers 409 STATION_REPORTED_FIELD_LOCKED',
-          type: ['string', 'null'],
+          type: 'string',
+          maxLength: 255,
         },
         serialNumber: {
           description:
             'Read-only once a BootNotification reported one: another value answers 409 STATION_REPORTED_FIELD_LOCKED. A station that booted without a serial number keeps it editable',
-          type: ['string', 'null'],
+          type: 'string',
+          maxLength: 255,
         },
         availability: {
           description:
             'Enable (available) or disable (unavailable) the station. Sends ChangeAvailability to the station. Faulted is computed, not set.',
-          type: ['string', 'null'],
-          enum: ['available', 'unavailable', null],
+          type: 'string',
+          enum: ['available', 'unavailable'],
         },
         siteId: {
           description: 'Site ID to assign the station to',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^sit_[a-z0-9]{12}$',
         },
         ocppInterface: {
           description:
             'Network interface of the new network profile when an online OCPP 2.0.1 station moves to a higher security profile (required there, ignored otherwise)',
-          type: ['string', 'null'],
+          type: 'string',
           enum: [
             'Wired0',
             'Wired1',
@@ -34787,48 +35094,43 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             'Wireless1',
             'Wireless2',
             'Wireless3',
-            null,
           ],
         },
-        isSimulator: {
-          description: 'Whether this station is a simulator',
-          type: ['boolean', 'null'],
+        isSimulator: { description: 'Whether this station is a simulator', type: 'boolean' },
+        latitude: {
+          description: 'Station latitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
         },
-        latitude: { description: 'Station latitude', type: ['string', 'null'] },
-        longitude: { description: 'Station longitude', type: ['string', 'null'] },
+        longitude: {
+          description: 'Station longitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
         reservationsEnabled: {
           description: 'Whether reservations are allowed at this station',
-          type: ['boolean', 'null'],
+          type: 'boolean',
         },
         iccid: {
           description:
             'SIM card ICCID of a station that does not report one: 19 or 20 digits, a 19-digit ICCID may end in an F; null removes it. A later BootNotification with another ICCID replaces it.',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^([0-9]{19}[Ff]?|[0-9]{20})$',
         },
         imsi: {
           description: 'SIM card IMSI (up to 15 digits); null removes it',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^[0-9]{1,15}$',
         },
       },
-      required: [
-        'id',
-        'model',
-        'serialNumber',
-        'availability',
-        'siteId',
-        'ocppInterface',
-        'isSimulator',
-        'latitude',
-        'longitude',
-        'reservationsEnabled',
-        'iccid',
-        'imsi',
-      ],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -34873,8 +35175,18 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           ],
         },
         isSimulator: { description: 'Whether this station is a simulator', type: 'boolean' },
-        latitude: { description: 'Station latitude', type: 'string', maxLength: 20 },
-        longitude: { description: 'Station longitude', type: 'string', maxLength: 20 },
+        latitude: {
+          description: 'Station latitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
+        longitude: {
+          description: 'Station longitude in decimal degrees. Null or an empty string clears it',
+          nullable: true,
+          type: 'string',
+          maxLength: 20,
+        },
         reservationsEnabled: {
           description: 'Whether reservations are allowed at this station',
           type: 'boolean',
@@ -34929,7 +35241,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
         connectors: {
           type: 'array',
           items: {
@@ -34970,7 +35287,12 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
-        evseId: { type: 'integer', minimum: 1, description: 'OCPP EVSE ID (integer)' },
+        evseId: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2147483647,
+          description: 'OCPP EVSE ID (integer)',
+        },
         connectors: {
           type: 'array',
           items: {
@@ -35028,23 +35350,23 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     parameters: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'Station ID' },
-        imageId: { type: 'integer', minimum: 1, description: 'Image ID' },
-        caption: { type: ['string', 'null'] },
-        tags: { maxItems: 20, type: ['array', 'null'], items: { type: 'string' } },
-        isDriverVisible: { type: ['boolean', 'null'] },
-        isMainImage: { type: ['boolean', 'null'] },
-        sortOrder: { type: ['integer', 'null'], minimum: 0 },
+        id: { type: 'string', minLength: 1, description: 'Station ID' },
+        imageId: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Image ID' },
+        caption: { nullable: true, type: 'string', maxLength: 1000 },
+        tags: { maxItems: 20, type: 'array', items: { type: 'string', maxLength: 50 } },
+        isDriverVisible: { type: 'boolean' },
+        isMainImage: { type: 'boolean' },
+        sortOrder: { type: 'integer', minimum: 0 },
       },
-      required: ['id', 'imageId', 'caption', 'tags', 'isDriverVisible', 'isMainImage', 'sortOrder'],
+      required: ['id', 'imageId'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
         id: { type: 'string', minLength: 1, description: 'Station ID' },
-        imageId: { type: 'integer', minimum: 1, description: 'Image ID' },
+        imageId: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Image ID' },
         caption: { nullable: true, type: 'string', maxLength: 1000 },
         tags: { maxItems: 20, type: 'array', items: { type: 'string', maxLength: 50 } },
         isDriverVisible: { type: 'boolean' },
@@ -35192,22 +35514,23 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           description: 'Station ID (not the OCPP station identifier)',
         },
         mode: {
+          description:
+            'station: one limit for the whole station; evse: also a limit per charging EVSE (sessions with a tariff current limit are limited per EVSE in either mode). Setting it lets a station that refused per-EVSE limits take them again. Left out keeps the stored mode.',
           type: 'string',
           enum: ['station', 'evse'],
-          description:
-            'station: one limit for the whole station; evse: also a limit per charging EVSE (sessions with a tariff current limit are limited per EVSE in either mode). Setting it lets a station that refused per-EVSE limits take them again.',
         },
         method: {
           description:
-            'station_max (Whole-Station Limit): one station max profile; evse_defaults_l1 or evse_defaults_l0 (EVSE Default Limits): one TxDefaultProfile per connector at stack level 1 (Absolute) or 0 (Relative), whose limits add up to at most the allocation, with no station max or credit profile; null: no pick, the Whole-Station Limit. A station with unit box budgets balanced per EVSE takes EVSE Default Limits only',
-          type: ['string', 'null'],
+            'station_max (Whole-Station Limit): one station max profile; evse_defaults_l1 or evse_defaults_l0 (EVSE Default Limits): one TxDefaultProfile per connector at stack level 1 (Absolute) or 0 (Relative), whose limits add up to at most the allocation, with no station max or credit profile; null: no pick, the Whole-Station Limit. A station with unit box budgets balanced per EVSE takes EVSE Default Limits only. Left out keeps the stored method, unless the new mode moves it',
+          nullable: true,
+          type: 'string',
           enum: ['station_max', 'evse_defaults_l1', 'evse_defaults_l0', null],
         },
       },
-      required: ['id', 'stationId', 'mode', 'method'],
+      required: ['id', 'stationId'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -35218,20 +35541,20 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
           description: 'Station ID (not the OCPP station identifier)',
         },
         mode: {
+          description:
+            'station: one limit for the whole station; evse: also a limit per charging EVSE (sessions with a tariff current limit are limited per EVSE in either mode). Setting it lets a station that refused per-EVSE limits take them again. Left out keeps the stored mode.',
           type: 'string',
           enum: ['station', 'evse'],
-          description:
-            'station: one limit for the whole station; evse: also a limit per charging EVSE (sessions with a tariff current limit are limited per EVSE in either mode). Setting it lets a station that refused per-EVSE limits take them again.',
         },
         method: {
-          nullable: true,
           description:
-            'station_max (Whole-Station Limit): one station max profile; evse_defaults_l1 or evse_defaults_l0 (EVSE Default Limits): one TxDefaultProfile per connector at stack level 1 (Absolute) or 0 (Relative), whose limits add up to at most the allocation, with no station max or credit profile; null: no pick, the Whole-Station Limit. A station with unit box budgets balanced per EVSE takes EVSE Default Limits only',
+            'station_max (Whole-Station Limit): one station max profile; evse_defaults_l1 or evse_defaults_l0 (EVSE Default Limits): one TxDefaultProfile per connector at stack level 1 (Absolute) or 0 (Relative), whose limits add up to at most the allocation, with no station max or credit profile; null: no pick, the Whole-Station Limit. A station with unit box budgets balanced per EVSE takes EVSE Default Limits only. Left out keeps the stored method, unless the new mode moves it',
+          nullable: true,
           type: 'string',
           enum: ['station_max', 'evse_defaults_l1', 'evse_defaults_l0', null],
         },
       },
-      required: ['id', 'stationId', 'mode', 'method'],
+      required: ['id', 'stationId'],
       additionalProperties: false,
     },
     responseFields: ['id', 'loadBalancingMode', 'loadLimitMethod', 'stationId'],
@@ -35257,7 +35580,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         loadMinPowerKw: {
           description:
-            'Lowest power in kW a DC charging session at this station gets before load management stops it; null for no minimum. A station without a DC EVSE takes none.',
+            'Lowest power in kW a DC charging session at this station gets before load management stops it, at most the maximum power of the station; null or 0 for no minimum. A station without a DC EVSE takes none.',
           type: ['number', 'null'],
           minimum: 0,
           maximum: 1000,
@@ -35279,7 +35602,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         loadMinPowerKw: {
           nullable: true,
           description:
-            'Lowest power in kW a DC charging session at this station gets before load management stops it; null for no minimum. A station without a DC EVSE takes none.',
+            'Lowest power in kW a DC charging session at this station gets before load management stops it, at most the maximum power of the station; null or 0 for no minimum. A station without a DC EVSE takes none.',
           type: 'number',
           minimum: 0,
           maximum: 1000,
@@ -35357,7 +35680,8 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', pattern: '^sta_[a-z0-9]{12}$', description: 'Station ID' },
         unitId: { type: 'string', pattern: '^unt_[a-z0-9]{12}$', description: 'Unit ID' },
         name: {
-          type: ['string', 'null'],
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
           description:
@@ -35365,34 +35689,40 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         },
         sortOrder: {
           description: 'Position in the station order',
-          type: ['integer', 'null'],
+          type: 'integer',
           minimum: 0,
           maximum: 10000,
         },
         serialNumber: {
           description:
             'Serial number of the unit box, 1 to 64 characters after trimming, not unique. An empty string or null clears it; left out keeps it. Control and invisible format characters answer 400 VALIDATION_ERROR',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
         },
         ipAddress: {
           description:
             'IP address of the unit box, one IPv4 or IPv6 address without a port, prefix length or host name, stored in canonical form (RFC 5952 for IPv6). An empty string or null clears it; left out keeps it. Anything else answers 400 VALIDATION_ERROR (field ipAddress)',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 100,
         },
         model: {
           description:
             'Model of the unit box, 1 to 20 characters after trimming (the OCPP 1.6 chargePointModel length). CSMS users only. An empty string or null clears it; left out keeps it',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
         },
       },
-      required: ['id', 'unitId', 'name', 'sortOrder', 'serialNumber', 'ipAddress', 'model'],
+      required: ['id', 'unitId'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -35476,17 +35806,17 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
         id: { type: 'string', pattern: '^cas_[a-z0-9]{12}$', description: 'Support case ID' },
         status: {
           description: 'New case status',
-          type: ['string', 'null'],
-          enum: ['open', 'in_progress', 'waiting_on_driver', 'resolved', 'closed', null],
+          type: 'string',
+          enum: ['open', 'in_progress', 'waiting_on_driver', 'resolved', 'closed'],
         },
         priority: {
           description: 'New priority level',
-          type: ['string', 'null'],
-          enum: ['low', 'medium', 'high', 'urgent', null],
+          type: 'string',
+          enum: ['low', 'medium', 'high', 'urgent'],
         },
         category: {
           description: 'New case category',
-          type: ['string', 'null'],
+          type: 'string',
           enum: [
             'billing_dispute',
             'charging_failure',
@@ -35495,37 +35825,29 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             'payment_problem',
             'reservation_issue',
             'general_inquiry',
-            null,
           ],
         },
         assignedTo: {
           description: 'Operator ID to assign, or null to unassign',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^usr_[a-z0-9]{12}$',
         },
         addSessionIds: {
           description: 'Session IDs to link to this case',
-          type: ['array', 'null'],
+          type: 'array',
           items: { type: 'string', pattern: '^ses_[a-z0-9]{12}$' },
         },
         removeSessionIds: {
           description: 'Session IDs to unlink from this case',
-          type: ['array', 'null'],
+          type: 'array',
           items: { type: 'string', pattern: '^ses_[a-z0-9]{12}$' },
         },
       },
-      required: [
-        'id',
-        'status',
-        'priority',
-        'category',
-        'assignedTo',
-        'addSessionIds',
-        'removeSessionIds',
-      ],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -35611,10 +35933,10 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         id: { type: 'string', pattern: '^dtk_[a-z0-9]{12}$', description: 'Token ID' },
-        idToken: { description: 'Token identifier', type: ['string', 'null'] },
+        idToken: { description: 'Token identifier', type: 'string', minLength: 1, maxLength: 255 },
         tokenType: {
           description: 'OCPP IdToken type',
-          type: ['string', 'null'],
+          type: 'string',
           enum: [
             'Central',
             'DirectPayment',
@@ -35627,51 +35949,48 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
             'MacAddress',
             'NoAuthorization',
             'VIN',
-            null,
           ],
         },
         driverId: {
           description: 'Driver ID to assign this token to, or null to unassign',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^drv_[a-z0-9]{12}$',
         },
         label: {
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 1000,
           pattern:
             '^(?:[^\\p{Cc}\\p{Cf}]|(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}]\\uFE0F?)\\u200D(?=\\p{Extended_Pictographic}))*$',
           description:
             'Free-text label, e.g. "Pool RFID card, fleet 3", shown to the driver in the portal. At most 100 characters after trimming; control and invisible format characters (bidirectional controls, zero-width characters; a zero-width joiner only inside an emoji) answer 400 VALIDATION_ERROR; empty means no label',
         },
-        isActive: { description: 'Whether the token is active', type: ['boolean', 'null'] },
+        isActive: { description: 'Whether the token is active', type: 'boolean' },
         expiresAt: {
           description: 'Optional expiration timestamp; null clears expiry',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          format: 'date-time',
         },
         revokedReason: {
           description: 'Optional reason recorded when the token is deactivated',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
+          maxLength: 100,
         },
         vehicleId: {
           description:
             'Vehicle the card belongs to (a card per bus), a vehicle of the card driver; null for none. Another driver vehicle answers 400 VALIDATION_ERROR',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
           pattern: '^veh_[a-z0-9]{12}$',
         },
       },
-      required: [
-        'id',
-        'idToken',
-        'tokenType',
-        'driverId',
-        'label',
-        'isActive',
-        'expiresAt',
-        'revokedReason',
-        'vehicleId',
-      ],
+      required: ['id'],
       additionalProperties: false,
     },
-    strict: true,
+    strict: false,
     validation: {
       type: 'object',
       properties: {
@@ -35768,7 +36087,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         siteId: { type: 'string', description: 'Site ID' },
-        id: { type: 'string', description: 'Unmanaged load ID' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Unmanaged load ID' },
         name: { type: ['string', 'null'] },
       },
       required: ['siteId', 'id', 'name'],
@@ -35779,7 +36098,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         siteId: { type: 'string', description: 'Site ID' },
-        id: { type: 'string', description: 'Unmanaged load ID' },
+        id: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Unmanaged load ID' },
         name: { type: 'string', minLength: 1, maxLength: 255 },
       },
       required: ['siteId', 'id'],
@@ -35821,93 +36140,101 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       type: 'object',
       properties: {
         stationId: { type: 'string' },
-        operatorName: { type: ['string', 'null'] },
-        operatorAddress: { type: ['string', 'null'] },
+        operatorName: { nullable: true, type: 'string', maxLength: 255 },
+        operatorAddress: { nullable: true, type: 'string', maxLength: 500 },
         installationCost: {
           description: 'Installation cost as a decimal string',
-          type: ['string', 'null'],
+          nullable: true,
+          type: 'string',
         },
         gridConnectionCost: {
           description: 'Grid connection cost as a decimal string',
-          type: ['string', 'null'],
-        },
-        maintenanceCostAnnual: {
-          description: 'Annual maintenance cost as a decimal string',
-          type: ['string', 'null'],
-        },
-        maintenanceCostYear: {
-          description: 'Year the maintenance cost applies to',
-          type: ['integer', 'null'],
-        },
-        derCapacityKw: {
-          description: 'Distributed energy resource capacity in kW',
-          type: ['string', 'null'],
-        },
-        derCapacityKwh: {
-          description: 'Distributed energy resource capacity in kWh',
-          type: ['string', 'null'],
-        },
-        derType: {
-          description: 'Type of distributed energy resource (e.g. solar, battery)',
-          type: ['string', 'null'],
-        },
-        programParticipation: {
-          description: 'List of NEVI program names the station participates in',
-          maxItems: 50,
-          type: ['array', 'null'],
-          items: { type: 'string' },
-        },
-      },
-      required: [
-        'stationId',
-        'operatorName',
-        'operatorAddress',
-        'installationCost',
-        'gridConnectionCost',
-        'maintenanceCostAnnual',
-        'maintenanceCostYear',
-        'derCapacityKw',
-        'derCapacityKwh',
-        'derType',
-        'programParticipation',
-      ],
-      additionalProperties: false,
-    },
-    strict: true,
-    validation: {
-      type: 'object',
-      properties: {
-        stationId: { type: 'string' },
-        operatorName: { type: 'string', maxLength: 255 },
-        operatorAddress: { type: 'string', maxLength: 500 },
-        installationCost: { description: 'Installation cost as a decimal string', type: 'string' },
-        gridConnectionCost: {
-          description: 'Grid connection cost as a decimal string',
+          nullable: true,
           type: 'string',
         },
         maintenanceCostAnnual: {
           description: 'Annual maintenance cost as a decimal string',
+          nullable: true,
           type: 'string',
         },
         maintenanceCostYear: {
           description: 'Year the maintenance cost applies to',
+          nullable: true,
           type: 'integer',
         },
         derCapacityKw: {
           description: 'Distributed energy resource capacity in kW',
+          nullable: true,
           type: 'string',
         },
         derCapacityKwh: {
           description: 'Distributed energy resource capacity in kWh',
+          nullable: true,
           type: 'string',
         },
         derType: {
           description: 'Type of distributed energy resource (e.g. solar, battery)',
+          nullable: true,
           type: 'string',
           maxLength: 100,
         },
         programParticipation: {
           description: 'List of NEVI program names the station participates in',
+          nullable: true,
+          maxItems: 50,
+          type: 'array',
+          items: { type: 'string', maxLength: 100 },
+        },
+      },
+      required: ['stationId'],
+      additionalProperties: false,
+    },
+    strict: false,
+    validation: {
+      type: 'object',
+      properties: {
+        stationId: { type: 'string' },
+        operatorName: { nullable: true, type: 'string', maxLength: 255 },
+        operatorAddress: { nullable: true, type: 'string', maxLength: 500 },
+        installationCost: {
+          description: 'Installation cost as a decimal string',
+          nullable: true,
+          type: 'string',
+        },
+        gridConnectionCost: {
+          description: 'Grid connection cost as a decimal string',
+          nullable: true,
+          type: 'string',
+        },
+        maintenanceCostAnnual: {
+          description: 'Annual maintenance cost as a decimal string',
+          nullable: true,
+          type: 'string',
+        },
+        maintenanceCostYear: {
+          description: 'Year the maintenance cost applies to',
+          nullable: true,
+          type: 'integer',
+        },
+        derCapacityKw: {
+          description: 'Distributed energy resource capacity in kW',
+          nullable: true,
+          type: 'string',
+        },
+        derCapacityKwh: {
+          description: 'Distributed energy resource capacity in kWh',
+          nullable: true,
+          type: 'string',
+        },
+        derType: {
+          description: 'Type of distributed energy resource (e.g. solar, battery)',
+          nullable: true,
+          type: 'string',
+          maxLength: 100,
+        },
+        programParticipation: {
+          description: 'List of NEVI program names the station participates in',
+          nullable: true,
           maxItems: 50,
           type: 'array',
           items: { type: 'string', maxLength: 100 },
@@ -35951,18 +36278,19 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         id: { type: 'string' },
         strategy: {
-          type: 'string',
-          enum: ['equal_share', 'priority_based', 'departure_aware'],
           description:
-            'Load distribution strategy. departure_aware plans charging by each fleet vehicle departure and needs the fleetCharging.enabled setting (400 FLEET_CHARGING_DISABLED while it is off)',
+            'Load distribution strategy. departure_aware plans charging by each fleet vehicle departure and needs the fleetCharging.enabled setting (400 FLEET_CHARGING_DISABLED while it is off). Left out keeps the stored value (equal_share on a new configuration)',
+          type: ['string', 'null'],
+          enum: ['equal_share', 'priority_based', 'departure_aware', null],
         },
         isEnabled: {
-          type: 'boolean',
-          description: 'Whether load management is active for this site',
+          description:
+            'Whether load management is active for this site. Left out keeps the stored value (off on a new configuration)',
+          type: ['boolean', 'null'],
         },
         departureBufferMinutes: {
           description:
-            'Minutes before a departure the depot plan aims to finish (0 to 180, default 30); omitted keeps the stored value',
+            'Minutes before a departure the depot plan aims to finish (0 to 180, default 30). Left out keeps the stored value',
           type: ['integer', 'null'],
           minimum: 0,
           maximum: 180,
@@ -35977,24 +36305,25 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       properties: {
         id: { type: 'string' },
         strategy: {
+          description:
+            'Load distribution strategy. departure_aware plans charging by each fleet vehicle departure and needs the fleetCharging.enabled setting (400 FLEET_CHARGING_DISABLED while it is off). Left out keeps the stored value (equal_share on a new configuration)',
           type: 'string',
           enum: ['equal_share', 'priority_based', 'departure_aware'],
-          description:
-            'Load distribution strategy. departure_aware plans charging by each fleet vehicle departure and needs the fleetCharging.enabled setting (400 FLEET_CHARGING_DISABLED while it is off)',
         },
         isEnabled: {
+          description:
+            'Whether load management is active for this site. Left out keeps the stored value (off on a new configuration)',
           type: 'boolean',
-          description: 'Whether load management is active for this site',
         },
         departureBufferMinutes: {
           description:
-            'Minutes before a departure the depot plan aims to finish (0 to 180, default 30); omitted keeps the stored value',
+            'Minutes before a departure the depot plan aims to finish (0 to 180, default 30). Left out keeps the stored value',
           type: 'integer',
           minimum: 0,
           maximum: 180,
         },
       },
-      required: ['id', 'strategy', 'isEnabled'],
+      required: ['id'],
       additionalProperties: false,
     },
     responseFields: [

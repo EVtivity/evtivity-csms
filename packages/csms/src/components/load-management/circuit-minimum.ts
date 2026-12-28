@@ -17,7 +17,7 @@ export interface CircuitMinimumInput {
   usedVoltageV: number;
   conductorPhases: number;
   /** The stations on the circuit; none on a new one. */
-  stations: ReadonlyArray<{ chargingKind?: 'ac' | 'dc' | undefined }>;
+  stations: ReadonlyArray<{ chargingKind?: 'ac' | 'dc' | null | undefined }>;
 }
 
 /**

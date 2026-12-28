@@ -1,30 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { evseDisplayStatus } from '@evtivity/lib/evse-status';
-
-// OCPP 1.6: available, preparing, finishing. OCPP 2.1: available, occupied, ev_connected.
-// Mirrored by `packages/api/src/routes/portal/charger.ts` and
-// `packages/api/src/routes/portal/guest.ts`; backend rejects with
-// `CONNECTOR_NOT_AVAILABLE` for anything outside this set.
-export const STARTABLE_STATUSES = [
-  'available',
-  'occupied',
-  'preparing',
-  'ev_connected',
-  'finishing',
-];
-
-export function isStartable(status: string | null | undefined): boolean {
-  return status != null && STARTABLE_STATUSES.includes(status);
-}
-
-// The status a port card shows: a port that reports Available but cannot
-// start (station offline, disabled, under maintenance, or the EVSE reserved)
-// shows Unavailable, so the location page and the guest pages agree.
-export function portDisplayStatus(status: string, available: boolean): string {
-  return !available && status === 'available' ? 'unavailable' : status;
-}
+import { evseDisplayStatus, isStartable } from '@evtivity/lib/charger-status';
 
 export interface SelectableEvse {
   connectors: { status: string | null }[];
@@ -71,39 +48,15 @@ export function isEvseSelectable(
     const heldUntil =
       evse.reservationExpiresAt != null ? new Date(evse.reservationExpiresAt).getTime() : null;
     // A hold whose end is unknown is left to the server's overlap check.
-    if (evse.reserved && heldUntil != null && start < heldUntil) return false;
+    if (evse.reserved && heldUntil != null) {
+      if (start < heldUntil) return false;
+      // Held only by a reservation, no car at it: free from its end on.
+      if (evse.connectors.every((c) => c.status === 'available' || c.status === 'reserved')) {
+        return true;
+      }
+    }
     return start - Date.now() >= (opts.busyCheckHours ?? 0) * 3_600_000;
   }
   const reservedByOther = evse.reserved && !evse.reservedByMe;
   return !reservedByOther && (isStartable(connectorStatus) || evse.reservedByMe);
-}
-
-export function connectorStatusVariant(): 'secondary' {
-  return 'secondary';
-}
-
-export function connectorStatusClassName(status: string): string {
-  switch (status) {
-    case 'available':
-      return 'bg-green-500 text-green-950 hover:bg-green-500/80';
-    case 'finishing':
-      return 'bg-violet-500 text-violet-50 hover:bg-violet-500/80';
-    case 'occupied':
-    case 'charging':
-    case 'discharging':
-      return 'bg-blue-500 text-blue-50 hover:bg-blue-500/80';
-    case 'preparing':
-    case 'ev_connected':
-      return 'bg-cyan-500 text-cyan-950 hover:bg-cyan-500/80';
-    case 'reserved':
-      return 'bg-orange-500 text-orange-950 hover:bg-orange-500/80';
-    case 'suspended_ev':
-    case 'suspended_evse':
-    case 'idle':
-      return 'bg-yellow-500 text-yellow-950 hover:bg-yellow-500/80';
-    case 'faulted':
-    case 'unavailable':
-    default:
-      return 'bg-red-500 text-red-50 hover:bg-red-500/80';
-  }
 }

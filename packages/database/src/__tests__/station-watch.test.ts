@@ -11,7 +11,7 @@ import {
   claimStationWatches,
   findDueStationWatch,
 } from '../lib/station-watch.js';
-import { availableEvseCountSql } from '../lib/driver-availability.js';
+import { availableEvseCountSql } from '@evtivity/lib/charger-status/sql';
 
 interface Call {
   text: string;

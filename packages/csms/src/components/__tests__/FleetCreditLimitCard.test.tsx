@@ -189,7 +189,6 @@ describe('FleetCreditLimitCard', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/credit-limit', {
         creditLimitCents: 1050,
-        warningPercent: 80,
       });
     });
   });
@@ -217,10 +216,7 @@ describe('FleetCreditLimitCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
 
     await waitFor(() => {
-      expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/credit-limit', {
-        creditLimitCents: 25_050,
-        warningPercent: 80,
-      });
+      expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/credit-limit', {});
     });
   });
 
@@ -265,7 +261,6 @@ describe('FleetCreditLimitCard', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/credit-limit', {
         creditLimitCents: null,
-        warningPercent: 80,
       });
     });
   });

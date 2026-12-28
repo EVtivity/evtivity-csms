@@ -64,4 +64,24 @@ describe('auditNote', () => {
   it('leaves every other note as it is', () => {
     expect(auditNote(t, 'Duplicate payment')).toBe('Duplicate payment');
   });
+
+  it.each([
+    ['site type changed', 'Standorttyp geändert'],
+    ['charger placement changed', 'Platzierung der Ladestationen geändert'],
+    ['carbon-region updated', 'CO₂-Region geändert'],
+    ['electricity rate created: Night: low', 'Stromtarif Night: low erstellt'],
+    ['electricity rate updated: Night', 'Stromtarif Night aktualisiert'],
+    ['electricity rate deleted: Night', 'Stromtarif Night gelöscht'],
+    ['stored electricity costs replaced', 'Gespeicherte Stromkosten ersetzt'],
+    ['electricity cost recalculated', 'Stromkosten neu berechnet'],
+    ['free-vend enabled', 'Freies Laden eingeschaltet'],
+    ['free-vend disabled', 'Freies Laden ausgeschaltet'],
+    ['CSV import', 'CSV-Import'],
+    ['site simulation started', 'Standortsimulation gestartet'],
+    ['site simulation stopped', 'Standortsimulation beendet'],
+    ['AI insights suppressed', 'KI-Erkenntnisse unterdrückt'],
+    ['AI insights resumed', 'KI-Erkenntnisse fortgesetzt'],
+  ])('shows the site note %j in the language of the user', (note, text) => {
+    expect(auditNote(translate(de), note)).toBe(text);
+  });
 });

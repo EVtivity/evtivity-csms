@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlert } from 'lucide-react';
+import { aiWidestScope } from '@evtivity/lib/ai-stream';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmButton } from '@/components/confirm-button';
 import { RejectButton } from '@/components/reject-button';
@@ -107,6 +108,7 @@ export function ConfirmActionCard({
   const busy = state === 'confirming' || state === 'rejecting';
   const args = JSON.stringify(event.arguments, null, 2);
   const keyArgs = keyArguments(event.arguments, event.path);
+  const scope = aiWidestScope(event.name, event.arguments);
   const hosts = linkedHosts(event.arguments, window.location.hostname);
 
   return (
@@ -126,6 +128,11 @@ export function ConfirmActionCard({
       <p className="break-words" data-testid="ai-confirm-summary">
         {confirmSummary(t, event)}
       </p>
+      {scope != null && (
+        <p className="font-medium text-warning-text" data-testid="ai-confirm-scope">
+          {t(scope === 'site' ? 'ai.confirmScope.site' : 'ai.confirmScope.template')}
+        </p>
+      )}
       {keyArgs.length > 0 && (
         <DescriptionList layout="rows" className="gap-y-0.5 text-xs">
           {keyArgs.map(({ key, value }) => (

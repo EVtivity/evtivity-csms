@@ -169,6 +169,13 @@ describe('AssignStationDialog', () => {
     );
   });
 
+  it('closes when its link opens the check, which shows in a dialog of its own', async () => {
+    const { onClose } = renderDialog();
+    pickStation();
+    fireEvent.click(await screen.findByText('loadManagement.runLimitCheck'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('floats the station pick list over the dialog body and keeps the buttons in view', () => {
     renderDialog();
     fireEvent.focus(screen.getByLabelText('loadManagement.station'));

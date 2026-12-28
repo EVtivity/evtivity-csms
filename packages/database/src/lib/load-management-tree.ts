@@ -25,7 +25,10 @@
 // site; a top-level panel only a `service` transformer; a sub-panel only a
 // `step_down` transformer fed from its parent panel. A transformer delete
 // unlinks its panels first; a panel delete takes the step-down units it feeds
-// with it (foreign key cascade, listed in the audit row).
+// with it (foreign key cascade, listed in the audit row). Every panel, circuit,
+// transformer and energy asset write reads, checks and stores under the site row lock, and a parent is
+// a panel of the site that is not the panel itself nor below it: the tree never
+// holds a loop, and a step-down unit always sits on the edge its panel hangs on.
 //
 // Station circuit assignment (`charging_stations.circuit_id`): the writer
 // assigns and unassigns stations (`assignStationCircuit`) and refuses every
@@ -52,6 +55,8 @@ import {
   isContinuousLoadPercentAllowed,
   effectiveCircuitVoltageV,
   isCircuitVoltageAllowed,
+  isPanelVoltageAllowed,
+  isSubPanelPhaseConnectionAllowed,
   ValidationError,
 } from '@evtivity/lib';
 import type postgres from 'postgres';
@@ -60,6 +65,7 @@ import {
   panels,
   circuits,
   transformers,
+  siteEnergyAssets,
   stationUnitLoadBudgets,
 } from '../schema/load-management.js';
 import { chargingStations, sites } from '../schema/assets.js';
@@ -90,17 +96,31 @@ export type TransformerValues = Omit<typeof transformers.$inferInsert, 'maxConti
 
 export type TransformerChanges = Partial<Omit<TransformerValues, 'id' | 'siteId' | 'createdAt'>>;
 
+/** A refusal an operator can meet in a form: its own code, with the values its text names. */
+export interface LoadTreeRefusal {
+  code:
+    | 'ENERGY_ASSET_CHARGE_POWER_REQUIRED'
+    | 'ENERGY_ASSET_NEEDS_THREE_PHASES'
+    | 'TRANSFORMER_FEEDS_PANEL'
+    | 'UNIT_LOAD_BUDGET_TOO_LOW';
+  values?: Record<string, string | number>;
+}
+
 /**
  * A write that breaks a rule of the load management tree. A ValidationError
- * (400 VALIDATION_ERROR); `field` names the input the caller should fix.
+ * (400 VALIDATION_ERROR); `field` names the input the caller should fix and
+ * `refusal` the code the API answers in place of VALIDATION_ERROR. A message
+ * names a panel by its name, never by its internal id.
  */
 export class LoadTreeValidationError extends ValidationError {
   public readonly field: string;
+  public readonly refusal: LoadTreeRefusal | undefined;
 
-  constructor(message: string, field: string) {
+  constructor(message: string, field: string, refusal?: LoadTreeRefusal) {
     super(message, { field });
     this.name = 'LoadTreeValidationError';
     this.field = field;
+    this.refusal = refusal;
   }
 }
 
@@ -173,8 +193,65 @@ export async function writeTreeAudit<B, A>(
 // The schema defaults of `panels.voltage_v` and `panels.phases`.
 const PANEL_DEFAULT_VOLTAGE_V = 240;
 const PANEL_DEFAULT_PHASES = 1;
+// The schema default of `transformers.phases`.
+const TRANSFORMER_DEFAULT_PHASES = 3;
 
 type TreeDb = Pick<typeof db, 'select' | 'update'>;
+
+export type TreeTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Runs a panel, circuit, transformer or energy asset write under the site row lock the deletes take.
+ * What a write reads and checks (its row, the panel, the parent, the link) is then still
+ * so when it is stored: two edits at once never leave a link that breaks a tree
+ * rule, which the hierarchy would skip together with the limit of the
+ * transformer.
+ */
+export async function lockedTreeWrite<T>(
+  siteId: string,
+  write: (tx: TreeTx) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: sites.id }).from(sites).where(eq(sites.id, siteId)).for('update');
+    return write(tx);
+  });
+}
+
+/**
+ * Refuses a parent that is not a panel of the site, the panel itself or a panel
+ * at any depth below it: panels in a loop hang under no top-level panel, so load
+ * management would limit none of their stations.
+ */
+async function assertPanelParent(
+  tx: TreeTx,
+  siteId: string,
+  panelId: string | null,
+  parentPanelId: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: panels.id, parentPanelId: panels.parentPanelId })
+    .from(panels)
+    .where(eq(panels.siteId, siteId));
+  const parentOf = new Map(rows.map((r) => [r.id, r.parentPanelId]));
+  if (!parentOf.has(parentPanelId)) {
+    throw new LoadTreeValidationError('Parent panel not found on this site', 'parentPanelId');
+  }
+  if (panelId == null) return;
+  const seen = new Set<string>();
+  for (
+    let id: string | null = parentPanelId;
+    id != null && !seen.has(id);
+    id = parentOf.get(id) ?? null
+  ) {
+    if (id === panelId) {
+      throw new LoadTreeValidationError(
+        'A panel cannot be fed from itself or from a panel below it',
+        'parentPanelId',
+      );
+    }
+    seen.add(id);
+  }
+}
 
 /** The row as an update leaves it: `row` with every defined value of `set`. */
 function withChanges<T extends object>(row: T, set: object): T {
@@ -263,9 +340,10 @@ function circuitCapacityKw(
 }
 
 async function readCircuitPanel(
+  tx: TreeTx,
   panelId: string,
 ): Promise<{ voltageV: number; phases: number; siteId: string; country: string | null } | null> {
-  const [row] = await db
+  const [row] = await tx
     .select({
       voltageV: panels.voltageV,
       phases: panels.phases,
@@ -276,6 +354,91 @@ async function readCircuitPanel(
     .innerJoin(sites, eq(sites.id, panels.siteId))
     .where(eq(panels.id, panelId));
   return row ?? null;
+}
+
+/** Refuses a circuit voltage and a phase rotation in `set` that the panel does not allow. */
+function assertCircuitSupply(
+  set: Pick<CircuitChanges, 'voltageV' | 'phaseRotation'>,
+  phaseConnections: string | null,
+  panel: { voltageV: number; phases: number },
+): void {
+  if (
+    set.voltageV != null &&
+    !isCircuitVoltageAllowed(set.voltageV, panel.voltageV, panel.phases)
+  ) {
+    throw new LoadTreeValidationError(
+      'A circuit voltage is allowed only on a single-phase panel and must not exceed the panel voltage',
+      'voltageV',
+    );
+  }
+  if (set.phaseRotation != null && circuitConductorPhases(phaseConnections, panel.phases) < 3) {
+    throw new LoadTreeValidationError(
+      'A phase rotation is allowed only on a circuit with three conductor phases',
+      'phaseRotation',
+    );
+  }
+}
+
+/** Refuses a voltage that does not fit the phases of a panel: its capacity would be 1.73 times too high. */
+function assertPanelVoltage(panel: { voltageV: number; phases: number }): void {
+  if (isPanelVoltageAllowed(panel.voltageV, panel.phases)) return;
+  throw new LoadTreeValidationError(
+    'A three-phase panel takes its phase to neutral voltage (120 for 208Y/120, 277 for 480Y/277)',
+    'voltageV',
+  );
+}
+
+/** A three-phase battery or solar array at a single-phase connection point, whichever of the two changes. */
+export function threePhaseAssetRefusal(): LoadTreeValidationError {
+  return new LoadTreeValidationError(
+    'A three-phase battery or solar array connects only to a three-phase panel or transformer',
+    'phases',
+    { code: 'ENERGY_ASSET_NEEDS_THREE_PHASES' },
+  );
+}
+
+/** Refuses to take phases from a connection point (a panel or a transformer) of a three-phase asset. */
+async function assertNoThreePhaseAsset(
+  tx: TreeTx,
+  siteId: string,
+  connectedHere: SQL,
+): Promise<void> {
+  const [asset] = await tx
+    .select({ id: siteEnergyAssets.id })
+    .from(siteEnergyAssets)
+    .where(and(eq(siteEnergyAssets.siteId, siteId), eq(siteEnergyAssets.phases, 3), connectedHere))
+    .limit(1);
+  if (asset != null) throw threePhaseAssetRefusal();
+}
+
+/** Refuses a secondary voltage that does not fit the phases of a transformer. */
+function assertSecondaryVoltage(voltageV: number | null | undefined, phases: number): void {
+  if (voltageV == null || isPanelVoltageAllowed(voltageV, phases)) return;
+  throw new LoadTreeValidationError(
+    'A three-phase transformer takes its phase to neutral secondary voltage (120 for 208Y/120, 277 for 480Y/277)',
+    'secondaryVoltageV',
+  );
+}
+
+/** Refuses feeding phases on anything but a single-phase sub-panel of a three-phase panel. */
+async function assertPanelPhaseConnection(
+  tx: TreeTx,
+  siteId: string,
+  phases: number,
+  parentPanelId: string | null,
+): Promise<void> {
+  const [parent] =
+    parentPanelId == null
+      ? []
+      : await tx
+          .select({ phases: panels.phases })
+          .from(panels)
+          .where(and(eq(panels.id, parentPanelId), eq(panels.siteId, siteId)));
+  if (isSubPanelPhaseConnectionAllowed(phases, parent?.phases)) return;
+  throw new LoadTreeValidationError(
+    'Phase connections apply only to a single-phase sub-panel of a three-phase panel',
+    'phaseConnections',
+  );
 }
 
 /**
@@ -406,29 +569,36 @@ export async function createPanel(
   options: { ifMissing?: boolean } = {},
 ): Promise<PanelRow | null> {
   assertContinuousLoadPercent(values.continuousLoadPercent);
-  if (values.transformerId != null) {
-    await assertPanelTransformerLink(
-      values.siteId,
-      values.transformerId,
-      values.parentPanelId ?? null,
+  const { siteId } = values;
+  const parentPanelId = values.parentPanelId ?? null;
+  const created = await lockedTreeWrite(siteId, async (tx) => {
+    if (parentPanelId != null) await assertPanelParent(tx, siteId, null, parentPanelId);
+    if (values.transformerId != null) {
+      await assertPanelTransformerLink(tx, siteId, values.transformerId, parentPanelId);
+    }
+    const voltageV = values.voltageV ?? PANEL_DEFAULT_VOLTAGE_V;
+    const phases = values.phases ?? PANEL_DEFAULT_PHASES;
+    assertPanelVoltage({ voltageV, phases });
+    if (values.phaseConnections != null) {
+      await assertPanelPhaseConnection(tx, siteId, phases, parentPanelId);
+    }
+    const maxContinuousKw = panelCapacityKw(
+      {
+        breakerRatingAmps: values.breakerRatingAmps,
+        voltageV,
+        phases,
+        continuousLoadPercent: values.continuousLoadPercent ?? null,
+      },
+      await readSiteCountry(siteId, tx),
     );
-  }
-  const maxContinuousKw = panelCapacityKw(
-    {
-      breakerRatingAmps: values.breakerRatingAmps,
-      voltageV: values.voltageV ?? PANEL_DEFAULT_VOLTAGE_V,
-      phases: values.phases ?? PANEL_DEFAULT_PHASES,
-      continuousLoadPercent: values.continuousLoadPercent ?? null,
-    },
-    await readSiteCountry(values.siteId),
-  );
-  assertSafetyMargin(values.safetyMarginKw, maxContinuousKw);
-  const insert = db.insert(panels).values({ ...values, maxContinuousKw });
-  const rows =
-    options.ifMissing === true
-      ? await insert.onConflictDoNothing({ target: panels.id }).returning()
-      : await insert.returning();
-  const created = rows[0];
+    assertSafetyMargin(values.safetyMarginKw, maxContinuousKw);
+    const insert = tx.insert(panels).values({ ...values, maxContinuousKw });
+    const rows =
+      options.ifMissing === true
+        ? await insert.onConflictDoNothing({ target: panels.id }).returning()
+        : await insert.returning();
+    return rows[0];
+  });
   if (created == null) return null;
   await writeTreeAudit(created.siteId, ctx, {
     before: null,
@@ -439,9 +609,8 @@ export async function createPanel(
 }
 
 /**
- * Updates a panel of the site. `existing` is the row the caller read (read
- * here when absent); `onlyIf` narrows the update to a row still in a given
- * state. `recomputeCircuits` recomputes the capacity of the panel's circuits
+ * Updates a panel of the site; `onlyIf` narrows the update to a row still in a
+ * given state. `recomputeCircuits` recomputes the capacity of the panel's circuits
  * (voltage or phases changed); a circuit voltage the panel no longer allows is
  * cleared, so the circuit runs at the panel voltage. `clearSubPanelPhases`
  * clears the phase connections of the sub-panels when the panel is no longer
@@ -452,7 +621,6 @@ export async function updatePanel(
   input: {
     siteId: string;
     panelId: string;
-    existing?: PanelRow;
     set: PanelChanges;
     onlyIf?: SQL | undefined;
     recomputeCircuits?: boolean;
@@ -461,84 +629,105 @@ export async function updatePanel(
   ctx: LoadTreeWriteContext,
 ): Promise<PanelRow | null> {
   const { siteId, panelId } = input;
-  let existing = input.existing;
-  if (existing == null) {
-    [existing] = await db
+  assertContinuousLoadPercent(input.set.continuousLoadPercent);
+  const written = await lockedTreeWrite(siteId, async (tx) => {
+    const [existing] = await tx
       .select()
       .from(panels)
       .where(and(eq(panels.id, panelId), eq(panels.siteId, siteId)));
     if (existing == null) return null;
-  }
 
-  if ('transformerId' in input.set || 'parentPanelId' in input.set) {
-    const transformerId =
-      'transformerId' in input.set ? (input.set.transformerId ?? null) : existing.transformerId;
-    const parentPanelId =
-      'parentPanelId' in input.set ? (input.set.parentPanelId ?? null) : existing.parentPanelId;
-    if (transformerId != null) {
-      await assertPanelTransformerLink(siteId, transformerId, parentPanelId);
+    if ('transformerId' in input.set || 'parentPanelId' in input.set) {
+      const transformerId =
+        'transformerId' in input.set ? (input.set.transformerId ?? null) : existing.transformerId;
+      const parentPanelId =
+        'parentPanelId' in input.set ? (input.set.parentPanelId ?? null) : existing.parentPanelId;
+      if (parentPanelId != null && parentPanelId !== existing.parentPanelId) {
+        await assertPanelParent(tx, siteId, panelId, parentPanelId);
+      }
+      if (transformerId != null) {
+        await assertPanelTransformerLink(tx, siteId, transformerId, parentPanelId);
+      }
     }
-  }
 
-  assertContinuousLoadPercent(input.set.continuousLoadPercent);
-  const country = await readSiteCountry(siteId);
-  const maxContinuousKw = panelCapacityKw(withChanges(existing, input.set), country);
-  // A stored margin that is too large never blocks another change of the panel.
-  if (
-    input.set.safetyMarginKw != null ||
-    Number(maxContinuousKw) < Number(existing.maxContinuousKw)
-  ) {
-    assertSafetyMargin(input.set.safetyMarginKw ?? existing.safetyMarginKw, maxContinuousKw);
-  }
-  const rows = await db
-    .update(panels)
-    .set({ ...input.set, maxContinuousKw, updatedAt: input.set.updatedAt ?? new Date() })
-    .where(
-      input.onlyIf == null ? eq(panels.id, panelId) : and(eq(panels.id, panelId), input.onlyIf),
-    )
-    .returning();
-  const updated = rows[0];
-  if (updated == null) return null;
-
-  if (input.recomputeCircuits === true) {
-    const panelCircuits = await db.select().from(circuits).where(eq(circuits.panelId, panelId));
-    for (const circuit of panelCircuits) {
-      const keepVoltage =
-        circuit.voltageV != null &&
-        isCircuitVoltageAllowed(circuit.voltageV, updated.voltageV, updated.phases);
-      const circuitMaxKw = circuitCapacityKw(
-        { ...circuit, voltageV: keepVoltage ? circuit.voltageV : null },
-        updated,
-        country,
-      );
-      // A phase rotation names three phases: a circuit left on fewer drops it.
-      const dropRotation =
-        circuit.phaseRotation != null &&
-        circuitConductorPhases(circuit.phaseConnections, updated.phases) < 3;
-      await db
-        .update(circuits)
-        .set({
-          maxContinuousKw: circuitMaxKw,
-          ...(circuit.voltageV != null && !keepVoltage ? { voltageV: null } : {}),
-          ...(dropRotation ? { phaseRotation: null } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(circuits.id, circuit.id));
+    // The row as it will be stored: another edit may have changed it since the caller read it.
+    const merged = withChanges(existing, input.set);
+    if (input.set.voltageV != null || input.set.phases != null) assertPanelVoltage(merged);
+    if (existing.phases === 3 && merged.phases !== 3) {
+      await assertNoThreePhaseAsset(tx, siteId, eq(siteEnergyAssets.connectionPanelId, panelId));
     }
-  }
-
-  if (input.clearSubPanelPhases === true && updated.phases !== 3) {
-    await db
+    if (input.set.phaseConnections != null) {
+      await assertPanelPhaseConnection(tx, siteId, merged.phases, merged.parentPanelId);
+    }
+    // A panel turned three-phase drops the phases that fed it.
+    const dropPhases = merged.phases === 3 && merged.phaseConnections != null;
+    const country = await readSiteCountry(siteId, tx);
+    const maxContinuousKw = panelCapacityKw(merged, country);
+    // A stored margin that is too large never blocks another change of the panel.
+    if (
+      input.set.safetyMarginKw != null ||
+      Number(maxContinuousKw) < Number(existing.maxContinuousKw)
+    ) {
+      assertSafetyMargin(input.set.safetyMarginKw ?? existing.safetyMarginKw, maxContinuousKw);
+    }
+    const rows = await tx
       .update(panels)
-      .set({ phaseConnections: null, updatedAt: new Date() })
+      .set({
+        ...input.set,
+        ...(dropPhases ? { phaseConnections: null } : {}),
+        maxContinuousKw,
+        updatedAt: input.set.updatedAt ?? new Date(),
+      })
       .where(
-        and(
-          eq(panels.parentPanelId, panelId),
-          eq(panels.siteId, siteId),
-          isNotNull(panels.phaseConnections),
-        ),
-      );
-  }
+        input.onlyIf == null ? eq(panels.id, panelId) : and(eq(panels.id, panelId), input.onlyIf),
+      )
+      .returning();
+    const updated = rows[0];
+    if (updated == null) return null;
+
+    if (input.recomputeCircuits === true) {
+      const panelCircuits = await tx.select().from(circuits).where(eq(circuits.panelId, panelId));
+      for (const circuit of panelCircuits) {
+        const keepVoltage =
+          circuit.voltageV != null &&
+          isCircuitVoltageAllowed(circuit.voltageV, updated.voltageV, updated.phases);
+        const circuitMaxKw = circuitCapacityKw(
+          { ...circuit, voltageV: keepVoltage ? circuit.voltageV : null },
+          updated,
+          country,
+        );
+        // A phase rotation names three phases: a circuit left on fewer drops it.
+        const dropRotation =
+          circuit.phaseRotation != null &&
+          circuitConductorPhases(circuit.phaseConnections, updated.phases) < 3;
+        await tx
+          .update(circuits)
+          .set({
+            maxContinuousKw: circuitMaxKw,
+            ...(circuit.voltageV != null && !keepVoltage ? { voltageV: null } : {}),
+            ...(dropRotation ? { phaseRotation: null } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(circuits.id, circuit.id));
+      }
+    }
+
+    if (input.clearSubPanelPhases === true && updated.phases !== 3) {
+      await tx
+        .update(panels)
+        .set({ phaseConnections: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(panels.parentPanelId, panelId),
+            eq(panels.siteId, siteId),
+            isNotNull(panels.phaseConnections),
+          ),
+        );
+    }
+    return { existing, updated };
+  });
+  if (written == null) return null;
+  const { existing, updated } = written;
 
   const change = changedFields(existing, updated);
   await writeTreeAudit(siteId, ctx, {
@@ -551,8 +740,9 @@ export async function updatePanel(
 
 /**
  * Deletes a panel of the site: unassigns the site's stations from the panel's
- * circuits, then deletes the panel (the database cascades its circuits and
- * unmanaged loads). `panel` is the row the caller read.
+ * circuits, makes its sub-panels top-level panels, then deletes the panel (the
+ * database cascades its circuits and unmanaged loads). `panel` is the row the
+ * caller read.
  */
 export async function deletePanel(
   input: { siteId: string; panel: PanelRow },
@@ -591,6 +781,13 @@ export async function deletePanel(
         WHERE circuit_id = ANY(${ownCircuitIds}) AND site_id = ${siteId}
       `;
     }
+    // Its sub-panels stay, as top-level panels: a parent that is gone would keep
+    // them from ever taking a service transformer. The phase connections name
+    // phases of the parent, so they go with it.
+    await tx`
+      UPDATE panels SET parent_panel_id = NULL, phase_connections = NULL, updated_at = now()
+      WHERE parent_panel_id = ${panel.id} AND site_id = ${siteId}
+    `;
     await tx`DELETE FROM panels WHERE id = ${panel.id}`;
     return { circuitIds: ownCircuitIds, stepDownIds: stepDowns.map((t) => t.id) };
   });
@@ -617,26 +814,29 @@ export async function createCircuit(
   options: { ifMissing?: boolean } = {},
 ): Promise<CircuitRow | null> {
   assertContinuousLoadPercent(values.continuousLoadPercent);
-  const panel = await readCircuitPanel(values.panelId);
-  if (panel == null || panel.siteId !== siteId) {
-    throw new LoadTreeValidationError('Panel not found in this site', 'panelId');
-  }
-  const maxContinuousKw = circuitCapacityKw(
-    {
-      breakerRatingAmps: values.breakerRatingAmps,
-      voltageV: values.voltageV ?? null,
-      phaseConnections: values.phaseConnections ?? null,
-      continuousLoadPercent: values.continuousLoadPercent ?? null,
-    },
-    panel,
-    panel.country,
-  );
-  const insert = db.insert(circuits).values({ ...values, maxContinuousKw });
-  const rows =
-    options.ifMissing === true
-      ? await insert.onConflictDoNothing({ target: circuits.id }).returning()
-      : await insert.returning();
-  const created = rows[0];
+  const created = await lockedTreeWrite(siteId, async (tx) => {
+    const panel = await readCircuitPanel(tx, values.panelId);
+    if (panel == null || panel.siteId !== siteId) {
+      throw new LoadTreeValidationError('Panel not found in this site', 'panelId');
+    }
+    assertCircuitSupply(values, values.phaseConnections ?? null, panel);
+    const maxContinuousKw = circuitCapacityKw(
+      {
+        breakerRatingAmps: values.breakerRatingAmps,
+        voltageV: values.voltageV ?? null,
+        phaseConnections: values.phaseConnections ?? null,
+        continuousLoadPercent: values.continuousLoadPercent ?? null,
+      },
+      panel,
+      panel.country,
+    );
+    const insert = tx.insert(circuits).values({ ...values, maxContinuousKw });
+    const rows =
+      options.ifMissing === true
+        ? await insert.onConflictDoNothing({ target: circuits.id }).returning()
+        : await insert.returning();
+    return rows[0];
+  });
   if (created == null) return null;
   await writeTreeAudit(siteId, ctx, {
     before: null,
@@ -647,46 +847,53 @@ export async function createCircuit(
 }
 
 /**
- * Updates a circuit on a panel of the site. `existing` is the row the caller
- * read (read here when absent); `onlyIf` narrows the update to a row still in
- * a given state. Returns the updated row, or null when no row changed
+ * Updates a circuit on a panel of the site; `onlyIf` narrows the update to a row
+ * still in a given state. Returns the updated row, or null when no row changed
  * (nothing audited).
  */
 export async function updateCircuit(
   input: {
     siteId: string;
     circuitId: string;
-    existing?: CircuitRow;
     set: CircuitChanges;
     onlyIf?: SQL | undefined;
   },
   ctx: LoadTreeWriteContext,
 ): Promise<CircuitRow | null> {
   const { siteId, circuitId } = input;
-  let existing = input.existing;
-  if (existing == null) {
-    [existing] = await db.select().from(circuits).where(eq(circuits.id, circuitId));
-    if (existing == null) return null;
-  }
-
   assertContinuousLoadPercent(input.set.continuousLoadPercent);
-  const merged = withChanges(existing, input.set);
-  const panel = await readCircuitPanel(merged.panelId);
-  if (panel == null || panel.siteId !== siteId) {
-    throw new LoadTreeValidationError('Panel not found in this site', 'panelId');
-  }
-  const maxContinuousKw = circuitCapacityKw(merged, panel, panel.country);
-  const rows = await db
-    .update(circuits)
-    .set({ ...input.set, maxContinuousKw, updatedAt: input.set.updatedAt ?? new Date() })
-    .where(
-      input.onlyIf == null
-        ? eq(circuits.id, circuitId)
-        : and(eq(circuits.id, circuitId), input.onlyIf),
-    )
-    .returning();
-  const updated = rows[0];
-  if (updated == null) return null;
+  const written = await lockedTreeWrite(siteId, async (tx) => {
+    const [existing] = await tx.select().from(circuits).where(eq(circuits.id, circuitId));
+    if (existing == null) return null;
+    const merged = withChanges(existing, input.set);
+    const panel = await readCircuitPanel(tx, merged.panelId);
+    if (panel == null || panel.siteId !== siteId) {
+      throw new LoadTreeValidationError('Panel not found in this site', 'panelId');
+    }
+    assertCircuitSupply(input.set, merged.phaseConnections, panel);
+    // A rotation names three phases: a circuit moved to fewer drops it.
+    const dropRotation =
+      merged.phaseRotation != null &&
+      circuitConductorPhases(merged.phaseConnections, panel.phases) < 3;
+    const rows = await tx
+      .update(circuits)
+      .set({
+        ...input.set,
+        ...(dropRotation ? { phaseRotation: null } : {}),
+        maxContinuousKw: circuitCapacityKw(merged, panel, panel.country),
+        updatedAt: input.set.updatedAt ?? new Date(),
+      })
+      .where(
+        input.onlyIf == null
+          ? eq(circuits.id, circuitId)
+          : and(eq(circuits.id, circuitId), input.onlyIf),
+      )
+      .returning();
+    const updated = rows[0];
+    return updated == null ? null : { existing, updated };
+  });
+  if (written == null) return null;
+  const { existing, updated } = written;
 
   const change = changedFields(existing, updated);
   await writeTreeAudit(siteId, ctx, {
@@ -748,11 +955,12 @@ function panelLinkProblem(
 
 /** Refuses a panel link to a transformer that is not of the site or breaks a tree rule. */
 async function assertPanelTransformerLink(
+  tx: TreeTx,
   siteId: string,
   transformerId: string,
   parentPanelId: string | null,
 ): Promise<void> {
-  const [transformer] = await db
+  const [transformer] = await tx
     .select()
     .from(transformers)
     .where(and(eq(transformers.id, transformerId), eq(transformers.siteId, siteId)));
@@ -768,6 +976,7 @@ async function assertPanelTransformerLink(
  * refuse, and a feeding panel that is not of the site.
  */
 async function assertTransformerFeed(
+  tx: TreeTx,
   siteId: string,
   kind: TransformerRow['kind'],
   fedFromPanelId: string | null,
@@ -789,8 +998,8 @@ async function assertTransformerFeed(
     );
   }
   if (!checkPanel) return;
-  const [panel] = await db
-    .select({ id: panels.id, parentPanelId: panels.parentPanelId })
+  const [panel] = await tx
+    .select({ id: panels.id })
     .from(panels)
     .where(and(eq(panels.id, fedFromPanelId), eq(panels.siteId, siteId)));
   if (panel == null) {
@@ -821,15 +1030,24 @@ export async function createTransformer(
   ctx: LoadTreeWriteContext,
   options: { ifMissing?: boolean } = {},
 ): Promise<TransformerRow | null> {
-  await assertTransformerFeed(values.siteId, values.kind, values.fedFromPanelId ?? null, true);
+  assertSecondaryVoltage(values.secondaryVoltageV, values.phases ?? TRANSFORMER_DEFAULT_PHASES);
   const maxContinuousKw = transformerCapacity(values);
   assertSafetyMargin(values.safetyMarginKw, maxContinuousKw);
-  const insert = db.insert(transformers).values({ ...values, maxContinuousKw });
-  const rows =
-    options.ifMissing === true
-      ? await insert.onConflictDoNothing({ target: transformers.id }).returning()
-      : await insert.returning();
-  const created = rows[0];
+  const created = await lockedTreeWrite(values.siteId, async (tx) => {
+    await assertTransformerFeed(
+      tx,
+      values.siteId,
+      values.kind,
+      values.fedFromPanelId ?? null,
+      true,
+    );
+    const insert = tx.insert(transformers).values({ ...values, maxContinuousKw });
+    const rows =
+      options.ifMissing === true
+        ? await insert.onConflictDoNothing({ target: transformers.id }).returning()
+        : await insert.returning();
+    return rows[0];
+  });
   if (created == null) return null;
   await writeTreeAudit(created.siteId, ctx, {
     before: null,
@@ -840,9 +1058,8 @@ export async function createTransformer(
 }
 
 /**
- * Updates a transformer of the site and recomputes its capacity. `existing`
- * is the row the caller read (read here when absent); `onlyIf` narrows the
- * update to a row still in a given state. A change of kind, feeding panel or
+ * Updates a transformer of the site and recomputes its capacity;
+ * `onlyIf` narrows the update to a row still in a given state. A change of kind, feeding panel or
  * rating is refused while a panel it feeds would break a tree rule. Returns
  * the updated row, or null when no row changed (nothing audited).
  */
@@ -850,74 +1067,92 @@ export async function updateTransformer(
   input: {
     siteId: string;
     transformerId: string;
-    existing?: TransformerRow;
     set: TransformerChanges;
     onlyIf?: SQL | undefined;
   },
   ctx: LoadTreeWriteContext,
 ): Promise<TransformerRow | null> {
   const { siteId, transformerId } = input;
-  let existing = input.existing;
-  if (existing == null) {
-    [existing] = await db
+  const written = await lockedTreeWrite(siteId, async (tx) => {
+    const [existing] = await tx
       .select()
       .from(transformers)
       .where(and(eq(transformers.id, transformerId), eq(transformers.siteId, siteId)));
     if (existing == null) return null;
-  }
 
-  const merged = { ...existing, ...input.set };
-  const kindChanged = merged.kind !== existing.kind;
-  const feedChanged = (merged.fedFromPanelId ?? null) !== existing.fedFromPanelId;
-  const ratingCleared = merged.ratedKva == null && existing.ratedKva != null;
-  if (kindChanged || feedChanged) {
-    await assertTransformerFeed(siteId, merged.kind, merged.fedFromPanelId ?? null, feedChanged);
-  }
-  if (kindChanged || feedChanged || ratingCleared) {
-    const linked = await db
-      .select({ id: panels.id, parentPanelId: panels.parentPanelId })
-      .from(panels)
-      .where(and(eq(panels.transformerId, transformerId), eq(panels.siteId, siteId)));
-    for (const panel of linked) {
-      const problem = panelLinkProblem(
-        {
-          kind: merged.kind,
-          ratedKva: merged.ratedKva ?? null,
-          fedFromPanelId: merged.fedFromPanelId ?? null,
-        },
-        panel.parentPanelId,
+    const merged = withChanges(existing, input.set);
+    if (input.set.secondaryVoltageV != null || input.set.phases != null) {
+      assertSecondaryVoltage(merged.secondaryVoltageV, merged.phases);
+    }
+    if (existing.phases === 3 && merged.phases !== 3) {
+      await assertNoThreePhaseAsset(
+        tx,
+        siteId,
+        eq(siteEnergyAssets.connectionTransformerId, transformerId),
       );
-      if (problem != null) {
+    }
+    const kindChanged = merged.kind !== existing.kind;
+    const feedChanged = (merged.fedFromPanelId ?? null) !== existing.fedFromPanelId;
+    const ratingCleared = merged.ratedKva == null && existing.ratedKva != null;
+    if (kindChanged || feedChanged) {
+      await assertTransformerFeed(
+        tx,
+        siteId,
+        merged.kind,
+        merged.fedFromPanelId ?? null,
+        feedChanged,
+      );
+    }
+    if (kindChanged || feedChanged || ratingCleared) {
+      const linked = await tx
+        .select({ name: panels.name, parentPanelId: panels.parentPanelId })
+        .from(panels)
+        .where(and(eq(panels.transformerId, transformerId), eq(panels.siteId, siteId)));
+      const shape = {
+        kind: merged.kind,
+        ratedKva: merged.ratedKva ?? null,
+        fedFromPanelId: merged.fedFromPanelId ?? null,
+      };
+      const broken = linked.flatMap((panel) => {
+        const problem = panelLinkProblem(shape, panel.parentPanelId);
+        return problem == null ? [] : [{ name: panel.name, problem }];
+      });
+      if (broken[0] != null) {
+        const names = broken.map((b) => b.name).join(', ');
         throw new LoadTreeValidationError(
-          `${problem} (it feeds panel ${panel.id})`,
+          `${broken[0].problem} (it feeds ${names})`,
           ratingCleared ? 'ratedKva' : kindChanged ? 'kind' : 'fedFromPanelId',
+          { code: 'TRANSFORMER_FEEDS_PANEL', values: { panels: names } },
         );
       }
     }
-  }
 
-  const maxContinuousKw = transformerCapacity(merged);
-  if (
-    input.set.safetyMarginKw != null ||
-    Number(maxContinuousKw) < Number(existing.maxContinuousKw ?? Infinity)
-  ) {
-    assertSafetyMargin(merged.safetyMarginKw, maxContinuousKw);
-  }
-  const rows = await db
-    .update(transformers)
-    .set({
-      ...input.set,
-      maxContinuousKw,
-      updatedAt: input.set.updatedAt ?? new Date(),
-    })
-    .where(
-      input.onlyIf == null
-        ? eq(transformers.id, transformerId)
-        : and(eq(transformers.id, transformerId), input.onlyIf),
-    )
-    .returning();
-  const updated = rows[0];
-  if (updated == null) return null;
+    const maxContinuousKw = transformerCapacity(merged);
+    if (
+      input.set.safetyMarginKw != null ||
+      Number(maxContinuousKw) < Number(existing.maxContinuousKw ?? Infinity)
+    ) {
+      assertSafetyMargin(merged.safetyMarginKw, maxContinuousKw);
+    }
+    const rows = await tx
+      .update(transformers)
+      .set({
+        ...input.set,
+        maxContinuousKw,
+        updatedAt: input.set.updatedAt ?? new Date(),
+      })
+      .where(
+        input.onlyIf == null
+          ? eq(transformers.id, transformerId)
+          : and(eq(transformers.id, transformerId), input.onlyIf),
+      )
+      .returning();
+    const updated = rows[0];
+    if (updated == null) return null;
+    return { existing, updated };
+  });
+  if (written == null) return null;
+  const { existing, updated } = written;
 
   const change = changedFields(existing, updated);
   await writeTreeAudit(siteId, ctx, {
@@ -938,13 +1173,15 @@ export async function deleteTransformer(
   ctx: LoadTreeWriteContext,
 ): Promise<void> {
   const { siteId, transformer } = input;
-  const unlinked = await db
-    .update(panels)
-    .set({ transformerId: null, updatedAt: new Date() })
-    .where(and(eq(panels.transformerId, transformer.id), eq(panels.siteId, siteId)))
-    .returning({ id: panels.id });
-
-  await db.delete(transformers).where(eq(transformers.id, transformer.id));
+  const unlinked = await lockedTreeWrite(siteId, async (tx) => {
+    const rows = await tx
+      .update(panels)
+      .set({ transformerId: null, updatedAt: new Date() })
+      .where(and(eq(panels.transformerId, transformer.id), eq(panels.siteId, siteId)))
+      .returning({ id: panels.id });
+    await tx.delete(transformers).where(eq(transformers.id, transformer.id));
+    return rows;
+  });
 
   await writeTreeAudit(siteId, ctx, {
     before: { transformer, panelIds: unlinked.map((p) => p.id) },

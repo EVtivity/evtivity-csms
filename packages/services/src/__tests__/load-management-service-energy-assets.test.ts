@@ -1738,7 +1738,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
     expect(sentProfiles().some((p) => p.stackLevel === 2 && p.limit > 0)).toBe(false);
   });
 
-  it('replaces the credit at the limit without readings when the reading ends within the clock margin (owner decision)', async () => {
+  it('replaces the credit at the limit without readings when the reading ends within the clock margin', async () => {
     // A station whose clock runs behind would keep the credit past the reading,
     // so the CSMS ends it while the reading still holds.
     const measuredAt = new Date(Date.now() - (TTL_S - 10) * 1000);

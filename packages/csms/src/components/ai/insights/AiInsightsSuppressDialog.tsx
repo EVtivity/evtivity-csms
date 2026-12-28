@@ -8,7 +8,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
-import { zonedInputToIso } from '@evtivity/lib/timezone';
+import { fromZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
 import { AI_INSIGHTS_KEY } from './insight-api';
@@ -60,6 +60,7 @@ export function AiInsightsSuppressDialog({
   const [reason, setReason] = useState('');
   const [until, setUntil] = useState('');
   const [reasonMissing, setReasonMissing] = useState(false);
+  const [untilPassed, setUntilPassed] = useState(false);
   const keys = KEYS[target];
   const path = target === 'site' ? 'sites' : 'stations';
 
@@ -85,7 +86,10 @@ export function AiInsightsSuppressDialog({
     <ConfirmDialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) setReasonMissing(false);
+        if (!next) {
+          setReasonMissing(false);
+          setUntilPassed(false);
+        }
         onOpenChange(next);
       }}
       title={t(`${keys}.suppressTitle`)}
@@ -94,10 +98,12 @@ export function AiInsightsSuppressDialog({
       variant="default"
       isPending={mutation.isPending}
       onConfirm={() => {
-        if (reason.trim() === '') {
-          setReasonMissing(true);
-          return false;
-        }
+        const missing = reason.trim() === '';
+        // The API refuses an end that is not in the future.
+        const passed = until !== '' && fromZonedInput(until, timezone).getTime() <= Date.now();
+        setReasonMissing(missing);
+        setUntilPassed(passed);
+        if (missing || passed) return false;
         mutation.mutate();
         return false;
       }}
@@ -117,12 +123,17 @@ export function AiInsightsSuppressDialog({
           }}
         />
       </FormField>
-      <FormField id={`ai-suppress-until-${target}`} label={t('stations.aiInsights.endDate')}>
+      <FormField
+        id={`ai-suppress-until-${target}`}
+        label={t('stations.aiInsights.endDate')}
+        error={untilPassed ? t('validation.timeInFuture') : undefined}
+      >
         <DateTimeInput
           id={`ai-suppress-until-${target}`}
           value={until}
           onChange={(next) => {
             setUntil(next);
+            setUntilPassed(false);
           }}
         />
       </FormField>

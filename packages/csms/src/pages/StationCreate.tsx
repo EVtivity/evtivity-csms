@@ -19,6 +19,7 @@ import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { useFormErrors } from '@/hooks/use-form-errors';
+import { positionErrors } from '@/lib/position-errors';
 import { api, getApiErrorCode } from '@/lib/api';
 import { stationPasswordRules, validateStationPassword } from '@evtivity/lib/station-password';
 import { useCreatedToast } from '@/components/saved-message';
@@ -109,7 +110,7 @@ export function StationCreate(): React.JSX.Element {
   const stationIdExistsError = errorBody?.code === 'STATION_ID_EXISTS';
 
   function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
+    const errors: Record<string, string> = { ...positionErrors(t, latitude, longitude) };
     if (!stationId.trim()) errors.stationId = t('validation.required');
     else if (!STATION_IDENTITY.test(stationId.trim()))
       errors.stationId = t('stations.stationIdInvalid');

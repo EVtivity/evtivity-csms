@@ -139,11 +139,11 @@ describe('inviteDriverToPortal', () => {
     });
   });
 
-  it('rejects a driver without an email with EMAIL_REQUIRED', async () => {
+  it('rejects a driver without an email with DRIVER_EMAIL_REQUIRED', async () => {
     state.selectResults.push([driver({ email: null })]);
     await expect(inviteDriverToPortal('drv_1', ctx)).rejects.toMatchObject({
       statusCode: 400,
-      code: 'EMAIL_REQUIRED',
+      code: 'DRIVER_EMAIL_REQUIRED',
     });
   });
 

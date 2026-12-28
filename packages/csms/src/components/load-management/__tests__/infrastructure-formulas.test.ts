@@ -89,7 +89,7 @@ describe('infrastructure formulas', () => {
     const f = panelCapacityFormula(t, node);
     expect(kw(f.value)).toBe(kw(node.maxContinuousKw));
     expect(f.calculation).toBe(
-      '125 A x 230 V x 3 x 80% (loadManagement.continuousLoadSourceCountry) = 69.0 kW',
+      '125 A × 230 V × 3 × 80% (loadManagement.continuousLoadSourceCountry) = 69.0 kW',
     );
     expect(f.formula).toBe('loadManagement.formula.capacityPanel');
   });
@@ -103,7 +103,7 @@ describe('infrastructure formulas', () => {
     });
     expect(iec.value).toBeCloseTo(86.25, 9);
     expect(iec.calculation).toBe(
-      '125 A x 230 V x 3 x 100% (loadManagement.continuousLoadSourceCountry) = 86.3 kW',
+      '125 A × 230 V × 3 × 100% (loadManagement.continuousLoadSourceCountry) = 86.3 kW',
     );
     const set = circuitCapacityFormula(
       t,
@@ -111,7 +111,7 @@ describe('infrastructure formulas', () => {
       { voltageV: 230, phases: 3 },
     );
     expect(set.value).toBeCloseTo(computeMaxContinuousKw(115, 230, 3, 70), 9);
-    expect(set.calculation).toContain('x 70% (loadManagement.continuousLoadSourceSet) =');
+    expect(set.calculation).toContain('× 70% (loadManagement.continuousLoadSourceSet) =');
   });
 
   it('works out the circuit capacity on its conductor phases and voltage', () => {
@@ -119,7 +119,7 @@ describe('infrastructure formulas', () => {
     const f = circuitCapacityFormula(t, c, { voltageV: 230, phases: 3 });
     expect(kw(f.value)).toBe(kw(c.maxContinuousKw));
     expect(f.calculation).toBe(
-      '115 A x 230 V x 3 x 80% (loadManagement.continuousLoadSourceCountry) = 63.5 kW',
+      '115 A × 230 V × 3 × 80% (loadManagement.continuousLoadSourceCountry) = 63.5 kW',
     );
 
     const twoPhase = circuitCapacityFormula(
@@ -128,7 +128,7 @@ describe('infrastructure formulas', () => {
       { voltageV: 230, phases: 3 },
     );
     expect(twoPhase.calculation).toBe(
-      `32 A x 230 V x √3 x 80% (loadManagement.continuousLoadSourceCountry) = ${kw(computeMaxContinuousKw(32, 230, 2, 80))}`,
+      `32 A × 230 V × √3 × 80% (loadManagement.continuousLoadSourceCountry) = ${kw(computeMaxContinuousKw(32, 230, 2, 80))}`,
     );
 
     const lowVoltage = circuitCapacityFormula(
@@ -138,7 +138,7 @@ describe('infrastructure formulas', () => {
     );
     expect(lowVoltage.value).toBe(computeMaxContinuousKw(20, 120, 1, 80));
     expect(lowVoltage.calculation).toBe(
-      '20 A x 120 V x 1 x 80% (loadManagement.continuousLoadSourceCountry) = 1.9 kW',
+      '20 A × 120 V × 1 × 80% (loadManagement.continuousLoadSourceCountry) = 1.9 kW',
     );
   });
 
@@ -149,7 +149,7 @@ describe('infrastructure formulas', () => {
       loadingLimitPercent: 90,
     });
     expect(f?.value).toBe(computeTransformerCapacityKw(500, 0.95, 90));
-    expect(f?.calculation).toBe('500 kVA x 0.95 x 90% = 427.5 kW');
+    expect(f?.calculation).toBe('500 kVA × 0.95 × 90% = 427.5 kW');
     expect(
       transformerCapacityFormula(t, { ratedKva: null, powerFactor: 0.95, loadingLimitPercent: 90 }),
     ).toBeNull();
@@ -158,7 +158,7 @@ describe('infrastructure formulas', () => {
   it('gives the draw percent the pane shows', () => {
     const f = drawPercentFormula(t, 25, 63.48);
     expect(f.value).toBe(39);
-    expect(f.calculation).toBe('25.0 kW / 63.5 kW x 100 = 39%');
+    expect(f.calculation).toBe('25.0 kW / 63.5 kW × 100 = 39%');
     expect(drawPercentFormula(t, 5, 0).value).toBe(0);
   });
 });

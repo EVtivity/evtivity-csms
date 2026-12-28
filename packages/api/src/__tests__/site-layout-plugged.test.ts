@@ -1,21 +1,18 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PLUGGED_IN_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@evtivity/database', () => ({ client: vi.fn() }));
 
-import {
-  PLUGGED_CONNECTOR_STATUSES,
-  connectorPluggedIn,
-  statusBeforeDown,
-} from '../lib/site-layout-plugged.js';
+import { connectorPluggedIn, statusBeforeDown } from '../lib/site-layout-plugged.js';
 
 describe('site layout plugged in', () => {
   it('shows the car for exactly the statuses of the car and flow table (site layout standards)', () => {
     // OCPP 1.6: Preparing, Charging, SuspendedEV, SuspendedEVSE, Finishing; 2.x: Occupied and the
     // chargingState values Charging, Discharging, EVConnected, Idle, SuspendedEV, SuspendedEVSE.
-    expect([...PLUGGED_CONNECTOR_STATUSES].sort()).toEqual(
+    expect([...PLUGGED_IN_STATUSES].sort()).toEqual(
       [
         'charging',
         'discharging',
@@ -29,7 +26,7 @@ describe('site layout plugged in', () => {
       ].sort(),
     );
     for (const status of ['available', 'reserved']) {
-      expect(PLUGGED_CONNECTOR_STATUSES.has(status), status).toBe(false);
+      expect(isStatusIn(PLUGGED_IN_STATUSES, status), status).toBe(false);
     }
   });
 

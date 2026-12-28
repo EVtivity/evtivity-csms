@@ -157,21 +157,6 @@ export function suggestLegalKey(name: string, takenKeys: readonly string[]): str
   return `document-${String(n)}`;
 }
 
-/** The active keys in their order with one key moved one place up or down. */
-export function moveLegalDocumentKey(
-  keys: readonly string[],
-  key: string,
-  by: -1 | 1,
-): string[] | null {
-  const index = keys.indexOf(key);
-  const target = index + by;
-  if (index < 0 || target < 0 || target >= keys.length) return null;
-  const next = [...keys];
-  next[index] = keys[target] ?? key;
-  next[target] = key;
-  return next;
-}
-
 /** The text the editor starts from: the draft, else the current version, else the template, else empty. */
 export function editorStartTexts(doc: LegalDocumentDetail): LegalTextsView {
   return doc.draft ?? doc.current?.texts ?? doc.template ?? {};

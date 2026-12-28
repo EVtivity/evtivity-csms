@@ -13,7 +13,11 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts == null ? key : `${key}:${JSON.stringify(opts)}`,
+      key === 'errors.TRANSFORMER_FEEDS_PANEL'
+        ? `feeds ${(opts?.replace as { panels: string } | undefined)?.panels ?? ''}`
+        : opts == null
+          ? key
+          : `${key}:${JSON.stringify(opts)}`,
     i18n: { language: 'en' },
   }),
 }));
@@ -174,7 +178,7 @@ describe('TransformerForm', () => {
 
     expect(apiMock.post).not.toHaveBeenCalled();
     expect(screen.getByText('validation.min:{"min":0.8}')).toBeTruthy();
-    expect(screen.getByText('validation.max:{"max":100}')).toBeTruthy();
+    expect(screen.getByText('validation.wholeNumberRange:{"min":50,"max":100}')).toBeTruthy();
   });
 
   it('needs the feeding panel for a step-down transformer and lists the dry-type ratings', async () => {
@@ -213,6 +217,46 @@ describe('TransformerForm', () => {
     expect(input('transformer-custom-kva').value).toBe('1000');
   });
 
+  // Without its option the browser shows the first one: 45 kVA for a transformer that is not rated.
+  it('keeps the chosen value among the options when another user changes the transformer', () => {
+    const chosen = (id: string): void => {
+      const field = select(id);
+      expect([...field.options].map((o) => o.value)).toContain(field.value);
+    };
+    const client = new QueryClient();
+    const form = (transformer: typeof STEP_DOWN): React.JSX.Element => (
+      <QueryClientProvider client={client}>
+        <TransformerForm
+          siteId="site1"
+          panels={PANELS}
+          open
+          transformer={transformer}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const unrated = { ...STEP_DOWN, ratedKva: 75 };
+    const view = render(form(unrated));
+    fireEvent.change(select('transformer-kva'), { target: { value: '' } });
+    fireEvent.change(select('transformer-fed-from'), { target: { value: 'pnl_sub' } });
+    // Another user links a panel meanwhile: Not Rated and other feeding panels are no choice now.
+    view.rerender(form({ ...unrated, panelIds: ['pnl_sub'] }));
+    chosen('transformer-kva');
+    expect(select('transformer-kva').value).toBe('');
+    expect(select('transformer-kva').selectedOptions[0]?.textContent).toBe(
+      'loadManagement.ratedKvaUnknown',
+    );
+    chosen('transformer-fed-from');
+    expect(select('transformer-fed-from').selectedOptions[0]?.value).toBe('pnl_sub');
+    // Another user changes the type: a rating its list does not have stays shown as well.
+    fireEvent.change(select('transformer-kva'), { target: { value: '112.5' } });
+    view.rerender(form({ ...unrated, kind: 'service', fedFromPanelId: null }));
+    chosen('transformer-kind');
+    chosen('transformer-kva');
+    expect(select('transformer-kva').selectedOptions[0]?.value).toBe('112.5');
+  });
+
   it('loads an existing transformer and saves it with PATCH', async () => {
     apiMock.patch.mockResolvedValue({ id: 'tfm_sd' });
     renderForm({ transformer: STEP_DOWN });
@@ -229,13 +273,7 @@ describe('TransformerForm', () => {
       expect(apiMock.patch).toHaveBeenCalledTimes(1);
     });
     expect(apiMock.patch.mock.calls[0]?.[0]).toBe('/v1/sites/site1/transformers/tfm_sd');
-    expect(apiMock.patch.mock.calls[0]?.[1]).toMatchObject({
-      name: 'T2 Renamed',
-      ratedKva: 112.5,
-      powerFactor: 0.9,
-      loadingLimitPercent: 80,
-      safetyMarginKw: 2,
-    });
+    expect(apiMock.patch.mock.calls[0]?.[1]).toEqual({ name: 'T2 Renamed' });
   });
 
   it('shows the server error and marks the refused field', async () => {
@@ -255,5 +293,64 @@ describe('TransformerForm', () => {
       await screen.findByText(/errors\.checkFields.*needs a feeding panel of the site/),
     ).toBeTruthy();
     expect(select('transformer-fed-from').className).toContain('border-destructive');
+  });
+
+  it('names the field of a custom rating and shows its error there', () => {
+    renderForm();
+    fireEvent.change(select('transformer-kva'), { target: { value: 'custom' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    const custom = screen.getByRole('textbox', { name: 'loadManagement.customRatedKva' });
+    expect(custom.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById('transformer-custom-kva-error')?.textContent).toBe(
+      'validation.required',
+    );
+    expect(select('transformer-kva').getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  it('asks for a whole loading limit in words', () => {
+    renderForm();
+    fireEvent.change(input('transformer-loading-limit'), { target: { value: '72.5' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(document.getElementById('transformer-loading-limit-error')?.textContent).toContain(
+      'validation.wholeNumberRange',
+    );
+  });
+
+  it('offers a transformer that feeds a panel only what can be saved', () => {
+    const values = (id: string) => Array.from(select(id).options, (o) => o.value);
+    // Feeding the sub-panel: never fed from that panel, no other type, always rated.
+    renderForm({ transformer: { ...STEP_DOWN, panelIds: ['pnl_sub'] } });
+    expect(values('transformer-fed-from')).toEqual(['pnl_main']);
+    expect(values('transformer-kind')).toEqual(['step_down']);
+    expect(values('transformer-kva')).not.toContain('');
+    expect(screen.getByTestId('transformer-feeds').textContent).toBe(
+      'loadManagement.transformerFeedsHint:{"panels":"Level 2 Panel"}',
+    );
+    cleanup();
+    renderForm({ transformer: STEP_DOWN });
+    expect(values('transformer-fed-from')).toEqual(['', 'pnl_main', 'pnl_sub']);
+    expect(values('transformer-kind')).toEqual(['service', 'step_down']);
+    expect(screen.queryByTestId('transformer-feeds')).toBeNull();
+  });
+
+  it('says at the changed field which panels the transformer feeds', async () => {
+    apiMock.patch.mockRejectedValue(
+      new ApiError(400, {
+        error: 'An unrated transformer cannot feed a panel (it feeds Main)',
+        code: 'TRANSFORMER_FEEDS_PANEL',
+        field: 'ratedKva',
+        details: { panels: 'Main' },
+      }),
+    );
+    renderForm({ transformer: STEP_DOWN });
+    fireEvent.change(select('transformer-kva'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(document.getElementById('transformer-kva-error')?.textContent).toBe('feeds Main');
+    });
+    // The refusal belongs to the value that was sent.
+    fireEvent.change(select('transformer-kva'), { target: { value: '112.5' } });
+    expect(document.getElementById('transformer-kva-error')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

@@ -100,8 +100,8 @@ describe('handleStationWatchDispatch', () => {
   it('claims only while the station has a free EVSE by the shared rule', async () => {
     mockClient.setResults([{ station_id: 'CS-0001', site_name: null }], []);
     const { availableEvseCountSql } = await vi.importActual<
-      typeof import('../../../../database/src/lib/driver-availability.js')
-    >('../../../../database/src/lib/driver-availability.js');
+      typeof import('@evtivity/lib/charger-status/sql')
+    >('@evtivity/lib/charger-status/sql');
     const { handleStationWatchDispatch } = stationWatchDispatchModule;
     await handleStationWatchDispatch('CS-0001', makeLog());
 

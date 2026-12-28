@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NO_POWER_EQUIPMENT } from '@evtivity/lib/site-layout';
 import { designToStored, type DesignFloor } from '@evtivity/lib/site-layout-design';
@@ -48,7 +48,7 @@ vi.mock('@/lib/api', () => {
     ApiError,
     api: { get: getMock, put: putMock, post: postMock, patch: vi.fn(), delete: vi.fn() },
     getApiErrorCode: (err: unknown) =>
-      err instanceof ApiError ? ((err.body as { code?: string }).code ?? null) : null,
+      err instanceof ApiError ? ((err.body as { code?: string } | null)?.code ?? null) : null,
   };
 });
 
@@ -63,6 +63,16 @@ vi.mock('../draft-store', async (original) => {
 vi.mock('../plan-store', async (original) => ({
   ...(await original<typeof import('../plan-store')>()),
   loadPlanImage: () => Promise.resolve(new Blob(['png'], { type: 'image/png' })),
+}));
+
+vi.mock('../plan-file', async (original) => ({
+  ...(await original<typeof import('../plan-file')>()),
+  readPlanImage: () =>
+    Promise.resolve({
+      blob: new Blob(['x'], { type: 'image/png' }),
+      widthPx: 40,
+      heightPx: 30,
+    }),
 }));
 
 vi.mock('@/lib/version', () => ({ APP_VERSION: '0.0.0-test' }));
@@ -94,6 +104,13 @@ const floors = () => {
   return convertGenerated(stations, settings).floors;
 };
 const SERVER_DOC = designToStored({ v: 1, floors: floors() });
+
+/** The server's design with its first floor renamed. */
+function designNamed(name: string): unknown {
+  const [first, ...rest] = floors();
+  if (first == null) throw new Error('no floor');
+  return designToStored({ v: 1, floors: [{ ...first, name }, ...rest] });
+}
 
 function serveDesign(revision: number, document: unknown = SERVER_DOC): void {
   getMock.mockImplementation((path: string) =>
@@ -239,6 +256,15 @@ describe('DesignerEditor save', () => {
       getMock.mock.calls.filter(([p]) => String(p).endsWith('/layout-design')).length,
     ).toBeGreaterThan(designReads);
     expect(savedToast).not.toHaveBeenCalled();
+    // The own changes are gone from this browser too: nothing of them opens or is saved later.
+    cleanup();
+    renderEditor(true);
+    await waitFor(() => {
+      expect(saveDisabled()).toBe(true);
+    });
+    expect(screen.queryByText('Imported')).toBeNull();
+    expect(screen.queryByText('layoutDesigner.notSaved')).toBeNull();
+    expect(screen.queryByText('layoutDesigner.older.text')).toBeNull();
   });
 
   it('saves the kept version over the one another user saved, on their revision', async () => {
@@ -263,6 +289,43 @@ describe('DesignerEditor save', () => {
     );
     expect(sent.map((b) => b.revision)).toEqual([3, 5]);
     expect(sent[1]?.document.floors[0]?.name).toBe('Imported');
+  });
+
+  it('keeps showing the kept version when only a new station was saved', async () => {
+    putMock.mockRejectedValueOnce(
+      new ApiError(409, { code: 'SITE_LAYOUT_DESIGN_STALE', details: { revision: 5 } }),
+    );
+    renderEditor(true, withNewStation(makeSite()));
+    await screen.findByText('layoutDesigner.newStation');
+    fireEvent.click(saveButton());
+    await screen.findByText('layoutDesigner.confirm.staleTitle');
+    serveDesign(5, designNamed('Theirs'));
+    let answer: (saved: unknown) => void = () => undefined;
+    putMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.confirm.staleConfirm' }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(2);
+    });
+    // Their version arrived; the page draws what it has before the save ends.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const [, sent] = putMock.mock.calls[1] as [string, { document: unknown }];
+    serveDesign(6, sent.document);
+    await act(async () => {
+      answer({ revision: 6, updatedAt: '2026-12-17T10:01:00Z' });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(savedToast).toHaveBeenCalled();
+    });
+    expect(document.body.textContent).not.toContain('Theirs');
+    expect(saveDisabled()).toBe(true);
   });
 
   it('keeps the changes when the save conflict is closed without an answer', async () => {
@@ -300,37 +363,266 @@ describe('DesignerEditor save', () => {
     expect(screen.queryByText('layoutDesigner.notSavedView')).toBeNull();
   });
 
-  it('saves the rest when the floor plan picture cannot be stored, and says so', async () => {
-    const [first, ...rest] = floors();
-    if (first == null) throw new Error('no floor');
-    const { memoryStorage } = await import('../draft-store');
-    const key = newPlanImageKey();
-    const plan = {
-      imageKey: key,
+  describe('left within the time a change waits before it is kept', () => {
+    const kept = async () => {
+      const draft = (await browser.store?.get('draft:site:sit_1')) as
+        | { floors: Array<{ name: string }> }
+        | undefined;
+      return draft?.floors[0]?.name;
+    };
+    async function change(): Promise<void> {
+      renderEditor(true);
+      await waitFor(() => {
+        expect(saveDisabled()).toBe(true);
+      });
+      await importChange();
+      expect(await kept()).toBeUndefined();
+    }
+    // Longer than nothing, shorter than the wait: a late write would show.
+    const settle = () => new Promise((r) => setTimeout(r, 50));
+
+    it('keeps the change when the editor goes away', async () => {
+      await change();
+      cleanup();
+      await settle();
+      expect(await kept()).toBe('Imported');
+    });
+
+    it('keeps the change when the page is left', async () => {
+      await change();
+      fireEvent(window, new Event('pagehide'));
+      await settle();
+      expect(await kept()).toBe('Imported');
+    });
+
+    it('keeps nothing after a save', async () => {
+      putMock.mockResolvedValue({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
+      await change();
+      fireEvent.click(saveButton());
+      await waitFor(() => {
+        expect(savedToast).toHaveBeenCalled();
+      });
+      cleanup();
+      await settle();
+      expect(await kept()).toBeUndefined();
+    });
+
+    it('keeps nothing when a save that still ran goes through', async () => {
+      let answer: (v: unknown) => void = () => undefined;
+      putMock.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      await change();
+      fireEvent.click(saveButton());
+      await waitFor(() => {
+        expect(putMock).toHaveBeenCalled();
+      });
+      // The write of the draft takes longer than the rest of the save.
+      const store = browser.store;
+      if (store == null) throw new Error('no storage');
+      const write = vi.fn(store.set.bind(store));
+      store.set = async (key, value) => {
+        await settle();
+        await write(key, value);
+      };
+      cleanup();
+      answer({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
+      await waitFor(() => {
+        expect(write).toHaveBeenCalled();
+      });
+      await settle();
+      expect(await kept()).toBeUndefined();
+    });
+
+    it('keeps nothing after a discard', async () => {
+      putMock.mockRejectedValue(
+        new ApiError(409, { code: 'SITE_LAYOUT_DESIGN_STALE', details: { revision: 5 } }),
+      );
+      await change();
+      fireEvent.click(saveButton());
+      await screen.findByText('layoutDesigner.confirm.staleTitle');
+      serveDesign(5);
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.confirm.staleOpen' }));
+      await waitFor(() => {
+        expect(saveDisabled()).toBe(true);
+      });
+      cleanup();
+      await settle();
+      expect(await kept()).toBeUndefined();
+    });
+
+    it('keeps nothing after a sign-out deleted the drafts', async () => {
+      const { useAuth } = await import('@/lib/auth');
+      const user = useAuth.getState().user;
+      await change();
+      // The account changes in the step that takes the editor away.
+      act(() => {
+        useAuth.setState({ user: { id: 'usr_other' } as never });
+        cleanup();
+      });
+      await settle();
+      expect(await kept()).toBeUndefined();
+      useAuth.setState({ user });
+    });
+  });
+
+  describe('with a floor plan only this browser holds', () => {
+    const planOf = () => ({
+      imageKey: newPlanImageKey(),
       widthPx: 10,
       heightPx: 10,
       calibration: null,
       opacity: 1,
       locked: false,
-    };
-    await memoryStorage().set('draft:site:sit_1', {
-      ...designToStored({ v: 1, floors: [{ ...first, name: 'Mine', plan }, ...rest] }),
-      siteKey: 'site:sit_1',
-      savedAt: '2026-12-17T10:00:00Z',
-      baseRevision: 3,
     });
-    postMock.mockRejectedValue(new ApiError(400, { code: 'STORAGE_NOT_CONFIGURED' }));
-    putMock.mockResolvedValue({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
-    renderEditor(true);
-    await waitFor(() => {
+    async function openWithPlan(): Promise<void> {
+      const [first, ...rest] = floors();
+      if (first == null) throw new Error('no floor');
+      const { memoryStorage } = await import('../draft-store');
+      await memoryStorage().set('draft:site:sit_1', {
+        ...designToStored({
+          v: 1,
+          floors: [{ ...first, name: 'Mine', plan: planOf() }, ...rest],
+        }),
+        siteKey: 'site:sit_1',
+        savedAt: '2026-12-17T10:00:00Z',
+        baseRevision: 3,
+      });
+      putMock.mockResolvedValue({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
+      renderEditor(true);
+      await waitFor(() => {
+        expect(saveDisabled()).toBe(false);
+      });
+    }
+    it('keeps an edit made while the server checks a new plan', async () => {
+      let accept: (ok: unknown) => void = () => undefined;
+      postMock.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            accept = resolve;
+          }),
+      );
+      renderEditor(true);
+      await screen.findByRole('button', { name: 'layoutDesigner.browser.addFloor' });
+      const stage = document.querySelector('[data-designer-stage]');
+      if (stage == null) throw new Error('no stage');
+      fireEvent.drop(stage, {
+        dataTransfer: {
+          files: [new File(['x'], 'plan.png', { type: 'image/png' })],
+          types: ['Files'],
+          getData: () => '',
+        },
+      });
+      await waitFor(() => {
+        expect(postMock).toHaveBeenCalled();
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.browser.addFloor' }));
+      const levels = () => document.body.textContent.split('layoutDesigner.levelName').length - 1;
+      expect(levels()).toBeGreaterThan(0);
+      const before = levels();
+      accept({});
+      await screen.findByText('layoutDesigner.notice.planPlaced');
+      expect(levels()).toBe(before);
+    });
+    const ticket = { uploadUrl: 'https://storage.test/x', fields: {}, s3Key: 'k', s3Bucket: 'b' };
+    const storage = vi.fn();
+    beforeEach(() => {
+      postMock.mockReset();
+      storage.mockReset();
+      vi.stubGlobal('fetch', storage);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      [
+        'the API refuses it',
+        () => postMock.mockRejectedValue(new ApiError(400, { code: 'STORAGE_NOT_CONFIGURED' })),
+        'layoutDesigner.notice.savedNoStorage',
+      ],
+      [
+        'the storage refuses it',
+        () => {
+          postMock.mockResolvedValue(ticket);
+          storage.mockResolvedValue(new Response(null, { status: 403 }));
+        },
+        'layoutDesigner.notice.savedWithoutPlan',
+      ],
+      [
+        'the browser cannot reach the storage, but the API answers',
+        () => {
+          postMock.mockResolvedValue(ticket);
+          storage.mockRejectedValue(new TypeError('Failed to fetch'));
+        },
+        'layoutDesigner.notice.savedWithoutPlan',
+      ],
+    ])('saves the rest and says so when %s', async (_case, refuse, text) => {
+      refuse();
+      await openWithPlan();
+      fireEvent.click(saveButton());
+      expect(await screen.findByText(text)).toBeTruthy();
+      const [, body] = putMock.mock.calls[0] as [string, { document: { floors: DesignFloor[] } }];
+      expect(body.document.floors[0]).toMatchObject({ name: 'Mine', plan: null });
+      // The plan is still a change to save.
       expect(saveDisabled()).toBe(false);
     });
-    fireEvent.click(saveButton());
-    expect(await screen.findByText('layoutDesigner.notice.savedNoStorage')).toBeTruthy();
-    const [, body] = putMock.mock.calls[0] as [string, { document: { floors: DesignFloor[] } }];
-    expect(body.document.floors[0]).toMatchObject({ name: 'Mine', plan: null });
-    // The plan is still a change to save.
-    expect(saveDisabled()).toBe(false);
+
+    it.each([
+      [
+        'the connection is lost during the upload',
+        () => {
+          postMock.mockResolvedValueOnce(ticket);
+          postMock.mockRejectedValue(new TypeError('Failed to fetch'));
+          storage.mockRejectedValue(new TypeError('Failed to fetch'));
+        },
+        2,
+      ],
+      [
+        'the API gives no answer to the start of the upload',
+        () => postMock.mockRejectedValue(new TypeError('Failed to fetch')),
+        1,
+      ],
+      [
+        'the page is left',
+        () => {
+          postMock.mockResolvedValue(ticket);
+          storage.mockImplementation(() => {
+            window.dispatchEvent(new Event('beforeunload'));
+            return Promise.reject(new DOMException('The operation was aborted', 'AbortError'));
+          });
+        },
+        1,
+      ],
+      [
+        'the page is left while the API is asked',
+        () => {
+          postMock.mockImplementation(() => {
+            if (storage.mock.calls.length > 0) window.dispatchEvent(new Event('beforeunload'));
+            return Promise.resolve(ticket);
+          });
+          storage.mockRejectedValue(new TypeError('Failed to fetch'));
+        },
+        2,
+      ],
+      ['only a gateway answers', () => postMock.mockRejectedValue(new ApiError(502, null)), 1],
+    ])(
+      'sends nothing, says why and keeps the changes when %s',
+      async (_case, breakOff, requests) => {
+        breakOff();
+        await openWithPlan();
+        fireEvent.click(saveButton());
+        expect(await screen.findByText('errors.networkError')).toBeTruthy();
+        expect(postMock).toHaveBeenCalledTimes(requests);
+        expect(putMock).not.toHaveBeenCalled();
+        expect(savedToast).not.toHaveBeenCalled();
+        expect(saveDisabled()).toBe(false);
+        const { memoryStorage } = await import('../draft-store');
+        expect(JSON.stringify(await memoryStorage().get('draft:site:sit_1'))).toContain('"Mine"');
+      },
+    );
   });
 
   describe('with unsaved changes from before the layout was saved again', () => {
@@ -367,6 +659,97 @@ describe('DesignerEditor save', () => {
       expect(body.document.floors[0]?.name).toBe('Mine');
     });
 
+    const note = () => screen.queryByText('layoutDesigner.older.text');
+    const open = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.older.open' }));
+    };
+    const undo = () => {
+      fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    };
+    const kept = async (key: 'draft' | 'older') => {
+      const value = await browser.store?.get(`${key}:site:sit_1`);
+      return [value ?? []].flat().map((d) => (d as { floors: DesignFloor[] }).floors[0]?.name);
+    };
+
+    it('keeps them through a save of other changes', async () => {
+      putMock.mockResolvedValue({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
+      await reopened();
+      await importChange();
+      fireEvent.click(saveButton());
+      await waitFor(() => {
+        expect(savedToast).toHaveBeenCalled();
+      });
+      expect(note()).not.toBeNull();
+      cleanup();
+      serveDesign(4, designNamed('Imported'));
+      renderEditor(true);
+      await screen.findByText('layoutDesigner.older.text');
+      expect(await kept('older')).toEqual(['Mine']);
+    });
+
+    it('keeps them through a discard of other changes', async () => {
+      await reopened();
+      await importChange();
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.ribbon.file' }));
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.ribbon.reset' }));
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.confirm.resetConfirm' }));
+      await waitFor(() => {
+        expect(saveDisabled()).toBe(true);
+      });
+      expect(await kept('older')).toEqual(['Mine']);
+      expect(await kept('draft')).toEqual([]);
+      expect(note()).not.toBeNull();
+    });
+
+    it('keeps changes made beside them, and both when the layout was saved once more', async () => {
+      await reopened();
+      await importChange();
+      cleanup();
+      await waitFor(async () => {
+        expect(await kept('draft')).toEqual(['Imported']);
+      });
+      expect(await kept('older')).toEqual(['Mine']);
+      renderEditor(true);
+      await waitFor(() => {
+        expect(saveDisabled()).toBe(false);
+      });
+      expect(note()).not.toBeNull();
+      cleanup();
+      serveDesign(4, designNamed('Theirs'));
+      renderEditor(true);
+      await screen.findByText('layoutDesigner.older.text');
+      await waitFor(async () => {
+        expect(await kept('older')).toEqual(['Imported', 'Mine']);
+      });
+      expect(await kept('draft')).toEqual([]);
+    });
+
+    it('asks before they replace changes made since', async () => {
+      await reopened();
+      await importChange();
+      open();
+      expect(note()).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.confirm.olderConfirm' }));
+      await waitFor(async () => {
+        expect(await kept('draft')).toEqual(['Mine']);
+      });
+      expect(note()).toBeNull();
+    });
+
+    it('offers them again after an undo took them out', async () => {
+      await reopened();
+      open();
+      expect(note()).toBeNull();
+      await waitFor(async () => {
+        expect([await kept('draft'), await kept('older')]).toEqual([['Mine'], []]);
+      });
+      undo();
+      expect(note()).not.toBeNull();
+      await waitFor(async () => {
+        expect([await kept('draft'), await kept('older')]).toEqual([[], ['Mine']]);
+      });
+    });
+
     it('deletes them only when the user says so', async () => {
       await reopened();
       cleanup();
@@ -395,6 +778,111 @@ describe('DesignerEditor save', () => {
     expect(await screen.findByRole('alert')).not.toBeNull();
     expect(screen.queryByText('layoutDesigner.confirm.staleTitle')).toBeNull();
     expect(saveDisabled()).toBe(false);
+  });
+
+  const element = (id: string, more: Record<string, unknown>) => ({ id, v: 1, ...more });
+  const crossed = element('area-1', {
+    kind: 'paved_area',
+    geometry: {
+      type: 'polygon',
+      points: [
+        { x: 0, z: 0 },
+        { x: 10, z: 10 },
+        { x: 10, z: 0 },
+        { x: 0, z: 12 },
+      ],
+    },
+  });
+
+  it('names and selects the item that cannot be saved, and sends nothing', async () => {
+    const [first, ...rest] = floors();
+    if (first == null) throw new Error('no floor');
+    // Two steps from as far away as an item may lie.
+    const wall = element('wall-1', {
+      kind: 'wall',
+      heightM: 2,
+      label: 'North Wall',
+      geometry: {
+        type: 'polyline',
+        widthM: 0.2,
+        points: [
+          { x: 4980, z: 0 },
+          { x: 4998.5, z: 0 },
+        ],
+      },
+    });
+    serveDesign(3, {
+      v: 1,
+      siteType: ownType,
+      floors: [{ ...first, elements: [...first.elements, wall] }, ...rest],
+    });
+    putMock.mockResolvedValue({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
+    renderEditor(true);
+    await waitFor(() => {
+      expect(saveDisabled()).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.browser.layers' }));
+    fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.layers.structures' }));
+    fireEvent.click(screen.getByText('North Wall'));
+    const key = (name: string) => {
+      fireEvent.keyDown(document.body, { key: name, shiftKey: true });
+    };
+    key('ArrowRight');
+    key('ArrowRight');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.click(saveButton());
+    expect((await screen.findByRole('alert')).textContent).toBe('layoutDesigner.refused.tooFar');
+    expect(putMock).not.toHaveBeenCalled();
+    // It is selected: a key moves it back, which a save takes.
+    key('ArrowLeft');
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(savedToast).toHaveBeenCalled();
+    });
+    expect(JSON.stringify(putMock.mock.calls[0])).toContain('"x":4999.5');
+  });
+
+  it('leaves out what an imported file holds and no server takes, so the rest is saved', async () => {
+    putMock.mockResolvedValue({ revision: 4, updatedAt: '2026-12-17T10:01:00Z' });
+    renderEditor(true);
+    await waitFor(() => {
+      expect(saveDisabled()).toBe(true);
+    });
+    const [first, ...rest] = floors();
+    if (first == null) throw new Error('no floor');
+    await importChange({
+      floors: [{ ...first, elements: [...first.elements, crossed] }, ...rest],
+    });
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(savedToast).toHaveBeenCalled();
+    });
+    const sent = JSON.stringify(putMock.mock.calls[0]);
+    expect(sent).not.toContain('area-1');
+  });
+
+  it.each([
+    ['floors.plan', 'layoutDesigner.refused.plan'],
+    ['floors.evseSpaces', 'layoutDesigner.refused.evses'],
+    ['stationStyles', 'layoutDesigner.refused.style'],
+    ['settings.rows', 'layoutDesigner.refused.unknown'],
+  ])('says in plain words why the server refused %s', async (field, text) => {
+    const stationId = makeSite().stations[0]?.id;
+    putMock.mockRejectedValue(
+      new ApiError(400, {
+        code: 'VALIDATION_ERROR',
+        error: `Invalid site layout design (${field}): x`,
+        field,
+        details: { stationId },
+      }),
+    );
+    renderEditor(true);
+    await waitFor(() => {
+      expect(saveDisabled()).toBe(true);
+    });
+    await importChange();
+    fireEvent.click(saveButton());
+    expect((await screen.findByRole('alert')).textContent).toBe(text);
   });
 
   it('never sends a station style the station cannot take', async () => {

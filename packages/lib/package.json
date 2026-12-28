@@ -29,6 +29,9 @@
     "./local-controller-setup-code": {
       "import": "./src/local-controller-setup-code.ts"
     },
+    "./merge-edits": {
+      "import": "./src/merge-edits.ts"
+    },
     "./fleet-usage-limits": {
       "import": "./src/fleet-usage-limits.ts"
     },
@@ -133,6 +136,9 @@
     },
     "./google-analytics": {
       "import": "./src/google-analytics.ts"
+    },
+    "./session-request": {
+      "import": "./src/session-request.ts"
     },
     "./page-account": {
       "import": "./src/page-account.ts"
@@ -254,14 +260,83 @@
     "./geo-position": {
       "import": "./src/geo-position.ts"
     },
+    "./payment-refundable": {
+      "import": "./src/payment-refundable.ts"
+    },
+    "./record-status": {
+      "import": "./src/record-status.ts"
+    },
+    "./token-usable": {
+      "import": "./src/token-usable.ts"
+    },
+    "./tariff-dates": {
+      "import": "./src/tariff-dates.ts"
+    },
+    "./card-brand": {
+      "import": "./src/card-brand.ts"
+    },
+    "./utilization": {
+      "import": "./src/utilization.ts"
+    },
+    "./duration-text": {
+      "import": "./src/duration-text.ts"
+    },
+    "./electrical-limits": {
+      "import": "./src/electrical-limits.ts"
+    },
+    "./setting-value-types": {
+      "import": "./src/setting-value-types.ts"
+    },
+    "./reservation-window": {
+      "import": "./src/reservation-window.ts"
+    },
+    "./finance-lists": {
+      "import": "./src/finance-lists.ts"
+    },
+    "./departure-values": {
+      "import": "./src/departure-values.ts"
+    },
+    "./upload-limits": {
+      "import": "./src/upload-limits.ts"
+    },
+    "./operator-event-groups": {
+      "import": "./src/operator-event-groups.ts"
+    },
+    "./focus-invalid": {
+      "import": "./src/focus-invalid.ts"
+    },
+    "./email-address": {
+      "import": "./src/email-address.ts"
+    },
+    "./site-import": {
+      "import": "./src/site-import.ts"
+    },
+    "./support-case-options": {
+      "import": "./src/support-case-options.ts"
+    },
+    "./vehicle-year": {
+      "import": "./src/vehicle-year.ts"
+    },
+    "./price-basis": {
+      "import": "./src/price-basis.ts"
+    },
+    "./timezone-options": {
+      "import": "./src/timezone-options.ts"
+    },
+    "./rfid-card-number": {
+      "import": "./src/rfid-card-number.ts"
+    },
     "./support-system-message": {
       "import": "./src/support-system-message.ts"
     },
     "./station-identity": {
       "import": "./src/station-identity.ts"
     },
-    "./evse-status": {
-      "import": "./src/evse-status.ts"
+    "./charger-status": {
+      "import": "./src/charger-status/index.ts"
+    },
+    "./charger-status/sql": {
+      "import": "./src/charger-status/sql.ts"
     },
     "./session-export": {
       "import": "./src/session-export.ts"

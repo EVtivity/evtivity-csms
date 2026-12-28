@@ -244,10 +244,44 @@ describe('Site AI card (TC-AI-US-11, decision D17)', () => {
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
   });
 
+  it('names the write permission that is missing', async () => {
+    perms.add('aiUsage:read');
+    perms.add('sites:write');
+    apiMock.get.mockResolvedValue(siteUsage);
+    wrap(<SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: 10 }} />);
+    expect(
+      await screen.findByText('aiUsage.needsWritePermission(users.permissionGroups.settings.ai)'),
+    ).toBeTruthy();
+    cleanup();
+    perms.add('settings.ai:write');
+    wrap(<SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: 10 }} />);
+    expect(await screen.findByText('aiUsage.percentUsed(160)')).toBeTruthy();
+    expect(screen.queryByText(/needsWritePermission/)).toBeNull();
+  });
+
   it('renders nothing for a user who can neither read usage nor edit', () => {
     access.allSites = false;
     wrap(<SiteAiCard siteId="s1" site={{}} />);
     expect(screen.queryByTestId('ai-site-card')).toBeNull();
+  });
+
+  it('says at the field which budgets it takes, and why a save failed', async () => {
+    perms.add('sites:write');
+    perms.add('settings.ai:write');
+    wrap(<SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: null }} />);
+    const field = screen.getByLabelText('aiUsage.siteBudget');
+    fireEvent.change(field, { target: { value: '1000000000001' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(screen.getByText(/^validation\.wholeNumberRange/).textContent).toContain(
+      '1,000,000,000,000',
+    );
+    expect(apiMock.patch).not.toHaveBeenCalled();
+
+    apiMock.patch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.change(field, { target: { value: '5000' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(await screen.findByText('errors.networkError')).toBeTruthy();
+    expect(screen.queryByText('ai.errors.generic')).toBeNull();
   });
 
   it('parses the budget: empty follows the setting, whole numbers only', () => {
@@ -316,5 +350,28 @@ describe('panel footer and threshold notices (TC-AI-US-11)', () => {
     expect(screen.getByText('aiUsage.thresholdWarningCompany(85)')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'common.dismiss' }));
     expect(screen.queryByTestId('ai-usage-notices')).toBeNull();
+  });
+});
+
+describe('the AI budget of a site while the site is read again', () => {
+  it('keeps what the user typed and saves it', async () => {
+    perms.add('sites:write');
+    perms.add('settings.ai:write');
+    apiMock.patch.mockResolvedValue({});
+    const client = new QueryClient();
+    const card = (budget: number) => (
+      <QueryClientProvider client={client}>
+        <SiteAiCard siteId="s1" site={{ aiMonthlyTokenBudget: budget }} />
+      </QueryClientProvider>
+    );
+    const view = render(card(10));
+    const field = screen.getByLabelText<HTMLInputElement>('aiUsage.siteBudget');
+    fireEvent.change(field, { target: { value: '5000' } });
+    view.rerender(card(20));
+    expect(field.value).toBe('5000');
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/sites/s1', { aiMonthlyTokenBudget: 5000 });
+    });
   });
 });

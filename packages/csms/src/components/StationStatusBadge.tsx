@@ -4,7 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
-import { stationStatusVariant, stationStatusClassName } from '@/lib/status-variants';
+import { stationStatusVariant, stationStatusClassName } from '@evtivity/lib/charger-status';
 
 interface StationStatusBadgeProps {
   status: string;

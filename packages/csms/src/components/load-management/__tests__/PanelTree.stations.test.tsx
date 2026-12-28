@@ -134,6 +134,16 @@ describe('PanelTree stations on a circuit', () => {
     iconBefore('CS-OFF', 'station');
   });
 
+  it('lines a load up with the rows beside it and keeps a long name beside its icon', () => {
+    const hierarchy = [
+      { ...HIERARCHY[0], unmanagedLoads: [{ id: 1, name: 'HVAC', estimatedDrawKw: 2 }] },
+    ] as Parameters<typeof PanelTree>[0]['hierarchy'];
+    renderTree({ hierarchy });
+    const row = screen.getByText('HVAC').closest('button')?.parentElement;
+    expect(row?.firstElementChild?.className).toContain('w-5');
+    expect(screen.getByText('Main Panel').parentElement?.className).not.toContain('flex-wrap');
+  });
+
   it('filters the tree with the search bar', async () => {
     renderTree();
     const search = screen.getByPlaceholderText('loadManagement.searchComponents');
@@ -234,5 +244,93 @@ describe('PanelTree stations on a circuit', () => {
     );
     expect(screen.getByTestId('circuit-station-CS-ON').id).toBe(`lm-station-${ON_CIRCUIT.id}`);
     expect(scroll).toHaveBeenCalled();
+  });
+
+  describe('search', () => {
+    const search = (value: string): void => {
+      fireEvent.change(screen.getByPlaceholderText('loadManagement.searchComponents'), {
+        target: { value },
+      });
+    };
+    const withSubPanel = [
+      {
+        ...HIERARCHY[0],
+        unmanagedLoads: [{ id: 1, name: 'HVAC', estimatedDrawKw: 2 }],
+        childPanels: [{ ...HIERARCHY[0], id: 'pnl_sub', name: 'Garage', circuits: [] }],
+      },
+    ] as Parameters<typeof PanelTree>[0]['hierarchy'];
+
+    it('keeps everything below a panel or circuit found by its name', async () => {
+      renderTree({ hierarchy: withSubPanel });
+      search('garage');
+      await waitFor(() => {
+        expect(screen.queryByText('Circuit 1')).toBeNull();
+      });
+      search('main panel');
+      expect(await screen.findByText('Circuit 1')).toBeTruthy();
+      for (const name of ['CS-ON', 'HVAC', 'Garage']) expect(screen.getByText(name)).toBeTruthy();
+      search('circuit 1');
+      await waitFor(() => {
+        expect(screen.queryByText('HVAC')).toBeNull();
+      });
+      expect(screen.getByText('CS-ON')).toBeTruthy();
+    });
+
+    it('says when nothing matches, also at a station with units', async () => {
+      const reply = {
+        stationId: 'sta_on',
+        defaultPhases: 1,
+        units: [
+          { unitId: 'u1', name: 'Box North', evses: [], budget: null },
+          { unitId: 'u2', name: 'Box South', evses: [], budget: null },
+        ],
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }))),
+      );
+      const hierarchy = [
+        {
+          ...HIERARCHY[0],
+          circuits: [
+            { ...HIERARCHY[0]?.circuits[0], stations: [{ ...ON_CIRCUIT, usesUnits: true }] },
+          ],
+        },
+      ] as Parameters<typeof PanelTree>[0]['hierarchy'];
+      renderTree({
+        hierarchy,
+        stations: [{ ...OFF_CIRCUIT, id: 'sta_on', stationId: 'CS-ON', usesUnits: true }],
+      });
+      expect(await screen.findByText('Box North')).toBeTruthy();
+      search('nowhere');
+      expect(await screen.findByText('loadManagement.noSearchMatches')).toBeTruthy();
+      expect(screen.queryByText('Main Panel')).toBeNull();
+      search('north');
+      expect(await screen.findByText('Box North')).toBeTruthy();
+      expect(screen.queryByText('Box South')).toBeNull();
+      expect(screen.queryByText('loadManagement.noSearchMatches')).toBeNull();
+      // A station found by its own name keeps its units.
+      search('cs-on');
+      expect(await screen.findByText('Box South')).toBeTruthy();
+      vi.unstubAllGlobals();
+    });
+
+    it('tells a site without stations from one with every station on a circuit', async () => {
+      renderTree({ stations: [] });
+      const unmanaged = (): void => {
+        fireEvent.click(screen.getByRole('radio', { name: 'loadManagement.unmanagedStations' }));
+      };
+      unmanaged();
+      expect(screen.getByText('sites.noStationsAtSite')).toBeTruthy();
+      cleanup();
+      renderTree({ stations: [{ ...OFF_CIRCUIT, id: 'sta_on', stationId: 'CS-ON' }] });
+      unmanaged();
+      expect(screen.getByText('loadManagement.stationsNotOnCircuitEmpty')).toBeTruthy();
+      cleanup();
+      renderTree();
+      unmanaged();
+      search('nowhere');
+      expect(await screen.findByText('loadManagement.noSearchMatches')).toBeTruthy();
+    });
   });
 });

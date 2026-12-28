@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 import { takeCurrentTimezone } from '../lib/saved-timezone.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
@@ -107,6 +108,7 @@ import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { emailEquals } from '../lib/email-match.js';
 import { verifyAgainstDummyHash } from '../lib/dummy-password-hash.js';
 import {
+  maskedMfaContact,
   hasMfaContact,
   mfaCodeDestination,
   mfaCodeRecipient,
@@ -217,6 +219,7 @@ import { recordAuthAudit } from '../lib/auth-audit.js';
 import { countAuthFailure } from '../plugins/metrics.js';
 import { storedSystemPrompt } from '../services/ai/engine/prompt-defaults.js';
 import type { AiSurface } from '../services/ai/tools/policy.js';
+import { mergeEdits } from '@evtivity/lib/merge-edits';
 import { containsPattern } from '../lib/like-pattern.js';
 import { fullNameMatches } from '../lib/person-search.js';
 
@@ -261,7 +264,12 @@ const SELF_RESET_FORBIDDEN = {
 } as const;
 
 const accessScopeField = z.enum(USER_ACCESS_SCOPES).optional();
-const fleetIdsField = z.array(ID_PARAMS.fleetId).max(500).optional();
+const MAX_FLEETS_PER_USER = 500;
+const fleetIdsField = z.array(ID_PARAMS.fleetId).max(MAX_FLEETS_PER_USER).optional();
+/** Longer lists of a request are refused before they are compared with the stored ones. */
+const MAX_SITES_PER_USER = 10_000;
+/** Well above the catalog, whose size a plugin can raise. */
+const MAX_PERMISSIONS = 1000;
 
 /** The fresh proof a session sends with an account change that grants lasting access. */
 const accountProof = factorProof
@@ -282,12 +290,14 @@ const createUserBody = z.object({
   hasAllSiteAccess: z.boolean().default(false).describe('Whether the user can access all sites'),
   siteIds: z
     .array(z.string())
+    .max(MAX_SITES_PER_USER)
     .optional()
     .describe(
       'Site IDs to grant access to (ignored when hasAllSiteAccess is true). A site-restricted operator must give at least one of its own sites.',
     ),
   permissions: z
     .array(z.string())
+    .max(MAX_PERMISSIONS)
     .optional()
     .describe(
       'Permissions of the new user, each one you hold (default: the role defaults). Sent here, one request and one proof create a user with its final permissions.',
@@ -311,7 +321,7 @@ const userParams = z.object({
 // (frontend/i18n.md). An arbitrary string would persist and then break the
 // i18n loader on the next session. Matches the portal driver enum.
 const userLanguageEnum = z
-  .enum(['en', 'de', 'es', 'zh', 'zh-TW'])
+  .enum(UI_LANGUAGES)
   .describe('Preferred language code (one of the 6 CSMS-supported locales)');
 
 const updateUserBody = z.object({
@@ -338,6 +348,7 @@ const updateUserBody = z.object({
   hasAllSiteAccess: z.boolean().optional().describe('Whether the user can access all sites'),
   siteIds: z
     .array(z.string())
+    .max(MAX_SITES_PER_USER)
     .optional()
     .describe(
       'Site IDs to grant access to (replaces existing assignments). A site-restricted operator cannot send an empty list.',
@@ -354,6 +365,23 @@ const updateUserBody = z.object({
   fleetIds: fleetIdsField.describe(
     'Fleet IDs of a fleets-scope user (replaces existing assignments). An unknown fleet answers 400 INVALID_FLEET_IDS',
   ),
+  base: z
+    .object({
+      siteIds: z
+        .array(z.string())
+        .max(MAX_SITES_PER_USER)
+        .optional()
+        .describe('The sites the caller loaded'),
+      fleetIds: z
+        .array(z.string())
+        .max(MAX_FLEETS_PER_USER)
+        .optional()
+        .describe('The fleets the caller loaded'),
+    })
+    .optional()
+    .describe(
+      'What the caller loaded. With it only the difference between it and `siteIds` or `fleetIds` is applied to the stored list, so a site or fleet somebody else gave or took meanwhile stays given or taken. Send it while the user keeps its kind of access. Left out, the lists replace the stored ones',
+    ),
   proof: accountProof.describe(
     'Fresh proof of the signed-in account, required from a session to change the email or phone of an admin-equivalent user or reactivate one, for a role change that grants permissions or gives the Finance Manager role, and to allow the SSO link',
   ),
@@ -693,7 +721,8 @@ class LockedUserScopeError extends Error {
       | { kind: 'role_scope'; scope: UserAccessScope }
       | { kind: 'permissions'; outside: string[] }
       | { kind: 'finance_permissions'; outside: string[] }
-      | { kind: 'finance_sites' },
+      | { kind: 'finance_sites' }
+      | { kind: 'site_required' },
   ) {
     super('User access rule broken on the locked row');
   }
@@ -761,10 +790,60 @@ async function sendLockedUserScopeRefusal(
     await sendFleetPermissionRefusal(reply, err.problem.outside);
   } else if (err.problem.kind === 'finance_permissions') {
     await sendFinancePermissionRefusal(reply, err.problem.outside);
+  } else if (err.problem.kind === 'site_required') {
+    await reply.status(400).send(SITE_REQUIRED_REPLY);
   } else {
     await sendFinanceAllSitesRefusal(reply);
   }
   return true;
+}
+
+/** A site-restricted operator never leaves a user without a site: it would not see it any more. */
+const SITE_REQUIRED_REPLY = {
+  error: 'At least one site is required',
+  code: 'INVALID_SITE_IDS',
+} as const;
+
+/** The sites assigned to a user. */
+async function siteIdsOf(
+  userId: string,
+  executor: Pick<typeof db, 'select'> = db,
+): Promise<string[]> {
+  const rows = await executor
+    .select({ siteId: userSiteAssignments.siteId })
+    .from(userSiteAssignments)
+    .where(eq(userSiteAssignments.userId, userId));
+  return rows.map((r) => r.siteId);
+}
+
+/**
+ * A site or fleet list as sent, with what the caller loaded (`base`).
+ * `checked` is the list it leaves on what is stored before the lock, which the
+ * route checks. `onStored` applies the same edit to the list stored under the
+ * lock, without an entry that is neither held there nor new in the checked
+ * list: one that somebody took away in between never comes back.
+ */
+function listEdit(
+  sent: readonly string[] | undefined,
+  base: readonly string[] | undefined,
+  readStored: () => Promise<string[]>,
+): { checked: () => Promise<string[]>; onStored: (stored: string[]) => string[] } {
+  const list = [...new Set(sent ?? [])];
+  if (base === undefined) {
+    return { checked: () => Promise.resolve(list), onStored: () => list };
+  }
+  let added = new Set<string>();
+  const applied = (stored: string[]): string[] => mergeEdits(list, [...base], stored);
+  return {
+    checked: async () => {
+      const stored = await readStored();
+      const next = applied(stored);
+      added = new Set(next.filter((entry) => !stored.includes(entry)));
+      return next;
+    },
+    onStored: (stored) =>
+      applied(stored).filter((entry) => stored.includes(entry) || added.has(entry)),
+  };
 }
 
 /** The fleets assigned to a fleets-scope user, sorted; none for the sites scope (no read). */
@@ -1126,12 +1205,8 @@ export function userRoutes(app: FastifyInstance): void {
           503: errorWith('MFA settings unavailable', [ERROR_CODES.MFA_POLICY_UNAVAILABLE]),
         },
       },
-      config: {
-        rateLimit: {
-          max: apiConfig.AUTH_RATE_LIMIT_MAX,
-          timeWindow: apiConfig.AUTH_RATE_LIMIT_WINDOW,
-        },
-      },
+      // Its own limits: `limitSessionRenewals`.
+      config: { rateLimit: false, sessionRenewal: 'csms' },
     },
     async (request, reply) => {
       const refreshCookie = readRefreshCookie('csms', request);
@@ -2758,15 +2833,6 @@ export function userRoutes(app: FastifyInstance): void {
         await reply.status(403).send({ error: 'Forbidden', code: 'FORBIDDEN' });
         return;
       }
-      // A site-restricted operator never removes every site of a user: the
-      // user would become invisible to it.
-      if (actor.siteIds != null && body.siteIds !== undefined && body.siteIds.length === 0) {
-        await reply
-          .status(400)
-          .send({ error: 'At least one site is required', code: 'INVALID_SITE_IDS' });
-        return;
-      }
-
       // SMS codes need the phone: removing it would lock the user out.
       const adminPhoneIn = readPhoneInput(body.phone);
       if (adminPhoneIn.kind === 'invalid') {
@@ -2792,6 +2858,18 @@ export function userRoutes(app: FastifyInstance): void {
           await reply.status(409).send({ error: 'Email already in use', code: 'DUPLICATE_EMAIL' });
           return;
         }
+      }
+
+      // With `base` the lists hold the caller's edits: the checks below see the
+      // lists they leave, and the write applies the edits again to what is
+      // stored under the lock.
+      const siteEdit = listEdit(body.siteIds, body.base?.siteIds, () => siteIdsOf(id));
+      const fleetEdit = listEdit(body.fleetIds, body.base?.fleetIds, () => fleetIdsOf(before));
+      if (body.siteIds !== undefined) body.siteIds = await siteEdit.checked();
+      if (body.fleetIds !== undefined) body.fleetIds = await fleetEdit.checked();
+      if (actor.siteIds != null && body.siteIds?.length === 0) {
+        await reply.status(400).send(SITE_REQUIRED_REPLY);
+        return;
       }
 
       // Pre-validate roleId FK so a bad role returns a clean 400 instead
@@ -2896,7 +2974,7 @@ export function userRoutes(app: FastifyInstance): void {
           return;
         }
       }
-      const patchFleetIds = body.fleetIds === undefined ? undefined : [...new Set(body.fleetIds)];
+      const patchFleetIds = body.fleetIds;
       if (
         scopeAfter === 'fleets'
           ? body.hasAllSiteAccess === true || (body.siteIds?.length ?? 0) > 0
@@ -2944,9 +3022,9 @@ export function userRoutes(app: FastifyInstance): void {
       // Pre-validate site assignments before any write, so a bad siteId
       // returns a clean 400 instead of a Postgres FK violation surfaced as
       // 500. A site outside a restricted operator's sites answers like an
-      // unknown one. Dedupe the input so duplicates don't trip the
-      // (userId, siteId) UNIQUE constraint on insert.
-      const patchSiteIds = body.siteIds === undefined ? undefined : [...new Set(body.siteIds)];
+      // unknown one. The lists hold each id once (listEdit), so duplicates don't
+      // trip the (userId, siteId) UNIQUE constraint on insert.
+      const patchSiteIds = body.siteIds;
       if (patchSiteIds != null && patchSiteIds.length > 0) {
         const found = await db
           .select({ id: sites.id })
@@ -3041,22 +3119,19 @@ export function userRoutes(app: FastifyInstance): void {
       let beforeAccess: { siteIds: string[]; fleetIds: string[]; permissions: string[] } | null =
         null;
       if (accessChange) {
-        const [beforeSites, beforePermissions] = await Promise.all([
-          db
-            .select({ siteId: userSiteAssignments.siteId })
-            .from(userSiteAssignments)
-            .where(eq(userSiteAssignments.userId, id)),
-          db
-            .select({ permission: userPermissions.permission })
-            .from(userPermissions)
-            .where(eq(userPermissions.userId, id)),
-        ]);
+        const beforeSites = await db
+          .select({ siteId: userSiteAssignments.siteId })
+          .from(userSiteAssignments)
+          .where(eq(userSiteAssignments.userId, id));
         beforeAccess = {
           siteIds: beforeSites.map((a) => a.siteId),
           fleetIds: await fleetIdsOf(before),
-          permissions: beforePermissions.map((r) => r.permission),
+          permissions: [],
         };
       }
+      // The user as stored right before the write: an audit row never names a change of
+      // somebody else as this one's.
+      let replaced = before;
 
       // One transaction: the user row, its site assignments and its
       // permissions change together or not at all.
@@ -3080,6 +3155,20 @@ export function userRoutes(app: FastifyInstance): void {
       }
       async function updateUserRow() {
         return db.transaction(async (tx) => {
+          const [locked] = await tx
+            .select(userSelect)
+            .from(users)
+            .where(eq(users.id, id))
+            .for('update');
+          if (locked == null) return null;
+          replaced = locked;
+          if (beforeAccess != null) {
+            const stored = await tx
+              .select({ permission: userPermissions.permission })
+              .from(userPermissions)
+              .where(eq(userPermissions.userId, id));
+            beforeAccess.permissions = stored.map((r) => r.permission);
+          }
           const [row] = await tx
             .update(users)
             .set(fields)
@@ -3095,20 +3184,43 @@ export function userRoutes(app: FastifyInstance): void {
           // In this transaction, so no renewal gets in after the version moved.
           if (body.roleId !== undefined) await revokeAllUserSessions(id, tx);
 
+          // The user row is locked by the update above: the lists are what is stored now.
           if (siteIdsAfter !== undefined) {
+            const stored = await siteIdsOf(id, tx);
+            const next = patchSiteIds === siteIdsAfter ? siteEdit.onStored(stored) : siteIdsAfter;
+            // Another person moved the user to fleets, or took the other sites.
+            if (row.accessScope === 'fleets' && next.length > 0) {
+              throw new LockedUserScopeError({ kind: 'role_scope', scope: 'fleets' });
+            }
+            if (actor.siteIds != null && next.length === 0) {
+              throw new LockedUserScopeError({ kind: 'site_required' });
+            }
+            if (beforeAccess != null) beforeAccess.siteIds = stored;
             await tx.delete(userSiteAssignments).where(eq(userSiteAssignments.userId, id));
-            if (siteIdsAfter.length > 0) {
+            if (next.length > 0) {
               await tx
                 .insert(userSiteAssignments)
-                .values(siteIdsAfter.map((siteId) => ({ userId: id, siteId })));
+                .values(next.map((siteId) => ({ userId: id, siteId })));
             }
           }
           if (fleetIdsAfter !== undefined) {
+            const stored = (
+              await tx
+                .select({ fleetId: userFleetAssignments.fleetId })
+                .from(userFleetAssignments)
+                .where(eq(userFleetAssignments.userId, id))
+            ).map((r) => r.fleetId);
+            const next =
+              patchFleetIds === fleetIdsAfter ? fleetEdit.onStored(stored) : fleetIdsAfter;
+            if (row.accessScope === 'sites' && next.length > 0) {
+              throw new LockedUserScopeError({ kind: 'role_scope', scope: 'sites' });
+            }
+            if (beforeAccess != null) beforeAccess.fleetIds = [...stored].sort();
             await tx.delete(userFleetAssignments).where(eq(userFleetAssignments.userId, id));
-            if (fleetIdsAfter.length > 0) {
+            if (next.length > 0) {
               await tx
                 .insert(userFleetAssignments)
-                .values(fleetIdsAfter.map((fleetId) => ({ userId: id, fleetId })));
+                .values(next.map((fleetId) => ({ userId: id, fleetId })));
             }
           }
 
@@ -3209,7 +3321,7 @@ export function userRoutes(app: FastifyInstance): void {
 
       const auditActor = getAuditActor(request);
       let action: string = 'updated';
-      if (body.roleId !== undefined && body.roleId !== before.roleId) {
+      if (body.roleId !== undefined && body.roleId !== replaced.roleId) {
         action = 'role_changed';
       } else if (
         body.hasAllSiteAccess !== undefined ||
@@ -3231,7 +3343,7 @@ export function userRoutes(app: FastifyInstance): void {
           action,
           ...auditActor,
           // The sites, fleets and permissions only when this edit can change them, on both sides.
-          before: { ...before, ...beforeAccess },
+          before: { ...replaced, ...beforeAccess },
           after: {
             ...updated,
             ...(beforeAccess != null && {
@@ -4376,6 +4488,10 @@ export function userRoutes(app: FastifyInstance): void {
         .number()
         .optional()
         .describe('Identifier of the email/SMS verification challenge'),
+      sentTo: z
+        .string()
+        .optional()
+        .describe('Where the code went, masked, such as a***@example.com'),
     })
     .loose();
 
@@ -4506,7 +4622,7 @@ export function userRoutes(app: FastifyInstance): void {
         TEMPLATES_DIR,
       );
 
-      return { challengeId: challenge.challengeId };
+      return { challengeId: challenge.challengeId, sentTo: maskedMfaContact(method, user) };
     },
   );
 
@@ -5738,7 +5854,19 @@ export function userRoutes(app: FastifyInstance): void {
     permissions: z
       .array(z.string())
       .min(0)
+      .max(MAX_PERMISSIONS)
       .describe('Array of permission strings from the catalog'),
+    base: z
+      .object({
+        permissions: z
+          .array(z.string())
+          .max(MAX_PERMISSIONS)
+          .describe('The permissions the caller loaded'),
+      })
+      .optional()
+      .describe(
+        'What the caller loaded. With it only the difference between this list and `permissions` is applied to the stored permissions, so a permission somebody else gave or took meanwhile stays. Left out, `permissions` replaces the stored list',
+      ),
     proof: accountProof.describe(
       'Fresh proof of the signed-in account, required from a session when the new list adds a permission',
     ),
@@ -5833,7 +5961,7 @@ export function userRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Replace a user permissions',
         description:
-          'Replaces the permissions of another user, each one you hold. A fleets-scope user takes only the fleet user permissions (400 FLEET_USER_PERMISSION_NOT_ALLOWED), a finance_manager user only invoices, credit notes, payments and reports, sessions:read, drivers:read, fleets:read, fleetBilling:read and audit:read (400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED); a user whose role and access scope do not match answers 400 VALIDATION_ERROR with details.field roleId. From a signed-in session, a list that adds a permission needs `proof` (400 VALIDATION_ERROR with proofKinds without it); removing needs none. The user and the caller get a security.PermissionsGranted notice.',
+          'Replaces the permissions of another user, each one you hold; with `base` only the difference from it is applied, and the reply is the list now stored. A fleets-scope user takes only the fleet user permissions (400 FLEET_USER_PERMISSION_NOT_ALLOWED), a finance_manager user only invoices, credit notes, payments and reports, sessions:read, drivers:read, fleets:read, fleetBilling:read and audit:read (400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED); a user whose role and access scope do not match answers 400 VALIDATION_ERROR with details.field roleId. From a signed-in session, a list that adds a permission needs `proof` (400 VALIDATION_ERROR with proofKinds without it); removing needs none. The user and the caller get a security.PermissionsGranted notice.',
         operationId: 'updateUserPermissions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(userParams),
@@ -5863,7 +5991,11 @@ export function userRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { userId } = request.user as JwtPayload;
       const { id } = request.params as z.infer<typeof userParams>;
-      const { permissions, proof } = request.body as z.infer<typeof permissionsArraySchema>;
+      const {
+        permissions: sent,
+        base,
+        proof,
+      } = request.body as z.infer<typeof permissionsArraySchema>;
 
       // Cannot edit own permissions
       if (id === userId) {
@@ -5886,6 +6018,21 @@ export function userRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'User not found', code: 'USER_NOT_FOUND' });
         return;
       }
+
+      const stored = await db
+        .select({ permission: userPermissions.permission })
+        .from(userPermissions)
+        .where(eq(userPermissions.userId, id));
+      const storedSet = new Set(stored.map((r) => r.permission));
+      const applied = (rows: { permission: string }[]): string[] =>
+        base == null
+          ? [...new Set(sent)]
+          : mergeEdits(
+              sent,
+              base.permissions,
+              rows.map((r) => r.permission),
+            );
+      const permissions = applied(stored);
 
       // Validate all permissions are in the catalog
       const invalid = permissions.filter((p) => !permissionCatalog.isKnown(p));
@@ -5922,36 +6069,37 @@ export function userRoutes(app: FastifyInstance): void {
 
       // A grant takes a fresh proof from a session; a removal
       // needs none. The stored list decides what is new.
-      const stored = await db
-        .select({ permission: userPermissions.permission })
-        .from(userPermissions)
-        .where(eq(userPermissions.userId, id));
-      const storedSet = new Set(stored.map((r) => r.permission));
       const granted = [...new Set(permissions)].filter((p) => !storedSet.has(p));
       if (granted.length > 0 && !(await requireSessionProof(request, reply, proof))) return;
 
       // One transaction: the before snapshot, the replacement and the
       // session version (access tokens of the old permissions end) commit
       // together or not at all.
-      let beforePermRows: { permission: string }[];
+      let written: { before: { permission: string }[]; permissions: string[] };
       try {
-        beforePermRows = await db.transaction(async (tx) => {
+        written = await db.transaction(async (tx) => {
+          // One change of a user at a time, so the difference applies to what is stored now.
+          await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update');
           const before = await tx
             .select({ permission: userPermissions.permission })
             .from(userPermissions)
             .where(eq(userPermissions.userId, id));
+          // Only what was checked above is new: a permission taken away since
+          // then does not come back with this save.
+          const held = new Set(before.map((r) => r.permission));
+          const next = applied(before).filter((p) => held.has(p) || granted.includes(p));
           await tx.delete(userPermissions).where(eq(userPermissions.userId, id));
-          if (permissions.length > 0) {
+          if (next.length > 0) {
             await tx
               .insert(userPermissions)
-              .values(permissions.map((p) => ({ userId: id, permission: p })))
+              .values(next.map((p) => ({ userId: id, permission: p })))
               .onConflictDoNothing();
           }
           // Decided on the locked user row, so a concurrent move to fleets or
           // to the Fleet Manager role cannot leave a mix.
           await assertLockedUserScope(tx, id);
           await bumpSessionVersion(id, tx);
-          return before;
+          return { before, permissions: next };
         });
       } catch (err: unknown) {
         if (await sendLockedUserScopeRefusal(reply, err, 'roleId')) return;
@@ -5968,8 +6116,8 @@ export function userRoutes(app: FastifyInstance): void {
           entityIdSnapshot: id,
           action: 'permissions_changed',
           ...auditActor,
-          before: { permissions: beforePermRows.map((r) => r.permission) },
-          after: { permissions },
+          before: { permissions: written.before.map((r) => r.permission) },
+          after: { permissions: written.permissions },
         },
         db,
         request.log,
@@ -5985,7 +6133,7 @@ export function userRoutes(app: FastifyInstance): void {
         sendSecurityNotice({ userId }, 'security.PermissionsGranted', variables, request.log);
       }
 
-      return permissions;
+      return written.permissions;
     },
   );
 }

@@ -182,6 +182,24 @@ describe('StationLiveView', () => {
     );
   });
 
+  it('says why a car at 0 A waits while the limits are not confirmed', () => {
+    const [first] = charging.sessions ?? [];
+    if (first == null) throw new Error('no session');
+    render(
+      <MemoryRouter>
+        <StationLiveView
+          stations={[{ ...charging, sessions: [{ ...first, drawKw: 0, waiting: true }] }]}
+          strategy="equal_share"
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('loadManagement.live.waiting')).toBeTruthy();
+    expect(screen.getByTestId('live-pause-ses_a').textContent).toContain(
+      'loadManagement.live.waitingForLimits',
+    );
+    expect(screen.queryByText('loadManagement.live.paused')).toBeNull();
+  });
+
   it('says that a station has no limit instead of a limit of 0', () => {
     render(
       <MemoryRouter>

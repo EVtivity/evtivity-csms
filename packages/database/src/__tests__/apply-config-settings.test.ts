@@ -52,6 +52,33 @@ describe('setting encryption of the plain node scripts', () => {
   });
 });
 
+describe('locks of the settings pages', () => {
+  it('takes the lock of the file storage and of the mail server before it writes them', async () => {
+    const { sql } = fakeSql();
+    const locks: unknown[] = [];
+    const tx = Object.assign(
+      (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('').includes('pg_advisory_xact_lock')) locks.push(...values);
+        return Promise.resolve([{ key: 'k' }]);
+      },
+      { json: (value: unknown) => value },
+    ) as unknown as ApplyConfigSettingsSql;
+    const run = (settings: Record<string, unknown>) =>
+      applyConfigSettings(
+        Object.assign(sql, { begin: (fn: (t: typeof tx) => unknown) => fn(tx) }),
+        {
+          settings,
+          encryptionKey: 'key',
+        },
+      );
+    await run({ 's3.bucket': 'files', 'smtp.passwordEnc': 'pw' });
+    expect(locks).toEqual(['evtivity:settings:s3.', 'evtivity:settings:smtp.']);
+    locks.length = 0;
+    await run({ 'guest.startsPerIpPerHour': 5 });
+    expect(locks).toEqual([]);
+  });
+});
+
 describe('deployment values classification', () => {
   it('applies deployment keys, ignores the rest and skips empty values', () => {
     const { apply, ignored } = classifyConfigSettings({

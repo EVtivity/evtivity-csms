@@ -27,7 +27,11 @@ export function useCompanyAiUsage(month: string | null): {
   isError: boolean;
 } {
   const canRead = useHasPermission('aiUsage:read');
-  const { data, isLoading, isError } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+  } = useQuery({
     queryKey: [...AI_USAGE_KEY, 'company', month],
     queryFn: () =>
       api.get<AiUsageDto>(
@@ -47,7 +51,7 @@ export function useSiteAiUsage(
   isError: boolean;
 } {
   const canRead = useHasPermission('aiUsage:read');
-  const { data, isError } = useQuery({
+  const { data, isLoadingError: isError } = useQuery({
     queryKey: [...AI_USAGE_KEY, 'site', siteId],
     queryFn: () => api.get<AiSiteUsageDto>(`/v1/ai/usage/sites/${encodeURIComponent(siteId)}`),
     enabled: canRead && enabled && siteId !== '',

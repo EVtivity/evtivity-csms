@@ -171,7 +171,7 @@ describe('SimProvidersSettings', () => {
     fireEvent.submit(screen.getByTestId('sim-hologram-form'));
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/sim-providers', {
-        hologram: { enabled: false, orgId: '7' },
+        hologram: { enabled: false },
       });
     });
   });
@@ -187,7 +187,7 @@ describe('SimProvidersSettings', () => {
     fireEvent.submit(screen.getByTestId('sim-hologram-form'));
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/sim-providers', {
-        hologram: { enabled: true, orgId: '7', apiKey: 'new-key' },
+        hologram: { apiKey: 'new-key' },
       });
     });
     expect(await screen.findByText('settings.sim.saved')).toBeTruthy();
@@ -198,7 +198,7 @@ describe('SimProvidersSettings', () => {
     fireEvent.submit(screen.getByTestId('sim-hologram-form'));
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenLastCalledWith('/v1/settings/sim-providers', {
-        hologram: { enabled: true, orgId: '7', apiKey: '' },
+        hologram: { apiKey: '' },
       });
     });
     expect(await screen.findByText('settings.sim.saved')).toBeTruthy();
@@ -433,7 +433,7 @@ describe('SimProvidersSettings', () => {
       fireEvent.submit(form);
       await waitFor(() => {
         expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/sim-providers', {
-          '1nce': { enabled: false, clientId: 'client-1' },
+          '1nce': { enabled: false },
         });
       });
     });
@@ -499,8 +499,6 @@ describe('SimProvidersSettings', () => {
         stationSignalEnabled: true,
         signalAlertBelowDbm: null,
         ocpp16SignalKeys: ['RSSI', 'CellID'],
-        signalGoodDbm: -65,
-        signalFairDbm: -85,
       });
     });
   });

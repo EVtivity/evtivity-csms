@@ -213,7 +213,7 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                 />
               )}
               {shown.deviceId != null && <FieldError>{shown.deviceId}</FieldError>}
-              {devices.isError && <SaveError error={devices.error} />}
+              {devices.isLoadingError && <SaveError error={devices.error} />}
               <p className="text-xs text-muted-foreground">
                 {allSites
                   ? t('paymentTerminals.new.deviceHintPicker')

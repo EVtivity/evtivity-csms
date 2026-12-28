@@ -60,7 +60,7 @@ export function AccountSecurity(): React.JSX.Element {
   const queryClient = useQueryClient();
   const {
     data: mfaStatus,
-    isError: mfaLoadFailed,
+    isLoadingError: mfaLoadFailed,
     refetch: refetchMfa,
   } = useQuery({
     queryKey: MFA_STATUS_KEY,

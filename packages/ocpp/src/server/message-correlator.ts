@@ -35,7 +35,10 @@ export class CommandTimeoutError extends Error {
 
 /** The station answered a CALL with a CALLERROR. The server logged that message as it arrived. */
 export class StationCallError extends Error {
-  constructor(errorCode: string, errorDescription: string) {
+  constructor(
+    readonly errorCode: string,
+    errorDescription: string,
+  ) {
     super(`CALLERROR ${errorCode}: ${errorDescription}`);
     this.name = 'StationCallError';
   }

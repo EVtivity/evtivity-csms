@@ -57,6 +57,14 @@ export class FloorPlanUploadError extends Error {
   }
 }
 
+/** Thrown when the upload to the storage ended without an answer of the storage. */
+export class FloorPlanUploadBrokenError extends Error {
+  constructor(cause: unknown) {
+    super('Floor plan upload ended without an answer', { cause });
+    this.name = 'FloorPlanUploadBrokenError';
+  }
+}
+
 /**
  * Whether the server takes a floor plan picture now (storage is set up, the
  * site has room for one more): rejects with its reason. Stores nothing.
@@ -90,7 +98,9 @@ export async function uploadFloorPlan(
     `${base(siteId)}/floor-plans/upload-url`,
     declared,
   );
-  const sent = await sendStorageUpload(ticket, blob);
+  const sent = await sendStorageUpload(ticket, blob).catch((err: unknown) => {
+    throw new FloorPlanUploadBrokenError(err);
+  });
   if (!sent.ok) throw new FloorPlanUploadError(sent.status);
   const plan = await api.post<{ id: string }>(`${base(siteId)}/floor-plans`, {
     ...declared,

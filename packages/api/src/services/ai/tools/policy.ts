@@ -314,6 +314,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   listDriverTokens: R,
   listDriverVehicles: R,
   listDrivers: { ...R, redactedFields: ['seed'] },
+  // The Simulate tab asks it for one typed ID; no question for an assistant.
+  isKnownVehicleId: N,
   lookupVehicles: R,
   // The driver's picture: setting or removing it is an operator decision only.
   removeDriverPricingGroup: N,
@@ -557,7 +559,6 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   startStationLimitCheck: N,
   runStationLimitCheck: N,
   cancelStationLimitCheck: N,
-  applyStationLimitCheck: N,
   updateCircuit: write({ omit: CIRCUIT_RATING_FIELDS }),
   updatePanel: write({ omit: [...PANEL_RATING_FIELDS, 'transformerId'] }),
   updateStationLoadBalancingMode: W,
@@ -574,9 +575,10 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   pushLocalAuthList: W,
   removeLocalAuthEntries: W,
   // Maintenance
-  addMaintenanceStations: W,
+  // expectedImpact: the server counts it for the confirmation card (maintenance-impact.ts).
+  addMaintenanceStations: write({ omit: ['expectedImpact'] }),
   cancelSiteMaintenanceEvent: W,
-  createSiteMaintenanceEvent: W,
+  createSiteMaintenanceEvent: write({ omit: ['expectedImpact'] }),
   getSiteMaintenanceEvent: R,
   getSiteMaintenanceStationPreview: R,
   getSiteMaintenanceStatus: R,
@@ -584,7 +586,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   listSiteMaintenanceEvents: R,
   previewMaintenanceMessage: W,
   removeMaintenanceStations: W,
-  updateSiteMaintenanceEvent: W,
+  updateSiteMaintenanceEvent: write({ omit: ['expectedImpact'] }),
   // NEVI
   createNeviExcludedDowntime: W,
   deleteNeviExcludedDowntime: W,
@@ -1320,7 +1322,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
     omit: ['password', 'securityProfile', 'dataPlan', 'portalListed', 'usesUnits'],
   }),
   updateStationEvse: W,
-  updateStationImage: W,
+  // `base` is what a page had loaded; the assistant's `tags` replace the stored ones, as shown.
+  updateStationImage: write({ omit: ['base'] }),
   // Support Cases
   // The model attaches no files and repeats no message.
   addSupportCaseMessage: write({ omit: ['sendId', 'attachments'] }),

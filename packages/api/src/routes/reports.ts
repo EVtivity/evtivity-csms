@@ -431,6 +431,10 @@ async function reportReadable(request: FastifyRequest): Promise<SQL | undefined>
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
+const scheduleParams = z.object({
+  id: z.coerce.number().int().min(1).describe('Report schedule ID'),
+});
+
 export function reportRoutes(app: FastifyInstance): void {
   // List reports
   app.get(
@@ -935,6 +939,7 @@ export function reportRoutes(app: FastifyInstance): void {
           "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites or of a report type the user may not produce. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404. The caller becomes the owner, so a kept or new driverId filter needs drivers:read (else 403).",
         operationId: 'updateReportSchedule',
         security: [{ bearerAuth: [] }],
+        params: zodSchema(scheduleParams),
         body: zodSchema(updateScheduleBody),
         response: {
           200: itemResponse(scheduleItem),
@@ -1074,6 +1079,7 @@ export function reportRoutes(app: FastifyInstance): void {
           "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites.",
         operationId: 'deleteReportSchedule',
         security: [{ bearerAuth: [] }],
+        params: zodSchema(scheduleParams),
         response: {
           200: successResponse,
           404: errorWith('Schedule not found', [ERROR_CODES.SCHEDULE_NOT_FOUND]),
@@ -1131,6 +1137,7 @@ export function reportRoutes(app: FastifyInstance): void {
           "Queues a report covering the sites both the schedule and the user cover, and emails it to the recipients of the schedule once it is generated, by the rights its creator holds now. When those do not allow the email, the report is still made for the caller and notEmailed says why nobody got it. Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites.",
         operationId: 'runReportScheduleNow',
         security: [{ bearerAuth: [] }],
+        params: zodSchema(scheduleParams),
         response: {
           200: itemResponse(reportQueuedResponse),
           403: errorWith('The report type needs a permission the caller lacks', [

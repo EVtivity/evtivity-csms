@@ -22,6 +22,8 @@ const { handlers, mocks } = vi.hoisted(() => ({
     clearSessionsAtOnceCache: vi.fn(),
     clearAiSettingsCache: vi.fn(),
     clearLegalVersionsCache: vi.fn(),
+    clearFreeVendCache: vi.fn(),
+    clearAutochargeCache: vi.fn(),
   },
 }));
 
@@ -45,6 +47,8 @@ vi.mock('@evtivity/database', () => ({
   clearSessionsAtOnceCache: mocks.clearSessionsAtOnceCache,
   clearAiSettingsCache: mocks.clearAiSettingsCache,
   clearLegalVersionsCache: mocks.clearLegalVersionsCache,
+  clearFreeVendCache: mocks.clearFreeVendCache,
+  clearAutochargeCache: mocks.clearAutochargeCache,
 }));
 vi.mock('../middleware/rbac.js', () => ({
   clearPermissionCacheLocal: mocks.clearPermissionCacheLocal,
@@ -104,6 +108,15 @@ describe('startCacheInvalidateListener', () => {
 
     expect(mocks.clearDriverRfidSelfServiceCache).toHaveBeenCalledTimes(1);
     expect(mocks.clearSimCaches).not.toHaveBeenCalled();
+  });
+
+  it('drops the cached Free Vend sites on free_vend and the Autocharge values on autocharge', async () => {
+    await deliver({ kind: 'free_vend' });
+    expect(mocks.clearFreeVendCache).toHaveBeenCalledTimes(1);
+    expect(mocks.clearAutochargeCache).not.toHaveBeenCalled();
+    await deliver({ kind: 'autocharge' });
+    expect(mocks.clearAutochargeCache).toHaveBeenCalledTimes(1);
+    expect(mocks.clearFreeVendCache).toHaveBeenCalledTimes(1);
   });
 
   it('drops the cached sessions at once value on sessions_at_once', async () => {

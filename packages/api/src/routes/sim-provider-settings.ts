@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { saveCheckedSettings } from '../lib/checked-settings.js';
 import { z } from 'zod';
 import { like } from 'drizzle-orm';
 import {
@@ -365,109 +366,109 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const stored = await readStoredSimSettings();
-      const parsed = parseSimSettings(
-        [...stored].map(([key, value]) => ({ key, value })),
-        simEncryptionKey(),
-      );
-      const good = body.signalGoodDbm ?? parsed.signalGoodDbm;
-      const fair = body.signalFairDbm ?? parsed.signalFairDbm;
-      if (!isSimSignalDbm(good) || !isSimSignalDbm(fair) || good <= fair) {
-        await reply.status(400).send({
-          error: 'The good signal threshold must be above the fair one',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
-
-      const pairs: Array<{ key: string; value: unknown }> = [];
-      if (body.hologram?.enabled !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.hologramEnabled, value: body.hologram.enabled });
-      }
-      if (orgId !== undefined) pairs.push({ key: SIM_SETTING_KEYS.hologramOrgId, value: orgId });
-      const apiKey = body.hologram?.apiKey?.trim();
-      // The stored key sent again changes nothing: no write and no audit row.
-      if (apiKey !== undefined && apiKey !== parsed.hologram.apiKey) {
-        pairs.push({
-          key: SIM_SETTING_KEYS.hologramApiKeyEnc,
-          value: apiKey === '' ? '' : encryptString(apiKey, simEncryptionKey()),
-        });
-      }
-      if (body['1nce']?.enabled !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.oneNceEnabled, value: body['1nce'].enabled });
-      }
-      if (clientId !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.oneNceClientId, value: clientId });
-      }
-      const clientSecret = body['1nce']?.clientSecret?.trim();
-      // The stored secret sent again changes nothing: no write and no audit row.
-      if (clientSecret !== undefined && clientSecret !== parsed['1nce'].clientSecret) {
-        pairs.push({
-          key: SIM_SETTING_KEYS.oneNceClientSecretEnc,
-          value: clientSecret === '' ? '' : encryptString(clientSecret, simEncryptionKey()),
-        });
-      }
-      if (body.fetchDays !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.fetchDays, value: body.fetchDays });
-      }
-      if (body.stationSignalEnabled !== undefined) {
-        pairs.push({
-          key: SIM_SETTING_KEYS.stationSignalEnabled,
-          value: body.stationSignalEnabled,
-        });
-      }
-      if (body.signalAlertBelowDbm !== undefined) {
-        pairs.push({
-          key: SIM_SETTING_KEYS.signalAlertBelowDbm,
-          value: body.signalAlertBelowDbm ?? '',
-        });
-      }
-      if (signalKeys !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.ocpp16SignalKeys, value: signalKeys });
-      }
-      if (body.signalGoodDbm !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.signalGoodDbm, value: body.signalGoodDbm });
-      }
-      if (body.signalFairDbm !== undefined) {
-        pairs.push({ key: SIM_SETTING_KEYS.signalFairDbm, value: body.signalFairDbm });
-      }
-
-      const changedPairs = pairs.filter(
-        ({ key, value }) => JSON.stringify(stored.get(key)) !== JSON.stringify(value),
-      );
-      // A provider switched on, or the credentials of one that is on changed,
-      // ends every cached lookup miss: the next
-      // Refresh asks the providers again. A switch off or a save that changes
-      // nothing keeps them.
-      const changedKeys = new Set(changedPairs.map(({ key }) => key));
-      const missTriggers: string[] = [
-        ...((body.hologram?.enabled ?? parsed.hologram.enabled)
-          ? [
-              SIM_SETTING_KEYS.hologramEnabled,
-              SIM_SETTING_KEYS.hologramOrgId,
-              SIM_SETTING_KEYS.hologramApiKeyEnc,
-            ]
-          : []),
-        ...((body['1nce']?.enabled ?? parsed['1nce'].enabled)
-          ? [
-              SIM_SETTING_KEYS.oneNceEnabled,
-              SIM_SETTING_KEYS.oneNceClientId,
-              SIM_SETTING_KEYS.oneNceClientSecretEnc,
-            ]
-          : []),
-      ].filter((key) => changedKeys.has(key));
       let missesCleared = 0;
-      if (pairs.length > 0) {
-        await db.transaction(async (tx) => {
-          for (const { key, value } of pairs) {
-            await tx
-              .insert(settings)
-              .values({ key, value })
-              .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+      const saved = await saveCheckedSettings(
+        'sim.',
+        async (stored) => {
+          const parsed = parseSimSettings(
+            [...stored].map(([key, value]) => ({ key, value })),
+            simEncryptionKey(),
+          );
+          const good = body.signalGoodDbm ?? parsed.signalGoodDbm;
+          const fair = body.signalFairDbm ?? parsed.signalFairDbm;
+          if (!isSimSignalDbm(good) || !isSimSignalDbm(fair) || good <= fair) {
+            await reply.status(400).send({
+              error: 'The good signal threshold must be above the fair one',
+              code: 'VALIDATION_ERROR',
+            });
+            return null;
           }
-          if (missTriggers.length > 0) missesCleared = await clearSimLookupMisses(tx);
-        });
-      }
+
+          const pairs: Array<{ key: string; value: unknown }> = [];
+          if (body.hologram?.enabled !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.hologramEnabled, value: body.hologram.enabled });
+          }
+          if (orgId !== undefined)
+            pairs.push({ key: SIM_SETTING_KEYS.hologramOrgId, value: orgId });
+          const apiKey = body.hologram?.apiKey?.trim();
+          // The stored key sent again changes nothing: no write and no audit row.
+          if (apiKey !== undefined && apiKey !== parsed.hologram.apiKey) {
+            pairs.push({
+              key: SIM_SETTING_KEYS.hologramApiKeyEnc,
+              value: apiKey === '' ? '' : encryptString(apiKey, simEncryptionKey()),
+            });
+          }
+          if (body['1nce']?.enabled !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.oneNceEnabled, value: body['1nce'].enabled });
+          }
+          if (clientId !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.oneNceClientId, value: clientId });
+          }
+          const clientSecret = body['1nce']?.clientSecret?.trim();
+          // The stored secret sent again changes nothing: no write and no audit row.
+          if (clientSecret !== undefined && clientSecret !== parsed['1nce'].clientSecret) {
+            pairs.push({
+              key: SIM_SETTING_KEYS.oneNceClientSecretEnc,
+              value: clientSecret === '' ? '' : encryptString(clientSecret, simEncryptionKey()),
+            });
+          }
+          if (body.fetchDays !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.fetchDays, value: body.fetchDays });
+          }
+          if (body.stationSignalEnabled !== undefined) {
+            pairs.push({
+              key: SIM_SETTING_KEYS.stationSignalEnabled,
+              value: body.stationSignalEnabled,
+            });
+          }
+          if (body.signalAlertBelowDbm !== undefined) {
+            pairs.push({
+              key: SIM_SETTING_KEYS.signalAlertBelowDbm,
+              value: body.signalAlertBelowDbm ?? '',
+            });
+          }
+          if (signalKeys !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.ocpp16SignalKeys, value: signalKeys });
+          }
+          if (body.signalGoodDbm !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.signalGoodDbm, value: body.signalGoodDbm });
+          }
+          if (body.signalFairDbm !== undefined) {
+            pairs.push({ key: SIM_SETTING_KEYS.signalFairDbm, value: body.signalFairDbm });
+          }
+
+          const changedPairs = pairs.filter(
+            ({ key, value }) => JSON.stringify(stored.get(key)) !== JSON.stringify(value),
+          );
+          // A provider switched on, or the credentials of one that is on changed,
+          // ends every cached lookup miss: the next
+          // Refresh asks the providers again. A switch off or a save that changes
+          // nothing keeps them.
+          const changedKeys = new Set(changedPairs.map(({ key }) => key));
+          const missTriggers: string[] = [
+            ...((body.hologram?.enabled ?? parsed.hologram.enabled)
+              ? [
+                  SIM_SETTING_KEYS.hologramEnabled,
+                  SIM_SETTING_KEYS.hologramOrgId,
+                  SIM_SETTING_KEYS.hologramApiKeyEnc,
+                ]
+              : []),
+            ...((body['1nce']?.enabled ?? parsed['1nce'].enabled)
+              ? [
+                  SIM_SETTING_KEYS.oneNceEnabled,
+                  SIM_SETTING_KEYS.oneNceClientId,
+                  SIM_SETTING_KEYS.oneNceClientSecretEnc,
+                ]
+              : []),
+          ].filter((key) => changedKeys.has(key));
+          return { written: pairs, stored, parsed, changedPairs, missTriggers };
+        },
+        async (tx, checked) => {
+          if (checked.missTriggers.length > 0) missesCleared = await clearSimLookupMisses(tx);
+        },
+      );
+      if (saved == null) return;
+      const { stored, parsed, changedPairs, missTriggers } = saved;
       clearSimCaches();
       // The OCPP pods read the signal settings at every boot: they drop their
       // cache now instead of after its 60 s.

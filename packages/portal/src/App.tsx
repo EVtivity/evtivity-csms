@@ -6,9 +6,9 @@ import { BrowserRouter, Navigate, Outlet, Routes, Route, useSearchParams } from 
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/query';
 import { useAuth } from '@/lib/auth';
-import { ServerDown } from '@/components/ServerDown';
 import { AnalyticsConsent } from '@/components/AnalyticsConsent';
 import { useGtag } from '@/hooks/use-gtag';
+import { RecordPage } from '@/components/RecordPage';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ToastProvider } from '@/components/ui/toast';
 import { Layout } from '@/components/Layout';
@@ -148,15 +148,10 @@ function VerifyEmailGate(): React.JSX.Element {
 
 export function App(): React.JSX.Element {
   const hydrate = useAuth((s) => s.hydrate);
-  const apiDown = useAuth((s) => s.apiDown);
 
   useEffect(() => {
     hydrate();
   }, [hydrate]);
-
-  if (apiDown) {
-    return <ServerDown />;
-  }
 
   return (
     <ErrorBoundary>
@@ -183,19 +178,75 @@ export function App(): React.JSX.Element {
                 <Route path="/payout-onboarding/return" element={<PayoutOnboardingReturn />} />
                 <Route path="/privacy-policy" element={<PrivacyPolicy />} />
                 <Route path="/terms-of-service" element={<TermsOfService />} />
-                <Route path="/legal/:key" element={<LegalDocument />} />
+                <Route
+                  path="/legal/:key"
+                  element={
+                    <RecordPage>
+                      <LegalDocument />
+                    </RecordPage>
+                  }
+                />
                 <Route path="/qr/*" element={<QrLanding />} />
-                <Route path="/charge/:stationId/:evseId" element={<ChargerLanding />} />
-                <Route path="/charge/:stationId" element={<ChargerStationLanding />} />
+                <Route
+                  path="/charge/:stationId/:evseId"
+                  element={
+                    <RecordPage>
+                      <ChargerLanding />
+                    </RecordPage>
+                  }
+                />
+                <Route
+                  path="/charge/:stationId"
+                  element={
+                    <RecordPage>
+                      <ChargerStationLanding />
+                    </RecordPage>
+                  }
+                />
                 {/* The same pages on the browser-only path: the mobile app's link files list
                     /qr/ and /charge/ only, so a browser opened by the app on /web/ keeps the
                     page instead of handing it back to the app. */}
                 <Route path="/web/qr/*" element={<QrLanding />} />
-                <Route path="/web/charge/:stationId/:evseId" element={<ChargerLanding />} />
-                <Route path="/web/charge/:stationId" element={<ChargerStationLanding />} />
-                <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
-                <Route path="/guest-session/:sessionToken" element={<GuestSession />} />
-                <Route path="/location/:siteId" element={<LocationDetail />} />
+                <Route
+                  path="/web/charge/:stationId/:evseId"
+                  element={
+                    <RecordPage>
+                      <ChargerLanding />
+                    </RecordPage>
+                  }
+                />
+                <Route
+                  path="/web/charge/:stationId"
+                  element={
+                    <RecordPage>
+                      <ChargerStationLanding />
+                    </RecordPage>
+                  }
+                />
+                <Route
+                  path="/charge/:stationId/:evseId/checkout"
+                  element={
+                    <RecordPage>
+                      <GuestCheckout />
+                    </RecordPage>
+                  }
+                />
+                <Route
+                  path="/guest-session/:sessionToken"
+                  element={
+                    <RecordPage>
+                      <GuestSession />
+                    </RecordPage>
+                  }
+                />
+                <Route
+                  path="/location/:siteId"
+                  element={
+                    <RecordPage>
+                      <LocationDetail />
+                    </RecordPage>
+                  }
+                />
 
                 {/* Authenticated routes */}
                 <Route
@@ -219,20 +270,52 @@ export function App(): React.JSX.Element {
                     <Route path="account/legal" element={<LegalInformation />} />
                     <Route path="account/data" element={<AccountData />} />
                     <Route path="fleet-invitations" element={<FleetInvitations />} />
-                    <Route path="account/invoices/:id" element={<InvoiceDetail />} />
+                    <Route
+                      path="account/invoices/:id"
+                      element={
+                        <RecordPage>
+                          <InvoiceDetail />
+                        </RecordPage>
+                      }
+                    />
                     <Route path="sessions" element={<Sessions />} />
-                    <Route path="sessions/:id" element={<SessionDetail />} />
+                    <Route
+                      path="sessions/:id"
+                      element={
+                        <RecordPage>
+                          <SessionDetail />
+                        </RecordPage>
+                      }
+                    />
                     <Route path="reservations" element={<Reservations />} />
                     <Route path="reservations/new" element={<ReservationSearch />} />
                     <Route
                       path="reservations/new/:stationId"
-                      element={<ChargerDetail mode="reserve" />}
+                      element={
+                        <RecordPage>
+                          <ChargerDetail mode="reserve" />
+                        </RecordPage>
+                      }
                     />
-                    <Route path="reservations/:id" element={<ReservationDetail />} />
+                    <Route
+                      path="reservations/:id"
+                      element={
+                        <RecordPage>
+                          <ReservationDetail />
+                        </RecordPage>
+                      }
+                    />
                     <Route element={<RequireSupport />}>
                       <Route path="support" element={<SupportCases />} />
                       <Route path="support/new" element={<NewSupportCase />} />
-                      <Route path="support/:id" element={<SupportCaseDetail />} />
+                      <Route
+                        path="support/:id"
+                        element={
+                          <RecordPage>
+                            <SupportCaseDetail />
+                          </RecordPage>
+                        }
+                      />
                     </Route>
                     <Route path="payment-methods" element={<PaymentMethods />} />
                     <Route path="rfid-cards" element={<RfidCards />} />
@@ -241,7 +324,14 @@ export function App(): React.JSX.Element {
                     <Route path="station-watches" element={<Watching />} />
                     <Route path="profile" element={<Navigate to="/account/security" replace />} />
                     <Route path="start" element={<ChargerSearch />} />
-                    <Route path="start/:stationId" element={<ChargerDetail />} />
+                    <Route
+                      path="start/:stationId"
+                      element={
+                        <RecordPage>
+                          <ChargerDetail />
+                        </RecordPage>
+                      }
+                    />
                     <Route path="scan" element={<ScanQr />} />
                     <Route path="*" element={<NotFound />} />
                   </Route>

@@ -30,8 +30,8 @@ export function OcppEvents(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
-  const [recipient, setRecipient] = useState('');
-  const [recipientLoadedKey, setRecipientLoadedKey] = useState('');
+  // The recipient of one event and channel (`key`): as typed, and as stored when read.
+  const [field, setField] = useState({ key: '', recipient: '', loaded: '' });
 
   const { data: eventSettings } = useQuery({
     queryKey: ['ocpp-event-settings'],
@@ -47,12 +47,6 @@ export function OcppEvents(): React.JSX.Element {
       enabledMap.set(key, true);
       recipientMap.set(key, s.recipient);
     }
-  }
-
-  // The recipient field reloads when the selection or its stored value changes (after a save
-  // or a deactivation), so it always starts from the stored state.
-  function recipientSyncKey(settingKey: string): string {
-    return `${settingKey}|${recipientMap.get(settingKey) ?? ''}`;
   }
 
   return (
@@ -72,11 +66,17 @@ export function OcppEvents(): React.JSX.Element {
       defaultEnabled={false}
       renderSettingsExtra={({ selectedEvent, channel }) => {
         const settingKey = `${selectedEvent}:${channel}`;
-        // Sync recipient from DB when the selection or the stored recipient changes
-        const syncKey = recipientSyncKey(settingKey);
-        if (syncKey !== recipientLoadedKey && eventSettings != null) {
-          setRecipient(recipientMap.get(settingKey) ?? '');
-          setRecipientLoadedKey(syncKey);
+        // Another selection starts from its stored recipient. A changed stored
+        // recipient (a save, a deactivation, another person) shows too, unless
+        // one is being typed.
+        const stored = recipientMap.get(settingKey) ?? '';
+        if (eventSettings != null && (field.key !== settingKey || field.loaded !== stored)) {
+          const typed = field.key === settingKey && field.recipient !== field.loaded;
+          setField({
+            key: settingKey,
+            loaded: stored,
+            recipient: typed ? field.recipient : stored,
+          });
         }
 
         return (
@@ -90,9 +90,10 @@ export function OcppEvents(): React.JSX.Element {
           >
             <Input
               id="ocpp-event-recipient"
-              value={recipient}
+              value={field.recipient}
               onChange={(e) => {
-                setRecipient(e.target.value);
+                const recipient = e.target.value;
+                setField((current) => ({ ...current, recipient }));
               }}
               placeholder={
                 channel === 'webhook'
@@ -103,15 +104,11 @@ export function OcppEvents(): React.JSX.Element {
           </FormField>
         );
       }}
-      isSettingsExtraDirty={({ selectedEvent, channel }) => {
-        const settingKey = `${selectedEvent}:${channel}`;
-        return (
-          recipientSyncKey(settingKey) === recipientLoadedKey &&
-          recipient !== (recipientMap.get(settingKey) ?? '')
-        );
-      }}
+      isSettingsExtraDirty={({ selectedEvent, channel }) =>
+        field.key === `${selectedEvent}:${channel}` && field.recipient !== field.loaded
+      }
       onSave={async ({ eventType, channel, language }) => {
-        if (recipient.trim() === '') {
+        if (field.recipient.trim() === '') {
           throw new Error(
             channel === 'webhook'
               ? t('notifications.webhookUrlRequired')
@@ -120,7 +117,9 @@ export function OcppEvents(): React.JSX.Element {
         }
         await api.put('/v1/ocpp-event-settings', {
           eventType,
-          recipient,
+          // Saved with the template: only an edited recipient goes, so one
+          // another person changed stays.
+          ...(field.recipient !== field.loaded ? { recipient: field.recipient } : {}),
           channel,
           language,
         });

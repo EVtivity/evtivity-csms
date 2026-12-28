@@ -27,8 +27,7 @@ import {
 } from '@/components/payment-terminals/payment-terminal-types';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
-import { ApiError } from '@/lib/api';
-import { API_BASE_URL } from '@/lib/config';
+import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
@@ -146,23 +145,12 @@ function PaymentTerminalsList(): React.JSX.Element {
   function handleExport(): void {
     // Export CSV exports the list with the search and the filters on screen.
     const query = paymentTerminalExportQuery(search, filters);
-    void fetch(`${API_BASE_URL}/v1/payment-terminals/export${query ? `?${query}` : ''}`, {
-      credentials: 'include',
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-        return res.blob();
-      })
-      .then((blob) => {
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'payment-terminals.csv';
-        link.click();
-        URL.revokeObjectURL(link.href);
-      })
-      .catch((err: unknown) => {
-        toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-      });
+    downloadApiFile(
+      `/v1/payment-terminals/export${query ? `?${query}` : ''}`,
+      'payment-terminals.csv',
+    ).catch((err: unknown) => {
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+    });
   }
 
   const searchInput = (

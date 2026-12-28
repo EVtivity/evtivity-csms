@@ -160,7 +160,7 @@ export function AccountDataActions(): React.JSX.Element {
         onConfirm={confirmDelete}
       >
         <p className="text-sm">{t('accountData.deleteConsequences')}</p>
-        {status.isError && (
+        {status.isLoadingError && (
           <SaveError>{getErrorMessage(status.error, t, 'accountData.loadFailed')}</SaveError>
         )}
         {blockers.length > 0 && (

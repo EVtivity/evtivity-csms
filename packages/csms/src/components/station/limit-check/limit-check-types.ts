@@ -23,6 +23,8 @@ export interface LimitCheckView {
   finishedAt: string | null;
   steps: LimitCheckStep[];
   awaitingConfirmation: boolean;
+  /** Cancelled while a step sends: the step still ends. Absent in an older reply. */
+  cancelRequested?: boolean | undefined;
   pendingClears: Array<{ evseId: number; profileId: number }>;
   result: LimitCheckResult | null;
   switchOver?: LimitSwitchOverView | null;
@@ -111,6 +113,7 @@ const SUMMARY_CODES = [
   'skipped_not_passed',
   'existing_default_applied',
   'skipped_lm_holds_slot',
+  'skipped_check_ended',
 ] as const;
 type LimitCheckSummaryCode = (typeof SUMMARY_CODES)[number];
 

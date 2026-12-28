@@ -20,6 +20,7 @@ function setupDbResults(...results: (unknown[] | Error)[]) {
 function makeChain() {
   const chain: Record<string, unknown> = {};
   const methods = [
+    'for',
     'select',
     'from',
     'where',
@@ -72,11 +73,20 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
 }));
 
+/** The updates of the transactions of a test. */
+const { txUpdates } = vi.hoisted(() => ({
+  txUpdates: [] as { set: ReturnType<typeof vi.fn> }[],
+}));
+
 vi.mock('@evtivity/database', () => {
   const makeTxStub = () => ({
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
-    update: vi.fn(() => makeChain()),
+    update: vi.fn(() => {
+      const chain = makeChain();
+      txUpdates.push(chain as { set: ReturnType<typeof vi.fn> });
+      return chain;
+    }),
     delete: vi.fn(() => makeChain()),
   });
   return {
@@ -218,6 +228,7 @@ describe('Station image routes (site scope and edge cases)', () => {
   });
 
   beforeEach(() => {
+    txUpdates.length = 0;
     setupDbResults();
     vi.mocked(checkStationSiteAccess).mockResolvedValue(true);
     mockGetObjectStorage.mockResolvedValue(null);
@@ -446,10 +457,8 @@ describe('Station image routes (site scope and edge cases)', () => {
         set: ReturnType<typeof vi.fn>;
       };
       expect(clear.set).toHaveBeenCalledWith({ isMainImage: false });
-      const apply = vi.mocked(db.update).mock.results[1]?.value as {
-        set: ReturnType<typeof vi.fn>;
-      };
-      expect(apply.set).toHaveBeenCalledWith({
+      const [apply] = txUpdates;
+      expect(apply?.set).toHaveBeenCalledWith({
         caption: 'Front',
         tags: ['front'],
         isDriverVisible: true,
@@ -473,10 +482,19 @@ describe('Station image routes (site scope and edge cases)', () => {
         payload: { caption: null },
       });
       expect(res.statusCode).toBe(200);
-      const apply = vi.mocked(db.update).mock.results[0]?.value as {
-        set: ReturnType<typeof vi.fn>;
-      };
-      expect(apply.set).toHaveBeenCalledWith({ caption: null });
+      expect(txUpdates[0]?.set).toHaveBeenCalledWith({ caption: null });
+    });
+
+    it('applies the difference to the tags stored now when the caller names what it loaded', async () => {
+      setupDbResults([{ ...IMAGE, tags: ['front', 'theirs'] }], [IMAGE]);
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/stations/${VALID_STATION_ID}/images/5`,
+        headers: headers(),
+        payload: { tags: ['mine'], base: { tags: ['front'] } },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(txUpdates[0]?.set).toHaveBeenCalledWith({ tags: ['theirs', 'mine'] });
     });
 
     it('with an empty body returns the existing image without updating', async () => {

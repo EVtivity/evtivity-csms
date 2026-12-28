@@ -82,6 +82,15 @@
     "./cjk-fonts": {
       "import": "./src/cjk-fonts.ts"
     },
+    "./maintenance-finish": {
+      "import": "./src/maintenance-finish.ts"
+    },
+    "./config-push": {
+      "import": "./src/config-push.ts"
+    },
+    "./free-vend-push": {
+      "import": "./src/free-vend-push.ts"
+    },
     "./company-currency": {
       "import": "./src/company-currency.ts"
     },

@@ -21,7 +21,12 @@ import { safeLegalHtml } from '@/lib/legal-html';
 export function LegalInformation(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const timezone = useDriverTimezone();
-  const { data, isLoading, isError, refetch } = useDriverLegal(toUiLanguage(i18n.language));
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useDriverLegal(toUiLanguage(i18n.language));
 
   return (
     <div className="space-y-4">

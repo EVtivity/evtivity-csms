@@ -17,6 +17,7 @@ import {
   parseAllowedPrivateHosts,
   MAX_ALLOWED_PRIVATE_HOSTS,
 } from '@evtivity/lib';
+import { saveCheckedSettings, type SettingWrite } from '../lib/checked-settings.js';
 import { readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
 import { PRIVATE_HUBJECT_URL_ERROR, validateHubjectUrl } from '../lib/hubject-url.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -79,7 +80,9 @@ const updatePncSettingsBody = z.object({
   hubjectClientSecret: z
     .string()
     .optional()
-    .describe('Hubject OAuth2 client secret (stored encrypted)'),
+    .describe(
+      'Hubject OAuth2 client secret (stored encrypted). Needs hubjectBaseUrl and hubjectTokenUrl in the same request.',
+    ),
   hubjectTokenUrl: z
     .string()
     .optional()
@@ -171,7 +174,7 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         body: zodSchema(updatePncSettingsBody),
         response: {
           200: successResponse,
-          400: errorWith('Private url or invalid OCSP host', [
+          400: errorWith('Private url, invalid OCSP host, or a client secret without its URLs', [
             ERROR_CODES.PRIVATE_URL,
             ERROR_CODES.VALIDATION_ERROR,
           ]),
@@ -203,101 +206,60 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const updates: Array<{ key: string; value: unknown }> = [];
+      // The OCPP process posts the client secret to the token URL, so a secret is
+      // stored only beside the URLs it was typed for, both of them.
+      const newSecret = body.hubjectClientSecret ?? '';
+      if (
+        newSecret !== '' &&
+        (body.hubjectBaseUrl === undefined || body.hubjectTokenUrl === undefined)
+      ) {
+        await reply.status(400).send({
+          error: 'A new client secret needs hubjectBaseUrl and hubjectTokenUrl in the same request',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
 
-      if (body.enabled !== undefined) {
-        updates.push({ key: 'pnc.enabled', value: body.enabled });
-      }
-      if (body.provider !== undefined) {
-        updates.push({ key: 'pnc.provider', value: body.provider });
-      }
-      if (body.hubjectBaseUrl !== undefined) {
-        updates.push({ key: 'pnc.hubject.baseUrl', value: body.hubjectBaseUrl });
-      }
-      if (body.hubjectClientId !== undefined) {
-        updates.push({ key: 'pnc.hubject.clientId', value: body.hubjectClientId });
-      }
-      if (body.hubjectClientSecret !== undefined && body.hubjectClientSecret !== '') {
-        const encrypted = encryptString(body.hubjectClientSecret, getEncryptionKey());
-        updates.push({ key: 'pnc.hubject.clientSecretEnc', value: encrypted });
-      }
-      if (body.hubjectTokenUrl !== undefined) {
-        updates.push({ key: 'pnc.hubject.tokenUrl', value: body.hubjectTokenUrl });
-      }
-      // A stored secret never follows a new endpoint:
-      // the OCPP process posts the client secret to the token URL, so a caller
-      // who may not read the secret could otherwise point a URL at its own host
-      // and receive it. A URL change without a new secret clears the stored one.
-      const newSecret = body.hubjectClientSecret !== undefined && body.hubjectClientSecret !== '';
-      if (!newSecret && (body.hubjectBaseUrl !== undefined || body.hubjectTokenUrl !== undefined)) {
-        const stored = await db
-          .select()
-          .from(settings)
-          .where(
-            inArray(settings.key, [
-              'pnc.hubject.baseUrl',
-              'pnc.hubject.tokenUrl',
-              'pnc.hubject.clientSecretEnc',
-            ]),
-          );
-        const storedUrl = (key: string): string => {
-          const value = stored.find((row) => row.key === key)?.value;
+      const saved = await saveCheckedSettings('pnc.', (stored) => {
+        const storedText = (key: string): string => {
+          const value = stored.get(key);
           return typeof value === 'string' ? value : '';
         };
-        const changed =
+        const written: SettingWrite[] = [];
+        // The secret first. A stored one never follows a new URL: a caller who may not
+        // read it could otherwise point a URL at its own host and receive it. So a URL
+        // change without a new secret clears the stored one.
+        const urlChanged =
           (body.hubjectBaseUrl !== undefined &&
-            body.hubjectBaseUrl !== storedUrl('pnc.hubject.baseUrl')) ||
+            body.hubjectBaseUrl !== storedText('pnc.hubject.baseUrl')) ||
           (body.hubjectTokenUrl !== undefined &&
-            body.hubjectTokenUrl !== storedUrl('pnc.hubject.tokenUrl'));
-        if (changed && storedUrl('pnc.hubject.clientSecretEnc') !== '') {
-          updates.push({ key: 'pnc.hubject.clientSecretEnc', value: '' });
+            body.hubjectTokenUrl !== storedText('pnc.hubject.tokenUrl'));
+        if (newSecret !== '') {
+          written.push({
+            key: 'pnc.hubject.clientSecretEnc',
+            value: encryptString(newSecret, getEncryptionKey()),
+          });
+        } else if (urlChanged && storedText('pnc.hubject.clientSecretEnc') !== '') {
+          written.push({ key: 'pnc.hubject.clientSecretEnc', value: '' });
         }
-      }
-      if (body.expirationWarningDays !== undefined) {
-        updates.push({ key: 'pnc.expirationWarningDays', value: body.expirationWarningDays });
-      }
-      if (body.expirationCriticalDays !== undefined) {
-        updates.push({ key: 'pnc.expirationCriticalDays', value: body.expirationCriticalDays });
-      }
-      if (ocspHosts !== undefined) {
-        updates.push({ key: 'pnc.ocsp.allowedPrivateHosts', value: ocspHosts });
-      }
-      if (body.localEmaidCountry !== undefined) {
-        updates.push({ key: 'pnc.local.emaidCountry', value: body.localEmaidCountry });
-      }
-      if (body.localEmaidProviderId !== undefined) {
-        updates.push({ key: 'pnc.local.emaidProviderId', value: body.localEmaidProviderId });
-      }
-
-      // Snapshot prior values so the audit entries can carry an honest
-      // before/after. Settings page changes for PnC are operator-visible
-      // security configuration; missing audit was a compliance gap.
-      const keysToWrite = updates.map((u) => u.key);
-      const beforeRows =
-        keysToWrite.length > 0
-          ? await db.select().from(settings).where(inArray(settings.key, keysToWrite))
-          : [];
-      const beforeMap = new Map<string, unknown>();
-      for (const row of beforeRows) beforeMap.set(row.key, row.value);
-
-      // One transaction, the secret first: a write that fails
-      // or a process that stops part way never leaves a new URL next to the old
-      // secret. The caches are cleared only after the commit.
-      const ordered = [
-        ...updates.filter((u) => u.key === 'pnc.hubject.clientSecretEnc'),
-        ...updates.filter((u) => u.key !== 'pnc.hubject.clientSecretEnc'),
-      ];
-      await db.transaction(async (tx) => {
-        for (const update of ordered) {
-          await tx
-            .insert(settings)
-            .values({ key: update.key, value: update.value })
-            .onConflictDoUpdate({
-              target: settings.key,
-              set: { value: update.value, updatedAt: new Date() },
-            });
+        for (const [key, value] of [
+          ['pnc.enabled', body.enabled],
+          ['pnc.provider', body.provider],
+          ['pnc.hubject.baseUrl', body.hubjectBaseUrl],
+          ['pnc.hubject.clientId', body.hubjectClientId],
+          ['pnc.hubject.tokenUrl', body.hubjectTokenUrl],
+          ['pnc.expirationWarningDays', body.expirationWarningDays],
+          ['pnc.expirationCriticalDays', body.expirationCriticalDays],
+          ['pnc.ocsp.allowedPrivateHosts', ocspHosts],
+          ['pnc.local.emaidCountry', body.localEmaidCountry],
+          ['pnc.local.emaidProviderId', body.localEmaidProviderId],
+        ] as const) {
+          if (value !== undefined) written.push({ key, value });
         }
+        return Promise.resolve({ written });
       });
+      if (saved == null) return;
+      const { before: beforeMap, written: updates } = saved;
 
       // Invalidate the in-process pnc.enabled cache so OCPP authorize
       // handlers and other readers pick up the flip immediately instead of

@@ -17,7 +17,7 @@ import { getSitePowerStatus } from '@evtivity/services/load-management-site-stat
 import { buildSiteHierarchy } from '@evtivity/services/load-management-hierarchy';
 import { dcMinimumSaveProblem } from '@evtivity/load-rules/load-management-rules';
 import { LOAD_LIMIT_METHODS } from '@evtivity/lib';
-import { zodSchema } from '../lib/zod-schema.js';
+import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith, badRequestWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getUserSiteIds } from '../lib/site-access.js';
@@ -26,6 +26,8 @@ import { recomputeSiteAfterWrite, replanSiteAfterWrite } from '../lib/site-plan-
 import { siteInScope } from '../lib/site-scope.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { writeStationLoadAudit } from '../lib/load-management-audit.js';
+import { connectedKwByStation } from '../lib/load-management-site-view.js';
+import { getAuditActor } from '../lib/audit-actor.js';
 
 // The station is the CSMS station ID (sta_...), not the OCPP identifier: the pattern tells API
 // clients and the AI assistant which one to send.
@@ -50,18 +52,27 @@ const patchMinPowerBody = z.object({
     .max(1000)
     .nullable()
     .describe(
-      'Lowest power in kW a DC charging session at this station gets before load management stops it; null for no minimum. A station without a DC EVSE takes none.',
+      'Lowest power in kW a DC charging session at this station gets before load management stops it, at most the maximum power of the station; null or 0 for no minimum. A station without a DC EVSE takes none.',
     ),
 });
 
 const minPowerRefusalDetails = z
   .object({
     minPowerKw: z.number().describe('The minimum power that was refused, kW'),
-    nodeName: z.string().describe('The circuit, panel, transformer or unit box it does not fit'),
-    nodeType: z.enum(['circuit', 'panel', 'transformer', 'unit']).describe('The kind of that node'),
-    capacityKw: z.number().describe('Continuous capacity of that node, kW, to 0.1 kW'),
+    nodeName: z
+      .string()
+      .optional()
+      .describe('The circuit, panel, transformer or unit box it does not fit'),
+    nodeType: z
+      .enum(['circuit', 'panel', 'transformer', 'unit'])
+      .optional()
+      .describe('The kind of that node'),
+    capacityKw: z.number().optional().describe('Continuous capacity of that node, kW, to 0.1 kW'),
+    maxPowerKw: z.number().optional().describe('The maximum power of the station, kW'),
   })
-  .describe('LOAD_MIN_POWER_EXCEEDS_CAPACITY only: the node the minimum power does not fit');
+  .describe(
+    'LOAD_MIN_POWER_EXCEEDS_CAPACITY: the node the minimum power does not fit; LOAD_MIN_POWER_EXCEEDS_STATION: the maximum power of the station',
+  );
 
 const patchBalancingModeBody = z.object({
   mode: z
@@ -100,8 +111,16 @@ const patchLoadLimitMethodBody = z.object({
 });
 
 const putLoadLimitSettingsBody = z.object({
-  mode: patchBalancingModeBody.shape.mode,
-  method: patchLoadLimitMethodBody.shape.method,
+  mode: patchBalancingModeBody.shape.mode
+    .optional()
+    .describe(
+      `${patchBalancingModeBody.shape.mode.description ?? ''} Left out keeps the stored mode.`,
+    ),
+  method: patchLoadLimitMethodBody.shape.method
+    .optional()
+    .describe(
+      `${patchLoadLimitMethodBody.shape.method.description ?? ''}. Left out keeps the stored method, unless the new mode moves it`,
+    ),
 });
 
 const loadLimitSettingsItem = z
@@ -294,7 +313,7 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Confirm how load management holds a station to its allocation',
         description:
-          'Load management never switches the method by itself. A change is refused while the station has an active charging session, and the Whole-Station Limit (station_max or null) on a station with unit box budgets balanced per EVSE. The station counts unlimited until it accepts its limits in the new method; the next cycle sends them. Profiles of the old method stay counted until load management no longer needs them and their clears are confirmed: the station limit and credit profile once every connector default is in force, EVSE defaults once the station limit is.',
+          'Load management never switches the method by itself. Any method can be picked, whether a Charging Limit Check passed it or not. A pick that changes the method is recorded on the newest finished check of the station, which then shows the switch-over (switchOver of getStationLimitCheck). A change is refused while the station has an active charging session, and the Whole-Station Limit (station_max or null) on a station with unit box budgets balanced per EVSE. The station counts unlimited until it accepts its limits in the new method; the next cycle sends them. Profiles of the old method stay counted until load management no longer needs them and their clears are confirmed: the station limit and credit profile once every connector default is in force, EVSE defaults once the station limit is.',
         operationId: 'updateStationLoadLimitMethod',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteStationParams),
@@ -325,6 +344,7 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
         siteId: id,
         stationId,
         method: body.method,
+        userId: getAuditActor(request).actorUserId ?? null,
       });
       if (result.kind === 'not_found') {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
@@ -360,11 +380,12 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
     {
       onRequest: [authorize('loadManagement:write')],
       onResponse: [replanSiteAfterWrite('load_management_changed', 'id')],
+      preValidation: [refuseUnmeantFields(putLoadLimitSettingsBody)],
       schema: {
         tags: ['Load Management'],
         summary: 'Save the balancing mode and the limit method of a station together',
         description:
-          'Sets the balancing mode, then the limit method, in one transaction with the rules of the two routes: the mode write may set or reset the method first, a station with unit box budgets balanced per EVSE takes EVSE Default Limits only, and a method change is refused while the station charges. A refusal of either step writes nothing. Setting the mode clears a stored refusal of per-EVSE limits; the next cycle sends the station its limits.',
+          'Sets the balancing mode, then the limit method, in one transaction with the rules of the two routes: the mode write may set or reset the method first, a station with unit box budgets balanced per EVSE takes EVSE Default Limits only, and a method change is refused while the station charges. A refusal of either step writes nothing. A field left out keeps its stored value, and the rules check the result. The next cycle sends the station its limits, also after a save without a field.',
         operationId: 'updateStationLoadLimitSettings',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteStationParams),
@@ -396,6 +417,7 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
         stationId,
         mode: body.mode,
         method: body.method,
+        userId: getAuditActor(request).actorUserId ?? null,
       });
       if (written == null) {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
@@ -413,19 +435,22 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
           code: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
         });
       }
-      await auditBalancingModeWrite(request, stationId, written.mode, body.mode);
-      if (written.methodBefore !== body.method) {
+      const { mode, stored } = written;
+      if (mode != null && body.mode !== undefined) {
+        await auditBalancingModeWrite(request, stationId, mode, body.mode);
+      }
+      if (written.methodBefore !== stored.method) {
         await writeStationLoadAudit(request, stationId, {
           before: { loadLimitMethod: written.methodBefore },
-          after: { loadLimitMethod: body.method },
+          after: { loadLimitMethod: stored.method },
           notes: 'load limit method changed',
         });
       }
       return {
         id: stationId,
-        stationId: written.mode.stationOcppId,
-        loadBalancingMode: body.mode,
-        loadLimitMethod: body.method,
+        stationId: written.stationOcppId,
+        loadBalancingMode: stored.mode,
+        loadLimitMethod: stored.method,
       };
     },
   );
@@ -440,7 +465,7 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Update the minimum power of a station under load management',
         description:
-          'Load management never gives a DC charging session at this station less than this power. It applies to DC EVSEs only: a station without a DC EVSE takes no minimum power, and AC sessions keep their 6 A floor. The value must fit the continuous capacity of the station circuit, panels and unit box, spread over their phases.',
+          'Load management never gives a DC charging session at this station less than this power. It applies to DC EVSEs only: a station without a DC EVSE takes no minimum power, and AC sessions keep their 6 A floor. The value is at most the maximum power of the station and must fit the continuous capacity of the station circuit, panels and unit box, spread over their phases.',
         operationId: 'updateStationLoadMinPower',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteStationParams),
@@ -449,7 +474,11 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
           200: itemResponse(loadMinPowerItem),
           400: badRequestWith(
             'Minimum power refused, or the request is invalid',
-            [ERROR_CODES.LOAD_MIN_POWER_DC_ONLY, ERROR_CODES.LOAD_MIN_POWER_EXCEEDS_CAPACITY],
+            [
+              ERROR_CODES.LOAD_MIN_POWER_DC_ONLY,
+              ERROR_CODES.LOAD_MIN_POWER_EXCEEDS_STATION,
+              ERROR_CODES.LOAD_MIN_POWER_EXCEEDS_CAPACITY,
+            ],
             { details: minPowerRefusalDetails },
           ),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
@@ -466,28 +495,43 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
       }
 
-      // A minimum power applies to DC EVSEs only and must fit the station's nodes.
-      if (body.loadMinPowerKw != null && body.loadMinPowerKw > 0) {
+      // 0 is no minimum, stored as such, so the reply says what every read says.
+      const minPowerKw =
+        body.loadMinPowerKw != null && body.loadMinPowerKw > 0 ? body.loadMinPowerKw : null;
+      // A minimum power applies to DC EVSEs only, up to the station's own maximum, and must
+      // fit the station's nodes.
+      if (minPowerKw != null) {
         const status = await getSitePowerStatus(id);
         const station = status.stations.find((st) => st.id === stationId);
         if (station == null) {
           return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         }
         const tree = await buildSiteHierarchy(id, status.stations, { log: request.log });
-        const problem = dcMinimumSaveProblem(tree, station, body.loadMinPowerKw);
+        // The Max Power the station pane shows: its units held to their ratings.
+        const { connected } = await connectedKwByStation(tree);
+        const maxPowerKw = connected.get(stationId) ?? station.maxPowerKw;
+        const problem = dcMinimumSaveProblem(tree, { ...station, maxPowerKw }, minPowerKw);
         if (problem?.kind === 'no_dc') {
           return reply.status(400).send({
             error: 'A minimum power applies to DC EVSEs only; this station has none',
             code: 'LOAD_MIN_POWER_DC_ONLY',
           });
         }
+        if (problem?.kind === 'station_max') {
+          const maxKw = Math.round(problem.maxKw * 100) / 100;
+          return reply.status(400).send({
+            error: `Minimum power ${String(minPowerKw)} kW is above the maximum power of the station (${String(maxKw)} kW)`,
+            code: 'LOAD_MIN_POWER_EXCEEDS_STATION',
+            details: { minPowerKw, maxPowerKw: maxKw },
+          });
+        }
         if (problem?.kind === 'capacity') {
           const capacityKw = Math.round(problem.capacityKw * 10) / 10;
           return reply.status(400).send({
-            error: `Minimum power ${String(body.loadMinPowerKw)} kW, with the DC minimums of the other stations under it, exceeds ${problem.nodeName} (${String(capacityKw)} kW continuous)`,
+            error: `Minimum power ${String(minPowerKw)} kW, with the DC minimums of the other stations under it, exceeds ${problem.nodeName} (${String(capacityKw)} kW continuous)`,
             code: 'LOAD_MIN_POWER_EXCEEDS_CAPACITY',
             details: {
-              minPowerKw: body.loadMinPowerKw,
+              minPowerKw,
               nodeName: problem.nodeName,
               nodeType: problem.nodeType,
               capacityKw,
@@ -504,7 +548,7 @@ export function loadManagementStationRoutes(app: FastifyInstance): void {
       const [updated] = await db
         .update(chargingStations)
         .set({
-          loadMinPowerKw: body.loadMinPowerKw != null ? String(body.loadMinPowerKw) : null,
+          loadMinPowerKw: minPowerKw != null ? String(minPowerKw) : null,
           updatedAt: new Date(),
         })
         .where(and(eq(chargingStations.id, stationId), eq(chargingStations.siteId, id)))

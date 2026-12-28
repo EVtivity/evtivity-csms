@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { stateText } from '@/lib/state-text';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
@@ -55,18 +56,6 @@ interface DriverReservation {
   cancellationFeeCents: number;
 }
 
-const STATUS_VARIANT: Record<
-  string,
-  'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning'
-> = {
-  scheduled: 'outline',
-  active: 'warning',
-  in_use: 'success',
-  used: 'success',
-  cancelled: 'secondary',
-  expired: 'destructive',
-};
-
 interface Props {
   driverId: string;
   timezone: string;
@@ -90,7 +79,12 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
     ...listSort.params,
   });
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...driverReservationsKey(driverId), page, limit, listSort.params],
     queryFn: () =>
       api.get<{ data: DriverReservation[]; total: number }>(
@@ -181,7 +175,7 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={STATUS_VARIANT[r.status] ?? 'outline'}>
+                  <Badge variant={operatorTone('reservation', r.status)}>
                     {stateText(t, r.status)}
                   </Badge>
                 </TableCell>

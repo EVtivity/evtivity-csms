@@ -137,14 +137,8 @@ describe('SecurityMfaSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
     await waitFor(() => {
       expect(putMock).toHaveBeenCalledWith('/v1/security/mfa', {
-        emailEnabled: true,
-        totpEnabled: true,
-        smsEnabled: false,
         required: 'roles',
         requiredRoles: ['admin'],
-        webauthnEnabled: true,
-        passkeyLoginEnabled: false,
-        requireDrivers: false,
       });
     });
   });
@@ -187,15 +181,7 @@ describe('SecurityMfaSettings', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
     await waitFor(() => {
-      expect(putMock).toHaveBeenCalledWith('/v1/security/mfa', {
-        emailEnabled: true,
-        totpEnabled: true,
-        smsEnabled: false,
-        required: 'all',
-        webauthnEnabled: true,
-        passkeyLoginEnabled: false,
-        requireDrivers: false,
-      });
+      expect(putMock).toHaveBeenCalledWith('/v1/security/mfa', { required: 'all' });
     });
   });
 
@@ -235,13 +221,7 @@ describe('SecurityMfaSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
     await waitFor(() => {
       expect(putMock).toHaveBeenCalledWith('/v1/security/mfa', {
-        emailEnabled: true,
-        totpEnabled: true,
-        smsEnabled: false,
-        required: 'off',
-        webauthnEnabled: true,
         passkeyLoginEnabled: true,
-        requireDrivers: false,
       });
     });
   });

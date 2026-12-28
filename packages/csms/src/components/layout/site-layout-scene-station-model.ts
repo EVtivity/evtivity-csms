@@ -227,11 +227,13 @@ export function installStationModel(scn: StationModelCtx): void {
     // The logo on the back of a dispenser or pedestal; none on a wall box; the large models
     // carry theirs on their cabinet.
     if (!wall && large == null && !hasOwnBody(s.style)) {
-      g.add(
-        sockets != null
-          ? scn.logoPanel('ac_socket', palette)
-          : scn.logoPanel(dc ? 'dc' : 'ac', palette),
-      );
+      const satellites = dc ? (s.dispensers ?? []) : [];
+      if (satellites.length > 0) {
+        // A split system: on the back of each slim satellite.
+        for (const x of satellites) g.add(scn.logoPanel('satellite', palette, { x, z: 0 }));
+      } else {
+        g.add(scn.logoPanel(sockets != null ? 'ac_socket' : dc ? 'dc' : 'ac', palette));
+      }
     }
     // A split system's readers: on the front of the satellite of their EVSE, below its screen (`satelliteReaderMount`).
     const dispensers = s.dispensers;

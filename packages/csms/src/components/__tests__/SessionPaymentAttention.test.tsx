@@ -58,6 +58,7 @@ const HOLD: PaymentRecord = {
   preAuthAmountCents: 5000,
   capturedAmountCents: null,
   refundedAmountCents: 0,
+  refundableCents: 0,
   failureReason: null,
 };
 const attention = (over: Partial<PaymentAttention>): PaymentAttention => ({

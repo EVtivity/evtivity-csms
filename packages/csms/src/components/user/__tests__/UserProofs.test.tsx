@@ -98,6 +98,7 @@ describe('UserPermissionsTab fresh proof', () => {
     await waitFor(() => {
       expect(api.put).toHaveBeenCalledWith('/v1/users/usr_1/permissions', {
         permissions: ['stations:read', 'sites:read', 'payments:write'],
+        base: { permissions: ['stations:read', 'sites:read'] },
         proof: { kind: 'password', password: 'secret' },
       });
     });
@@ -110,6 +111,7 @@ describe('UserPermissionsTab fresh proof', () => {
     await waitFor(() => {
       expect(api.put).toHaveBeenCalledWith('/v1/users/usr_1/permissions', {
         permissions: ['stations:read'],
+        base: { permissions: ['stations:read', 'sites:read'] },
       });
     });
     expect(screen.queryByText('give-proof')).toBeNull();

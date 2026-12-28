@@ -49,7 +49,7 @@ function groupedTerms(
     else group.count += 1;
   }
   return [...groups.entries()].map(([value, g]) =>
-    g.count > 1 ? `${countLabel(g.count)} x ${value}` : `${g.name} ${value}`,
+    g.count > 1 ? `${countLabel(g.count)} × ${value}` : `${g.name} ${value}`,
   );
 }
 

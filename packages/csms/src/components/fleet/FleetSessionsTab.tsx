@@ -83,7 +83,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
     );
   };
   const filterParams: Record<string, string> = {
-    ...range.apiParams,
+    ...range.dayParams,
     ...(memberId != null ? { driverId: memberId } : {}),
     ...(cardId != null ? { tokenId: cardId } : {}),
   };
@@ -106,7 +106,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
   const {
     data: response,
     isLoading,
-    isError,
+    isLoadingError: isError,
     refetch,
   } = useQuery({
     queryKey: [...fleetSessionsKey(fleetId), page, limit, listSort.params, filterParams],

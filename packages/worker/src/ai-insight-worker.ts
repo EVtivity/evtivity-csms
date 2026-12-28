@@ -16,6 +16,7 @@
  * `unavailable` (no `active` row from a failed job).
  */
 
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 import { Worker, type ConnectionOptions, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
 import { createLogger, type PubSubClient } from '@evtivity/lib';
@@ -50,7 +51,7 @@ const requestSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('translate'),
     insightId: z.string().min(1).max(64),
-    language: z.enum(['en', 'de', 'es', 'zh', 'zh-TW']),
+    language: z.enum(UI_LANGUAGES),
     attempt: z.number().int().nonnegative(),
   }),
 ]);

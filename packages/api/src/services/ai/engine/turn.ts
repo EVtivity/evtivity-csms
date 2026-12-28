@@ -45,6 +45,7 @@ import type { AiCatalogTool } from '../tools/catalog-types.js';
 import { surfaceOffers, toolPolicy } from '../tools/policy.js';
 import { redactToolValue } from '@evtivity/ai/redact';
 import { confirmationArguments } from './confirm-args.js';
+import { IMPACT_ARGUMENT, proposedMaintenanceImpact } from './maintenance-impact.js';
 import { checkOcppCommandVersion } from '../tools/ocpp-command-check.js';
 import { createAdapterFor } from './providers.js';
 import { buildSystemBlocks } from './prompt.js';
@@ -212,7 +213,15 @@ function hooksFor(
         userId: ctx.userId,
         via: { channel: 'chat', conversationId: conversation.id, toolCallId: toolCallRowId },
       }),
-    async createPendingAction({ toolCallRowId, toolMessageId, call, entry, args }) {
+    async createPendingAction({ toolCallRowId, toolMessageId, call, entry, args: proposed }) {
+      // Counted here, never by the model: the card shows it and the confirmed write checks it.
+      const impact = await proposedMaintenanceImpact(
+        ctx.app,
+        ctx.authorization,
+        entry.tool.operationId,
+        proposed,
+      );
+      const args = impact == null ? proposed : { ...proposed, [IMPACT_ARGUMENT]: impact };
       const created = await createPendingAction({
         conversationId: conversation.id,
         toolCallRowId,
@@ -472,9 +481,20 @@ async function recheckConfirmedWrite(
       },
     };
   }
-  const prepared = prepareToolCall(createToolset([entry]), tool.name, args);
+  // The server added the impact when the write was proposed. The tool does not know the
+  // argument, so it goes around the checks of what a model may send.
+  const { [IMPACT_ARGUMENT]: impact, ...proposed } = args;
+  const prepared = prepareToolCall(createToolset([entry]), tool.name, proposed);
   if (!prepared.ok) return { ok: false, refusal: prepared.refusal };
-  return { ok: true, entry: prepared.entry, args: prepared.args };
+  if (impact === undefined) return { ok: true, entry: prepared.entry, args: prepared.args };
+  return {
+    ok: true,
+    entry: {
+      ...prepared.entry,
+      tool: { ...tool, bodyParams: [...tool.bodyParams, IMPACT_ARGUMENT] },
+    },
+    args: { ...prepared.args, [IMPACT_ARGUMENT]: impact },
+  };
 }
 
 /** The rest of a decision turn: the model answers with the outcome in its history. */

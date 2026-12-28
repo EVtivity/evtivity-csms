@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useCallback, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ import { ExportButton } from '@/components/export-button';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
 import { paymentMethodLabel } from '@/components/invoices/payment-labels';
-import { INVOICE_STATUS_VARIANT, type DriverInvoice } from '@/components/driver/DriverInvoicesTab';
+import { type DriverInvoice } from '@/components/driver/DriverInvoicesTab';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -424,7 +425,7 @@ export function Invoices(): React.JSX.Element {
                           : t('common.na')}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
+                        <Badge variant={operatorTone('invoice', row.status)}>
                           {t(`invoices.status.${row.status}`)}
                         </Badge>
                       </TableCell>

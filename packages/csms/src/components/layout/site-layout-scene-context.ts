@@ -46,7 +46,7 @@ import {
   type Palette,
   type Point3Tuple,
   type SceneCallbacks,
-  type SceneCameraView,
+  type SceneOptions,
   type SceneLayout,
   type SceneStation,
   type SceneTheme,
@@ -73,7 +73,7 @@ export interface SceneCtx {
     m: StationMaterials,
   ) => { top: number; labelZ: number; glow: StationObject['glow'] } | null;
   container: HTMLElement;
-  options: { reducedMotion: boolean; view?: SceneCameraView };
+  options: SceneOptions;
   callbacks: SceneCallbacks;
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -357,6 +357,7 @@ export interface SceneCtx {
     kind: LinkKind,
     id: string,
     flowId: string,
+    still?: boolean,
   ) => THREE.Group;
   styleLink: (entry: LinkMeshes, flow: number | null) => void;
   rebuild: () => void;
@@ -417,7 +418,7 @@ export interface SceneCtx {
   canvas: HTMLCanvasElement;
   onDoubleClick: (e: MouseEvent) => void;
   onPointerDown: (e: PointerEvent) => void;
-  onPointerLeave: () => void;
+  onPointerLeave: (e: PointerEvent) => void;
   onPointerMove: (e: PointerEvent) => void;
   onPointerUp: (e: PointerEvent) => void;
 }

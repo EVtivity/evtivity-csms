@@ -9,6 +9,7 @@
 // `inMaintenance` does. Both read the stations of the one site the route
 // already scoped to the caller.
 
+import { STARTED_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { and, asc, gt, inArray, lte, or, eq, sql } from 'drizzle-orm';
 import { db, maintenanceEvents, reservations } from '@evtivity/database';
 
@@ -43,7 +44,7 @@ export async function readLayoutReservations(
         inArray(reservations.stationId, [...stationIds]),
         gt(reservations.expiresAt, sql`now()`),
         or(
-          inArray(reservations.status, ['active', 'in_use']),
+          inArray(reservations.status, [...STARTED_RESERVATION_STATUSES]),
           and(eq(reservations.status, 'scheduled'), lte(reservations.startsAt, sql`now()`)),
         ),
       ),

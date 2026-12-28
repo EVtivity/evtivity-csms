@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { optionalEmailError } from '@/lib/field-checks';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -40,8 +41,6 @@ interface StartPaymentReply {
 
 /** The terminal still asks for the credit card. */
 const WAITING_STATES: ReadonlySet<string> = new Set(['requested', 'presenting']);
-
-const EMAIL = /^\S+@\S+\.\S+$/;
 
 /** The translated message of an API error code, or the code itself when unknown. */
 function errorCodeText(t: TFunction, code: string): string {
@@ -84,7 +83,8 @@ export function TerminalTestPaymentPanel({
     });
     if (amountError != null) errors.amount = amountError;
   }
-  if (email.trim() !== '' && !EMAIL.test(email.trim())) errors.email = t('validation.email');
+  const emailError = optionalEmailError(t, email);
+  if (emailError != null) errors.email = emailError;
   const shown = hasSubmitted ? errors : {};
 
   const blocked =

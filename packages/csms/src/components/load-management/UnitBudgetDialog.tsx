@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { hasAtMostDecimals } from '@evtivity/lib/connector-power';
@@ -20,6 +21,7 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { RemoveButton } from '@/components/remove-button';
+import { useSavedToast } from '@/components/saved-message';
 import { api } from '@/lib/api';
 import { FieldLabel } from './FieldHint';
 import { getErrorMessage } from '@/lib/error-message';
@@ -42,6 +44,28 @@ const POWER_MAX_KW = 5000;
 
 type BudgetKind = 'ac' | 'dc';
 
+/** The fields as typed. */
+interface UnitBudgetValues {
+  kind: BudgetKind;
+  current: string;
+  phases: string;
+  power: string;
+  continuousPercent: string;
+}
+
+/** The limit of a box of one kind, as the route takes it. Null phases: those of the circuit. */
+function budgetBody(kind: BudgetKind, form: UnitBudgetValues) {
+  const continuousLoadPercent = continuousLoadValue(form.continuousPercent);
+  return kind === 'ac'
+    ? {
+        kind,
+        maxCurrentA: Number(form.current),
+        phases: form.phases === '' ? null : Number(form.phases),
+        continuousLoadPercent,
+      }
+    : { kind, maxPowerKw: Number(form.power), phases: undefined, continuousLoadPercent };
+}
+
 /** Sets or removes the budget of one Station Unit (`PUT`, `DELETE .../units/:unitId/load-budget`). */
 export function UnitBudgetDialog({
   siteId,
@@ -61,35 +85,40 @@ export function UnitBudgetDialog({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const savedToast = useSavedToast();
   const fixedKind: BudgetKind | null =
     unit.chargingKind === 'ac' || unit.chargingKind === 'dc' ? unit.chargingKind : null;
   // The connectors decide: a box whose AC budget is older than its DC connectors gets a DC one.
-  const initialKind: BudgetKind = fixedKind ?? unit.budget?.kind ?? 'ac';
-  const [kind, setKind] = useState<BudgetKind>(initialKind);
-  const [current, setCurrent] = useState(
-    unit.budget?.maxCurrentA != null ? String(unit.budget.maxCurrentA) : '',
+  // The tab reads its records again every 5 seconds: an edited field stays.
+  const text = (value: number | null | undefined): string => (value == null ? '' : String(value));
+  const [form, setForm, , base] = useLoadedValues<UnitBudgetValues>(
+    {
+      kind: unit.budget?.kind ?? 'ac',
+      current: text(unit.budget?.maxCurrentA),
+      phases: text(unit.budget?.phases),
+      power: text(unit.budget?.maxPowerKw),
+      continuousPercent: continuousLoadInput(unit.budget),
+    },
+    undefined,
+    { recordId: open ? unit.unitId : 'closed' },
   );
-  const [phases, setPhases] = useState(
-    unit.budget?.phases != null ? String(unit.budget.phases) : '',
-  );
-  const [power, setPower] = useState(
-    unit.budget?.maxPowerKw != null ? String(unit.budget.maxPowerKw) : '',
-  );
-  const [continuousPercent, setContinuousPercent] = useState(continuousLoadInput(unit.budget));
+  const { current, phases, power, continuousPercent } = form;
+  const kind = fixedKind ?? form.kind;
+  const set = fieldSetter(setForm);
+  const setPickedKind = set('kind');
+  const setCurrent = set('current');
+  const setPhases = set('phases');
+  const setPower = set('power');
+  const setContinuousPercent = set('continuousPercent');
   const defaultPercent = useSiteContinuousLoadDefault(siteId);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [percentError, setPercentError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setKind(initialKind);
-    setContinuousPercent(continuousLoadInput(unit.budget));
     setPercentError(null);
-    setCurrent(unit.budget?.maxCurrentA != null ? String(unit.budget.maxCurrentA) : '');
-    setPhases(unit.budget?.phases != null ? String(unit.budget.phases) : '');
-    setPower(unit.budget?.maxPowerKw != null ? String(unit.budget.maxPowerKw) : '');
     setFieldError(null);
-  }, [open, unit, initialKind]);
+  }, [open, unit.unitId]);
 
   const url = `/v1/sites/${siteId}/stations/${stationId}/units/${unit.unitId}/load-budget`;
   function done(): void {
@@ -98,7 +127,10 @@ export function UnitBudgetDialog({
   }
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.put(url, body),
-    onSuccess: done,
+    onSuccess: () => {
+      savedToast();
+      done();
+    },
   });
   const remove = useMutation({
     mutationFn: () => api.delete(url),
@@ -113,7 +145,14 @@ export function UnitBudgetDialog({
     const percentProblem = continuousLoadError(continuousPercent, t);
     setPercentError(percentProblem);
     if (percentProblem != null) return;
-    const continuousLoadPercent = continuousLoadValue(continuousPercent);
+    // A new limit, or one of the other kind, goes as a whole (without phases
+    // the circuit decides). A stored one gets the edited fields only, so what
+    // another person changed stays.
+    const { phases: wiredPhases, ...rest } = budgetBody(kind, form);
+    const body =
+      unit.budget?.kind === kind
+        ? changedFields(budgetBody(kind, form), budgetBody(kind, base))
+        : { ...rest, ...(wiredPhases != null ? { phases: wiredPhases } : {}) };
     if (kind === 'ac') {
       const amps = Number(current);
       if (
@@ -130,12 +169,7 @@ export function UnitBudgetDialog({
         setFieldError(t('loadManagement.unitBudgetPhasesRequired'));
         return;
       }
-      save.mutate({
-        kind: 'ac',
-        maxCurrentA: amps,
-        ...(phases !== '' ? { phases: Number(phases) } : {}),
-        continuousLoadPercent,
-      });
+      save.mutate(body);
       return;
     }
     const kw = Number(power);
@@ -149,7 +183,7 @@ export function UnitBudgetDialog({
       setFieldError(t('loadManagement.unitBudgetPowerRange'));
       return;
     }
-    save.mutate({ kind: 'dc', maxPowerKw: kw, continuousLoadPercent });
+    save.mutate(body);
   }
 
   const serverError = save.error ?? remove.error;
@@ -168,7 +202,13 @@ export function UnitBudgetDialog({
       <DialogContent className="max-w-md" scrollable>
         <DialogHeader>
           <DialogTitle>{t('loadManagement.unitBudgetTitle', { unit: unit.name })}</DialogTitle>
-          <DialogDescription>{t('loadManagement.unitBudgetDescription')}</DialogDescription>
+          <DialogDescription>
+            {t(
+              kind === 'dc'
+                ? 'loadManagement.unitBudgetDescriptionPower'
+                : 'loadManagement.unitBudgetDescription',
+            )}
+          </DialogDescription>
         </DialogHeader>
         <DialogForm
           onSubmit={(e) => {
@@ -183,7 +223,7 @@ export function UnitBudgetDialog({
                 value={kind}
                 disabled={fixedKind != null}
                 onChange={(e) => {
-                  setKind(e.target.value === 'dc' ? 'dc' : 'ac');
+                  setPickedKind(e.target.value === 'dc' ? 'dc' : 'ac');
                   setFieldError(null);
                 }}
               >
@@ -275,7 +315,11 @@ export function UnitBudgetDialog({
               <div className="sm:mr-auto [&>button]:w-full sm:[&>button]:w-auto">
                 <RemoveButton
                   access="loadManagement:write"
-                  label={t('loadManagement.unitBudgetRemove')}
+                  label={t(
+                    unit.budget.kind === 'dc'
+                      ? 'loadManagement.unitBudgetRemovePower'
+                      : 'loadManagement.unitBudgetRemove',
+                  )}
                   disabled={remove.isPending || save.isPending}
                   onClick={() => {
                     remove.mutate();

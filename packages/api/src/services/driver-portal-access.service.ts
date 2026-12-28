@@ -63,7 +63,7 @@ export async function inviteDriverToPortal(
   if (driver == null) throw new AppError('Driver not found', 404, 'DRIVER_NOT_FOUND');
   if (!driver.isActive) throw new AppError('Driver is inactive', 409, 'DRIVER_INACTIVE');
   if (driver.email == null || driver.email === '') {
-    throw new AppError('Driver has no email address', 400, 'EMAIL_REQUIRED');
+    throw new AppError('Driver has no email address', 400, 'DRIVER_EMAIL_REQUIRED');
   }
   if (driver.passwordHash != null) {
     throw new AppError('Driver already has portal access', 409, 'PORTAL_ALREADY_ACTIVE');
@@ -77,7 +77,7 @@ export async function inviteDriverToPortal(
   const { raw, email } = await db.transaction(async (tx) => {
     const current = await lockDriverEmail(tx, driver.id);
     if (current?.email == null || current.email === '') {
-      throw new AppError('Driver has no email address', 400, 'EMAIL_REQUIRED');
+      throw new AppError('Driver has no email address', 400, 'DRIVER_EMAIL_REQUIRED');
     }
     const token = await storeDriverEmailLink(tx, {
       driverId: driver.id,

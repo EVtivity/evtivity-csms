@@ -33,6 +33,7 @@ const base: PaymentRecord = {
   preAuthAmountCents: 5000,
   capturedAmountCents: 3000,
   refundedAmountCents: 0,
+  refundableCents: 3000,
   failureReason: null,
 };
 
@@ -157,9 +158,10 @@ describe('SessionPaymentTab', () => {
     expect(notice.querySelector('a')?.getAttribute('href')).toBe('/invoices/inv_7');
   });
 
-  it('prefills the refund with what is left after pending refunds', () => {
+  it('prefills the refund with what the server says is left', () => {
     renderTab({
       ...base,
+      refundableCents: 2000,
       providerRefunds: [
         {
           refundId: 'R1',

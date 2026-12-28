@@ -1252,7 +1252,7 @@ describe('StationConnectivityTab', () => {
   });
 });
 
-describe('StationConnectivityTab SIM change (owner decision 2026-12-15)', () => {
+describe('StationConnectivityTab SIM change', () => {
   const OLD = {
     id: 1,
     simId: 'sim_old',

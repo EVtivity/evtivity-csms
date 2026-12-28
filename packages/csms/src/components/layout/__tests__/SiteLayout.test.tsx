@@ -60,6 +60,7 @@ vi.mock('@/lib/version', () => ({ APP_VERSION: '0.0.0-test' }));
 vi.mock('../SiteLayout3D', () => ({
   default: (props: {
     replaying?: boolean;
+    replayedAt?: string;
     stations: Array<{ status: string; isOnline: boolean }>;
     currentDrawKw: (id: string) => number | undefined;
     hierarchy: unknown[] | null;
@@ -74,6 +75,7 @@ vi.mock('../SiteLayout3D', () => ({
       <div
         data-testid="site-layout-3d"
         data-replaying={String(props.replaying === true)}
+        data-replayed-at={props.replayedAt ?? ''}
         data-statuses={props.stations.map((s) => `${s.status}:${String(s.isOnline)}`).join(',')}
         data-draw={String(props.currentDrawKw('sta_ac') ?? '')}
         data-panels={props.hierarchy == null ? 'none' : String(props.hierarchy.length)}
@@ -320,6 +322,19 @@ describe('SiteLayout designer view', () => {
     expect(screen.getByRole('button', { name: 'layoutDesigner.ribbon.editMode' })).toBeDefined();
   });
 
+  it('says what a saved depot gives up before its layout gets another type', async () => {
+    permissions.add('sites:write');
+    // The stored settings stay those of the first layout: a parking lot.
+    serve({ id: 'sit_1', name: 'Main', siteType: 'depot', layoutDesignType: 'depot' });
+    wrap();
+    await screen.findByTestId('site-layout-3d');
+    fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.ribbon.editMode' }));
+    const [siteType] = screen.getAllByRole('button', { name: 'layoutDesigner.ribbon.siteType' });
+    fireEvent.click(siteType as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'layoutDesigner.siteTypes.campus' }));
+    expect(await screen.findByText('layoutDesigner.confirm.typeDepot')).not.toBeNull();
+  });
+
   it('leads on from a site without stations: add one, or draw the layout first', async () => {
     permissions.add('stations:write');
     permissions.add('sites:write');
@@ -377,6 +392,7 @@ describe('SiteLayout designer view', () => {
     });
     const view = screen.getByTestId('site-layout-3d');
     expect(view.getAttribute('data-draw')).toBe('11');
+    expect(view.getAttribute('data-replayed-at')).toMatch(/T\d\d:03:00\.000Z$/);
     expect(view.getAttribute('data-live-ocpp')).toBe('');
     // A replay shows in View mode only: no Edit and no Save.
     expect(viewModeButton()).toBeNull();

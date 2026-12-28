@@ -49,6 +49,11 @@ export interface OcppCommand {
    * limit and wait behind every other queued command.
    */
   replaceKey?: string | undefined;
+  /**
+   * The command waited in the offline command queue. A station that has not booted yet
+   * answers it with SecurityError without running it: it goes back to the queue then.
+   */
+  fromQueue?: boolean | undefined;
 }
 
 /**
@@ -74,6 +79,7 @@ export async function publishOcppCommand(
       ...(command.replaceKey != null && command.replaceKey !== ''
         ? { replaceKey: command.replaceKey }
         : {}),
+      ...(command.fromQueue === true ? { fromQueue: true } : {}),
     }),
   );
   return commandId;

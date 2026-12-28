@@ -1,8 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { API_BASE_URL } from './config';
-import { refusedWrite, writeHeaders } from './api';
+import { downloadApiFile } from './download-file';
 
 export const ACCOUNT_DELETION_KEY = ['portal-account-deletion'] as const;
 
@@ -24,20 +23,12 @@ export interface AccountDeletionStatus {
 
 /**
  * Downloads POST /v1/portal/driver/account/export as a JSON file, the bytes
- * as the API sent them (`fetch` with the session cookie and `writeHeaders`:
- * the JSON client parses the body). The API refuses a cookie GET of the export.
+ * as the API sent them. The API refuses a cookie GET of the export.
  */
 export async function downloadAccountData(): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/v1/portal/driver/account/export`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: writeHeaders(),
-  });
-  if (!res.ok) throw await refusedWrite(res);
-  const blob = await res.blob();
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `driver-data-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  await downloadApiFile(
+    '/v1/portal/driver/account/export',
+    `driver-data-${new Date().toISOString().slice(0, 10)}.json`,
+    { method: 'POST' },
+  );
 }

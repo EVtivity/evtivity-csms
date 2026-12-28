@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -20,17 +20,13 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
-vi.mock('@/lib/api', () => ({
-  api: { get: getMock, post: postMock, put: putMock, patch: vi.fn(), delete: vi.fn() },
-  ApiError: class ApiError extends Error {
-    constructor(
-      public status: number,
-      public body: unknown,
-    ) {
-      super(`API error ${String(status)}`);
-    }
-  },
-}));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return {
+    ...actual,
+    api: { get: getMock, post: postMock, put: putMock, patch: vi.fn(), delete: vi.fn() },
+  };
+});
 
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -55,7 +51,9 @@ vi.mock('@/lib/webgl', () => ({ webglAvailable: () => true }));
 // The designer has its own tests; the Layout tab decides who may edit.
 vi.mock('@/components/layout/designer/DesignerEditor', () => ({
   DesignerEditor: (props: { canEdit?: boolean }) => (
-    <div data-testid="designer" data-can-edit={String(props.canEdit === true)} />
+    <div data-testid="designer" data-can-edit={String(props.canEdit === true)}>
+      <input aria-label="drawing" />
+    </div>
   ),
 }));
 
@@ -64,13 +62,14 @@ import { SiteFreeVendTab } from '../site/SiteFreeVendTab';
 import { SiteElectricityRatesTab } from '../SiteElectricityRatesTab';
 import { SiteLayout } from '../layout/SiteLayout';
 
-function wrap(node: React.ReactNode): void {
+function wrap(node: React.ReactNode): QueryClient {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>{node}</MemoryRouter>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 const FREE_VEND_SITE = {
@@ -295,5 +294,21 @@ describe('SiteLayout', () => {
     permissions.add('sites:write');
     wrap(<SiteLayout siteId="sit_1" />);
     expect((await screen.findByTestId('designer')).getAttribute('data-can-edit')).toBe('true');
+  });
+
+  it('keeps the open drawing when a refresh of the site fails', async () => {
+    permissions.add('sites:write');
+    const client = wrap(<SiteLayout siteId="sit_1" />);
+    await screen.findByTestId('designer');
+    fireEvent.change(screen.getByLabelText('drawing'), { target: { value: 'not saved' } });
+    getMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await act(async () => {
+      await client.invalidateQueries();
+      // The queries tell the page in a timer of their own, set before this one.
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(client.getQueryState(['sites', 'sit_1'])?.status).toBe('error');
+    expect(screen.queryByTestId('error-state')).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('drawing').value).toBe('not saved');
   });
 });

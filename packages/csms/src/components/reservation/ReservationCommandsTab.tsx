@@ -25,7 +25,12 @@ export function ReservationCommandsTab({
   const { t } = useTranslation();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['reservations', reservationId, 'commands', page, limit],
     queryFn: () =>
       api.get<OcppCommandsResponse>(

@@ -1,6 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  RFID_CARD_NUMBER_MAX,
+  RFID_CARD_NUMBER_MIN,
+  RFID_CARD_NUMBER_PATTERN,
+} from '@evtivity/lib/rfid-card-number';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { eq, desc, and } from 'drizzle-orm';
@@ -68,13 +73,13 @@ const labelSchema = tokenLabelSchema('Free-text label of the card, e.g. "Company
 const createTokenBody = z.object({
   idToken: z
     .string()
-    .min(4)
-    .max(64)
-    .regex(/^[a-zA-Z0-9-]+$/, 'Must be alphanumeric (dashes allowed)')
+    .min(RFID_CARD_NUMBER_MIN)
+    .max(RFID_CARD_NUMBER_MAX)
+    .regex(RFID_CARD_NUMBER_PATTERN, 'Must be alphanumeric (dashes allowed)')
     // A MAC address (12 hex digits) or VIN shape is a vehicle id, never a card
     // UID: such a card would take the car's 1.6 Autocharge starts.
     .refine((v) => !isVehicleShapedTokenValue(v), {
-      error: 'A vehicle id is added on the Vehicles page, not as a card',
+      error: 'This is the ID of a vehicle, not the number of an RFID card',
     })
     .describe(
       'RFID card identifier. A value with a MAC address (12 hex digits) or VIN (17 characters) shape answers 400',
@@ -272,21 +277,21 @@ export function portalTokenRoutes(app: FastifyInstance): void {
         // driver nothing about other drivers' cards.
         if (err instanceof tokenService.PncContractTokenError) {
           await reply.status(403).send({
-            error: 'This card was deactivated by the operator',
+            error: 'This RFID card was deactivated by the operator',
             code: 'TOKEN_BLOCKED_BY_OPERATOR',
           });
           return;
         }
         if (err instanceof tokenService.TokenReactivationBlockedError) {
           await reply.status(403).send({
-            error: 'This card was deactivated by the operator',
+            error: 'This RFID card was deactivated by the operator',
             code: 'TOKEN_BLOCKED_BY_OPERATOR',
           });
           return;
         }
         if (err instanceof tokenService.VehicleShapedCardError) {
           await reply.status(400).send({
-            error: 'A vehicle id is added on the Vehicles page, not as a card',
+            error: 'This is the ID of a vehicle, not the number of an RFID card',
             code: 'TOKEN_IS_VEHICLE_ID',
           });
           return;
@@ -391,14 +396,14 @@ export function portalTokenRoutes(app: FastifyInstance): void {
         }
         if (err instanceof tokenService.PncContractTokenError) {
           await reply.status(403).send({
-            error: 'This card was deactivated by the operator',
+            error: 'This RFID card was deactivated by the operator',
             code: 'TOKEN_BLOCKED_BY_OPERATOR',
           });
           return;
         }
         if (err instanceof tokenService.TokenReactivationBlockedError) {
           await reply.status(403).send({
-            error: 'This card was deactivated by the operator',
+            error: 'This RFID card was deactivated by the operator',
             code: 'TOKEN_BLOCKED_BY_OPERATOR',
           });
           return;

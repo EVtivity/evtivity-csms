@@ -223,6 +223,8 @@ export function buildCssConfigDefaults(input: CssConfigDefaultsInput): CssConfig
       false,
     ),
     t('TxCtrlr.EVConnectionTimeOut', '60', false),
+    // Required by OCPP 2.x; free vend sets it to EVConnected.
+    t('TxCtrlr.TxStartPoint', 'PowerPathClosed', false),
     t('TxCtrlr.StopTxOnInvalidId', 'true', false),
     t('TxCtrlr.MaxEnergyOnInvalidId', '0', false),
     t('TxCtrlr.StopTxOnEVSideDisconnect', 'true', false),

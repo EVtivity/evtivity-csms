@@ -28,6 +28,12 @@ function fleetCard(): SQL {
     WHERE sim_d.id = ${driverTokens.driverId} AND sim_d.simulator_only))`;
 }
 
+/** A token of a deactivated driver, which our own stations refuse (`token-usable.ts`). */
+function ofClosedAccount(): SQL {
+  return sql`EXISTS (SELECT 1 FROM drivers closed_d
+    WHERE closed_d.id = ${driverTokens.driverId} AND closed_d.is_active = false)`;
+}
+
 /** The OCPI Token type of a driver token type column, in SQL (same map as ocpiTokenTypeOf). */
 function ocpiTypeSql(column: AnyPgColumn): SQL {
   const cases = Object.entries(OCPI_TOKEN_TYPE_BY_DRIVER_TYPE).map(
@@ -88,7 +94,10 @@ export async function listEmspTokens(params: {
       idToken: driverTokens.idToken,
       tokenType: driverTokens.tokenType,
       // A fleet card never charges on a partner network: served as not valid.
-      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${fleetCard()})`.as('is_active'),
+      isActive:
+        sql<boolean>`(${driverTokens.isActive} AND NOT ${fleetCard()} AND NOT ${ofClosedAccount()})`.as(
+          'is_active',
+        ),
       expiresAt: driverTokens.expiresAt,
       revokedAt: driverTokens.revokedAt,
       updatedAt: driverTokens.updatedAt,
@@ -144,7 +153,7 @@ export async function loadEmspTokens(tokenIds: readonly string[]): Promise<EmspT
     .select({
       idToken: driverTokens.idToken,
       tokenType: driverTokens.tokenType,
-      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${fleetCard()})`,
+      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${fleetCard()} AND NOT ${ofClosedAccount()})`,
       expiresAt: driverTokens.expiresAt,
       revokedAt: driverTokens.revokedAt,
       updatedAt: driverTokens.updatedAt,

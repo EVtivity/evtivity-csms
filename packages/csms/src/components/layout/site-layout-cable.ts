@@ -7,11 +7,8 @@
 // the CSMS charging
 // state color, so the flow matches the station marker and the legend.
 
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { ENERGY_STATUSES, STATUS_COLORS, isStatusIn } from '@evtivity/lib/charger-status';
 import { INLET, inletDoorBounds } from './site-layout-vehicle-inlet';
-
-/** Connector statuses where energy flows through the cable. */
-const FLOWING_STATUSES: ReadonlySet<string> = new Set(['charging', 'discharging']);
 
 /**
  * The flowing light on a charging cable (clearly
@@ -22,7 +19,7 @@ const FLOWING_STATUSES: ReadonlySet<string> = new Set(['charging', 'discharging'
  * at 20 m; the halo is 50 mm.
  */
 export const CHARGE_FLOW = {
-  color: STATUS_COLORS.charging ?? '#22c55e',
+  color: STATUS_COLORS.charging,
   /** The core's color: the charging green lightened (Tailwind green 300). */
   coreColor: '#86efac',
   /** Meters a pulse travels per second toward the vehicle. */
@@ -70,7 +67,7 @@ export const CHARGE_FLOW_STOPS: ReadonlyArray<readonly [number, number]> = [
  * charging state shows none.
  */
 export function connectorFlows(status: string | null | undefined): boolean {
-  return status != null && FLOWING_STATUSES.has(status);
+  return status != null && isStatusIn(ENERGY_STATUSES, status);
 }
 
 /** Whether any connector of an EVSE delivers energy now. */

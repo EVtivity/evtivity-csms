@@ -7,12 +7,14 @@
 // it asks to. In the phone layout's More Tools sheet (`RibbonCompact`) the
 // same group renders as a section that opens under its name.
 
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DisclosureButton } from '@/components/ui/disclosure-button';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { cn } from '@/lib/utils';
+import { freeBoxRound } from './use-free-area';
+import { useMenuDismiss } from './use-menu-dismiss';
 import { ON_CLASS, ToolCaptions } from './ToolButton';
 
 /**
@@ -99,22 +101,25 @@ function RibbonBarGroup({
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && ref.current?.contains(e.target) === true) return;
-      setOpen(false);
+  // The menu ends over the bars at the bottom of the stage, and scrolls.
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [maxHeight, setMaxHeight] = useState<number>();
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!open || el == null) return undefined;
+    const measure = () => {
+      const now = freeBoxRound(el);
+      if (now != null) setMaxHeight(Math.max(0, now.bottom - el.getBoundingClientRect().top));
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
+    measure();
+    window.addEventListener('resize', measure);
     return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', measure);
     };
   }, [open]);
+  useMenuDismiss(open, ref, () => {
+    setOpen(false);
+  });
   return (
     <div ref={ref} className="relative flex shrink-0 flex-col items-center px-1">
       {children != null && (
@@ -151,8 +156,11 @@ function RibbonBarGroup({
       {open && !bare && (
         <div
           id={menuId}
+          ref={menuRef}
+          data-designer-menu
+          style={{ maxHeight }}
           className={cn(
-            'absolute top-full left-0 z-20 mt-1 w-max max-w-sm min-w-56 rounded-lg border bg-card p-1 shadow-lg',
+            'absolute top-full left-0 z-20 mt-1 w-max max-w-sm min-w-56 overflow-y-auto rounded-lg border bg-card p-1 shadow-lg',
             menuClassName,
           )}
         >

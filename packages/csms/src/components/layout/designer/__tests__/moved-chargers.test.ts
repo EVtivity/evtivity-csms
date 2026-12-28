@@ -48,6 +48,7 @@ function editorOf(floor: DesignFloor, pick: DesignerPick, commitFloor: (f: Desig
     useCanvasEditing({
       api,
       floor,
+      siteType: 'parking_lot',
       chargers: new Map(),
       snapMode: 'off',
       labelText: 'Label',

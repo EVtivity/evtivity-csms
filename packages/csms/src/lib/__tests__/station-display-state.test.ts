@@ -7,12 +7,12 @@ import {
   connectorIconName,
   connectorStatusColor,
   evseDisplayState,
-  resolveCssColor,
   stationDisplayState,
   stationStateColor,
   stationStateLabelKey,
-} from '../station-display-state';
-import { STATUS_COLORS } from '../chart-theme';
+  STATUS_COLORS,
+} from '@evtivity/lib/charger-status';
+import { resolveCssColor } from '../css-color';
 
 const station = (
   overrides: Partial<Parameters<typeof stationDisplayState>[0]> = {},

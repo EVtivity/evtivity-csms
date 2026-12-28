@@ -59,6 +59,7 @@ import {
   STRIPE_WEBHOOK_API_VERSION,
   submitDriverMethodSetup,
   WebhookExistsError,
+  companyPreAuthAmountCents,
 } from '@evtivity/payments';
 import type {
   PaymentMethodDomainStatus,
@@ -131,7 +132,11 @@ const sitePaymentConfigItem = z
       .describe(
         'Site-level platform fee percentage override (numeric string, null = use global default)',
       ),
-    isEnabled: z.boolean().describe('Whether payments are enabled for this site'),
+    isEnabled: z
+      .boolean()
+      .describe(
+        'Whether the site uses its own payout account, hold and platform fee; false: the company payment settings apply',
+      ),
     payoutAccountStatus: z
       .enum(['onboarding', 'action_required', 'pending', 'active', 'disabled'])
       .nullable()
@@ -321,6 +326,7 @@ const paymentRecordItem = z
       .optional()
       .describe('When the pending operation was requested'),
     providerRefunds: providerRefundsSchema,
+    refundableCents: refundableCentsField,
     createdAt: z.coerce.date().describe('Timestamp when the payment record was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the payment record was last updated'),
   })
@@ -442,6 +448,7 @@ import {
   methodSetupSessionSchema,
   pendingOperationSchema,
   providerRefundsSchema,
+  refundableCentsField,
 } from '../lib/payment-provider-schemas.js';
 import {
   checkPaymentWebhookLookupUrl,
@@ -697,7 +704,7 @@ const upsertSitePaymentConfigBody = z.object({
     .max(PRE_AUTH_AMOUNT_MAX_CENTS)
     .optional()
     .describe(
-      'Pre-authorization hold amount in cents, 1 to 1,000,000 like the default hold. Omitted keeps the current amount (5000 on a new config)',
+      'Pre-authorization hold amount in cents, 1 to 1,000,000 like the default hold. Omitted keeps the current amount (the default hold of the company on a new config)',
     ),
   platformFeePercent: z
     .number()
@@ -712,7 +719,7 @@ const upsertSitePaymentConfigBody = z.object({
     .boolean()
     .optional()
     .describe(
-      'Whether payments are enabled for this site. Omitted keeps the current value (true on a new config)',
+      'Whether the site uses its own payment settings (payout account, hold and platform fee). False: the company payment settings apply, payments go to the platform account, and the values of the site are kept but not used. Omitted keeps the current value; the first save of a site sets it to true',
     ),
 });
 
@@ -1130,7 +1137,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Create or update payment configuration for a site',
         description:
-          'Saves the hold amount, platform fee override, enabled flag and connected account of the site (payoutAccountId). A body with the removed stripeConnectedAccountId is refused with 400 VALIDATION_ERROR. With payoutAccountId omitted the account and its open onboarding link are kept; null or empty clears the account. A changed connected account ID is read from Stripe at once (payoutAccountStatus in the response) and revokes the open onboarding link. A config with a connected account that is not active still saves, but holds at the site are refused (409 PAYOUT_ACCOUNT_NOT_READY on the operator pre-auth) until the account is active.',
+          'Saves the hold amount, platform fee override, connected account (payoutAccountId) and switch (isEnabled) of the site. The first save of a site turns its own payment settings on, unless the body has isEnabled false: from then on holds and charges at the site use them. While isEnabled is false the company payment settings apply, and the money goes to the platform account, also with a payoutAccountId stored. A body with the removed stripeConnectedAccountId is refused with 400 VALIDATION_ERROR. With payoutAccountId omitted the account and its open onboarding link are kept; null or empty clears the account. A changed connected account ID is read from Stripe at once (payoutAccountStatus in the response) and revokes the open onboarding link. A config with a connected account that is not active still saves, but holds at the site are refused (409 PAYOUT_ACCOUNT_NOT_READY on the operator pre-auth) until the account is active.',
         operationId: 'upsertSitePaymentConfig',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteIdParams),
@@ -1236,27 +1243,63 @@ export function paymentRoutes(app: FastifyInstance): void {
         return;
       }
 
-      if (existing != null) {
-        await db
-          .update(sitePaymentConfigs)
-          .set({
-            // Omitted fields keep their stored value (the enabled toggle
-            // sends only isEnabled); an explicit null fee clears the override.
-            ...(body.isEnabled !== undefined && { isEnabled: body.isEnabled }),
-            ...(body.preAuthAmountCents !== undefined && {
-              preAuthAmountCents: body.preAuthAmountCents,
-            }),
-            // A site-restricted save never writes the fee, even the value it
-            // checked above: an all-site change committed in between would
-            // otherwise be put back.
-            ...(siteIds == null &&
-              body.platformFeePercent !== undefined && {
-                platformFeePercent:
-                  body.platformFeePercent != null ? String(body.platformFeePercent) : null,
-              }),
-            updatedAt: new Date(),
-          })
-          .where(eq(sitePaymentConfigs.siteId, id));
+      // Only what was sent is written: a site-restricted save must not put back a value
+      // another user changed meanwhile.
+      const sent = {
+        // Omitted fields keep their stored value (the enabled toggle
+        // sends only isEnabled); an explicit null fee clears the override.
+        ...(body.isEnabled !== undefined && { isEnabled: body.isEnabled }),
+        ...(body.preAuthAmountCents !== undefined && {
+          preAuthAmountCents: body.preAuthAmountCents,
+        }),
+        // A site-restricted save never writes the fee, even the value it
+        // checked above: an all-site change committed in between would
+        // otherwise be put back.
+        ...(siteIds == null &&
+          body.platformFeePercent !== undefined && {
+            platformFeePercent:
+              body.platformFeePercent != null ? String(body.platformFeePercent) : null,
+          }),
+        updatedAt: new Date(),
+      };
+
+      let stored: typeof sitePaymentConfigs.$inferSelect | undefined = existing;
+      // A first save turns the site's own settings on: a payout account that waited for a second
+      // step would leave the money with the platform account.
+      let created: typeof sitePaymentConfigs.$inferSelect | undefined;
+      if (stored == null) {
+        try {
+          [created] = await db
+            .insert(sitePaymentConfigs)
+            .values({
+              siteId: id,
+              preAuthAmountCents: body.preAuthAmountCents ?? (await companyPreAuthAmountCents()),
+              platformFeePercent:
+                body.platformFeePercent != null ? String(body.platformFeePercent) : null,
+              isEnabled: body.isEnabled ?? true,
+            })
+            .onConflictDoNothing({ target: sitePaymentConfigs.siteId })
+            .returning();
+        } catch (err) {
+          // Pre-check is non-transactional, so the site can be deleted between
+          // the check and this INSERT. Map the FK violation back to 404.
+          if (pgErrorCode(err) === PG_FOREIGN_KEY_VIOLATION) {
+            await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
+            return;
+          }
+          throw err;
+        }
+        // Another first save got there meanwhile: this one adds what it sent to that row.
+        if (created == null) {
+          [stored] = await db
+            .select()
+            .from(sitePaymentConfigs)
+            .where(eq(sitePaymentConfigs.siteId, id));
+        }
+      }
+
+      if (created == null) {
+        await db.update(sitePaymentConfigs).set(sent).where(eq(sitePaymentConfigs.siteId, id));
         if (accountId !== undefined) {
           await applyPayoutAccountId(request, id, normalizedAccountId(accountId));
         }
@@ -1265,31 +1308,10 @@ export function paymentRoutes(app: FastifyInstance): void {
           .select()
           .from(sitePaymentConfigs)
           .where(eq(sitePaymentConfigs.siteId, id));
-        await writeSitePaymentConfigAudit(request, id, existing, updated);
+        await writeSitePaymentConfigAudit(request, id, stored, updated);
         return { ...updated, ...(await holdFeeCheck(id, updated?.preAuthAmountCents ?? 0)) };
       }
 
-      let created;
-      try {
-        [created] = await db
-          .insert(sitePaymentConfigs)
-          .values({
-            siteId: id,
-            preAuthAmountCents: body.preAuthAmountCents ?? 5000,
-            platformFeePercent:
-              body.platformFeePercent != null ? String(body.platformFeePercent) : null,
-            isEnabled: body.isEnabled ?? true,
-          })
-          .returning();
-      } catch (err) {
-        // Pre-check is non-transactional, so the site can be deleted between
-        // the check and this INSERT. Map the FK violation back to 404.
-        if (pgErrorCode(err) === PG_FOREIGN_KEY_VIOLATION) {
-          await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
-          return;
-        }
-        throw err;
-      }
       const newAccountId = normalizedAccountId(accountId);
       if (newAccountId != null) {
         await applyPayoutAccountId(request, id, newAccountId);

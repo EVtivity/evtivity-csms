@@ -11,13 +11,20 @@ import {
   LAYOUT_GRID_LIMITS as L,
   LAYOUT_FACINGS,
   layoutCapacity,
+  layoutHolds,
+  stationSpotsNeeded,
   type ChargerMounting,
   type ChargerPlacement,
   type LayoutFacing,
+  type LayoutStationKind,
   type SiteLayoutSettings,
   type SiteType,
 } from '@evtivity/lib/site-layout';
-import type { DesignSettings } from '@evtivity/lib/site-layout-design';
+import {
+  storedTypeOf,
+  type DesignerSiteType,
+  type DesignSettings,
+} from '@evtivity/lib/site-layout-design';
 
 export type CountField =
   | 'spotsPerRow'
@@ -37,6 +44,9 @@ export const COUNT_FIELDS: Record<SiteType, readonly CountField[]> = {
   custom: [],
 };
 
+/** The site types whose two counts share the chargers: one alone does not say how they are split. */
+const PAIRED_COUNTS = [COUNT_FIELDS.curbside, COUNT_FIELDS.depot];
+
 /** The site types whose lot or yard turns (the facing). */
 export const TURNING_TYPES: ReadonlySet<SiteType> = new Set(['parking_lot', 'depot']);
 
@@ -48,7 +58,7 @@ export type LayoutValueChange =
 
 export type LayoutValueRefusal =
   | { reason: 'range'; min: number; max: number }
-  | { reason: 'capacity'; spots: number; stations: number }
+  | { reason: 'capacity'; spots: number; stations: number; needed: number }
   | { reason: 'pairEmpty'; type: 'curbside' | 'depot' };
 
 export function countLimit(field: CountField): { min: number; max: number } {
@@ -70,14 +80,15 @@ export function nextFacing(facing: LayoutFacing): LayoutFacing {
 
 /**
  * Why `change` is refused on a site drawn as `type` with `current` settings,
- * or null. A change that shrinks the spots below `stations` is refused; one
- * that keeps or grows them is not, even on a layout already too small.
+ * or null. A change that leaves fewer spots than the site's stations need
+ * (`layoutHolds`: a charger for two spots needs both side by side) is refused;
+ * one that keeps or grows them is not, even on a layout already too small.
  */
 export function layoutValueRefusal(
   type: SiteType,
   current: SiteLayoutSettings,
   change: LayoutValueChange,
-  stations: number,
+  stations: ReadonlyArray<LayoutStationKind | undefined>,
 ): LayoutValueRefusal | null {
   if (change.field === 'facingDeg') return null;
   if (change.field !== 'chargerPlacement' && change.field !== 'mounting') {
@@ -94,16 +105,41 @@ export function layoutValueRefusal(
     return { reason: 'pairEmpty', type };
   }
   const spots = layoutCapacity(next);
-  if (spots < stations && spots < layoutCapacity({ ...current, siteType: type })) {
-    return { reason: 'capacity', spots, stations };
+  if (spots < layoutCapacity({ ...current, siteType: type })) {
+    const each = stationSpotsNeeded(stations, next);
+    if (!layoutHolds(next, each)) {
+      const needed = each.reduce((sum, n) => sum + n, 0);
+      return { reason: 'capacity', spots, stations: each.length, needed };
+    }
   }
   return null;
 }
 
-/** The design's layout values with one changed. */
+/**
+ * The design's layout values on another site type: each type keeps its own,
+ * except that a parking lot which goes gives Lot Edge up (`placement`: how it
+ * is drawn), so one drawn later starts with Islands.
+ */
+export function settingsForType(
+  design: DesignSettings | undefined,
+  from: DesignerSiteType,
+  to: DesignerSiteType,
+  placement: ChargerPlacement,
+): DesignSettings | undefined {
+  const leaves = storedTypeOf(from) === 'parking_lot' && storedTypeOf(to) !== 'parking_lot';
+  return leaves && placement === 'lot_edge' ? { ...design, chargerPlacement: 'islands' } : design;
+}
+
+/**
+ * The design's layout values with one changed. Both counts of a street or a
+ * depot are kept as `shown`, so a change of one side never moves the other.
+ */
 export function withLayoutValue(
   design: DesignSettings | undefined,
   change: LayoutValueChange,
+  shown: SiteLayoutSettings,
 ): DesignSettings {
-  return { ...design, [change.field]: change.value };
+  const pair = PAIRED_COUNTS.find((fields) => fields.some((f) => f === change.field)) ?? [];
+  const both = Object.fromEntries(pair.map((f) => [f, countOf(shown, f)]));
+  return { ...design, ...both, [change.field]: change.value };
 }

@@ -5,6 +5,12 @@
 // the query keys shared by the fleet Departures tab and the depot Fleet
 // Readiness tab.
 
+import {
+  DEPARTURE_CANCEL_REASONS,
+  DEPARTURE_SOURCES,
+  type DepartureCancelReason,
+  type DepartureSource,
+} from '@evtivity/lib/departure-values';
 import type { TFunction } from 'i18next';
 import type { BadgeProps } from '@/components/ui/badge';
 import { formatNumber } from '@/lib/formatting';
@@ -63,27 +69,12 @@ export const DEPARTURE_STATUS_FILTERS: readonly DepartureStatus[] = [
   'completed',
 ];
 
-/** Where a departure came from (`vehicle_departures.source`). */
-export type DepartureSource = 'manual' | 'schedule' | 'import' | 'vehicle' | 'depot_system';
-export const DEPARTURE_SOURCES: readonly DepartureSource[] = [
-  'manual',
-  'schedule',
-  'import',
-  'vehicle',
-  'depot_system',
-];
-
-/** Why a bus depot system cancelled a departure (null: a person cancelled it). */
-export type DepartureCancelReason =
-  | 'removed_by_depot_system'
-  | 'terminated_by_depot_system'
-  | 'superseded_by_depot_system';
-
-export const DEPARTURE_CANCEL_REASONS: readonly DepartureCancelReason[] = [
-  'removed_by_depot_system',
-  'terminated_by_depot_system',
-  'superseded_by_depot_system',
-];
+export {
+  DEPARTURE_CANCEL_REASONS,
+  DEPARTURE_SOURCES,
+  type DepartureCancelReason,
+  type DepartureSource,
+};
 
 export interface DepartureSchedule extends DepartureTargetFields {
   id: string;

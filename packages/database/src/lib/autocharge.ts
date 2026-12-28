@@ -8,44 +8,40 @@ import { db } from '../config.js';
 import { settings } from '../schema/settings.js';
 import { chargingStations, sites } from '../schema/assets.js';
 import { drivers, vehicles } from '../schema/drivers.js';
+import { StationSwitchCache } from './station-switch-cache.js';
 
 const logger = createLogger('autocharge');
 
 /** The company-wide switch; a site's `autocharge_enabled` overrides it when set. */
 export const AUTOCHARGE_ENABLED_KEY = 'autocharge.enabled';
 
-const TTL_MS = 60_000;
-
-let companyValue: boolean | undefined;
-let companyAt = 0;
-const stationCache = new Map<string, { value: boolean; expiresAt: number }>();
+const companyCache = new StationSwitchCache();
+const stationCache = new StationSwitchCache();
 
 /** Drop every cached value so the next read sees a just-saved setting or site. */
 export function clearAutochargeCache(): void {
-  companyValue = undefined;
-  companyAt = 0;
+  companyCache.clear();
   stationCache.clear();
 }
 
 /** The `autocharge.enabled` setting, cached 60 s. Off when unset or on error. */
 export async function isAutochargeEnabled(): Promise<boolean> {
-  const now = Date.now();
-  if (companyValue !== undefined && now - companyAt < TTL_MS) return companyValue;
-  try {
-    const [row] = await db
-      .select({ value: settings.value })
-      .from(settings)
-      .where(eq(settings.key, AUTOCHARGE_ENABLED_KEY));
-    companyValue = row?.value === true;
-    companyAt = now;
-    return companyValue;
-  } catch (err) {
-    logger.warn(
-      { err, key: AUTOCHARGE_ENABLED_KEY },
-      'isAutochargeEnabled failed, using the cached value or off',
-    );
-    return companyValue ?? false;
-  }
+  return companyCache.read(
+    AUTOCHARGE_ENABLED_KEY,
+    async () => {
+      const [row] = await db
+        .select({ value: settings.value })
+        .from(settings)
+        .where(eq(settings.key, AUTOCHARGE_ENABLED_KEY));
+      return row?.value === true;
+    },
+    (err) => {
+      logger.warn(
+        { err, key: AUTOCHARGE_ENABLED_KEY },
+        'isAutochargeEnabled failed, using the cached value or off',
+      );
+    },
+  );
 }
 
 /**
@@ -55,26 +51,24 @@ export async function isAutochargeEnabled(): Promise<boolean> {
  * value, else off: a vehicle never charges on an unknown setting.
  */
 export async function isAutochargeEnabledForStation(stationOcppId: string): Promise<boolean> {
-  const now = Date.now();
-  const cached = stationCache.get(stationOcppId);
-  if (cached != null && cached.expiresAt > now) return cached.value;
-  try {
-    const [row] = await db
-      .select({ siteValue: sites.autochargeEnabled })
-      .from(chargingStations)
-      .leftJoin(sites, eq(chargingStations.siteId, sites.id))
-      .where(eq(chargingStations.stationId, stationOcppId))
-      .limit(1);
-    const value = row?.siteValue ?? (await isAutochargeEnabled());
-    stationCache.set(stationOcppId, { value, expiresAt: now + TTL_MS });
-    return value;
-  } catch (err) {
-    logger.warn(
-      { err, stationId: stationOcppId },
-      'isAutochargeEnabledForStation failed, using the cached value or off',
-    );
-    return cached?.value ?? false;
-  }
+  return stationCache.read(
+    stationOcppId,
+    async () => {
+      const [row] = await db
+        .select({ siteValue: sites.autochargeEnabled })
+        .from(chargingStations)
+        .leftJoin(sites, eq(chargingStations.siteId, sites.id))
+        .where(eq(chargingStations.stationId, stationOcppId))
+        .limit(1);
+      return row?.siteValue ?? (await isAutochargeEnabled());
+    },
+    (err) => {
+      logger.warn(
+        { err, stationId: stationOcppId },
+        'isAutochargeEnabledForStation failed, using the cached value or off',
+      );
+    },
+  );
 }
 
 /**

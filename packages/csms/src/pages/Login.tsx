@@ -39,6 +39,8 @@ import { hasSsoMfaFragment, ssoFragmentFromThisTab, ssoLoginUrl } from '@/lib/ss
 import { readSsoEnrollmentFragment } from '@/lib/mfa-enrollment';
 import { rememberReturnTo, takeReturnTo } from '@/lib/return-to';
 import { SaveError } from '@/components/ui/field-error';
+import { AlertTriangle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormField } from '@/components/ui/form-field';
 
 const DEV_AUTO_LOGIN = import.meta.env.VITE_CSMS_AUTO_LOGIN;
@@ -116,6 +118,7 @@ export function Login(): React.JSX.Element {
   const setMfaEnrollment = useAuth((s) => s.setMfaEnrollment);
   const completeMfaLogin = useAuth((s) => s.completeMfaLogin);
   const isAuthenticated = useAuth((s) => s.isAuthenticated);
+  const signOutNotConfirmed = useAuth((s) => s.signOutNotConfirmed);
   const [passkeyMessage, setPasskeyMessage] = useState<PasskeyErrorText | null>(null);
   const [passkeyPending, setPasskeyPending] = useState(false);
   const [email, setEmail] = useState('');
@@ -405,6 +408,12 @@ export function Login(): React.JSX.Element {
       }
     >
       <AuthCardHeader title={t('auth.signIn')}>
+        {signOutNotConfirmed && (
+          <Alert variant="warning" className="mt-2 text-left">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{t('auth.signOutNotConfirmed')}</AlertDescription>
+          </Alert>
+        )}
         {error != null && <SaveError className="mt-2">{t(error)}</SaveError>}
         {passkeyMessage != null && !passkeyMessage.quiet && (
           <SaveError className="mt-2">{passkeyMessage.message}</SaveError>

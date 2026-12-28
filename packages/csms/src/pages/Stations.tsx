@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_STATUSES, statusLabelKey } from '@evtivity/lib/charger-status';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -54,6 +55,8 @@ export function Stations(): React.JSX.Element {
     total: listTotal,
     data: stations,
     isLoading,
+    isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -115,12 +118,11 @@ export function Stations(): React.JSX.Element {
                 }}
               >
                 <option value="">{t('stations.allStatuses')}</option>
-                <option value="charging">{t('status.charging')}</option>
-                <option value="ev_connected">{t('status.ev_connected')}</option>
-                <option value="reserved">{t('status.reserved')}</option>
-                <option value="available">{t('status.available')}</option>
-                <option value="faulted">{t('status.faulted')}</option>
-                <option value="unavailable">{t('status.unavailable')}</option>
+                {STATION_STATUSES.filter((status) => status !== 'unknown').map((status) => (
+                  <option key={status} value={status}>
+                    {t(statusLabelKey(status))}
+                  </option>
+                ))}
               </Select>
             </FormField>
             <FormField
@@ -223,6 +225,8 @@ export function Stations(): React.JSX.Element {
             timezone={timezone}
             siteMap={siteMap}
             isLoading={isLoading}
+            isError={isError}
+            onRetry={refetch}
             visibility={visibility}
             sort={listSort}
           />

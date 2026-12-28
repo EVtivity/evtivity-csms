@@ -1,6 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  TERMINAL_TXN_STATES,
+  type TerminalTxnState,
+} from '@evtivity/lib/payment-terminal-settings';
+
+export { TERMINAL_TXN_STATES, type TerminalTxnState };
+
 // The payment terminal provider contract. A provider is the cloud API that
 // drives a card terminal (ID TECH PSG) or the simulated provider. It never
 // touches the database: @evtivity/payments owns the money records.
@@ -50,24 +57,6 @@ export interface TerminalDevice {
   /** The device's own SIM, when the provider reports it. */
   iccid: string | null;
 }
-
-export const TERMINAL_TXN_STATES = [
-  'requested',
-  'presenting',
-  'authorized',
-  'declined',
-  'expired',
-  'capture_requested',
-  'captured',
-  'void_requested',
-  'voided',
-  'refund_pending',
-  'partially_refunded',
-  'refunded',
-  'failed',
-] as const;
-
-export type TerminalTxnState = (typeof TERMINAL_TXN_STATES)[number];
 
 /** The provider-side state of a transaction (a subset: the CSMS states add the `*_requested` claims). */
 export type ProviderTxnState =

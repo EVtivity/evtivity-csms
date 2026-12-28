@@ -19,7 +19,7 @@ import { AuthLayout } from '@/components/AuthLayout';
 import { LiveStatus } from '@/components/LiveStatus';
 import { usePrefetchedOptions } from '@/hooks/use-prefetched-options';
 import { useAuth } from '@/lib/auth';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { rateLimitedMessage } from '@/lib/error-message';
 import {
   isMfaEnrollmentReply,
@@ -181,12 +181,17 @@ export function MfaChallenge(): React.JSX.Element {
       await finish(data);
     } catch (err) {
       setError(
-        rateLimitedMessage(err, t) ??
-          (recovery ? t('auth.recoveryCodeInvalid') : t('auth.mfaInvalidCode')),
+        finalMessage(err) ?? (recovery ? t('auth.recoveryCodeInvalid') : t('auth.mfaInvalidCode')),
       );
     } finally {
       setLoading(false);
     }
+  }
+
+  /** What another code does not help with: too many tries, or a sign-in that took too long. */
+  function finalMessage(err: unknown): string | null {
+    if (getApiErrorCode(err) === 'MFA_TOKEN_EXPIRED') return t('errors.MFA_TOKEN_EXPIRED');
+    return rateLimitedMessage(err, t);
   }
 
   async function handleResend(): Promise<void> {
@@ -199,7 +204,7 @@ export function MfaChallenge(): React.JSX.Element {
       setChallengeId(data.challengeId);
       setError(null);
     } catch (err) {
-      setError(rateLimitedMessage(err, t) ?? t('auth.mfaResendFailed'));
+      setError(finalMessage(err) ?? t('auth.mfaResendFailed'));
     } finally {
       setResending(false);
     }

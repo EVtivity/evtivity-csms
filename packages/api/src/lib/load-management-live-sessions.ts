@@ -57,10 +57,12 @@ export async function loadLiveSessionNames(
 /**
  * The Station Live View sessions of one station, in EVSE order. `pauses`: each paused
  * session with the time until which its pause holds (epoch ms), null once it may lift.
+ * `waiting`: the sessions at 0 A until limits already sent are confirmed.
  */
 export function liveSessions(
   sessions: readonly EvseSessionInfo[],
   pauses: ReadonlyMap<string, number | null>,
+  waiting: ReadonlySet<string>,
   names: LiveSessionNames,
   show: { pricing: boolean; drivers: boolean },
 ): Array<Record<string, unknown>> {
@@ -75,6 +77,7 @@ export function liveSessions(
         startedAt: s.startedAt.toISOString(),
         drawKw: s.drawKw ?? null,
         paused: pauses.has(s.sessionId),
+        waiting: waiting.has(s.sessionId) && !pauses.has(s.sessionId),
         pauseHeldUntil: heldUntilMs == null ? null : new Date(heldUntilMs).toISOString(),
         ...(show.pricing
           ? {

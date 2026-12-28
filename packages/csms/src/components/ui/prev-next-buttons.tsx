@@ -3,7 +3,7 @@
 
 import { Link } from 'react-router';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
@@ -56,24 +56,39 @@ export function PrevNextButtons({
   ): React.JSX.Element => {
     const Icon = direction === 'prev' ? ChevronLeft : ChevronRight;
     const off = disabled === true || to === null;
-    const button = (
-      <Button
-        type="button"
-        variant={variant === 'overlay' ? 'ghost' : 'outline'}
-        size={variant === 'header' ? 'icon-header' : 'icon'}
-        aria-label={label}
-        disabled={off}
-        onClick={onClick}
-        className={cn(
-          variant === 'overlay' &&
-            'absolute top-1/2 -translate-y-1/2 bg-background/80 hover:bg-background',
-          variant === 'overlay' && (direction === 'prev' ? 'left-2' : 'right-2'),
-        )}
-      >
-        <Icon className={variant === 'overlay' ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
-      </Button>
+    const buttonVariant = variant === 'overlay' ? 'ghost' : 'outline';
+    const size = variant === 'header' ? 'icon-header' : 'icon';
+    const place = cn(
+      variant === 'overlay' &&
+        'absolute top-1/2 -translate-y-1/2 bg-background/80 hover:bg-background',
+      variant === 'overlay' && (direction === 'prev' ? 'left-2' : 'right-2'),
     );
-    const linked = to != null && !off ? <Link to={to}>{button}</Link> : button;
+    const icon = (
+      <Icon className={variant === 'overlay' ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
+    );
+    // A link that looks like the button, never a button in a link: that is two stops for a keyboard.
+    const linked =
+      to != null && !off ? (
+        <Link
+          to={to}
+          aria-label={label}
+          className={cn(buttonVariants({ variant: buttonVariant, size }), place)}
+        >
+          {icon}
+        </Link>
+      ) : (
+        <Button
+          type="button"
+          variant={buttonVariant}
+          size={size}
+          aria-label={label}
+          disabled={off}
+          onClick={onClick}
+          className={place}
+        >
+          {icon}
+        </Button>
+      );
     if (variant === 'header') {
       return (
         <div className="flex flex-col items-center gap-1">

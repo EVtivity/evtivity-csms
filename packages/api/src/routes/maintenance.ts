@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { and, eq, inArray, gt, gte, isNull, lt, or, sql } from 'drizzle-orm';
@@ -16,7 +17,12 @@ import {
   sites,
   isOperatorStation,
 } from '@evtivity/database';
-import { AppError, ValidationError, compileAllowedTemplate } from '@evtivity/lib';
+import {
+  AppError,
+  ValidationError,
+  compileAllowedTemplate,
+  renderMaintenanceMessage,
+} from '@evtivity/lib';
 import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -35,11 +41,14 @@ import { authorize } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { buildDerivedStatusSubquery } from '@evtivity/services/station-derived-status';
 import {
+  loadSiteStations,
   createEvent,
   cancelEvent,
   updateEvent,
   addStationsToMaintenance,
   removeStationsFromMaintenance,
+  MaintenanceImpactChangedError,
+  type MaintenanceImpact,
 } from '@evtivity/services/maintenance.service';
 
 const siteIdParams = z.object({
@@ -89,7 +98,9 @@ const maintenanceItem = z
           })
           .loose()
           .nullable()
-          .describe('Net take-offline outcome; null until the first run records results'),
+          .describe(
+            'Net take-offline outcome; null until the first run records results, 0 of 0 for a running window without stations',
+          ),
         reasserted: z
           .object({
             accepted: z
@@ -109,7 +120,9 @@ const maintenanceItem = z
             accepted: z
               .number()
               .int()
-              .describe('Stations whose latest restore command was accepted'),
+              .describe(
+                'Stations whose latest restore command was accepted, or that are back in service after it',
+              ),
             total: z.number().int().describe('Distinct stations commanded back into service'),
           })
           .loose()
@@ -166,6 +179,36 @@ const listQuery = paginationQuery.extend({
   ...maintenanceEventListSort.query,
 });
 
+const expectedImpactField = z
+  .object({
+    sessions: z.number().int().min(0).describe('Sessions the window stops, as shown'),
+    reservations: z.number().int().min(0).describe('Reservations the window cancels, as shown'),
+  })
+  .optional()
+  .describe(
+    'The impact shown to the operator before the save. When more sessions or reservations are affected now, nothing is saved and the request answers 409 MAINTENANCE_IMPACT_CHANGED with the new numbers. Omit it to save without this check.',
+  );
+
+const impactDetails = {
+  details: z
+    .object({
+      sessions: z.number().int().describe('Sessions the window would stop now'),
+      reservations: z.number().int().describe('Reservations the window would cancel now'),
+    })
+    .loose()
+    .optional()
+    .describe('The new numbers, with MAINTENANCE_IMPACT_CHANGED'),
+};
+
+/** The 409 of a maintenance write, with the new numbers when the impact grew. */
+function conflictBody(err: AppError): { error: string; code: string; details?: MaintenanceImpact } {
+  return {
+    error: err.message,
+    code: err.code,
+    ...(err instanceof MaintenanceImpactChangedError ? { details: err.impact } : {}),
+  };
+}
+
 const createBody = z.object({
   eventType: z.enum(['immediate', 'one_off']).describe('Event type'),
   plannedStartAt: z.coerce.date().describe('Planned start (ignored for immediate)'),
@@ -178,6 +221,7 @@ const createBody = z.object({
   activeSessionPolicy: z.enum(['ignore', 'stop_graceful']).default('ignore'),
   customMessage: z.string().max(2000).nullable().optional(),
   reason: z.string().max(500).nullable().optional(),
+  expectedImpact: expectedImpactField,
 });
 
 const patchBody = z.object({
@@ -187,12 +231,22 @@ const patchBody = z.object({
   activeSessionPolicy: z.enum(['ignore', 'stop_graceful']).optional(),
   customMessage: z.string().max(2000).nullable().optional(),
   reason: z.string().max(500).nullable().optional(),
+  expectedImpact: expectedImpactField,
+});
+
+const maintenanceStatusItem = maintenanceItem.extend({
+  displayMessage: z
+    .string()
+    .nullable()
+    .describe(
+      'The custom display message with its values filled in, as the stations show it; null without one',
+    ),
 });
 
 const statusSummary = z
   .object({
-    current: maintenanceItem.nullable(),
-    upcoming: z.array(maintenanceItem),
+    current: maintenanceStatusItem.nullable(),
+    upcoming: z.array(maintenanceStatusItem),
   })
   .loose();
 
@@ -213,6 +267,7 @@ const stationPreviewItem = z
       ),
     isOnline: z.boolean(),
     hasActiveSession: z.boolean(),
+    activeSessionCount: z.number().int().describe('Sessions running at the station now'),
     activeSession: z
       .object({
         id: z.string(),
@@ -257,16 +312,26 @@ interface RolloutSummary {
 // Net per-station fan-out outcome for the rollout columns. Runs overlap per
 // station (a re-assert retries a station the enter run failed), so per-run
 // counts mislead; the truthful number is each station's LATEST command outcome
-// per bucket (initial offline, reassert, restore).
-async function loadRolloutSummaries(eventIds: string[]): Promise<Map<string, RolloutSummary>> {
+// per bucket (initial offline, reassert, restore). A station that is back in
+// service counts as restored, also when its answer to the command came too late
+// or got lost: its status after the command says so.
+async function loadRolloutSummaries(
+  events: ReadonlyArray<
+    Pick<typeof maintenanceEvents.$inferSelect, 'id' | 'siteId' | 'status' | 'affectedStationIds'>
+  >,
+): Promise<Map<string, RolloutSummary>> {
   const summaries = new Map<string, RolloutSummary>();
-  if (eventIds.length === 0) return summaries;
+  if (events.length === 0) return summaries;
+  const eventIds = events.map((e) => e.id);
   // postgres-js client (not drizzle sql) because the array must travel as a
   // single Postgres array param for = ANY(); drizzle's template expands
   // arrays into scalar params and breaks the query.
   const agg = (await client`
     SELECT event_id, bucket, count(*)::int AS total,
-           count(*) FILTER (WHERE command_status = 'accepted')::int AS accepted
+           count(*) FILTER (
+             WHERE command_status = 'accepted'
+               OR (bucket = 'restored' AND status_after NOT IN ('unavailable', 'unknown'))
+           )::int AS accepted
     FROM (
       SELECT DISTINCT ON (
           event_id, station_id_snapshot,
@@ -282,7 +347,7 @@ async function loadRolloutSummaries(eventIds: string[]): Promise<Map<string, Rol
           WHEN command LIKE '%Inoperative%' THEN 'offline'
           ELSE 'restored'
         END AS bucket,
-        command_status
+        command_status, status_after
       FROM maintenance_event_stations
       WHERE event_id = ANY(${eventIds})
       ORDER BY
@@ -309,6 +374,19 @@ async function loadRolloutSummaries(eventIds: string[]): Promise<Map<string, Rol
     };
     entry[row.bucket] = { accepted: row.accepted, total: row.total };
     summaries.set(row.event_id, entry);
+  }
+  // A running window without stations has nothing to take out of service, so no
+  // result will ever come: it is done, not pending.
+  for (const event of events) {
+    const entry = summaries.get(event.id);
+    if (event.status !== 'active' || entry?.offline != null) continue;
+    if ((await loadSiteStations(event.siteId, event.affectedStationIds)).length > 0) continue;
+    summaries.set(event.id, {
+      reasserted: null,
+      restored: null,
+      ...entry,
+      offline: { accepted: 0, total: 0 },
+    });
   }
   return summaries;
 }
@@ -355,6 +433,32 @@ async function withSiteStationsOne<T extends AffectedStationsEvent>(
 ): Promise<T> {
   const [scoped] = await withSiteStations(request, [event]);
   return scoped ?? event;
+}
+
+interface DisplayMessageEvent {
+  siteId: string;
+  customMessage: string | null;
+  reason: string | null;
+  plannedStartAt: Date;
+  plannedEndAt: Date;
+}
+
+/** The events with their custom message filled in by the renderer the stations get it from. */
+async function withDisplayMessage<T extends DisplayMessageEvent>(
+  siteId: string,
+  events: T[],
+): Promise<Array<T & { displayMessage: string | null }>> {
+  const hasMessage = (e: T): boolean => (e.customMessage ?? '').trim() !== '';
+  if (!events.some(hasMessage)) return events.map((e) => ({ ...e, displayMessage: null }));
+  const [site] = await db.select({ name: sites.name }).from(sites).where(eq(sites.id, siteId));
+  return Promise.all(
+    events.map(async (e) => ({
+      ...e,
+      displayMessage: hasMessage(e)
+        ? await renderMaintenanceMessage(client, e, site?.name ?? '')
+        : null,
+    })),
+  );
 }
 
 async function checkSiteAccess(siteId: string, userId: string): Promise<boolean> {
@@ -427,7 +531,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           .where(and(...conditions)),
       ]);
       const [rolloutByEvent, scoped] = await Promise.all([
-        loadRolloutSummaries(data.map((e) => e.id)),
+        loadRolloutSummaries(data),
         withSiteStations(request, data),
       ]);
       return {
@@ -542,7 +646,11 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
-          409: errorWith('Conflict', [ERROR_CODES.MAINTENANCE_OVERLAPS_EXISTING]),
+          409: errorWith(
+            'Conflict',
+            [ERROR_CODES.MAINTENANCE_OVERLAPS_EXISTING, ERROR_CODES.MAINTENANCE_IMPACT_CHANGED],
+            impactDetails,
+          ),
         },
       },
     },
@@ -596,6 +704,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             activeSessionPolicy: body.activeSessionPolicy,
             customMessage: body.customMessage ?? null,
             reason: body.reason ?? null,
+            expectedImpact: body.expectedImpact,
             actor: { type: 'operator', userId },
             logger: request.log,
           },
@@ -613,7 +722,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             return;
           }
           if (err.statusCode === 409) {
-            await reply.status(409).send({ error: err.message, code: err.code });
+            await reply.status(409).send(conflictBody(err));
             return;
           }
         }
@@ -683,10 +792,15 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.MAINTENANCE_NOT_FOUND,
           ]),
-          409: errorWith('Conflict', [
-            ERROR_CODES.MAINTENANCE_ALREADY_ACTIVE,
-            ERROR_CODES.MAINTENANCE_OVERLAPS_EXISTING,
-          ]),
+          409: errorWith(
+            'Conflict',
+            [
+              ERROR_CODES.MAINTENANCE_ALREADY_ACTIVE,
+              ERROR_CODES.MAINTENANCE_OVERLAPS_EXISTING,
+              ERROR_CODES.MAINTENANCE_IMPACT_CHANGED,
+            ],
+            impactDetails,
+          ),
         },
       },
     },
@@ -747,6 +861,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             },
             { type: 'operator', userId },
             request.log,
+            body.expectedImpact,
           ),
         );
       } catch (err) {
@@ -760,7 +875,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             return;
           }
           if (err.statusCode === 409) {
-            await reply.status(409).send({ error: err.message, code: err.code });
+            await reply.status(409).send(conflictBody(err));
             return;
           }
         }
@@ -834,6 +949,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
               .array(z.string())
               .min(1)
               .describe('Internal station IDs to add to the event'),
+            expectedImpact: expectedImpactField,
           }),
         ),
         response: {
@@ -843,13 +959,20 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.MAINTENANCE_NOT_FOUND,
           ]),
-          409: errorWith('Conflict', [ERROR_CODES.MAINTENANCE_ALREADY_ACTIVE]),
+          409: errorWith(
+            'Conflict',
+            [ERROR_CODES.MAINTENANCE_ALREADY_ACTIVE, ERROR_CODES.MAINTENANCE_IMPACT_CHANGED],
+            impactDetails,
+          ),
         },
       },
     },
     async (request, reply) => {
       const { siteId, id } = request.params as z.infer<typeof eventIdParams>;
-      const body = request.body as { stationIds: string[] };
+      const body = request.body as {
+        stationIds: string[];
+        expectedImpact?: MaintenanceImpact;
+      };
       const { userId } = request.user as { userId: string };
       if (!(await checkSiteAccess(siteId, userId))) {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
@@ -869,7 +992,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             body.stationIds,
             { type: 'operator', userId },
             request.log,
-            { detachSideEffects: true },
+            { detachSideEffects: true, expectedImpact: body.expectedImpact },
           ),
         );
       } catch (err) {
@@ -883,7 +1006,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
             return;
           }
           if (err.statusCode === 409) {
-            await reply.status(409).send({ error: err.message, code: err.code });
+            await reply.status(409).send(conflictBody(err));
             return;
           }
         }
@@ -1024,16 +1147,17 @@ export function maintenanceRoutes(app: FastifyInstance): void {
       // worker fan-out is still commanding stations (no offline results yet).
       const rollout =
         current != null
-          ? ((await loadRolloutSummaries([current.id])).get(current.id) ?? {
+          ? ((await loadRolloutSummaries([current])).get(current.id) ?? {
               offline: null,
               reasserted: null,
               restored: null,
             })
           : null;
-      return {
-        current: current != null ? { ...current, rollout } : null,
-        upcoming,
-      };
+      const [shown, shownUpcoming] = await Promise.all([
+        withDisplayMessage(siteId, current != null ? [{ ...current, rollout }] : []),
+        withDisplayMessage(siteId, upcoming),
+      ]);
+      return { current: shown[0] ?? null, upcoming: shownUpcoming };
     },
   );
 
@@ -1112,7 +1236,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           .where(
             and(
               inArray(reservations.stationId, stationDbIds),
-              inArray(reservations.status, ['scheduled', 'active', 'in_use']),
+              inArray(reservations.status, [...LIVE_RESERVATION_STATUSES]),
               or(isNull(reservations.startsAt), lt(reservations.startsAt, q.endAt)),
               gt(reservations.expiresAt, q.startAt),
             ),
@@ -1152,6 +1276,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           status: s.status,
           isOnline: s.isOnline,
           hasActiveSession: session != null,
+          activeSessionCount: activeSessions.filter((a) => a.stationDbId === s.id).length,
           activeSession:
             session == null
               ? null

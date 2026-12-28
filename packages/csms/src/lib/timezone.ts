@@ -59,7 +59,6 @@ export function formatRelativeTime(timestamp: string | Date, timezone: string): 
 }
 
 // The zone list lives in its own module so pickers import it without the auth store.
-export { TIMEZONE_OPTIONS } from './timezone-options';
 
 /**
  * The zone times show in and date-time and day fields read and write: the

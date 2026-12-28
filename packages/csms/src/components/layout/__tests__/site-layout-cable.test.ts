@@ -18,7 +18,7 @@ import {
   connectorFlows,
   evseFlows,
 } from '../site-layout-cable';
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { STATUS_COLORS } from '@evtivity/lib/charger-status';
 import { CAR_BODY_TYPES, CAR_PROFILES } from '../site-layout-car';
 import { DC_BOLLARD, DC_CAR_FRONT_M, DC_CAR_TAIL_M } from '../site-layout-dc-bollards';
 import { EQUIPMENT_BOLLARD } from '../site-layout-links';

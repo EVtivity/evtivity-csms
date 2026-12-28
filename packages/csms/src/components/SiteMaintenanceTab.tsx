@@ -1,12 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
@@ -27,13 +28,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { api } from '@/lib/api';
+import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { fromZonedInput, isoOrNull, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
+import { maintenanceWindowEnd } from '@/lib/maintenance-window-end';
 import { formatDateTime } from '@/lib/timezone';
 import { useHasPermission } from '@/lib/auth';
 import { Checkbox } from '@/components/ui/checkbox';
-import { AlertTriangle } from 'lucide-react';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
+import { CloseIconButton } from '@/components/close-icon-button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
@@ -66,9 +69,13 @@ interface MaintenanceEvent {
   status: 'scheduled' | 'active' | 'completed' | 'cancelled';
   plannedStartAt: string;
   plannedEndAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
   affectedStationIds: string[] | null;
   activeSessionPolicy: 'ignore' | 'stop_graceful';
   customMessage: string | null;
+  /** `customMessage` with its values filled in, as the stations show it. */
+  displayMessage?: string | null;
   reason: string | null;
   reservationsCancelledCount: number;
   sessionsStoppedCount: number;
@@ -86,6 +93,7 @@ interface StationPreviewRow {
   status: string;
   isOnline: boolean;
   hasActiveSession: boolean;
+  activeSessionCount: number;
   activeSession: { id: string; transactionId: string | null; driverName: string | null } | null;
   upcomingReservationCount: number;
   upcomingReservations: Array<{
@@ -94,6 +102,19 @@ interface StationPreviewRow {
     endsAt: string | null;
     driverName: string | null;
   }>;
+}
+
+/** What a save does to drivers: the sessions it stops and the reservations it cancels. */
+interface Impact {
+  sessions: number;
+  reservations: number;
+}
+
+function impactOf(stations: StationPreviewRow[], stopsSessions: boolean): Impact {
+  return {
+    sessions: stopsSessions ? stations.reduce((sum, s) => sum + s.activeSessionCount, 0) : 0,
+    reservations: stations.reduce((sum, s) => sum + s.upcomingReservationCount, 0),
+  };
 }
 
 interface StatusSummary {
@@ -113,7 +134,90 @@ const STATUS_I18N_KEY = {
   cancelled: 'maintenance.statusCancelled',
 } as const;
 
+const NO_STATIONS: StationPreviewRow[] = [];
+
 type StationFilter = 'all' | 'charging' | 'reserved' | 'idle' | 'offline';
+
+function minutesFromNow(minutes: number, timezone: string): string {
+  return toZonedInput(new Date(Date.now() + minutes * 60_000), timezone);
+}
+
+interface SiteStation {
+  id: string;
+  stationId: string;
+}
+
+/** Every station of the site: a window for all stations names and counts each one. */
+async function readSiteStations(siteId: string): Promise<SiteStation[]> {
+  const stations: SiteStation[] = [];
+  for (let page = 1; ; page += 1) {
+    const reply = await api.get<{ data: SiteStation[]; total: number }>(
+      `/v1/stations?siteId=${siteId}&page=${String(page)}&limit=100`,
+    );
+    stations.push(...reply.data);
+    if (reply.data.length === 0 || stations.length >= reply.total) return stations;
+  }
+}
+
+/**
+ * What a window with these times would meet at the stations. The stations of the times before stay
+ * on screen until the answer; `ready` only with the answer for exactly these times. The server
+ * refuses a save that meets more than was shown, so a newer read holds nothing back.
+ */
+function useStationPreview(
+  siteId: string,
+  startIso: string | null,
+  endIso: string | null,
+  enabled: boolean,
+): {
+  stations: StationPreviewRow[];
+  isLoading: boolean;
+  isFailed: boolean;
+  ready: boolean;
+  retry: () => void;
+} {
+  const { data, isLoading, isPlaceholderData, isLoadingError, isRefetchError, refetch } = useQuery({
+    queryKey: ['maintenance', 'station-preview', siteId, startIso, endIso],
+    queryFn: () =>
+      api.get<StationPreviewRow[]>(
+        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(startIso ?? '')}&endAt=${encodeURIComponent(endIso ?? '')}`,
+      ),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+  const isFailed = isLoadingError || isRefetchError;
+  return {
+    stations: data ?? NO_STATIONS,
+    isLoading,
+    isFailed,
+    ready: enabled && data != null && !isPlaceholderData && !isFailed,
+    retry: () => {
+      void refetch();
+    },
+  };
+}
+
+/**
+ * The acknowledgement of what a window does. It holds for the numbers it was given for: more
+ * sessions or reservations ask again, also when only the server saw them (`refusals` grows with
+ * each save it refuses for that).
+ */
+function useAcknowledgement(
+  { sessions, reservations }: Impact,
+  refusals: number,
+): { acknowledged: boolean; setAcknowledged: (on: boolean) => void } {
+  const [given, setGiven] = useState<(Impact & { refusals: number }) | null>(null);
+  return {
+    acknowledged:
+      given != null &&
+      given.refusals === refusals &&
+      sessions <= given.sessions &&
+      reservations <= given.reservations,
+    setAcknowledged: (on) => {
+      setGiven(on ? { sessions, reservations, refusals } : null);
+    },
+  };
+}
 
 export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -124,23 +228,28 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
 
   const [createOpen, setCreateOpen] = useState(false);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
-  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  // The window being edited as last read, so the form outlives a change of the live status.
+  const [editing, setEditing] = useState<MaintenanceEvent | null>(null);
+  // The edited window ended: its note stays until the user closes it or opens a form.
+  const [editedEnded, setEditedEnded] = useState(false);
+
+  // Saves the server refused because more sessions or reservations are affected than shown.
+  const [refusals, setRefusals] = useState(0);
+  /** Reads the new numbers and asks for the acknowledgement again. */
+  function askAgainWhenImpactGrew(err: unknown): void {
+    if (getApiErrorCode(err) !== 'MAINTENANCE_IMPACT_CHANGED') return;
+    setRefusals((n) => n + 1);
+    void queryClient.invalidateQueries({ queryKey: ['maintenance'] });
+  }
 
   const [mode, setMode] = useState<'immediate' | 'one_off'>('immediate');
-  const [startsAt, setStartsAt] = useState<string>(() => {
-    const d = new Date(Date.now() + 15 * 60 * 1000);
-    return toZonedInput(d, timezone);
-  });
-  const [endsAt, setEndsAt] = useState<string>(() => {
-    const d = new Date(Date.now() + 75 * 60 * 1000);
-    return toZonedInput(d, timezone);
-  });
+  const [startsAt, setStartsAt] = useState<string>(() => minutesFromNow(15, timezone));
+  const [endsAt, setEndsAt] = useState<string>(() => minutesFromNow(75, timezone));
   const [policy, setPolicy] = useState<'ignore' | 'stop_graceful'>('ignore');
   const [customMessage, setCustomMessage] = useState('');
   const [reason, setReason] = useState('');
   const [selectAllStations, setSelectAllStations] = useState(true);
   const [selectedStationIds, setSelectedStationIds] = useState<Set<string>>(new Set());
-  const [acknowledged, setAcknowledged] = useState(false);
   const [stationSearch, setStationSearch] = useState('');
   const [stationFilter, setStationFilter] = useState<StationFilter>('all');
   // Stable timestamp for the "immediate" mode preview so the React Query key
@@ -169,58 +278,60 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     previewEndIso != null &&
     previewEnd.getTime() > previewStart.getTime();
 
-  const { data: previewData, isLoading: previewLoading } = useQuery({
-    queryKey: ['maintenance', 'station-preview', siteId, previewStartIso, previewEndIso],
-    queryFn: () =>
-      api.get<StationPreviewRow[]>(
-        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(previewStartIso ?? '')}&endAt=${encodeURIComponent(previewEndIso ?? '')}`,
-      ),
-    enabled: createOpen && previewRangeValid,
-  });
-  const previewStations: StationPreviewRow[] = previewData ?? [];
+  const preview = useStationPreview(
+    siteId,
+    previewStartIso,
+    previewEndIso,
+    createOpen && previewRangeValid,
+  );
+  const previewStations = preview.stations;
 
   const effectiveSelected = selectAllStations
     ? new Set(previewStations.map((s) => s.id))
     : selectedStationIds;
   const impactedStations = previewStations.filter((s) => effectiveSelected.has(s.id));
-  const totalSessions = impactedStations.filter((s) => s.hasActiveSession).length;
-  const totalReservations = impactedStations.reduce(
-    (sum, s) => sum + s.upcomingReservationCount,
-    0,
-  );
+  const totalSessions = impactOf(impactedStations, true).sessions;
   const stopsSessions = policy === 'stop_graceful';
-  const requiresAck = (stopsSessions && totalSessions > 0) || totalReservations > 0;
-
-  const { data: allSiteStationsData } = useQuery({
-    queryKey: ['sites', siteId, 'stations-for-maintenance'],
-    queryFn: () =>
-      api.get<{ data: Array<{ id: string; stationId: string }>; total: number }>(
-        `/v1/stations?siteId=${siteId}&limit=100`,
-      ),
-  });
-  const allSiteStations = useMemo(() => allSiteStationsData?.data ?? [], [allSiteStationsData]);
-  const stationIdLookup = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const s of allSiteStations) m.set(s.id, s.stationId);
-    return m;
-  }, [allSiteStations]);
-
-  function resolveEventStations(event: MaintenanceEvent): Array<{ id: string; stationId: string }> {
-    if (event.affectedStationIds == null || event.affectedStationIds.length === 0) {
-      return allSiteStations;
-    }
-    return event.affectedStationIds.map((id) => ({ id, stationId: stationIdLookup.get(id) ?? id }));
-  }
+  const impact = impactOf(impactedStations, stopsSessions);
+  const totalReservations = impact.reservations;
+  const requiresAck = impact.sessions > 0 || impact.reservations > 0;
+  const { acknowledged, setAcknowledged } = useAcknowledgement(impact, refusals);
 
   const {
     data: status,
     isLoading: statusLoading,
-    isError: statusError,
+    isLoadingError: statusError,
     refetch: refetchStatus,
   } = useQuery({
     queryKey: ['maintenance', 'status', siteId],
     queryFn: () => api.get<StatusSummary>(`/v1/sites/${siteId}/maintenance/status`),
   });
+
+  // The status lists a window neither between its planned start and the run that starts it, nor
+  // after its planned end, so only the window itself says whether it is over.
+  const listed = [status?.current, ...(status?.upcoming ?? [])].find((e) => e?.id === editing?.id);
+  const { data: unlisted, error: unlistedError } = useQuery({
+    queryKey: ['maintenance', 'event', siteId, editing?.id],
+    queryFn: () =>
+      api.get<MaintenanceEvent>(`/v1/sites/${siteId}/maintenance/events/${editing?.id ?? ''}`),
+    enabled: editing != null && status != null && listed == null,
+    refetchInterval: 10_000,
+  });
+  const live = listed ?? (unlisted?.id === editing?.id ? unlisted : undefined);
+  const editedIsOver =
+    editing != null &&
+    listed == null &&
+    (live?.status === 'completed' ||
+      live?.status === 'cancelled' ||
+      (unlistedError instanceof ApiError && unlistedError.status === 404));
+  useEffect(() => {
+    if (editedIsOver) {
+      setEditing(null);
+      setEditedEnded(true);
+    } else if (live != null) {
+      setEditing((shown) => (shown?.id === live.id ? live : shown));
+    }
+  }, [editedIsOver, live]);
 
   const {
     page: historyPage,
@@ -242,7 +353,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
   const {
     data: listData,
     isLoading: listLoading,
-    isError: listError,
+    isLoadingError: listError,
     refetch: refetchList,
   } = useQuery({
     queryKey: ['maintenance', 'site-events', siteId, historyPage, historyPageSize, listSort.params],
@@ -254,6 +365,11 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
 
   function resetForm(): void {
     setMode('immediate');
+    setStartsAt(minutesFromNow(15, timezone));
+    setEndsAt(minutesFromNow(75, timezone));
+    setPolicy('ignore');
+    setCustomMessage('');
+    setReason('');
     setSelectAllStations(true);
     setSelectedStationIds(new Set());
     setAcknowledged(false);
@@ -272,6 +388,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
         activeSessionPolicy: policy,
         customMessage: customMessage.length > 0 ? customMessage : null,
         reason: reason.length > 0 ? reason : null,
+        expectedImpact: impact,
       }),
     onSuccess: () => {
       toast({ title: t('maintenance.createdToast'), variant: 'success' });
@@ -280,6 +397,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
       void queryClient.invalidateQueries({ queryKey: ['maintenance'] });
     },
     onError: (err: unknown) => {
+      askAgainWhenImpactGrew(err);
       toast({
         title: t('maintenance.createFailed'),
         description: getErrorMessage(err, t),
@@ -288,45 +406,54 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     },
   });
 
+  // The same request ends the active window and cancels a scheduled one.
+  const endsActive = confirmCancelId != null && confirmCancelId === status?.current?.id;
+
   const cancelMutation = useMutation({
-    mutationFn: (id: string) => api.post(`/v1/sites/${siteId}/maintenance/events/${id}/cancel`, {}),
-    onSuccess: () => {
-      toast({ title: t('maintenance.cancelledToast'), variant: 'success' });
+    mutationFn: ({ id }: { id: string; active: boolean }) =>
+      api.post(`/v1/sites/${siteId}/maintenance/events/${id}/cancel`, {}),
+    onSuccess: (_data, { active }) => {
+      toast({
+        title: t(active ? 'maintenance.endedToast' : 'maintenance.cancelledToast'),
+        variant: 'success',
+      });
       setConfirmCancelId(null);
       void queryClient.invalidateQueries({ queryKey: ['maintenance'] });
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, { active }) => {
       toast({
-        title: t('maintenance.cancelFailed'),
+        title: t(active ? 'maintenance.endFailed' : 'maintenance.cancelFailed'),
         description: getErrorMessage(err, t),
         variant: 'destructive',
       });
     },
   });
 
+  // Whether the last edit saved one of its requests before another was refused.
+  const editPartlySaved = useRef(false);
   const editEventMutation = useMutation({
     mutationFn: async ({
       eventId,
       metadata,
       stationsToAdd,
+      addImpact,
       stationsToRemove,
-    }: {
-      eventId: string;
-      metadata: Record<string, unknown>;
-      stationsToAdd: string[];
-      stationsToRemove: string[];
-    }) => {
-      // Order matters: metadata first (so a window-extension's eager-cancel
-      // sees the new window), then add (Inoperative the new stations), then
-      // remove (Operative the released stations). Sequential to surface a
-      // single error if any leg fails.
+    }: EditPayload & { eventId: string }) => {
+      // Order matters: metadata first (the added stations then meet the new
+      // window), then add (Inoperative the new stations), then remove
+      // (Operative the released stations). Sequential to surface a single
+      // error if any leg fails.
+      editPartlySaved.current = false;
       if (Object.keys(metadata).length > 0) {
         await api.patch(`/v1/sites/${siteId}/maintenance/events/${eventId}`, metadata);
+        editPartlySaved.current = true;
       }
       if (stationsToAdd.length > 0) {
         await api.post(`/v1/sites/${siteId}/maintenance/events/${eventId}/add-stations`, {
           stationIds: stationsToAdd,
+          expectedImpact: addImpact,
         });
+        editPartlySaved.current = true;
       }
       if (stationsToRemove.length > 0) {
         await api.post(`/v1/sites/${siteId}/maintenance/events/${eventId}/remove-stations`, {
@@ -336,12 +463,19 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     },
     onSuccess: () => {
       toast({ title: t('maintenance.updatedToast'), variant: 'success' });
-      setEditingEventId(null);
+      setEditing(null);
       void queryClient.invalidateQueries({ queryKey: ['maintenance'] });
     },
     onError: (err: unknown) => {
+      askAgainWhenImpactGrew(err);
+      // The form follows the stored window, so the next save sends only what is left.
+      if (editPartlySaved.current) {
+        void queryClient.invalidateQueries({ queryKey: ['maintenance'] });
+      }
       toast({
-        title: t('maintenance.updateFailed'),
+        title: t(
+          editPartlySaved.current ? 'maintenance.updatePartlySaved' : 'maintenance.updateFailed',
+        ),
         description: getErrorMessage(err, t),
         variant: 'destructive',
       });
@@ -354,6 +488,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
   const saveDisabled =
     createMutation.isPending ||
     !previewRangeValid ||
+    !preview.ready ||
     (!selectAllStations && selectedStationIds.size === 0) ||
     (requiresAck && !acknowledged);
 
@@ -371,6 +506,9 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
           canWrite && !createOpen ? (
             <Button
               onClick={() => {
+                setEditedEnded(false);
+                // The times count from now, not from when the tab was opened.
+                resetForm();
                 setCreateOpen(true);
               }}
             >
@@ -379,25 +517,40 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
           ) : undefined
         }
       >
+        {editedEnded && (
+          <Alert variant="destructive" className="pr-10">
+            <AlertCircle className="h-4 w-4" />
+            <AlertDescription>{t('maintenance.endedWhileEditing')}</AlertDescription>
+            <CloseIconButton
+              title={t('common.dismiss')}
+              size="sm"
+              className="absolute right-1 top-1"
+              onClick={() => {
+                setEditedEnded(false);
+              }}
+            />
+          </Alert>
+        )}
+        {editing != null && (
+          <EditEventForm
+            key={editing.id}
+            event={editing}
+            siteId={siteId}
+            timezone={timezone}
+            isPending={editEventMutation.isPending}
+            refusals={refusals}
+            onCancel={() => {
+              setEditing(null);
+            }}
+            onSave={(payload) => {
+              editEventMutation.mutate({ eventId: editing.id, ...payload });
+            }}
+          />
+        )}
         {status?.current != null ? (
           (() => {
             const cur = status.current;
-            if (editingEventId === cur.id) {
-              return (
-                <EditEventForm
-                  event={cur}
-                  siteId={siteId}
-                  timezone={timezone}
-                  isPending={editEventMutation.isPending}
-                  onCancel={() => {
-                    setEditingEventId(null);
-                  }}
-                  onSave={(payload) => {
-                    editEventMutation.mutate({ eventId: cur.id, ...payload });
-                  }}
-                />
-              );
-            }
+            if (editing?.id === cur.id) return null;
             const stationCount = cur.affectedStationIds?.length ?? 0;
             const isAllStations = cur.affectedStationIds == null || stationCount === 0;
             return (
@@ -422,7 +575,8 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                           variant="outline"
                           size="sm"
                           onClick={() => {
-                            setEditingEventId(cur.id);
+                            setEditedEnded(false);
+                            setEditing(cur);
                           }}
                         >
                           {t('common.edit')}
@@ -474,10 +628,10 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                   )}
                   {cur.customMessage != null && cur.customMessage.length > 0 && (
                     <p className="text-sm text-muted-foreground line-clamp-2">
-                      {cur.customMessage}
+                      {cur.displayMessage ?? cur.customMessage}
                     </p>
                   )}
-                  <EventStationList event={cur} stations={resolveEventStations(cur)} />
+                  <EventStationList siteId={siteId} stationIds={cur.affectedStationIds} />
                 </div>
               </Alert>
             );
@@ -491,24 +645,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
             <p className="text-sm font-medium">{t('maintenance.upcoming')}</p>
             <ul className="space-y-2">
               {status?.upcoming.map((u) => {
-                if (editingEventId === u.id) {
-                  return (
-                    <li key={u.id} className="rounded-md border p-3">
-                      <EditEventForm
-                        event={u}
-                        siteId={siteId}
-                        timezone={timezone}
-                        isPending={editEventMutation.isPending}
-                        onCancel={() => {
-                          setEditingEventId(null);
-                        }}
-                        onSave={(payload) => {
-                          editEventMutation.mutate({ eventId: u.id, ...payload });
-                        }}
-                      />
-                    </li>
-                  );
-                }
+                if (editing?.id === u.id) return null;
                 const stationCount = u.affectedStationIds?.length ?? 0;
                 const isAllStations = u.affectedStationIds == null || stationCount === 0;
                 const durationMinutes = Math.max(
@@ -536,7 +673,8 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                             variant="outline"
                             size="sm"
                             onClick={() => {
-                              setEditingEventId(u.id);
+                              setEditedEnded(false);
+                              setEditing(u);
                             }}
                           >
                             {t('common.edit')}
@@ -577,10 +715,10 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                     )}
                     {u.customMessage != null && u.customMessage.length > 0 && (
                       <p className="text-sm text-muted-foreground line-clamp-2">
-                        {u.customMessage}
+                        {u.displayMessage ?? u.customMessage}
                       </p>
                     )}
-                    <EventStationList event={u} stations={resolveEventStations(u)} />
+                    <EventStationList siteId={siteId} stationIds={u.affectedStationIds} />
                   </li>
                 );
               })}
@@ -627,12 +765,24 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                 onFromChange={setStartsAt}
                 onToChange={setEndsAt}
                 labels={{ from: t('maintenance.start'), to: t('maintenance.end') }}
+                errors={
+                  mode === 'immediate' &&
+                  previewStartIso != null &&
+                  previewEndIso != null &&
+                  !previewRangeValid
+                    ? { to: t('validation.endAfterStart') }
+                    : undefined
+                }
               />
 
               <FormField
                 id="m-policy"
                 label={t('maintenance.sessionPolicy')}
-                help={t('maintenance.reservationsAlwaysCancelled')}
+                help={t(
+                  mode === 'immediate'
+                    ? 'maintenance.reservationsCancelledNow'
+                    : 'maintenance.reservationsCancelledAtStart',
+                )}
               >
                 <Select
                   id="m-policy"
@@ -677,8 +827,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
             </div>
 
             <MaintenanceStationSelector
-              previewStations={previewStations}
-              previewLoading={previewLoading}
+              preview={preview}
               previewRangeValid={previewRangeValid}
               selectAllStations={selectAllStations}
               onSelectAllChange={setSelectAllStations}
@@ -691,6 +840,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
               onFilterChange={setStationFilter}
               inputIdPrefix="create-station"
               impactPreview={{
+                atStart: mode === 'one_off',
                 stopsSessions,
                 totalSessions,
                 totalReservations,
@@ -807,7 +957,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                     <TableCell data-testid="row-click-target">
                       {formatDateTime(e.plannedStartAt, timezone)}
                     </TableCell>
-                    <TableCell>{formatDateTime(e.plannedEndAt, timezone)}</TableCell>
+                    <TableCell>{formatDateTime(maintenanceWindowEnd(e), timezone)}</TableCell>
                     <TableCell>
                       <Badge variant="outline">{t(STATUS_I18N_KEY[e.status])}</Badge>
                     </TableCell>
@@ -817,21 +967,22 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                         : t('maintenance.typeOneOff')}
                     </TableCell>
                     <TableCell>
-                      {e.rollout?.offline != null ? (
+                      {e.rollout?.offline != null && e.rollout.offline.total > 0 ? (
                         <Badge
                           variant={
                             e.rollout.offline.accepted === e.rollout.offline.total
                               ? 'success'
                               : 'warning'
                           }
-                          className="whitespace-nowrap normal-case"
+                          className="whitespace-nowrap"
                         >
                           {t('maintenance.nOfM', {
                             n: e.rollout.offline.accepted,
                             m: e.rollout.offline.total,
                           })}
                         </Badge>
-                      ) : e.status === 'active' || e.status === 'scheduled' ? (
+                      ) : e.rollout?.offline == null &&
+                        (e.status === 'active' || e.status === 'scheduled') ? (
                         <span className="text-muted-foreground text-sm">
                           {t('maintenance.rolloutPending')}
                         </span>
@@ -847,7 +998,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                               ? 'success'
                               : 'warning'
                           }
-                          className="whitespace-nowrap normal-case"
+                          className="whitespace-nowrap"
                         >
                           {t('maintenance.nOfM', {
                             n: e.rollout.reasserted.accepted,
@@ -866,7 +1017,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                               ? 'success'
                               : 'warning'
                           }
-                          className="whitespace-nowrap normal-case"
+                          className="whitespace-nowrap"
                         >
                           {t('maintenance.nOfM', {
                             n: e.rollout.restored.accepted,
@@ -877,7 +1028,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                         <span className="text-muted-foreground">{t('common.na')}</span>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-xs truncate" title={e.reason ?? ''}>
+                    <TableCell className="min-w-48 max-w-md whitespace-normal wrap-anywhere">
                       {e.reason != null && e.reason.length > 0 ? (
                         e.reason
                       ) : (
@@ -904,12 +1055,16 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
         onOpenChange={(open) => {
           if (!open) setConfirmCancelId(null);
         }}
-        title={t('maintenance.confirmCancelTitle')}
-        description={t('maintenance.confirmCancelDescription')}
-        confirmLabel={t('common.confirm')}
+        title={t(endsActive ? 'maintenance.confirmEndTitle' : 'maintenance.confirmCancelTitle')}
+        description={t(
+          endsActive ? 'maintenance.confirmEndDescription' : 'maintenance.confirmCancelDescription',
+        )}
+        confirmLabel={t(endsActive ? 'maintenance.endNow' : 'common.confirm')}
         variant="destructive"
         onConfirm={() => {
-          if (confirmCancelId != null) cancelMutation.mutate(confirmCancelId);
+          if (confirmCancelId != null) {
+            cancelMutation.mutate({ id: confirmCancelId, active: endsActive });
+          }
         }}
       />
     </div>
@@ -917,14 +1072,34 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
 }
 
 interface EventStationListProps {
-  event: MaintenanceEvent;
-  stations: Array<{ id: string; stationId: string }>;
+  siteId: string;
+  /** Null or empty: every station of the site. */
+  stationIds: string[] | null;
 }
 
-function EventStationList({ stations }: EventStationListProps): React.JSX.Element | null {
+function EventStationList({ siteId, stationIds }: EventStationListProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  if (stations.length === 0) return null;
+  // The names, read only for an open list.
+  const siteStations = useQuery({
+    queryKey: ['sites', siteId, 'stations-for-maintenance'],
+    queryFn: () => readSiteStations(siteId),
+    enabled: expanded,
+  });
+  const ids = stationIds == null || stationIds.length === 0 ? null : stationIds;
+  const { data: siteTotal } = useQuery({
+    queryKey: ['sites', siteId, 'stations-for-maintenance', 'total'],
+    queryFn: async () =>
+      (await api.get<{ total: number }>(`/v1/stations?siteId=${siteId}&limit=1`)).total,
+    enabled: ids == null,
+  });
+  const count = ids?.length ?? siteStations.data?.length ?? siteTotal;
+  const names = new Map(siteStations.data?.map((s) => [s.id, s.stationId]));
+  const stations =
+    ids == null
+      ? (siteStations.data ?? [])
+      : ids.map((id) => ({ id, stationId: names.get(id) ?? id }));
+  if (count === 0) return null;
   return (
     <div className="space-y-1">
       <Button
@@ -937,9 +1112,19 @@ function EventStationList({ stations }: EventStationListProps): React.JSX.Elemen
       >
         {expanded
           ? t('maintenance.hideStations')
-          : t('maintenance.showStations', { count: stations.length })}
+          : count == null
+            ? t('maintenance.showAllStations')
+            : t('maintenance.showStations', { count })}
       </Button>
-      {expanded && (
+      {expanded && siteStations.isLoading && <LoadingState />}
+      {expanded && siteStations.isLoadingError && (
+        <ErrorState
+          onRetry={() => {
+            void siteStations.refetch();
+          }}
+        />
+      )}
+      {expanded && siteStations.data != null && (
         <ul className="max-h-40 overflow-y-auto rounded-sm border bg-muted/30 text-sm divide-y">
           {stations.map((s) => (
             <li key={s.id} className="px-2 py-1.5 font-medium">
@@ -952,17 +1137,24 @@ function EventStationList({ stations }: EventStationListProps): React.JSX.Elemen
   );
 }
 
+interface EditPayload {
+  /** Fields to change, with the impact of new times. */
+  metadata: Record<string, unknown>;
+  stationsToAdd: string[];
+  /** The impact shown for the added stations. */
+  addImpact: Impact;
+  stationsToRemove: string[];
+}
+
 interface EditEventFormProps {
   event: MaintenanceEvent;
   siteId: string;
   timezone: string;
   isPending: boolean;
   onCancel: () => void;
-  onSave: (payload: {
-    metadata: Record<string, unknown>;
-    stationsToAdd: string[];
-    stationsToRemove: string[];
-  }) => void;
+  /** Saves refused because the impact grew. */
+  refusals: number;
+  onSave: (payload: EditPayload) => void;
 }
 
 function EditEventForm({
@@ -970,25 +1162,40 @@ function EditEventForm({
   siteId,
   timezone,
   isPending,
+  refusals,
   onCancel,
   onSave,
 }: EditEventFormProps): React.JSX.Element {
   const { t } = useTranslation();
   const isActive = event.status === 'active';
 
-  const [reason, setReason] = useState(event.reason ?? '');
-  const [customMessage, setCustomMessage] = useState(event.customMessage ?? '');
-  const [endsAt, setEndsAt] = useState(() => toZonedInput(event.plannedEndAt, timezone));
-  const [startsAt, setStartsAt] = useState(() => toZonedInput(event.plannedStartAt, timezone));
-  const [acknowledged, setAcknowledged] = useState(false);
+  // The window is read again while it is edited: Save compares with the window as it is now, so an
+  // untouched field follows it and the stations picked here apply to its current stations.
+  const [form, setForm] = useLoadedValues(
+    {
+      reason: event.reason ?? '',
+      customMessage: event.customMessage ?? '',
+      startsAt: toZonedInput(event.plannedStartAt, timezone),
+      endsAt: toZonedInput(event.plannedEndAt, timezone),
+      selectAllStations: event.affectedStationIds == null || event.affectedStationIds.length === 0,
+      stationIds: event.affectedStationIds ?? [],
+    },
+    undefined,
+    { recordId: event.id },
+  );
+  const { reason, customMessage, startsAt, endsAt, selectAllStations, stationIds } = form;
+  const set = fieldSetter(setForm);
+  const setReason = set('reason');
+  const setCustomMessage = set('customMessage');
+  const setStartsAt = set('startsAt');
+  const setEndsAt = set('endsAt');
+  const setSelectAllStations = set('selectAllStations');
+  const selectedStationIds = useMemo(() => new Set(stationIds), [stationIds]);
+  const setSelectedStationIds = (ids: Set<string>): void => {
+    set('stationIds')([...ids]);
+  };
   const [stationSearch, setStationSearch] = useState('');
   const [stationFilter, setStationFilter] = useState<StationFilter>('all');
-  const [selectAllStations, setSelectAllStations] = useState(
-    event.affectedStationIds == null || event.affectedStationIds.length === 0,
-  );
-  const [selectedStationIds, setSelectedStationIds] = useState<Set<string>>(
-    () => new Set(event.affectedStationIds ?? []),
-  );
 
   const start = isActive
     ? new Date(event.plannedStartAt)
@@ -997,17 +1204,18 @@ function EditEventForm({
   // Null while a field is empty.
   const startIso = isoOrNull(start);
   const endIso = isoOrNull(end);
-  const rangeValid = startIso != null && endIso != null && end.getTime() > start.getTime();
+  // A running window needs an end in the future: End Now ends it at once. An end that has passed
+  // and is not touched holds back no other change.
+  const endPassed =
+    isActive &&
+    endIso != null &&
+    endIso !== new Date(event.plannedEndAt).toISOString() &&
+    end.getTime() <= Date.now();
+  const rangeValid =
+    startIso != null && endIso != null && end.getTime() > start.getTime() && !endPassed;
 
-  const { data: previewData, isLoading: previewLoading } = useQuery({
-    queryKey: ['maintenance', 'station-preview', siteId, startIso, endIso],
-    queryFn: () =>
-      api.get<StationPreviewRow[]>(
-        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(startIso ?? '')}&endAt=${encodeURIComponent(endIso ?? '')}`,
-      ),
-    enabled: rangeValid,
-  });
-  const previewStations: StationPreviewRow[] = previewData ?? [];
+  const preview = useStationPreview(siteId, startIso, endIso, rangeValid);
+  const previewStations = preview.stations;
 
   const effectiveSelected = selectAllStations
     ? new Set(previewStations.map((s) => s.id))
@@ -1022,32 +1230,32 @@ function EditEventForm({
     return new Set(previewStations.map((s) => s.id));
   }, [event.affectedStationIds, previewStations]);
 
-  // Newly checked stations contribute to impact (sessions stopped /
-  // reservations cancelled at save time). Already-affected stations had
-  // their impact applied at activation, so don't double-count.
-  const newlyAdded = useMemo(() => {
-    const next = new Set<string>();
-    for (const id of effectiveSelected) {
-      if (!originalAffectedIds.has(id)) next.add(id);
-    }
-    return next;
-  }, [effectiveSelected, originalAffectedIds]);
-
-  const newImpactStations = previewStations.filter((s) => newlyAdded.has(s.id));
-  const totalSessions = newImpactStations.filter((s) => s.hasActiveSession).length;
-  const totalReservations = newImpactStations.reduce(
-    (sum, s) => sum + s.upcomingReservationCount,
-    0,
-  );
+  // The reservations of a planned window are cancelled when it starts, those of an active one at
+  // once. New times, also a new end of an active window, meet the reservations inside it at every
+  // station of it, also at one that leaves with the same save (the times are saved first).
+  // Otherwise only a station that joins counts: the others were shown before.
+  const timesCancel =
+    startIso !== new Date(event.plannedStartAt).toISOString() ||
+    endIso !== new Date(event.plannedEndAt).toISOString();
+  const joins = (s: StationPreviewRow): boolean =>
+    !originalAffectedIds.has(s.id) && effectiveSelected.has(s.id);
+  const isOriginal = (s: StationPreviewRow): boolean => originalAffectedIds.has(s.id);
   // The policy of a window is set when it is created.
   const stopsSessions = event.activeSessionPolicy === 'stop_graceful';
+  const joining = previewStations.filter(joins);
+  const originals = timesCancel ? previewStations.filter(isOriginal) : [];
+  // An active window stops no session for a new end: it stopped them when it started.
+  const totalSessions = impactOf([...joining, ...(isActive ? [] : originals)], true).sessions;
+  const addImpact = impactOf(joining, stopsSessions);
+  const timesImpact = impactOf(originals, stopsSessions && !isActive);
+  const totalReservations = addImpact.reservations + timesImpact.reservations;
   const requiresAck = (stopsSessions && totalSessions > 0) || totalReservations > 0;
+  const { acknowledged, setAcknowledged } = useAcknowledgement(
+    { sessions: stopsSessions ? totalSessions : 0, reservations: totalReservations },
+    refusals,
+  );
 
-  function buildPayload(): {
-    metadata: Record<string, unknown>;
-    stationsToAdd: string[];
-    stationsToRemove: string[];
-  } {
+  function buildPayload(): EditPayload {
     const metadata: Record<string, unknown> = {};
     const trimmedReason = reason.trim();
     const trimmedMessage = customMessage.trim();
@@ -1065,6 +1273,7 @@ function EditEventForm({
         metadata['plannedStartAt'] = startIso;
       }
     }
+    if (timesCancel) metadata['expectedImpact'] = timesImpact;
     const stationsToAdd: string[] = [];
     const stationsToRemove: string[] = [];
     for (const id of effectiveSelected) {
@@ -1073,7 +1282,7 @@ function EditEventForm({
     for (const id of originalAffectedIds) {
       if (!effectiveSelected.has(id)) stationsToRemove.push(id);
     }
-    return { metadata, stationsToAdd, stationsToRemove };
+    return { metadata, stationsToAdd, addImpact, stationsToRemove };
   }
 
   const stationsRemainingAfter = effectiveSelected.size;
@@ -1086,6 +1295,7 @@ function EditEventForm({
   const saveDisabled =
     isPending ||
     !rangeValid ||
+    !preview.ready ||
     effectiveSelected.size === 0 ||
     (requiresAck && !acknowledged) ||
     removesAllStations;
@@ -1112,12 +1322,22 @@ function EditEventForm({
             onFromChange={setStartsAt}
             onToChange={setEndsAt}
             labels={{ from: t('maintenance.start'), to: t('maintenance.endsAtLabel') }}
+            errors={
+              // The start is not in the form of a running window, so nothing there compares them.
+              isActive && startIso != null && endIso != null && !rangeValid
+                ? { to: t('validation.endAfterStart') }
+                : undefined
+            }
           />
 
           <FormField
             id="edit-policy"
             label={t('maintenance.sessionPolicy')}
-            help={t('maintenance.reservationsAlwaysCancelled')}
+            help={t(
+              isActive
+                ? 'maintenance.reservationsCancelledNow'
+                : 'maintenance.reservationsCancelledAtStart',
+            )}
           >
             <Select
               id="edit-policy"
@@ -1163,8 +1383,7 @@ function EditEventForm({
         </div>
 
         <MaintenanceStationSelector
-          previewStations={previewStations}
-          previewLoading={previewLoading}
+          preview={preview}
           previewRangeValid={rangeValid}
           selectAllStations={selectAllStations}
           onSelectAllChange={setSelectAllStations}
@@ -1177,6 +1396,7 @@ function EditEventForm({
           onFilterChange={setStationFilter}
           inputIdPrefix={`edit-station-${event.id}`}
           impactPreview={{
+            atStart: !isActive,
             stopsSessions,
             totalSessions,
             totalReservations,
@@ -1219,7 +1439,6 @@ interface MaintenanceStationFilterToolbarProps {
   onSearchChange: (v: string) => void;
   filter: StationFilter;
   onFilterChange: (v: StationFilter) => void;
-  searchPlaceholder?: string;
 }
 
 function MaintenanceStationFilterToolbar({
@@ -1227,16 +1446,14 @@ function MaintenanceStationFilterToolbar({
   onSearchChange,
   filter,
   onFilterChange,
-  searchPlaceholder,
 }: MaintenanceStationFilterToolbarProps): React.JSX.Element {
   const { t } = useTranslation();
-  const placeholder = searchPlaceholder ?? t('maintenance.searchStations');
   return (
     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
       <SearchInput
         value={search}
         onDebouncedChange={onSearchChange}
-        placeholder={placeholder}
+        placeholder={t('maintenance.stationSearchPlaceholder')}
         className="w-full"
       />
       <Select
@@ -1283,7 +1500,6 @@ function MaintenanceStationStatusBadges({
 }
 
 interface MaintenanceStationRowProps {
-  id: string;
   stationId: string;
   model: string | null;
   status: string;
@@ -1334,8 +1550,7 @@ function MaintenanceStationRow({
 }
 
 interface MaintenanceStationSelectorProps {
-  previewStations: StationPreviewRow[];
-  previewLoading: boolean;
+  preview: ReturnType<typeof useStationPreview>;
   previewRangeValid: boolean;
   selectAllStations: boolean;
   onSelectAllChange: (v: boolean) => void;
@@ -1347,7 +1562,9 @@ interface MaintenanceStationSelectorProps {
   stationFilter: StationFilter;
   onFilterChange: (v: StationFilter) => void;
   inputIdPrefix: string;
-  impactPreview?: {
+  impactPreview: {
+    /** A planned window: its reservations are cancelled when it starts, not with the save. */
+    atStart: boolean;
     /** Whether the window stops the running sessions, else they go on. */
     stopsSessions: boolean;
     totalSessions: number;
@@ -1359,8 +1576,7 @@ interface MaintenanceStationSelectorProps {
 }
 
 function MaintenanceStationSelector({
-  previewStations,
-  previewLoading,
+  preview,
   previewRangeValid,
   selectAllStations,
   onSelectAllChange,
@@ -1375,6 +1591,7 @@ function MaintenanceStationSelector({
   impactPreview,
 }: MaintenanceStationSelectorProps): React.JSX.Element {
   const { t } = useTranslation();
+  const previewStations = preview.stations;
 
   const visibleStations = useMemo(() => {
     const needle = stationSearch.trim().toLowerCase();
@@ -1430,7 +1647,8 @@ function MaintenanceStationSelector({
         <Label>{t('maintenance.affectedStations')}</Label>
         <span className="text-xs text-muted-foreground">
           {t('maintenance.selectedCount', {
-            count: effectiveSelected.size,
+            // A chosen station that left the site meanwhile is not listed any more.
+            count: previewStations.filter((s) => effectiveSelected.has(s.id)).length,
             total: previewStations.length,
           })}
         </span>
@@ -1452,7 +1670,6 @@ function MaintenanceStationSelector({
         onSearchChange={onSearchChange}
         filter={stationFilter}
         onFilterChange={onFilterChange}
-        searchPlaceholder={t('maintenance.stationSearchPlaceholder')}
       />
 
       <div className="rounded-md border">
@@ -1477,7 +1694,9 @@ function MaintenanceStationSelector({
             <p className="p-3 text-sm text-muted-foreground">
               {t('maintenance.previewRangeInvalid')}
             </p>
-          ) : previewLoading ? (
+          ) : preview.isFailed ? (
+            <ErrorState message={t('maintenance.previewFailed')} onRetry={preview.retry} />
+          ) : preview.isLoading ? (
             <p className="p-3 text-sm text-muted-foreground">{t('maintenance.previewLoading')}</p>
           ) : visibleStations.length === 0 ? (
             <p className="p-3 text-sm text-muted-foreground">{t('maintenance.previewEmpty')}</p>
@@ -1486,7 +1705,6 @@ function MaintenanceStationSelector({
               {visibleStations.map((s) => (
                 <li key={s.id}>
                   <MaintenanceStationRow
-                    id={s.id}
                     stationId={s.stationId}
                     model={s.model}
                     status={s.status}
@@ -1506,7 +1724,7 @@ function MaintenanceStationSelector({
         </div>
       </div>
 
-      {impactPreview != null && previewRangeValid && impactPreview.requiresAck && (
+      {previewRangeValid && (impactPreview.requiresAck || impactPreview.totalSessions > 0) && (
         <Alert variant="warning" className="items-start" data-testid="maintenance-impact-preview">
           <AlertTriangle className="mt-0.5 h-4 w-4" />
           <AlertDescription className="space-y-1">
@@ -1522,18 +1740,25 @@ function MaintenanceStationSelector({
             )}
             {impactPreview.totalReservations > 0 && (
               <p>
-                {t('maintenance.impactReservations', { count: impactPreview.totalReservations })}
+                {t(
+                  impactPreview.atStart
+                    ? 'maintenance.impactReservationsAtStart'
+                    : 'maintenance.impactReservations',
+                  { count: impactPreview.totalReservations },
+                )}
               </p>
             )}
-            <CheckboxField
-              id="maintenance-acknowledge"
-              label={t('maintenance.acknowledge')}
-              labelClassName="font-normal leading-5 text-foreground"
-              checked={impactPreview.acknowledged}
-              onChange={(e) => {
-                impactPreview.onAcknowledgeChange(e.target.checked);
-              }}
-            />
+            {impactPreview.requiresAck && (
+              <CheckboxField
+                id="maintenance-acknowledge"
+                label={t('maintenance.acknowledge')}
+                labelClassName="font-normal leading-5 text-foreground"
+                checked={impactPreview.acknowledged}
+                onChange={(e) => {
+                  impactPreview.onAcknowledgeChange(e.target.checked);
+                }}
+              />
+            )}
           </AlertDescription>
         </Alert>
       )}

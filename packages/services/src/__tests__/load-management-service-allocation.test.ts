@@ -780,7 +780,7 @@ describe('computeHierarchicalAllocation', () => {
     expect(result[0]?.allocatedKw).toBeCloseTo(30, 6);
   });
 
-  it('counts a station split per phase on its own phases (owner decision 3)', () => {
+  it('counts a station split per phase on its own phases', () => {
     // One three-phase circuit, one station limited per EVSE with two
     // single-phase cars on L1. Split per phase its 40 kW all load L1, so the
     // 30 kW per-phase limit cuts it to 30; an even spread (13.3 kW a phase)

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
@@ -135,12 +136,17 @@ vi.mock('@evtivity/services/station-derived-status', () => ({
   buildDerivedStatusSubquery: vi.fn(() => 'DERIVED_STATUS_SQL'),
 }));
 
+const { loadSiteStations } = vi.hoisted(() => ({
+  loadSiteStations: vi.fn((..._args: unknown[]) => Promise.resolve([{ id: 'sta_1' }] as unknown[])),
+}));
 vi.mock('@evtivity/services/maintenance.service', () => ({
+  loadSiteStations,
   createEvent: vi.fn(),
   cancelEvent: vi.fn(),
   updateEvent: vi.fn(),
   addStationsToMaintenance: vi.fn(),
   removeStationsFromMaintenance: vi.fn(),
+  MaintenanceImpactChangedError: class extends Error {},
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
@@ -333,6 +339,40 @@ describe('Maintenance routes', () => {
       // Event ids travel as one array param to the aggregate query.
       expect(clientCalls).toHaveLength(1);
       expect(clientCalls[0]?.values).toEqual([[EVENT_ID, 'mnt_000000000002']]);
+    });
+
+    it('has nothing to take offline in a running window of a site without stations', async () => {
+      loadSiteStations.mockResolvedValueOnce([]);
+      setupDbResults(
+        [makeEvent({ status: 'active' }), makeEvent({ id: 'mnt_000000000002' })],
+        [{ c: 2 }],
+      );
+      const res = await app.inject({
+        method: 'GET',
+        url: `/sites/${SITE_ID}/maintenance/events`,
+        headers: auth(),
+      });
+      const rollouts = res
+        .json<{ data: Array<Record<string, unknown>> }>()
+        .data.map((e) => e['rollout']);
+      expect(rollouts).toEqual([
+        { offline: { accepted: 0, total: 0 }, reasserted: null, restored: null },
+        // A planned window has not run yet: still pending.
+        { offline: null, reasserted: null, restored: null },
+      ]);
+    });
+
+    it('counts a station that is back in service as restored, whatever it answered', async () => {
+      setupDbResults([makeEvent({ status: 'completed' })], [{ c: 1 }]);
+      await app.inject({
+        method: 'GET',
+        url: `/sites/${SITE_ID}/maintenance/events`,
+        headers: auth(),
+      });
+      const text = (clientCalls[0]?.text ?? '').replace(/\s+/g, ' ');
+      expect(text).toContain(
+        "command_status = 'accepted' OR (bucket = 'restored' AND status_after NOT IN ('unavailable', 'unknown'))",
+      );
     });
 
     it('defaults to page 1 limit 10, no status filter, and empty rollout when none recorded', async () => {
@@ -1018,6 +1058,26 @@ describe('Maintenance routes', () => {
       expect(chains[1]?.['limit']).toHaveBeenCalledWith(20);
     });
 
+    it('fills in the custom message as the stations show it, null without one', async () => {
+      const custom = makeEvent({
+        status: 'active',
+        customMessage: '{{siteName}} is closed: {{reason}}',
+        reason: 'Cable work',
+        plannedStartAt: new Date('2026-11-01T10:00:00.000Z'),
+        plannedEndAt: new Date('2026-11-01T12:00:00.000Z'),
+      });
+      setupDbResults([custom], [makeEvent({ id: 'mnt_000000000009' })], [{ name: 'Harbor' }]);
+      const res = await app.inject({ method: 'GET', url, headers: auth() });
+      expect(res.statusCode).toBe(200);
+      const body = res.json<{
+        current: Record<string, unknown>;
+        upcoming: Array<Record<string, unknown>>;
+      }>();
+      expect(body.current['displayMessage']).toBe('Harbor is closed: Cable work');
+      expect(body.current['customMessage']).toBe('{{siteName}} is closed: {{reason}}');
+      expect(body.upcoming[0]?.['displayMessage']).toBeNull();
+    });
+
     it('returns the active event with its rollout and upcoming events', async () => {
       const upcoming = makeEvent({ id: 'mnt_000000000009' });
       setupDbResults([makeEvent({ status: 'active' })], [upcoming]);
@@ -1174,7 +1234,7 @@ describe('Maintenance routes', () => {
       // Sessions and reservations are scoped to the site's stations.
       expect(inArray).toHaveBeenCalledWith('sess.stationId', [STATION_A, STATION_B]);
       expect(inArray).toHaveBeenCalledWith('res.stationId', [STATION_A, STATION_B]);
-      expect(inArray).toHaveBeenCalledWith('res.status', ['scheduled', 'active', 'in_use']);
+      expect(inArray).toHaveBeenCalledWith('res.status', [...LIVE_RESERVATION_STATUSES]);
       expect(eq).toHaveBeenCalledWith('sess.status', 'active');
       // Reservation overlap uses the requested window.
       expect(lt).toHaveBeenCalledWith('res.startsAt', new Date('2026-11-01T12:00:00Z'));

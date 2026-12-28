@@ -51,14 +51,14 @@ const CAMPAIGN: CampaignDetail = {
   updatedAt: '2026-10-27T00:00:00Z',
 };
 
-function renderTab(): void {
+function renderTab(campaign: CampaignDetail = CAMPAIGN): void {
   getMock.mockResolvedValue({ sites: [], vendors: [], models: [], stations: [] });
   patchMock.mockResolvedValue(CAMPAIGN);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
-        <FirmwareCampaignDetailsTab campaign={CAMPAIGN} />
+        <FirmwareCampaignDetailsTab campaign={campaign} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -81,6 +81,16 @@ describe('FirmwareCampaignDetailsTab', () => {
     const body = patchMock.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(body['name']).toBe('Renamed');
     expect(body).not.toHaveProperty('firmwareUrl');
+  });
+
+  it('clears a version the operator emptied', async () => {
+    renderTab({ ...CAMPAIGN, version: '2.0' });
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.change(screen.getByLabelText('firmwareCampaigns.version'), { target: { value: '' } });
+    fireEvent.submit(screen.getByLabelText('common.name').closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith('/v1/firmware-campaigns/fwc_1', { version: null });
+    });
   });
 
   it('sends the firmware URL the operator typed', async () => {

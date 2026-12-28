@@ -1,11 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { roundedUtilization } from '@evtivity/lib/utilization';
 import { sql, and, gte, lt, eq, count, type SQL } from 'drizzle-orm';
 import {
   db,
   chargingSessions,
   chargingStations,
+  evses,
   sites,
   getSystemTimezone,
   inOperatorStation,
@@ -100,7 +102,7 @@ async function querySiteUtilization(
   const { totalHours } = period;
   const { stationId } = filters;
   // Session hours of the sessions that happened at the site (site_id, kept
-  // when a station moves) over the stations the site has now. Conformance
+  // when a station moves) over the ports (EVSEs in service) the site has now. Conformance
   // test stations and their sessions are left out.
   const sessionJoinConditions = [
     eq(chargingSessions.siteId, sites.id),
@@ -122,6 +124,7 @@ async function querySiteUtilization(
     .select({
       siteName: sql<string>`coalesce(${sites.name}, ${noSite})`,
       stationCount: sql<number>`(select count(*)::int from ${chargingStations} st where st.site_id = ${sites.id} and ${sql.raw(operatorStationSql('st'))}${countedStation})`,
+      portCount: sql<number>`(select count(*)::int from ${evses} e join ${chargingStations} st on st.id = e.station_id where st.site_id = ${sites.id} and e.retired_at is null and ${sql.raw(operatorStationSql('st'))}${countedStation})`,
       sessionHours: sessionHoursInPeriod(period),
     })
     .from(sites)
@@ -134,10 +137,7 @@ async function querySiteUtilization(
     siteName: r.siteName,
     stationCount: r.stationCount,
     sessionHours: Math.round(r.sessionHours * 10) / 10,
-    utilization:
-      r.stationCount > 0
-        ? Math.round((r.sessionHours / (r.stationCount * totalHours)) * 1000) / 10
-        : 0,
+    utilization: roundedUtilization(r.sessionHours, r.portCount * totalHours),
   }));
 }
 
@@ -156,6 +156,7 @@ async function queryStationUtilization(
     .select({
       stationName: sql<string>`coalesce(${chargingStations.stationId}, ${chargingStations.id}::text)`,
       siteName: sql<string>`coalesce(${sites.name}, ${noSite})`,
+      portCount: sql<number>`(select count(*)::int from ${evses} e where e.station_id = ${chargingStations.id} and e.retired_at is null)`,
       sessionHours: sessionHoursInPeriod(period),
       // count(column): a station without sessions has one joined row of nulls.
       sessionCount: count(chargingSessions.id),
@@ -180,7 +181,7 @@ async function queryStationUtilization(
     siteName: r.siteName,
     sessionHours: Math.round(r.sessionHours * 10) / 10,
     sessionCount: r.sessionCount,
-    utilization: Math.min(Math.round((r.sessionHours / totalHours) * 1000) / 10, 100),
+    utilization: roundedUtilization(r.sessionHours, r.portCount * totalHours),
   }));
 }
 
@@ -297,7 +298,7 @@ export async function generateUtilizationReport(
 
   const avgUtil =
     bySite.length > 0
-      ? Math.round((bySite.reduce((s, r) => s + r.utilization, 0) / bySite.length) * 10) / 10
+      ? Math.round((bySite.reduce((s, r) => s + r.utilization, 0) / bySite.length) * 100) / 100
       : 0;
   pdf.addSummaryRow(rl.summary(l.summary.averageUtilization), rl.percent(avgUtil));
   pdf.addSummaryRow(rl.summary(l.summary.totalStations), rl.number(byStation.length));

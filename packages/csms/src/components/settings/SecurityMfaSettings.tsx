@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
-import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { changedFields, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { api, getApiErrorCode, ApiError } from '@/lib/api';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { formatNumber } from '@/lib/formatting';
@@ -75,6 +75,15 @@ interface MfaValues {
   requireDrivers: boolean;
 }
 
+/** The form as the fields of the route. */
+function mfaBody(values: MfaValues) {
+  return {
+    ...values,
+    // Passkey sign-in needs passkeys, so it is saved off while they are off.
+    passkeyLoginEnabled: values.webauthnEnabled && values.passkeyLoginEnabled,
+  };
+}
+
 /** The switches in effect; the server sends defaults for unset keys. */
 function valuesFrom(mfa: SecurityMfaSwitches | undefined): MfaValues {
   return {
@@ -133,7 +142,7 @@ export function SecurityMfaSettings({
 
   const loaded = useMemo(() => valuesFrom(settings?.mfa), [settings]);
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [values, setValues] = useLoadedValues<MfaValues>(loaded, () => {
+  const [values, setValues, , base] = useLoadedValues<MfaValues>(loaded, () => {
     setHasSubmitted(false);
   });
   const [baseline, markSaved] = useSavedBaseline(loaded);
@@ -169,17 +178,8 @@ export function SecurityMfaSettings({
     allSettings['twilio.accountSid'] !== '';
 
   const mutation = useMutation({
-    mutationFn: (vals: {
-      emailEnabled: boolean;
-      totpEnabled: boolean;
-      smsEnabled: boolean;
-      required: MfaRequiredMode;
-      requiredRoles?: string[];
-      webauthnEnabled: boolean;
-      passkeyLoginEnabled: boolean;
-      requireDrivers: boolean;
-      acceptAffected?: true;
-    }) => api.put<{ success: boolean }>('/v1/security/mfa', vals),
+    mutationFn: (vals: Partial<ReturnType<typeof mfaBody>> & { acceptAffected?: true }) =>
+      api.put<{ success: boolean }>('/v1/security/mfa', vals),
     onSuccess: () => {
       setAffected(null);
       void queryClient.invalidateQueries({ queryKey: ['security-settings'] });
@@ -208,18 +208,15 @@ export function SecurityMfaSettings({
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
     const saved = values;
+    // The edited fields only: a switch another person moved stays.
+    const { requiredRoles: editedRoles, ...edited } = changedFields(mfaBody(values), mfaBody(base));
     mutation.mutate(
       {
-        emailEnabled,
-        totpEnabled,
-        smsEnabled,
-        required,
+        ...edited,
         // Only the roles mode sends the list, so switching modes keeps the stored roles.
-        ...(required === 'roles' ? { requiredRoles } : {}),
-        webauthnEnabled,
-        // Passkey sign-in needs passkeys, so it is saved off while they are off.
-        passkeyLoginEnabled: webauthnEnabled && passkeyLoginEnabled,
-        requireDrivers,
+        ...(required === 'roles' && editedRoles !== undefined
+          ? { requiredRoles: editedRoles }
+          : {}),
         ...(acceptAffected ? { acceptAffected: true as const } : {}),
       },
       {

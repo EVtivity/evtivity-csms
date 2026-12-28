@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isRefundablePayment } from '@evtivity/lib/record-status';
 import { sql } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import type { OpenPaymentCall } from '@evtivity/database';
@@ -21,7 +22,6 @@ import {
   NOT_TAKEN,
   NOT_TAKEN_REASON,
   closeTaken,
-  COLLECTED,
   noteTaken,
   providerReference,
   removeTaken,
@@ -107,7 +107,7 @@ export function operatorQuestion(facts: StoppedCallFacts): OperatorQuestion | nu
     return amountCents == null ? null : { amountCents, requestedAt, answered: null };
   }
   const answered = takenAnswers(facts.metadata).find((a) => a.refused != null && a.closed !== true);
-  if (answered == null || !(COLLECTED as string[]).includes(facts.status)) return null;
+  if (answered == null || !isRefundablePayment(facts.status)) return null;
   return { amountCents: answered.amountCents, requestedAt: answered.requestedAt, answered };
 }
 

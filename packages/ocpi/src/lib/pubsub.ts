@@ -50,3 +50,12 @@ export function notifyRoamingCdrChanged(): void {
       /* best-effort */
     });
 }
+
+/** A partner registered, changed its credentials or left: the open partner pages reload. */
+export function notifyRoamingPartnerChanged(): void {
+  void getPubSub()
+    .publish('csms_events', JSON.stringify({ eventType: 'roaming.partner.changed' }))
+    .catch(() => {
+      /* best-effort */
+    });
+}

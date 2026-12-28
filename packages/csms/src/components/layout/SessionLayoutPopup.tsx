@@ -54,15 +54,19 @@ interface SessionLayoutPopupProps {
   stationLabel: string;
   /** Internal station id, for the station link. */
   stationId: string;
+  /** The replayed moment (ISO 8601); absent live. */
+  replayedAt?: string | undefined;
   onClose: () => void;
 }
 
 export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupProps>(
-  function SessionLayoutPopup({ session, stationLabel, stationId, onClose }, ref) {
+  function SessionLayoutPopup({ session, stationLabel, stationId, replayedAt, onClose }, ref) {
     const { t } = useTranslation();
     const closeRef = useRef<HTMLButtonElement>(null);
     const onCloseRef = useRef(onClose);
-    const now = useNow(30_000);
+    const clock = useNow(30_000);
+    // On a replayed day the session has run up to the moment shown, not up to today.
+    const now = replayedAt ?? clock;
     useEffect(() => {
       onCloseRef.current = onClose;
     }, [onClose]);
@@ -110,7 +114,13 @@ export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupP
             )}
             <div className="min-w-0">
               <h3 className="truncate text-base font-semibold">{title}</h3>
-              <p className="text-xs text-muted-foreground">{t('sites.layoutView.sessionActive')}</p>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  replayedAt != null
+                    ? 'sites.layoutView.sessionActiveReplay'
+                    : 'sites.layoutView.sessionActive',
+                )}
+              </p>
             </div>
           </div>
           <CloseIconButton ref={closeRef} title={t('common.close')} size="sm" onClick={onClose} />

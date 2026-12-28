@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { PausedBy } from '@evtivity/lib/record-status';
+import { sessionListRefetch, sessionState } from '@/lib/session-state';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CardContent } from '@/components/ui/card';
@@ -35,6 +37,8 @@ interface Session {
   connectorType?: string | null;
   /** Set when the session is billed to a fleet (charge on account). */
   accountBilling?: SessionAccountBilling | null;
+  pausedBy?: PausedBy | null;
+  stoppedReason?: string | null;
 }
 
 interface SessionsResponse {
@@ -58,15 +62,10 @@ function SessionChargingPoint({ session }: { session: Session }): React.JSX.Elem
   );
 }
 
-function statusVariant(status: string): 'default' | 'secondary' | 'destructive' {
-  switch (status) {
-    case 'active':
-      return 'default';
-    case 'completed':
-      return 'secondary';
-    default:
-      return 'destructive';
-  }
+function SessionStatusBadge({ session }: { session: Session }): React.JSX.Element {
+  const { t } = useTranslation();
+  const { tone, label } = sessionState(t, session);
+  return <Badge variant={tone}>{label}</Badge>;
 }
 
 export function Sessions(): React.JSX.Element {
@@ -74,10 +73,16 @@ export function Sessions(): React.JSX.Element {
   const timezone = useDriverTimezone();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-sessions', page, limit],
     queryFn: () =>
       api.get<SessionsResponse>(`/v1/portal/sessions?page=${String(page)}&limit=${String(limit)}`),
+    refetchInterval: (q) => sessionListRefetch(q.state.data?.data),
   });
 
   const totalPages = pageCount(data?.total ?? 0);
@@ -112,9 +117,7 @@ export function Sessions(): React.JSX.Element {
                   </p>
                 </div>
                 <div className="text-right space-y-1">
-                  <Badge variant={statusVariant(session.status)}>
-                    {t(`sessionStatus.${session.status}`, { defaultValue: session.status })}
-                  </Badge>
+                  <SessionStatusBadge session={session} />
                   <p className="text-sm font-medium">{formatEnergy(session.energyDeliveredWh)}</p>
                   <p className="text-xs text-muted-foreground">
                     {isUnchargedSession(session)

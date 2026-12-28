@@ -8,10 +8,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { freeSpotRects } from '@evtivity/lib/site-layout';
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { STATUS_COLORS } from '@evtivity/lib/charger-status';
 import { sceneCar } from '../site-layout-car';
 import { SCENE_COLORS } from '../site-layout-colors';
+import { SPLIT_SATELLITE } from '../regions/generic/site-layout-model-split-satellite';
 import {
+  CHARGER_LOGO_PANELS,
   US_LOT_DIMENSIONS,
   CURB_POST_BACK_M,
   readerMount,
@@ -67,7 +69,7 @@ function lotOf(overrides: Partial<Lot> = {}): Lot {
 const POSE = { point: { x: 3, z: 4 }, turn: Math.PI / 2 };
 
 function sceneCtx(lot: Lot, region: SceneLayout['region'] = 'us'): SceneCtx {
-  const color = STATUS_COLORS['charging'] ?? '#22c55e';
+  const color = STATUS_COLORS.charging;
   const scn = {} as SceneCtx;
   scn.theme = {
     dark: false,
@@ -126,7 +128,7 @@ function station(over: Partial<SceneStation>): SceneStation {
   return {
     id: 'sta_m',
     bay: { col: 1, row: 0 },
-    lightColor: STATUS_COLORS['charging'] ?? '#22c55e',
+    lightColor: STATUS_COLORS.charging,
     lit: true,
     pulsing: false,
     glow: false,
@@ -370,6 +372,23 @@ describe('station model billing displays (AFIR Art. 5(4), PTB-A 50.7)', () => {
     });
     expect(shown(split)).toEqual([texts, texts]);
     expect(shown({ ...split, maxPowerKw: 49 })).toEqual([]);
+  });
+
+  it('puts the logo on the back of each slim satellite, none behind the first', () => {
+    const plates = (s: SceneStation): THREE.Vector3[] => {
+      const found: THREE.Vector3[] = [];
+      build(s).obj.group.traverse((o) => {
+        if (typeof o.userData['logoPanel'] === 'string') found.push(o.position.clone());
+      });
+      return found;
+    };
+    const split = plates(
+      dc({ dispensers: [0, 2.6, 5.2], cables: [1, 1, 1], evseConnectors: undefined }),
+    );
+    expect(split.map((p) => p.x)).toEqual([0, 2.6, 5.2]);
+    // On its 0.30 m deep body, not at the back of a full dispenser.
+    for (const p of split) expect(Math.abs(p.z + SPLIT_SATELLITE.depthM / 2)).toBeLessThan(0.02);
+    expect(plates(dc()).map((p) => p.z)).toEqual([CHARGER_LOGO_PANELS.dc.z]);
   });
 
   it('shows an Eichrecht display and public key label per EVSE in Germany only', () => {

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LETTERHEAD_MAX_BYTES } from '@evtivity/lib/upload-limits';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
@@ -11,7 +12,6 @@ import { ApiError, api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { InfoNote } from '@/components/ui/info-note';
 
-const LETTERHEAD_MAX_BYTES = 2 * 1024 * 1024;
 const REASONS = [
   'not_uploaded',
   'not_a_pdf',

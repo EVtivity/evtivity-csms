@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isEmailAddress } from '@evtivity/lib/email-address';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -21,8 +22,6 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { inviteRateLimitDetails } from './invite-rate-limit';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface FleetInviteDriverDialogProps {
   fleetId: string;
@@ -78,7 +77,7 @@ export function FleetInviteDriverDialog({
 
   function submit(): void {
     const address = email.trim();
-    if (!EMAIL_PATTERN.test(address)) {
+    if (!isEmailAddress(address)) {
       setError(t('fleets.invitations.invalidEmail'));
       return;
     }

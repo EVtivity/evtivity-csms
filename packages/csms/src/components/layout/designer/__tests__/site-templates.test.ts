@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import { designTemplate } from '@evtivity/lib/site-layout-generate';
+import { designTemplate, templateCounts } from '@evtivity/lib/site-layout-generate';
 import { DESIGN_SITE_TYPES, type DesignSiteType } from '@evtivity/lib/site-layout-design';
 import {
   convexOverlap,
@@ -160,6 +160,30 @@ describe('site type templates', () => {
     );
   });
 
+  it('opens the outer wall of a garage where its ramps leave', () => {
+    for (const type of ['underground_garage', 'multi_storey'] as const) {
+      for (const f of designTemplate(type, templateCounts(type, []), []).floors) {
+        const wall = f.elements.find((e): e is ElementOf<'wall'> => e.kind === 'wall');
+        const points = wall?.geometry.points ?? [];
+        const edges = points.slice(1).map((b, i) => [points[i] ?? b, b] as const);
+        const ramps = f.elements.filter((e): e is ElementOf<'ramp'> => e.kind === 'ramp');
+        // Only the open roof, which no ramp leaves, is closed all round.
+        expect(JSON.stringify(points[0]) === JSON.stringify(points.at(-1))).toBe(!ramps.length);
+        for (const r of ramps) {
+          const { center } = r.geometry;
+          const across = edges.filter(
+            ([a, b]) =>
+              a.z === b.z &&
+              a.z > center.z &&
+              Math.min(a.x, b.x) < center.x &&
+              Math.max(a.x, b.x) > center.x,
+          );
+          expect(across).toEqual([]);
+        }
+      }
+    }
+  });
+
   it('reports the EVSEs it cannot give a space', () => {
     // A station takes its spaces side by side or none: both EVSEs of a two-space wall box.
     const { report } = designTemplate('single_family_home', { spaces: 1 }, [station('a', 2)]);
@@ -167,5 +191,31 @@ describe('site type templates', () => {
       { code: 'evse_without_space', refId: 'a', detail: 'EVSE 1' },
       { code: 'evse_without_space', refId: 'a', detail: 'EVSE 2' },
     ]);
+  });
+
+  // The least numbers the website docs name ("Types Drawn in the Layout Only"), for a small site.
+  it.each([
+    ['multifamily', [12]],
+    ['underground_garage', [24]],
+    ['multi_storey', [20, 20, 20]],
+    ['large_public', [60]],
+    ['campus', [60]],
+  ] as const)('draws at least the documented spaces: %s', (type, least) => {
+    const stations = [station('a', 1), station('b', 1)];
+    const { floors } = designTemplate(type, templateCounts(type, stations), stations);
+    const spaces = floors.map((f) => f.elements.filter((e) => e.kind === 'parking_space').length);
+    expect(spaces).toHaveLength(least.length);
+    least.forEach((n, i) => {
+      expect(spaces[i]).toBeGreaterThanOrEqual(n);
+    });
+  });
+
+  it('marks the way in and out of a garage with its signs and the clearance bar', () => {
+    for (const type of ['underground_garage', 'multi_storey'] as const) {
+      const [entry] = designTemplate(type, templateCounts(type, []), []).floors;
+      const faces = entry?.elements.flatMap((e) => (e.kind === 'road_sign' ? [e.face] : []));
+      expect(faces).toEqual(['entrance', 'exit']);
+      expect(entry?.elements.filter((e) => e.kind === 'height_clearance_bar')).toHaveLength(1);
+    }
   });
 });

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PAYMENT_MAX_CENTS } from '@evtivity/lib/finance-lists';
 import { isRecordedAlready, PaymentAgainDialog } from '@/components/payments/PaymentAgainDialog';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
@@ -40,7 +41,6 @@ import { FormField } from '@/components/ui/form-field';
 
 const REFERENCE_MAX = 200;
 const NOTE_MAX = 500;
-const MAX_CENTS = 2_147_483_647;
 
 type PayerType = 'none' | 'driver' | 'fleet';
 
@@ -138,8 +138,8 @@ function ReceivedPaymentForm(): React.JSX.Element {
     if (amount === '') errors['amount'] = t('validation.required');
     else if (amountCents == null || amountCents < 1) {
       errors['amount'] = t('validation.min', { min: formatCents(1, currency) });
-    } else if (amountCents > MAX_CENTS) {
-      errors['amount'] = t('validation.max', { max: formatCents(MAX_CENTS, currency) });
+    } else if (amountCents > PAYMENT_MAX_CENTS) {
+      errors['amount'] = t('validation.max', { max: formatCents(PAYMENT_MAX_CENTS, currency) });
     }
     const dayError = paymentDayError(receivedAt, timezone, t);
     if (dayError != null) errors['receivedAt'] = dayError;

@@ -3551,6 +3551,11 @@ async function seed(): Promise<void> {
     }
   }
 
+  // The rows above have fixed numbers: the next reservation goes on after them.
+  await db.execute(
+    sql`SELECT setval('reservation_id_seq', (SELECT max(reservation_id) FROM reservations))`,
+  );
+
   // Portal driver notifications
   const now = new Date();
   await db.insert(notifications).values([

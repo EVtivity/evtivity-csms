@@ -15,26 +15,24 @@ import { TargetFilterFields, type TargetFilterValue } from '@/components/TargetF
 import {
   FirmwareSignatureFields,
   getFirmwareSignatureErrors,
-  type FirmwareSignatureValue,
 } from '@/components/FirmwareSignatureFields';
 import {
   FirmwareDeliveryFields,
   firmwareDeliveryPayload,
   firmwareDeliveryValue,
   getFirmwareDeliveryErrors,
-  type FirmwareDeliveryValue,
 } from '@/components/FirmwareDeliveryFields';
 import {
   LocalControllerServeFields,
   getLocalControllerServeErrors,
   localControllerServePayload,
   localControllerServeValue,
-  type LocalControllerServeValue,
 } from '@/components/firmware-campaign/LocalControllerServeFields';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
+import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
@@ -75,7 +73,7 @@ interface Props {
 interface UpdateCampaignBody {
   name?: string;
   firmwareUrl?: string;
-  version?: string;
+  version?: string | null;
   signingCertificate?: string | null;
   signature?: string | null;
   retries?: number | null;
@@ -84,6 +82,30 @@ interface UpdateCampaignBody {
   serveFromLocalController?: boolean;
   firmwareChecksum?: string;
   targetFilter?: TargetFilterValue | null;
+}
+
+function campaignForm(campaign: CampaignDetail, timezone: string) {
+  return {
+    editName: campaign.name,
+    editFirmwareUrl: campaign.firmwareUrl,
+    editVersion: campaign.version ?? '',
+    editSigning: {
+      signingCertificate: campaign.signingCertificate ?? '',
+      signature: campaign.signature ?? '',
+    },
+    editDelivery: firmwareDeliveryValue(campaign, timezone),
+    editServe: localControllerServeValue(campaign),
+    editFilter: {
+      ...(campaign.targetFilter?.siteId != null ? { siteId: campaign.targetFilter.siteId } : {}),
+      ...(campaign.targetFilter?.vendorId != null
+        ? { vendorId: campaign.targetFilter.vendorId }
+        : {}),
+      ...(campaign.targetFilter?.model != null ? { model: campaign.targetFilter.model } : {}),
+      ...(campaign.targetFilter?.stationId != null
+        ? { stationId: campaign.targetFilter.stationId }
+        : {}),
+    },
+  };
 }
 
 export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Element {
@@ -95,21 +117,27 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   const id = campaign.id;
 
   const [editing, setEditing] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editFirmwareUrl, setEditFirmwareUrl] = useState('');
-  const [editVersion, setEditVersion] = useState('');
-  const [editSigning, setEditSigning] = useState<FirmwareSignatureValue>({
-    signingCertificate: '',
-    signature: '',
+  const [form, setForm, , base] = useLoadedValues(campaignForm(campaign, timezone), undefined, {
+    recordId: editing ? id : 'closed',
   });
-  const [editDelivery, setEditDelivery] = useState<FirmwareDeliveryValue>(
-    firmwareDeliveryValue(campaign, timezone),
-  );
-  const [editServe, setEditServe] = useState<LocalControllerServeValue>(
-    localControllerServeValue(campaign),
-  );
+  const {
+    editName,
+    editFirmwareUrl,
+    editVersion,
+    editSigning,
+    editDelivery,
+    editServe,
+    editFilter,
+  } = form;
+  const setField = fieldSetter(setForm);
+  const setEditName = setField('editName');
+  const setEditFirmwareUrl = setField('editFirmwareUrl');
+  const setEditVersion = setField('editVersion');
+  const setEditSigning = setField('editSigning');
+  const setEditDelivery = setField('editDelivery');
+  const setEditServe = setField('editServe');
+  const setEditFilter = setField('editFilter');
   const { localControllerEnabled } = useFeatureFlags().flags;
-  const [editFilter, setEditFilter] = useState<TargetFilterValue>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -176,29 +204,28 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   };
 
   function startEdit(): void {
-    setEditName(campaign.name);
-    setEditFirmwareUrl(campaign.firmwareUrl);
-    setEditVersion(campaign.version ?? '');
-    setEditSigning({
-      signingCertificate: campaign.signingCertificate ?? '',
-      signature: campaign.signature ?? '',
-    });
-    setEditDelivery(firmwareDeliveryValue(campaign, timezone));
-    setEditServe(localControllerServeValue(campaign));
-    setEditFilter({
-      ...(campaign.targetFilter?.siteId != null ? { siteId: campaign.targetFilter.siteId } : {}),
-      ...(campaign.targetFilter?.vendorId != null
-        ? { vendorId: campaign.targetFilter.vendorId }
-        : {}),
-      ...(campaign.targetFilter?.model != null ? { model: campaign.targetFilter.model } : {}),
-      ...(campaign.targetFilter?.stationId != null
-        ? { stationId: campaign.targetFilter.stationId }
-        : {}),
-    });
     setHasSubmitted(false);
     updateMutation.reset();
     setEditing(true);
   }
+
+  const campaignBody = (values: typeof form): UpdateCampaignBody => {
+    const signingCertificate = values.editSigning.signingCertificate.trim();
+    const signature = values.editSigning.signature.trim();
+    return {
+      name: values.editName,
+      firmwareUrl: values.editFirmwareUrl,
+      // Both empty clears them (an unsigned update).
+      signingCertificate: signingCertificate !== '' ? signingCertificate : null,
+      signature: signature !== '' ? signature : null,
+      // An empty field clears the stored value.
+      ...firmwareDeliveryPayload(values.editDelivery, true, timezone, campaign.installDateTime),
+      // Sent only while the switch is on: the API refuses the option otherwise.
+      ...(localControllerEnabled ? localControllerServePayload(values.editServe) : {}),
+      version: values.editVersion !== '' ? values.editVersion : null,
+      targetFilter: Object.keys(values.editFilter).length > 0 ? values.editFilter : null,
+    };
+  };
 
   function resolveSiteName(siteId: string): string {
     return filterOptions?.sites.find((s) => s.id === siteId)?.name ?? siteId;
@@ -267,26 +294,8 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               e.preventDefault();
               setHasSubmitted(true);
               if (Object.keys(validationErrors).length > 0) return;
-              const signingCertificate = editSigning.signingCertificate.trim();
-              const signature = editSigning.signature.trim();
-              const body: UpdateCampaignBody = {
-                name: editName,
-                // Sent only when changed: the shown URL can hold a masked
-                // password, which the stored URL keeps.
-                ...(editFirmwareUrl !== campaign.firmwareUrl
-                  ? { firmwareUrl: editFirmwareUrl }
-                  : {}),
-                // Both empty clears them (an unsigned update).
-                signingCertificate: signingCertificate !== '' ? signingCertificate : null,
-                signature: signature !== '' ? signature : null,
-                // An empty field clears the stored value.
-                ...firmwareDeliveryPayload(editDelivery, true, timezone, campaign.installDateTime),
-                // Sent only while the switch is on: the API refuses the option otherwise.
-                ...(localControllerEnabled ? localControllerServePayload(editServe) : {}),
-              };
-              if (editVersion !== '') body.version = editVersion;
-              body.targetFilter = Object.keys(editFilter).length > 0 ? editFilter : null;
-              updateMutation.mutate(body);
+              // The shown URL can hold a masked password, which the stored URL keeps.
+              updateMutation.mutate(changedFields(campaignBody(form), campaignBody(base)));
             }}
           >
             <FormField

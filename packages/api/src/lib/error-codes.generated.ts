@@ -98,6 +98,7 @@ export const ERROR_CODES = {
   DRIVER_AI_NOTICE_OUTDATED: 'DRIVER_AI_NOTICE_OUTDATED',
   DRIVER_ALREADY_IN_FLEET: 'DRIVER_ALREADY_IN_FLEET',
   DRIVER_CREATE_FAILED: 'DRIVER_CREATE_FAILED',
+  DRIVER_EMAIL_REQUIRED: 'DRIVER_EMAIL_REQUIRED',
   DRIVER_ERASED: 'DRIVER_ERASED',
   DRIVER_HAS_ACTIVE_SESSION: 'DRIVER_HAS_ACTIVE_SESSION',
   DRIVER_HAS_OPEN_PAYMENT_HOLD: 'DRIVER_HAS_OPEN_PAYMENT_HOLD',
@@ -125,11 +126,15 @@ export const ERROR_CODES = {
   EMAIL_SEND_FAILED: 'EMAIL_SEND_FAILED',
   EMAIL_SET_BY_OPERATOR: 'EMAIL_SET_BY_OPERATOR',
   ENCRYPTION_KEY_MISSING: 'ENCRYPTION_KEY_MISSING',
+  ENERGY_ASSET_CHARGE_POWER_REQUIRED: 'ENERGY_ASSET_CHARGE_POWER_REQUIRED',
+  ENERGY_ASSET_NEEDS_THREE_PHASES: 'ENERGY_ASSET_NEEDS_THREE_PHASES',
   ENERGY_ASSET_NOT_FOUND: 'ENERGY_ASSET_NOT_FOUND',
   ENERGY_ASSET_READING_OUTDATED: 'ENERGY_ASSET_READING_OUTDATED',
+  EVSE_ALREADY_RESERVED: 'EVSE_ALREADY_RESERVED',
   EVSE_HAS_HISTORY: 'EVSE_HAS_HISTORY',
   EVSE_IN_USE: 'EVSE_IN_USE',
   EVSE_NOT_FOUND: 'EVSE_NOT_FOUND',
+  EVSE_OUT_OF_SERVICE: 'EVSE_OUT_OF_SERVICE',
   EVSE_RESERVED: 'EVSE_RESERVED',
   FAVORITE_NOT_FOUND: 'FAVORITE_NOT_FOUND',
   FINANCE_ROLE_ALL_SITES_REQUIRED: 'FINANCE_ROLE_ALL_SITES_REQUIRED',
@@ -221,10 +226,8 @@ export const ERROR_CODES = {
   LEGAL_DOCUMENT_SYSTEM: 'LEGAL_DOCUMENT_SYSTEM',
   LEGAL_DOCUMENT_VERSION_STALE: 'LEGAL_DOCUMENT_VERSION_STALE',
   LIMIT_CHECK_CONFIRMATION_REQUIRED: 'LIMIT_CHECK_CONFIRMATION_REQUIRED',
-  LIMIT_CHECK_METHOD_NOT_PASSED: 'LIMIT_CHECK_METHOD_NOT_PASSED',
   LIMIT_CHECK_NO_PROFILE_ID: 'LIMIT_CHECK_NO_PROFILE_ID',
   LIMIT_CHECK_NOT_FOUND: 'LIMIT_CHECK_NOT_FOUND',
-  LIMIT_CHECK_NOT_NEWEST: 'LIMIT_CHECK_NOT_NEWEST',
   LIMIT_CHECK_RUNNING: 'LIMIT_CHECK_RUNNING',
   LIMIT_CHECK_STATION_NOT_IDLE: 'LIMIT_CHECK_STATION_NOT_IDLE',
   LIMIT_CHECK_STEP_NOT_READY: 'LIMIT_CHECK_STEP_NOT_READY',
@@ -232,6 +235,7 @@ export const ERROR_CODES = {
   LOAD_LIMIT_METHOD_NEEDS_STATION_MODE: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
   LOAD_MIN_POWER_DC_ONLY: 'LOAD_MIN_POWER_DC_ONLY',
   LOAD_MIN_POWER_EXCEEDS_CAPACITY: 'LOAD_MIN_POWER_EXCEEDS_CAPACITY',
+  LOAD_MIN_POWER_EXCEEDS_STATION: 'LOAD_MIN_POWER_EXCEEDS_STATION',
   LOAD_NOT_FOUND: 'LOAD_NOT_FOUND',
   LOCAL_CA_EXISTS: 'LOCAL_CA_EXISTS',
   LOCAL_CA_NOT_CONFIGURED: 'LOCAL_CA_NOT_CONFIGURED',
@@ -254,6 +258,7 @@ export const ERROR_CODES = {
   LOCATION_NOT_FOUND: 'LOCATION_NOT_FOUND',
   MAINTENANCE_ACTIVE: 'MAINTENANCE_ACTIVE',
   MAINTENANCE_ALREADY_ACTIVE: 'MAINTENANCE_ALREADY_ACTIVE',
+  MAINTENANCE_IMPACT_CHANGED: 'MAINTENANCE_IMPACT_CHANGED',
   MAINTENANCE_INVALID_RANGE: 'MAINTENANCE_INVALID_RANGE',
   MAINTENANCE_NOT_FOUND: 'MAINTENANCE_NOT_FOUND',
   MAINTENANCE_OVERLAPS_EXISTING: 'MAINTENANCE_OVERLAPS_EXISTING',
@@ -481,6 +486,7 @@ export const ERROR_CODES = {
   SIM_RESET_UNAVAILABLE: 'SIM_RESET_UNAVAILABLE',
   SIM_TEST_UNAVAILABLE: 'SIM_TEST_UNAVAILABLE',
   SIMULATOR_CLIENT_CERTIFICATE_REQUIRED: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
+  SITE_CONTACT_EMAIL_REQUIRED: 'SITE_CONTACT_EMAIL_REQUIRED',
   SITE_HAS_STATIONS: 'SITE_HAS_STATIONS',
   SITE_LAYOUT_DESIGN_STALE: 'SITE_LAYOUT_DESIGN_STALE',
   SITE_NOT_FOUND: 'SITE_NOT_FOUND',
@@ -502,8 +508,8 @@ export const ERROR_CODES = {
   STATION_HAS_SIM: 'STATION_HAS_SIM',
   STATION_ID_EXISTS: 'STATION_ID_EXISTS',
   STATION_IN_LOCAL_CONTROLLER: 'STATION_IN_LOCAL_CONTROLLER',
+  STATION_NO_FREE_CONNECTOR: 'STATION_NO_FREE_CONNECTOR',
   STATION_NOT_FOUND: 'STATION_NOT_FOUND',
-  STATION_NOT_ON_SITE: 'STATION_NOT_ON_SITE',
   STATION_OFFLINE: 'STATION_OFFLINE',
   STATION_ONLINE: 'STATION_ONLINE',
   STATION_PENDING: 'STATION_PENDING',
@@ -553,11 +559,13 @@ export const ERROR_CODES = {
   TOO_MANY_WATCHES: 'TOO_MANY_WATCHES',
   TOTP_NOT_CONFIGURED: 'TOTP_NOT_CONFIGURED',
   TRANSACTION_NOT_FOUND: 'TRANSACTION_NOT_FOUND',
+  TRANSFORMER_FEEDS_PANEL: 'TRANSFORMER_FEEDS_PANEL',
   TRANSFORMER_NOT_FOUND: 'TRANSFORMER_NOT_FOUND',
   UNAUTHORIZED: 'UNAUTHORIZED',
   UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH: 'UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH',
   UNIT_LOAD_BUDGET_KIND_MISMATCH: 'UNIT_LOAD_BUDGET_KIND_MISMATCH',
   UNIT_LOAD_BUDGET_MIXED_UNIT: 'UNIT_LOAD_BUDGET_MIXED_UNIT',
+  UNIT_LOAD_BUDGET_TOO_LOW: 'UNIT_LOAD_BUDGET_TOO_LOW',
   UNKNOWN_ACTION: 'UNKNOWN_ACTION',
   UNSUPPORTED_MEDIA_TYPE: 'UNSUPPORTED_MEDIA_TYPE',
   USER_NOT_FOUND: 'USER_NOT_FOUND',
@@ -669,6 +677,7 @@ export type ErrorCode =
   | 'DRIVER_AI_NOTICE_OUTDATED'
   | 'DRIVER_ALREADY_IN_FLEET'
   | 'DRIVER_CREATE_FAILED'
+  | 'DRIVER_EMAIL_REQUIRED'
   | 'DRIVER_ERASED'
   | 'DRIVER_HAS_ACTIVE_SESSION'
   | 'DRIVER_HAS_OPEN_PAYMENT_HOLD'
@@ -696,11 +705,15 @@ export type ErrorCode =
   | 'EMAIL_SEND_FAILED'
   | 'EMAIL_SET_BY_OPERATOR'
   | 'ENCRYPTION_KEY_MISSING'
+  | 'ENERGY_ASSET_CHARGE_POWER_REQUIRED'
+  | 'ENERGY_ASSET_NEEDS_THREE_PHASES'
   | 'ENERGY_ASSET_NOT_FOUND'
   | 'ENERGY_ASSET_READING_OUTDATED'
+  | 'EVSE_ALREADY_RESERVED'
   | 'EVSE_HAS_HISTORY'
   | 'EVSE_IN_USE'
   | 'EVSE_NOT_FOUND'
+  | 'EVSE_OUT_OF_SERVICE'
   | 'EVSE_RESERVED'
   | 'FAVORITE_NOT_FOUND'
   | 'FINANCE_ROLE_ALL_SITES_REQUIRED'
@@ -792,10 +805,8 @@ export type ErrorCode =
   | 'LEGAL_DOCUMENT_SYSTEM'
   | 'LEGAL_DOCUMENT_VERSION_STALE'
   | 'LIMIT_CHECK_CONFIRMATION_REQUIRED'
-  | 'LIMIT_CHECK_METHOD_NOT_PASSED'
   | 'LIMIT_CHECK_NO_PROFILE_ID'
   | 'LIMIT_CHECK_NOT_FOUND'
-  | 'LIMIT_CHECK_NOT_NEWEST'
   | 'LIMIT_CHECK_RUNNING'
   | 'LIMIT_CHECK_STATION_NOT_IDLE'
   | 'LIMIT_CHECK_STEP_NOT_READY'
@@ -803,6 +814,7 @@ export type ErrorCode =
   | 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE'
   | 'LOAD_MIN_POWER_DC_ONLY'
   | 'LOAD_MIN_POWER_EXCEEDS_CAPACITY'
+  | 'LOAD_MIN_POWER_EXCEEDS_STATION'
   | 'LOAD_NOT_FOUND'
   | 'LOCAL_CA_EXISTS'
   | 'LOCAL_CA_NOT_CONFIGURED'
@@ -825,6 +837,7 @@ export type ErrorCode =
   | 'LOCATION_NOT_FOUND'
   | 'MAINTENANCE_ACTIVE'
   | 'MAINTENANCE_ALREADY_ACTIVE'
+  | 'MAINTENANCE_IMPACT_CHANGED'
   | 'MAINTENANCE_INVALID_RANGE'
   | 'MAINTENANCE_NOT_FOUND'
   | 'MAINTENANCE_OVERLAPS_EXISTING'
@@ -1052,6 +1065,7 @@ export type ErrorCode =
   | 'SIM_RESET_UNAVAILABLE'
   | 'SIM_TEST_UNAVAILABLE'
   | 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED'
+  | 'SITE_CONTACT_EMAIL_REQUIRED'
   | 'SITE_HAS_STATIONS'
   | 'SITE_LAYOUT_DESIGN_STALE'
   | 'SITE_NOT_FOUND'
@@ -1073,8 +1087,8 @@ export type ErrorCode =
   | 'STATION_HAS_SIM'
   | 'STATION_ID_EXISTS'
   | 'STATION_IN_LOCAL_CONTROLLER'
+  | 'STATION_NO_FREE_CONNECTOR'
   | 'STATION_NOT_FOUND'
-  | 'STATION_NOT_ON_SITE'
   | 'STATION_OFFLINE'
   | 'STATION_ONLINE'
   | 'STATION_PENDING'
@@ -1124,11 +1138,13 @@ export type ErrorCode =
   | 'TOO_MANY_WATCHES'
   | 'TOTP_NOT_CONFIGURED'
   | 'TRANSACTION_NOT_FOUND'
+  | 'TRANSFORMER_FEEDS_PANEL'
   | 'TRANSFORMER_NOT_FOUND'
   | 'UNAUTHORIZED'
   | 'UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH'
   | 'UNIT_LOAD_BUDGET_KIND_MISMATCH'
   | 'UNIT_LOAD_BUDGET_MIXED_UNIT'
+  | 'UNIT_LOAD_BUDGET_TOO_LOW'
   | 'UNKNOWN_ACTION'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'USER_NOT_FOUND'
@@ -1264,6 +1280,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DRIVER_AI_NOTICE_OUTDATED: 'The AI notice has changed. Read it and choose again',
   DRIVER_ALREADY_IN_FLEET: 'Driver is already in this fleet',
   DRIVER_CREATE_FAILED: 'Failed to create driver',
+  DRIVER_EMAIL_REQUIRED:
+    'The driver has no email address. Add one on the Details tab of the driver, then try again.',
   DRIVER_ERASED: 'The driver was erased',
   DRIVER_HAS_ACTIVE_SESSION: 'The driver has an active charging session',
   DRIVER_HAS_OPEN_PAYMENT_HOLD: 'A payment is still open. Try again once it is settled.',
@@ -1293,13 +1311,21 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   EMAIL_SEND_FAILED: 'Failed to send email',
   EMAIL_SET_BY_OPERATOR: 'The operator entered this email address. Ask the operator to change it.',
   ENCRYPTION_KEY_MISSING: 'SETTINGS_ENCRYPTION_KEY not configured on server',
+  ENERGY_ASSET_CHARGE_POWER_REQUIRED:
+    'A connected battery that may charge from the grid needs a Max Charge or an Inverter Output value.',
+  ENERGY_ASSET_NEEDS_THREE_PHASES:
+    'A three-phase battery or solar array connects only to a three-phase panel or transformer.',
   ENERGY_ASSET_NOT_FOUND: 'Battery or solar array not found',
   ENERGY_ASSET_READING_OUTDATED: 'A newer reading of this battery or solar array is already stored',
+  EVSE_ALREADY_RESERVED:
+    'This connector is reserved now. Choose another connector or a later start.',
   EVSE_HAS_HISTORY:
     'The EVSE or connector has charging history and cannot be deleted. Retire it instead.',
   EVSE_IN_USE:
     'This connector is already in use. Please choose another one or try again later. No money was taken.',
   EVSE_NOT_FOUND: 'EVSE not found',
+  EVSE_OUT_OF_SERVICE:
+    'This connector is out of service now, for example for maintenance. Choose another connector or a later start.',
   EVSE_RESERVED:
     'The EVSE has an active or upcoming reservation. Cancel it before retiring the EVSE.',
   FAVORITE_NOT_FOUND: 'Favorite not found',
@@ -1419,11 +1445,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   LEGAL_DOCUMENT_VERSION_STALE:
     'A newer version of the document was published. Read it and answer again.',
   LIMIT_CHECK_CONFIRMATION_REQUIRED: 'Confirm sending without a full profile check.',
-  LIMIT_CHECK_METHOD_NOT_PASSED: 'This Charging Limit Check did not pass that method.',
   LIMIT_CHECK_NO_PROFILE_ID: 'The station leaves no free profile ID for the test limits.',
   LIMIT_CHECK_NOT_FOUND: 'Charging limit check not found.',
-  LIMIT_CHECK_NOT_NEWEST:
-    "Only the newest finished check, run on the station's current firmware and OCPP version, can be applied.",
   LIMIT_CHECK_RUNNING: 'A charging limit check is already running for this station.',
   LIMIT_CHECK_STATION_NOT_IDLE: 'The station is not idle: every connector must report Available.',
   LIMIT_CHECK_STEP_NOT_READY: 'This step is not ready to send.',
@@ -1434,12 +1457,14 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.',
   LOAD_MIN_POWER_EXCEEDS_CAPACITY:
     'Together with the DC minimums of all other stations under ..., the minimum power (... kW) exceeds its continuous capacity (... kW).',
+  LOAD_MIN_POWER_EXCEEDS_STATION:
+    'The minimum power (... kW) is above the maximum power of the station (... kW).',
   LOAD_NOT_FOUND: 'Load not found',
   LOCAL_CA_EXISTS: 'A local contract CA already exists',
   LOCAL_CA_NOT_CONFIGURED: 'Create the local contract CA first',
   LOCAL_CONTROLLER_CA_NOT_CONFIGURED: 'Set up the Local Controller CA in Settings first',
   LOCAL_CONTROLLER_CIRCUIT_INVALID:
-    'The station cannot be placed there: it conflicts with a panel delegated to a local controller',
+    'This change conflicts with a panel that is delegated to a local controller.',
   LOCAL_CONTROLLER_DELEGATION_INVALID: 'The panel cannot be delegated to this local controller',
   LOCAL_CONTROLLER_DISABLED: 'Local controllers are turned off in Settings',
   LOCAL_CONTROLLER_DNS_NAME_TAKEN: 'Another local controller uses this DNS name',
@@ -1455,14 +1480,17 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'The Local Controller is offline. Connect it first, then add the station.',
   LOCAL_CONTROLLER_SETUP_UNAVAILABLE: 'Setup codes are not available for this local controller',
   LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED:
-    'Local controllers support Equal Share and station priority only',
+    'Local controllers support only the strategies Equal Share and Priority Based',
   LOCAL_CONTROLLER_VERSION_UNSUPPORTED: 'Update the local controller to a compatible version',
   LOCAL_CPO_SUB_CA_EXISTS: 'The local contract CA already has its CPO Sub-CAs',
   LOCAL_LIST_PUSH_IN_PROGRESS:
     'Another push to this station is in progress. Try again in a moment.',
   LOCATION_NOT_FOUND: 'Location not found',
   MAINTENANCE_ACTIVE: 'Site is currently under maintenance',
-  MAINTENANCE_ALREADY_ACTIVE: 'Maintenance event is already active',
+  MAINTENANCE_ALREADY_ACTIVE:
+    'The maintenance window does not allow this change any more. It has started, ended or been changed by somebody else. Load the page again.',
+  MAINTENANCE_IMPACT_CHANGED:
+    'More sessions or reservations are affected now than shown, so nothing was saved. Check the new numbers and confirm again.',
   MAINTENANCE_INVALID_RANGE: 'Maintenance end must be after start',
   MAINTENANCE_NOT_FOUND: 'Maintenance event not found',
   MAINTENANCE_OVERLAPS_EXISTING: 'Maintenance window overlaps an existing event',
@@ -1658,7 +1686,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   RATE_LIMITED: 'Too many requests. Wait a moment and try again.',
   RECAPTCHA_CHECK_FAILED: 'The reCAPTCHA keys did not pass the check, so nothing was saved',
   RECAPTCHA_CHECK_OUTDATED:
-    'The reCAPTCHA Secret Key changed while the check ran, nothing was saved. Save again to check the new key',
+    'The reCAPTCHA settings changed while the check ran, nothing was saved. Save again to check the new values',
   RECAPTCHA_CHECK_REQUIRED:
     'reCAPTCHA is switched on in Settings > Security > reCAPTCHA only: the keys are checked in the browser first',
   RECAPTCHA_FAILED: 'reCAPTCHA verification failed',
@@ -1685,7 +1713,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'The cancellation costs another amount now. Check it before you cancel.',
   RESERVATION_CONFLICT: 'An active reservation already exists for this station',
   RESERVATION_CREATE_FAILED: 'Failed to create reservation',
-  RESERVATION_DISABLED: 'Reservations are disabled (system-wide, site-level, or station-level)',
+  RESERVATION_DISABLED:
+    'Reservations are turned off in the company settings, at the site or at the station.',
   RESERVATION_DURING_MAINTENANCE: 'Reservation falls within a scheduled maintenance window',
   RESERVATION_EXPIRES_TOO_SOON: 'Reservation must end at least 60 seconds in the future',
   RESERVATION_FEE_ALREADY_INVOICED: 'The reservation fee is already invoiced',
@@ -1701,7 +1730,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   RESERVATION_TOO_LONG: 'Reservation cannot exceed ... hours',
   RESERVATION_WINDOW_TOO_SHORT: 'Reservation must end at least 60 seconds after it starts',
   RFID_SELF_SERVICE_DISABLED:
-    'Your operator manages your RFID cards. Contact the operator to add, change, deactivate or remove a card.',
+    'Your operator manages your RFID cards. Contact the operator to add, change, deactivate or remove an RFID card.',
   ROAMING_DISABLED: 'Roaming is disabled',
   ROLE_NOT_FOUND: 'Role does not exist',
   ROTATION_NOT_APPLICABLE: 'Credential rotation only applies to security profiles 1 and 2',
@@ -1750,6 +1779,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SIM_TEST_UNAVAILABLE: 'The connection test cannot run right now. Try again in a minute',
   SIMULATOR_CLIENT_CERTIFICATE_REQUIRED:
     'This simulator uses security profile 3 and has no client certificate, on its station record or in the simulator deployment, so it cannot connect',
+  SITE_CONTACT_EMAIL_REQUIRED:
+    'The site has no contact email address. Add one on the Details tab of the site, then try again.',
   SITE_HAS_STATIONS: 'Cannot delete site with stations. Remove or reassign stations first.',
   SITE_LAYOUT_DESIGN_STALE:
     'Another user saved this site layout after you opened it. Reload the layout, then make your changes again.',
@@ -1772,15 +1803,16 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   STATION_ENDPOINT_URL_UNKNOWN:
     'The address this station connects on is not known yet. It is recorded when the station next connects.',
   STATION_HAS_ACTIVE_SESSION:
-    'The station has an active charging session. Stop it before blocking the station.',
+    'The station has an active charging session. Stop the session first, then try again.',
   STATION_HAS_RECORDS:
     'The station connected before, or sessions, invoices or logs refer to it. Block it instead of deleting it.',
   STATION_HAS_SIM: 'This station already has a SIM attached. Detach it first',
   STATION_ID_EXISTS: 'A station with this ID already exists',
   STATION_IN_LOCAL_CONTROLLER:
     'The station belongs to a Local Controller. Remove it there before you delete it.',
+  STATION_NO_FREE_CONNECTOR:
+    'The station has no free connector now. Choose another station or a later start.',
   STATION_NOT_FOUND: 'Station not found',
-  STATION_NOT_ON_SITE: 'The station has no site.',
   STATION_OFFLINE: 'Station is offline',
   STATION_ONLINE: 'The station is online. Stop the session at the station instead.',
   STATION_PENDING: 'Station is pending approval',
@@ -1833,23 +1865,27 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   TERMINAL_TRANSACTION_STATE: 'The terminal payment cannot do this in its current state',
   TOKEN_ALREADY_CHARGING: 'This RFID card already has an active charging session',
   TOKEN_BLOCKED_BY_OPERATOR:
-    'This card was deactivated by the operator. Contact the operator to reactivate it.',
+    'This RFID card was deactivated by the operator. Contact the operator to reactivate it.',
   TOKEN_DUPLICATE: 'Token already registered',
   TOKEN_IN_USE: 'Token is currently in use by an active charging session',
-  TOKEN_IS_VEHICLE_ID: 'A vehicle id is added on the Vehicles page, not as a card',
+  TOKEN_IS_VEHICLE_ID: 'This is the ID of a vehicle, not the number of an RFID card.',
   TOKEN_MANAGED_BY_FLEET: 'This RFID card belongs to your fleet. Contact your fleet to change it.',
   TOKEN_NOT_FOUND: 'Token not found',
   TOKEN_NOT_PREPAID:
-    'This RFID card has no prepaid balance. Turn on Prepaid card on the RFID card first.',
+    'This RFID card has no prepaid balance. Turn on Prepaid RFID card for it first.',
   TOO_MANY_WATCHES: 'You are watching too many stations',
   TOTP_NOT_CONFIGURED: 'TOTP not set up',
   TRANSACTION_NOT_FOUND: 'Transaction not found',
+  TRANSFORMER_FEEDS_PANEL:
+    'The transformer feeds ... and could no longer do so after this change. Choose another transformer or none in the panel first.',
   TRANSFORMER_NOT_FOUND: 'Transformer not found',
   UNAUTHORIZED: 'Unauthorized',
   UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH:
     "The EVSE's charging kind does not match the load budget of the unit",
   UNIT_LOAD_BUDGET_KIND_MISMATCH: 'The budget kind does not match the EVSEs of the unit',
   UNIT_LOAD_BUDGET_MIXED_UNIT: 'The unit holds AC and DC EVSEs, so it takes no budget',
+  UNIT_LOAD_BUDGET_TOO_LOW:
+    'The Fuse Rating must be at least ... A per phase. At a Continuous Load of ...% the fuse must still leave the 6 A a car needs.',
   UNKNOWN_ACTION: 'Unknown OCPP action',
   UNSUPPORTED_MEDIA_TYPE: 'Unsupported content type',
   USER_NOT_FOUND: 'User not found',

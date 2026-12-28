@@ -47,7 +47,7 @@ export function ProfileMfa(): React.JSX.Element {
   const {
     data: mfaStatus,
     isLoading: mfaLoading,
-    isError: mfaLoadFailed,
+    isLoadingError: mfaLoadFailed,
     refetch: refetchMfa,
   } = useMfaStatus();
 

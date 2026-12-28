@@ -216,7 +216,7 @@ describe('load management audit', () => {
     ]);
   });
 
-  it('PATCH panel updates through the writer with the row it read', async () => {
+  it('PATCH panel updates through the writer', async () => {
     setupDbResults([panelRow], [{ count: 0 }]);
     tree.updatePanel.mockResolvedValue({ ...panelRow, name: 'Main Service' });
     const res = await app.inject({
@@ -230,7 +230,6 @@ describe('load management audit', () => {
       expect.objectContaining({
         siteId: SITE,
         panelId: 'pnl_a',
-        existing: panelRow,
         set: expect.objectContaining({ name: 'Main Service' }),
         recomputeCircuits: false,
         clearSubPanelPhases: false,
@@ -315,7 +314,6 @@ describe('load management audit', () => {
       {
         siteId: SITE,
         circuitId: 'cir_a',
-        existing: circuitRow,
         set: expect.objectContaining({ breakerRatingAmps: 50 }),
       },
       caller,

@@ -63,6 +63,9 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   safeFetch: (...args: unknown[]) => state.fetchImpl(...args) as Promise<Response>,
 }));
 
+vi.mock('../lib/checked-settings.js', async () =>
+  (await import('./helpers/checked-settings-mock.js')).checkedSettingsMock(),
+);
 vi.mock('../lib/site-access.js', () => ({
   requireAllSiteAccess: vi.fn(
     async (
@@ -288,7 +291,11 @@ describe('PnC settings routes', () => {
 
     it('answers 500 when a new secret arrives without an encryption key', async () => {
       mutableConfig.SETTINGS_ENCRYPTION_KEY = '';
-      const res = await send('PUT', '/v1/pnc/settings', { hubjectClientSecret: 's' });
+      const res = await send('PUT', '/v1/pnc/settings', {
+        hubjectClientSecret: 's',
+        hubjectBaseUrl: 'https://hubject.example.com',
+        hubjectTokenUrl: 'https://hubject.example.com/token',
+      });
       expect(res.statusCode).toBe(500);
       expect(state.writes).toHaveLength(0);
     });

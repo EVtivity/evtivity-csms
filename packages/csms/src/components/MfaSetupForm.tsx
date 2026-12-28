@@ -26,6 +26,8 @@ export interface MfaSetupResponse {
   qrDataUri?: string;
   secret?: string;
   challengeId?: string | number;
+  /** Where the code went, masked. */
+  sentTo?: string;
 }
 
 export interface MfaConfirmBody {
@@ -183,6 +185,11 @@ export function MfaSetupForm<T>({
       }}
     >
       {error !== '' && <SaveError>{error}</SaveError>}
+      {setupData.sentTo != null && (
+        <p className="text-sm text-muted-foreground" role="status">
+          {t('auth.mfaCodeSent', { sentTo: setupData.sentTo })}
+        </p>
+      )}
       {setupData.qrDataUri != null && (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">{t('profile.mfaScanQr')}</p>

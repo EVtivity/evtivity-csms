@@ -130,7 +130,7 @@ describe('station formulas', () => {
     expect(f?.value).toBeCloseTo(141.312, 6);
     expect(kw(f?.value ?? -1)).toBe('141.3 kW');
     expect(f?.calculation).toBe(
-      'loadManagement.formula.boxCount:{"count":8} x 17.66 kW = 141.3 kW',
+      'loadManagement.formula.boxCount:{"count":8} × 17.66 kW = 141.3 kW',
     );
   });
 
@@ -142,7 +142,7 @@ describe('station formulas', () => {
     const f = maxPowerFormula(t, parts, new Map());
     expect(f?.formula).toBe('loadManagement.formula.maxPower');
     expect(f?.value).toBe(88);
-    expect(f?.calculation).toBe('loadManagement.formula.evseCount:{"count":4} x 22.0 kW = 88.0 kW');
+    expect(f?.calculation).toBe('loadManagement.formula.evseCount:{"count":4} × 22.0 kW = 88.0 kW');
   });
 
   it('says why Max Power is unknown when an EVSE has no rating', () => {

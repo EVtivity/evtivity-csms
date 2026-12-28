@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import type { ServiceLogger } from '@evtivity/lib';
 import crypto from 'node:crypto';
 import { and, eq, inArray, or, isNull, lt, gt, sql, type SQL } from 'drizzle-orm';
@@ -39,6 +40,14 @@ import { applyReservationCancellation } from './reservation-cancel.js';
 import { publishCancelReservation } from './reservation.service.js';
 import { invalidateMaintenanceCheckCache } from './maintenance-check.js';
 import {
+  finishAction,
+  isStartDone,
+  loadAvailableEvses,
+  loadCoveredStations,
+  loadFinishCandidates,
+  loadLostStarts,
+} from './maintenance-finish.js';
+import {
   pushStationMessageSlot,
   clearStationMessageSlot,
   STATION_MESSAGE_SLOT_UNAVAILABLE,
@@ -57,6 +66,24 @@ export interface MaintenanceActor {
   label?: string | null;
 }
 
+/** What a window meets at its stations: the sessions it stops and the reservations it cancels. */
+export interface MaintenanceImpact {
+  sessions: number;
+  reservations: number;
+}
+
+/** The window meets more than the operator was shown, so nothing was saved. */
+export class MaintenanceImpactChangedError extends AppError {
+  constructor(public readonly impact: MaintenanceImpact) {
+    super(
+      'More sessions or reservations are affected than shown',
+      409,
+      'MAINTENANCE_IMPACT_CHANGED',
+    );
+    this.name = 'MaintenanceImpactChangedError';
+  }
+}
+
 export interface CreateMaintenanceInput {
   siteId: string;
   eventType: MaintenanceEventType;
@@ -66,6 +93,8 @@ export interface CreateMaintenanceInput {
   activeSessionPolicy: SessionPolicy;
   customMessage?: string | null;
   reason?: string | null;
+  /** The impact the operator was shown. More of it now refuses the window. */
+  expectedImpact?: MaintenanceImpact | undefined;
   actor: MaintenanceActor;
   logger?: ServiceLogger;
 }
@@ -84,13 +113,19 @@ export interface SideEffectOptions {
   detachSideEffects?: boolean;
 }
 
+export interface AddStationsOptions extends SideEffectOptions {
+  /** The impact the operator was shown for the added stations. More of it now refuses them. */
+  expectedImpact?: MaintenanceImpact | undefined;
+}
+
 export type MaintenanceFanoutPhase =
   | 'enter'
   | 'release'
   | 'add'
   | 'remove'
   | 'reassert'
-  | 'moved-out';
+  | 'moved-out'
+  | 'finish';
 
 export interface MaintenanceFanoutActor {
   type: 'operator' | 'system';
@@ -166,6 +201,18 @@ async function mapWithConcurrency<T>(
   await Promise.all(Array.from({ length: size }, () => worker()));
 }
 
+// Never through the offline queue: a station that is back gets what is true then
+// (the re-assert of its reconnect, the finish check), not an older command.
+function sendMaintenanceAvailability(
+  stationOcppId: string,
+  operationalStatus: 'Inoperative' | 'Operative',
+  logger?: ServiceLogger,
+): ReturnType<typeof sendAvailabilityCommand> {
+  return sendAvailabilityCommand(stationOcppId, operationalStatus, logger, undefined, {
+    noQueue: true,
+  });
+}
+
 // Per-station fan-out result tracking. Each runner classifies the
 // ChangeAvailability outcome per station and writes one row per station per
 // phase to maintenance_event_stations, with the derived station status
@@ -186,6 +233,70 @@ interface FanoutStationOutcome {
 // for a station that did go unavailable seconds later), so wait for the
 // notifications to land before reading.
 const STATUS_AFTER_SETTLE_MS = 5000;
+// A slow station reports later. Its result is read on beside the fan-outs, which
+// run one after another, until the status changed or this time is over.
+const STATUS_FOLLOW_STEP_MS = 2000;
+const STATUS_FOLLOW_MS = 60_000;
+
+/** The station accepted a change that its status does not show yet. */
+function reportIsDue(o: FanoutStationOutcome, before?: string, after?: string): boolean {
+  const from = o.command.includes('Inoperative') ? 'available' : 'unavailable';
+  return o.commandStatus === 'accepted' && before === from && (after ?? before) === from;
+}
+
+/** Which of these result rows a later command to the same station made history. */
+async function supersededRows(
+  rows: Array<{ id: number; stationDbId: string }>,
+): Promise<Set<number>> {
+  const newer = await db
+    .select({ id: maintenanceEventStations.id, stationDbId: maintenanceEventStations.stationId })
+    .from(maintenanceEventStations)
+    .where(
+      and(
+        inArray(
+          maintenanceEventStations.stationId,
+          rows.map((r) => r.stationDbId),
+        ),
+        gt(maintenanceEventStations.id, Math.min(...rows.map((r) => r.id))),
+      ),
+    );
+  return new Set(
+    rows
+      .filter((r) => newer.some((n) => n.stationDbId === r.stationDbId && n.id > r.id))
+      .map((r) => r.id),
+  );
+}
+
+/**
+ * Stores the status of accepted commands once the station reports the change, or at the limit. A
+ * later command to the station ends it: its status is the result of that one.
+ */
+async function followStatusAfter(
+  eventId: string,
+  rows: Array<{ id: number; stationDbId: string; before: string }>,
+): Promise<void> {
+  let open = rows;
+  for (let waited = 0; open.length > 0; waited += STATUS_FOLLOW_STEP_MS) {
+    await sleep(STATUS_FOLLOW_STEP_MS);
+    const superseded = await supersededRows(open);
+    open = open.filter((r) => !superseded.has(r.id));
+    const now = await loadDerivedStatuses(open.map((r) => r.stationDbId));
+    const last = waited + STATUS_FOLLOW_STEP_MS >= STATUS_FOLLOW_MS;
+    const known = open.filter((r) => {
+      const status = now.get(r.stationDbId);
+      return last || (status != null && status !== r.before);
+    });
+    for (const r of known) {
+      await db
+        .update(maintenanceEventStations)
+        .set({ statusAfter: now.get(r.stationDbId) ?? null })
+        .where(eq(maintenanceEventStations.id, r.id));
+    }
+    open = open.filter((r) => !known.includes(r));
+  }
+  const event = await loadEventById(eventId);
+  if (event != null) await publishStateChange(event.siteId, eventId);
+}
 
 async function loadDerivedStatusesAfterSettle(
   stationDbIds: string[],
@@ -228,8 +339,15 @@ async function recordFanoutOutcomes(
   logger?: ServiceLogger,
 ): Promise<void> {
   if (outcomes.length === 0) return;
+  const due = new Set(
+    outcomes
+      .filter((o) =>
+        reportIsDue(o, statusBefore.get(o.stationDbId), statusAfter.get(o.stationDbId)),
+      )
+      .map((o) => o.stationDbId),
+  );
   try {
-    await db.insert(maintenanceEventStations).values(
+    const insert = db.insert(maintenanceEventStations).values(
       outcomes.map((o) => ({
         eventId,
         stationId: o.stationDbId,
@@ -240,9 +358,31 @@ async function recordFanoutOutcomes(
         commandStatus: o.commandStatus,
         error: o.error,
         statusBefore: statusBefore.get(o.stationDbId) ?? null,
-        statusAfter: statusAfter.get(o.stationDbId) ?? null,
+        // Not known yet: never the status from before the change.
+        statusAfter: due.has(o.stationDbId) ? null : (statusAfter.get(o.stationDbId) ?? null),
       })),
     );
+    if (due.size === 0) {
+      await insert;
+      return;
+    }
+    const rows = await insert.returning({
+      id: maintenanceEventStations.id,
+      stationDbId: maintenanceEventStations.stationIdSnapshot,
+    });
+    // Not awaited: the next fan-out must not wait for a slow station. A lost follow-up leaves
+    // the status unknown.
+    void followStatusAfter(
+      eventId,
+      rows
+        .filter((r) => due.has(r.stationDbId))
+        .map((r) => ({ ...r, before: statusBefore.get(r.stationDbId) ?? '' })),
+    ).catch((err: unknown) => {
+      moduleLogger.warn(
+        { err, eventId, phase },
+        'Reading the station status after a change failed',
+      );
+    });
   } catch (err) {
     logger?.warn({ err, eventId, phase }, 'maintenance fan-out result tracking insert failed');
   }
@@ -282,14 +422,15 @@ function makeActiveAbortCheck(eventId: string): () => Promise<boolean> {
 // it starts). An add failure (Redis down) leaves the event in its committed
 // state (active/completed/cancelled) with the fleet uncommanded, so it is
 // logged at ERROR, not warn, even though the request still returns success
-// (the state mutation already landed). An operator re-save re-triggers it.
+// (the state mutation already landed). The minute job makes up for a lost start
+// (queueLostStarts) and a lost release (queueUnfinishedMaintenance).
 async function queueFanout(job: MaintenanceFanoutJob, logger?: ServiceLogger): Promise<void> {
   try {
     await enqueueMaintenanceFanout(job);
   } catch (err) {
     logger?.error(
       { err, eventId: job.eventId, phase: job.phase },
-      'maintenance fan-out job not queued; fleet left uncommanded until re-trigger',
+      'maintenance fan-out job not queued; the stations keep their state for now',
     );
   }
 }
@@ -391,13 +532,18 @@ interface FanoutStation {
   disabledReason: string | null;
 }
 
-async function loadSiteStations(siteId: string, filter: string[] | null): Promise<FanoutStation[]> {
+/** The stations a window covers: its picked ones that are still in the site, or every one of the site. */
+export async function loadSiteStations(
+  siteId: string,
+  filter: string[] | null,
+  reader: Pick<Tx, 'select'> = db,
+): Promise<FanoutStation[]> {
   // A conformance test station never takes part in a site's maintenance.
   const conditions = [eq(chargingStations.siteId, siteId), isOperatorStation()];
   if (filter != null && filter.length > 0) {
     conditions.push(inArray(chargingStations.id, filter));
   }
-  return db
+  return reader
     .select({
       id: chargingStations.id,
       stationId: chargingStations.stationId,
@@ -406,6 +552,18 @@ async function loadSiteStations(siteId: string, filter: string[] | null): Promis
     })
     .from(chargingStations)
     .where(and(...conditions));
+}
+
+async function loadStations(stationDbIds: string[]): Promise<FanoutStation[]> {
+  return db
+    .select({
+      id: chargingStations.id,
+      stationId: chargingStations.stationId,
+      ocppProtocol: chargingStations.ocppProtocol,
+      disabledReason: chargingStations.disabledReason,
+    })
+    .from(chargingStations)
+    .where(inArray(chargingStations.id, stationDbIds));
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -442,6 +600,63 @@ async function findOverlappingScheduledEvents(
   return filtered.map((r) => rowFromDb(r as Record<string, unknown>));
 }
 
+/** The live reservations a window with these times cancels at these stations. */
+function overlappingReservations(
+  stationIds: string[],
+  window: { plannedStartAt: Date; plannedEndAt: Date },
+): SQL | undefined {
+  return and(
+    inArray(reservations.stationId, stationIds),
+    inArray(reservations.status, [...LIVE_RESERVATION_STATUSES]),
+    or(isNull(reservations.startsAt), lt(reservations.startsAt, window.plannedEndAt)),
+    gt(reservations.expiresAt, window.plannedStartAt),
+  );
+}
+
+/**
+ * Refuses a window that meets more than the operator was shown. Read right before the write. A
+ * session counts only when the write itself stops it: a planned window stops its sessions when it
+ * starts. A caller that sends no numbers (an older client, a script) is not asked.
+ */
+async function assertImpactAsShown(
+  reader: Pick<Tx, 'select'>,
+  expected: MaintenanceImpact | undefined,
+  window: {
+    siteId: string;
+    stationIds: string[] | null;
+    plannedStartAt: Date;
+    plannedEndAt: Date;
+    stopsSessionsNow: boolean;
+  },
+): Promise<void> {
+  if (expected == null) return;
+  const stationIds = (await loadSiteStations(window.siteId, window.stationIds, reader)).map(
+    (s) => s.id,
+  );
+  if (stationIds.length === 0) return;
+  const [met, running] = await Promise.all([
+    reader
+      .select({ count: sql<number>`count(*)::int` })
+      .from(reservations)
+      .where(overlappingReservations(stationIds, window)),
+    window.stopsSessionsNow
+      ? reader
+          .select({ count: sql<number>`count(*)::int` })
+          .from(chargingSessions)
+          .where(
+            and(
+              inArray(chargingSessions.stationId, stationIds),
+              eq(chargingSessions.status, 'active'),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+  const impact = { sessions: running[0]?.count ?? 0, reservations: met[0]?.count ?? 0 };
+  if (impact.sessions > expected.sessions || impact.reservations > expected.reservations) {
+    throw new MaintenanceImpactChangedError(impact);
+  }
+}
+
 /**
  * Refuses a custom message the station message renderer would reject, so the
  * operator sees the error on save instead of the fan-out failing to render it.
@@ -469,6 +684,9 @@ export async function createEvent(
   assertMaintenanceMessageAllowed(input.customMessage);
 
   const initialStatus: MaintenanceStatus = 'scheduled';
+  // A window whose start has come or passed starts with the save, whatever its type.
+  const isImmediate =
+    input.eventType === 'immediate' || input.plannedStartAt.getTime() <= Date.now();
   // Overlap check and insert under the per-site lock (one transaction).
   const inserted = await db.transaction(async (tx) => {
     await lockSiteMaintenanceWindows(tx, input.siteId);
@@ -485,6 +703,13 @@ export async function createEvent(
         'MAINTENANCE_OVERLAPS_EXISTING',
       );
     }
+    await assertImpactAsShown(tx, input.expectedImpact, {
+      siteId: input.siteId,
+      stationIds: input.affectedStationIds ?? null,
+      plannedStartAt: input.plannedStartAt,
+      plannedEndAt: input.plannedEndAt,
+      stopsSessionsNow: isImmediate && input.activeSessionPolicy === 'stop_graceful',
+    });
     const [row] = await tx
       .insert(maintenanceEvents)
       .values({
@@ -525,8 +750,6 @@ export async function createEvent(
   invalidateMaintenanceCheckCache();
   await publishStateChange(created.siteId, created.id);
 
-  const isImmediate =
-    input.eventType === 'immediate' || created.plannedStartAt.getTime() <= Date.now();
   if (isImmediate) {
     await enterMaintenance(created.id, input.actor, input.logger, options);
     const refreshed = await loadEventById(created.id);
@@ -551,6 +774,7 @@ export async function enterMaintenance(
       WHERE id = ${eventId}
         AND status IN ('scheduled', 'active')
         AND started_at IS NULL
+        AND planned_end_at > now()
       RETURNING id
     `,
   );
@@ -558,7 +782,7 @@ export async function enterMaintenance(
   if (rows.length === 0) {
     logger?.info(
       { eventId },
-      'maintenance enterMaintenance no-op (event already active or terminal)',
+      'maintenance enterMaintenance no-op (event already active, terminal or over)',
     );
     return;
   }
@@ -582,6 +806,33 @@ export async function enterMaintenance(
   await runEnterSideEffects(event, actor, logger);
 }
 
+/**
+ * What a window does to drivers at stations it took out of service. The window is
+ * read again right before: one that was ended since cancels nothing and stops
+ * nothing (null), and one with new times or stations acts with these.
+ */
+async function applyToDrivers(
+  eventId: string,
+  stations: Array<{ id: string; stationId: string; ocppProtocol: string | null }>,
+  logger?: ServiceLogger,
+): Promise<{ reservationsCancelled: number; sessionsStopped: number } | null> {
+  const event = await loadEventById(eventId);
+  if (event == null || event.status !== 'active') return null;
+  const list = event.affectedStationIds ?? [];
+  const covered = list.length === 0 ? stations : stations.filter((s) => list.includes(s.id));
+  const [reservationsCancelled, sessionsStopped] = await Promise.all([
+    cancelOverlappingReservations(
+      event,
+      covered.map((s) => s.id),
+      logger,
+    ),
+    event.activeSessionPolicy === 'stop_graceful'
+      ? stopActiveSessionsForStations(event, covered, logger)
+      : Promise.resolve(0),
+  ]);
+  return { reservationsCancelled, sessionsStopped };
+}
+
 export async function runEnterSideEffects(
   event: MaintenanceEventRow,
   actor: MaintenanceActor,
@@ -603,7 +854,7 @@ export async function runEnterSideEffects(
       abortedEarly = true;
       return;
     }
-    const sent = await sendAvailabilityCommand(station.stationId, 'Inoperative', logger);
+    const sent = await sendMaintenanceAvailability(station.stationId, 'Inoperative', logger);
     outcomes.push({
       stationDbId: station.id,
       stationOcppId: station.stationId,
@@ -640,19 +891,23 @@ export async function runEnterSideEffects(
   const statusAfter = await loadDerivedStatusesAfterSettle(stations.map((s) => s.id));
   await recordFanoutOutcomes(event.id, 'enter', outcomes, statusBefore, statusAfter, logger);
 
-  const stationIds = stations.map((s) => s.id);
-  const [reservationsCancelled, sessionsStopped] = await Promise.all([
-    cancelOverlappingReservations(event, stationIds, logger),
-    event.activeSessionPolicy === 'stop_graceful' && stations.length > 0
-      ? stopActiveSessionsForStations(event, stations, logger)
-      : Promise.resolve(0),
-  ]);
+  const applied = await applyToDrivers(event.id, stations, logger);
+  if (applied == null) {
+    logger?.info({ eventId: event.id }, 'maintenance window ended before its start was done');
+    invalidateMaintenanceCheckCache();
+    await publishStateChange(event.siteId, event.id);
+    return;
+  }
+  const { reservationsCancelled, sessionsStopped } = applied;
 
   await db
     .update(maintenanceEvents)
     .set({
-      reservationsCancelledCount: reservationsCancelled,
-      sessionsStoppedCount: sessionsStopped,
+      // The last step of a start. One that was cut short before it runs again, so
+      // both numbers are added to.
+      startDoneAt: sql`now()`,
+      reservationsCancelledCount: sql`${maintenanceEvents.reservationsCancelledCount} + ${reservationsCancelled}`,
+      sessionsStoppedCount: sql`${maintenanceEvents.sessionsStoppedCount} + ${sessionsStopped}`,
       updatedAt: new Date(),
     })
     .where(eq(maintenanceEvents.id, event.id));
@@ -716,12 +971,16 @@ export async function runEnterSideEffects(
   await publishStateChange(event.siteId, event.id);
 }
 
+/**
+ * Cancels the live reservations inside a running window. A planned one keeps them until it
+ * starts, whether it is new, got new times or another station.
+ */
 async function cancelOverlappingReservations(
   event: MaintenanceEventRow,
   stationIds: string[],
   logger?: ServiceLogger,
 ): Promise<number> {
-  if (stationIds.length === 0) return 0;
+  if (event.status !== 'active' || stationIds.length === 0) return 0;
 
   const candidates = await db
     .select({
@@ -733,14 +992,7 @@ async function cancelOverlappingReservations(
     })
     .from(reservations)
     .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
-    .where(
-      and(
-        inArray(reservations.stationId, stationIds),
-        inArray(reservations.status, ['scheduled', 'active', 'in_use']),
-        or(isNull(reservations.startsAt), lt(reservations.startsAt, event.plannedEndAt)),
-        gt(reservations.expiresAt, event.plannedStartAt),
-      ),
-    );
+    .where(overlappingReservations(stationIds, event));
 
   const results = await Promise.all(
     candidates.map(async (row) => {
@@ -750,7 +1002,7 @@ async function cancelOverlappingReservations(
           siteId: event.siteId,
           driverId: row.driverId ?? null,
           actor: 'system',
-          reason: 'system_cleanup',
+          reason: 'maintenance',
           note: `Cancelled by maintenance event ${event.id}`,
           chargeFee: false,
           ...(logger != null ? { logger } : {}),
@@ -870,11 +1122,70 @@ async function stopActiveSessionsForStations(
   return results.filter(Boolean).length;
 }
 
+/**
+ * Windows nobody started while they lasted (every worker was down): closed as
+ * cancelled, with nothing sent, no reservation cancelled and no session stopped.
+ */
+export async function closeMissedWindows(logger?: ServiceLogger): Promise<number> {
+  const missed = await db
+    .update(maintenanceEvents)
+    .set({ status: 'cancelled', endedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(maintenanceEvents.status, 'scheduled'),
+        sql`${maintenanceEvents.plannedEndAt} <= now()`,
+      ),
+    )
+    .returning({ id: maintenanceEvents.id, siteId: maintenanceEvents.siteId });
+  for (const { id, siteId } of missed) {
+    logger?.warn({ eventId: id }, 'maintenance window was over before it could start, closed');
+    await writeAudit(
+      { table: maintenanceEventAuditLog, idColumn: 'maintenance_event_id' },
+      {
+        entityId: id,
+        entityIdSnapshot: id,
+        action: 'cancelled',
+        ...auditActorFromActor({ type: 'system', label: 'maintenance-scheduler' }),
+        notes: 'The window was over before it could start',
+      },
+      db,
+      logger,
+    );
+    await publishStateChange(siteId, id);
+  }
+  if (missed.length > 0) invalidateMaintenanceCheckCache();
+  return missed.length;
+}
+
+/**
+ * Hands the start of a window to the fan-out queue again when it was lost or cut
+ * short. One job per window and 10 minutes.
+ */
+export async function queueLostStarts(logger?: ServiceLogger): Promise<number> {
+  const lost = await loadLostStarts();
+  const nonce = String(Math.floor(Date.now() / 600_000));
+  for (const { id, siteId } of lost) {
+    logger?.warn({ eventId: id }, 'maintenance start did not finish, queued again');
+    await queueFanout(
+      {
+        eventId: id,
+        siteId,
+        phase: 'enter',
+        actor: { type: 'system', label: 'maintenance-scheduler' },
+        nonce,
+      },
+      logger,
+    );
+  }
+  return lost.length;
+}
+
 export async function exitMaintenance(
   eventId: string,
   actor: MaintenanceActor,
   logger?: ServiceLogger,
-  options: SideEffectOptions = {},
+  // `onlyWhenOver`: the minute job; an operator can extend the window meanwhile.
+  options: SideEffectOptions & { onlyWhenOver?: boolean } = {},
 ): Promise<void> {
   const event = await loadEventById(eventId);
   if (event == null) return;
@@ -894,6 +1205,7 @@ export async function exitMaintenance(
           updated_at = now()
       WHERE id = ${eventId}
         AND status = 'active'
+        AND (${options.onlyWhenOver !== true} OR planned_end_at <= now())
       RETURNING id
     `,
   );
@@ -934,8 +1246,12 @@ async function runReleaseStations(
   logger?: ServiceLogger,
   stationsOverride?: FanoutStation[],
 ): Promise<void> {
-  const stations =
+  const candidates =
     stationsOverride ?? (await loadSiteStations(event.siteId, event.affectedStationIds));
+  // A window that started right after this one holds its stations: it gives them
+  // back at its own end.
+  const covered = await loadCoveredStations(candidates.map((s) => s.id));
+  const stations = candidates.filter((s) => !covered.has(s.id));
   // A station the operator disabled, or one disabled after a critical security
   // event, stays Inoperative: ending maintenance must not switch it back on at
   // the station. Only the operator Enable (PATCH availability) does that. Its
@@ -953,7 +1269,7 @@ async function runReleaseStations(
   const outcomes: FanoutStationOutcome[] = [];
   await mapWithConcurrency(stations, STATION_FANOUT_CONCURRENCY, async (station) => {
     if (station.disabledReason == null) {
-      const sent = await sendAvailabilityCommand(station.stationId, 'Operative', logger);
+      const sent = await sendMaintenanceAvailability(station.stationId, 'Operative', logger);
       outcomes.push({
         stationDbId: station.id,
         stationOcppId: station.stationId,
@@ -1019,6 +1335,7 @@ export async function updateEvent(
   changes: UpdateEventInput,
   actor: MaintenanceActor,
   logger?: ServiceLogger,
+  expectedImpact?: MaintenanceImpact,
 ): Promise<MaintenanceEventRow> {
   const before = await loadEventById(eventId);
   if (before == null) {
@@ -1101,6 +1418,17 @@ export async function updateEvent(
         );
       }
     }
+    // New times stop no session: an active window stopped them when it started.
+    await assertImpactAsShown(tx, expectedImpact, {
+      siteId: before.siteId,
+      stationIds:
+        changes.affectedStationIds !== undefined
+          ? changes.affectedStationIds
+          : before.affectedStationIds,
+      plannedStartAt: start,
+      plannedEndAt: end,
+      stopsSessionsNow: false,
+    });
     const [row] = await tx
       .update(maintenanceEvents)
       .set(updateSet)
@@ -1137,16 +1465,14 @@ export async function updateEvent(
     logger,
   );
 
-  // When a scheduled event's window changes, eagerly cancel any reservations
-  // that now fall inside the new window. Without this step, drivers with a
-  // booking inside the widened window would only be notified at activation,
-  // sometimes hours later. cancelOverlappingReservations is idempotent
-  // (filters by reservation status), so this is safe to call even when the
-  // window shifted in a way that doesn't introduce new conflicts.
-  if (
-    before.status === 'scheduled' &&
-    (changes.plannedStartAt !== undefined || changes.plannedEndAt !== undefined)
-  ) {
+  // First, so no reservation is taken for the new times on a cached window.
+  invalidateMaintenanceCheckCache();
+
+  // A new end of a running window cancels the reservations in the added time: its
+  // start is over. It runs whenever an end is sent: only a live reservation is
+  // cancelled and only the winner of a cancel notifies, so sending the same end
+  // again makes up for a cancel that failed.
+  if (after.status === 'active' && changes.plannedEndAt !== undefined) {
     const stations = await loadSiteStations(after.siteId, after.affectedStationIds);
     const stationIds = stations.map((s) => s.id);
     const cancelled = await cancelOverlappingReservations(after, stationIds, logger);
@@ -1172,7 +1498,6 @@ export async function updateEvent(
     }
   }
 
-  invalidateMaintenanceCheckCache();
   await publishStateChange(after.siteId, after.id);
   return after;
 }
@@ -1196,7 +1521,7 @@ export async function addStationsToMaintenance(
   stationIdsToAdd: string[],
   actor: MaintenanceActor,
   logger?: ServiceLogger,
-  options: SideEffectOptions = {},
+  options: AddStationsOptions = {},
 ): Promise<MaintenanceEventRow> {
   const before = await loadEventById(eventId);
   if (before == null) {
@@ -1238,6 +1563,14 @@ export async function addStationsToMaintenance(
   const existingSet = new Set(currentList);
   const trulyNew = stationIdsToAdd.filter((id) => !existingSet.has(id));
   if (trulyNew.length === 0) return before;
+
+  await assertImpactAsShown(db, options.expectedImpact, {
+    siteId: before.siteId,
+    stationIds: trulyNew,
+    plannedStartAt: before.plannedStartAt,
+    plannedEndAt: before.plannedEndAt,
+    stopsSessionsNow: before.status === 'active' && before.activeSessionPolicy === 'stop_graceful',
+  });
 
   const nextList = [...currentList, ...trulyNew];
 
@@ -1343,7 +1676,7 @@ async function runAddStationSideEffects(
       abortedEarly = true;
       return;
     }
-    const sent = await sendAvailabilityCommand(station.stationId, 'Inoperative', logger);
+    const sent = await sendMaintenanceAvailability(station.stationId, 'Inoperative', logger);
     outcomes.push({
       stationDbId: station.id,
       stationOcppId: station.stationId,
@@ -1379,13 +1712,9 @@ async function runAddStationSideEffects(
   const statusAfter = await loadDerivedStatusesAfterSettle(newStations.map((s) => s.id));
   await recordFanoutOutcomes(after.id, 'add', outcomes, statusBefore, statusAfter, logger);
 
-  const newStationDbIds = newStations.map((s) => s.id);
-  const [extraReservationsCancelled, extraSessionsStopped] = await Promise.all([
-    cancelOverlappingReservations(after, newStationDbIds, logger),
-    after.activeSessionPolicy === 'stop_graceful' && newStations.length > 0
-      ? stopActiveSessionsForStations(after, newStations, logger)
-      : Promise.resolve(0),
-  ]);
+  const applied = await applyToDrivers(after.id, newStations, logger);
+  const extraReservationsCancelled = applied?.reservationsCancelled ?? 0;
+  const extraSessionsStopped = applied?.sessionsStopped ?? 0;
 
   if (extraReservationsCancelled > 0 || extraSessionsStopped > 0) {
     const counterSet: Record<string, unknown> = {};
@@ -1702,6 +2031,11 @@ export async function runMaintenanceFanout(
 
   switch (job.phase) {
     case 'enter':
+      // A start that was queued again and one that came late never run both.
+      if (await isStartDone(event.id)) {
+        logger?.info({ eventId: event.id }, 'maintenance start skipped: already done');
+        return;
+      }
       await runEnterSideEffects(event, actor, logger);
       return;
     case 'release':
@@ -1715,6 +2049,9 @@ export async function runMaintenanceFanout(
       return;
     case 'moved-out':
       await runMovedOutStations(event, job.stationDbIds ?? [], logger);
+      return;
+    case 'finish':
+      await runFinishStations(event, logger);
       return;
     case 'reassert':
       // The event may have completed or been cancelled between the station's
@@ -1744,21 +2081,43 @@ export async function runReassertStations(
   logger?: ServiceLogger,
 ): Promise<void> {
   if (stationDbIds.length === 0) return;
-  const [[site], covered] = await Promise.all([
-    db.select({ name: sites.name }).from(sites).where(eq(sites.id, event.siteId)),
-    loadSiteStations(event.siteId, event.affectedStationIds),
-  ]);
+  const covered = await loadSiteStations(event.siteId, event.affectedStationIds);
   // Only re-assert stations the event actually covers; the reconnect publish
   // carries whatever station came back, which may have been removed from the
   // event since.
   const targets = covered.filter((s) => stationDbIds.includes(s.id));
   if (targets.length === 0) return;
+  const { outcomes, statusBefore } = await commandOutOfService(event, targets, logger);
+  // No settle here: reasserts are single-station and arrive in bursts after a
+  // fleet reconnect; the 5s settle made each queued job ~5s and a wave of
+  // reconnects monopolized the serialized fan-out queue for minutes. The
+  // drill-down's live currentStatus column is the accurate after-the-fact
+  // reading for these rows.
+  const statusAfter = await loadDerivedStatuses(targets.map((s) => s.id));
+  await recordFanoutOutcomes(event.id, 'reassert', outcomes, statusBefore, statusAfter, logger);
+  logger?.info({ eventId: event.id, stations: targets.length }, 'maintenance re-assert complete');
+  // The Re-asserted column of an open page follows, as after every other run.
+  await publishStateChange(event.siteId, event.id);
+}
+
+/** Sends the change and the message of a running window to stations it covers. */
+async function commandOutOfService(
+  event: MaintenanceEventRow,
+  targets: FanoutStation[],
+  logger?: ServiceLogger,
+  shouldAbort: () => Promise<boolean> = () => Promise.resolve(false),
+): Promise<{ outcomes: FanoutStationOutcome[]; statusBefore: Map<string, string> }> {
+  const [site] = await db
+    .select({ name: sites.name })
+    .from(sites)
+    .where(eq(sites.id, event.siteId));
   const message = await renderMaintenanceMessage(client, event, site?.name ?? '');
 
   const statusBefore = await loadDerivedStatuses(targets.map((s) => s.id));
   const outcomes: FanoutStationOutcome[] = [];
   await mapWithConcurrency(targets, STATION_FANOUT_CONCURRENCY, async (station) => {
-    const sent = await sendAvailabilityCommand(station.stationId, 'Inoperative', logger);
+    if (await shouldAbort()) return;
+    const sent = await sendMaintenanceAvailability(station.stationId, 'Inoperative', logger);
     outcomes.push({
       stationDbId: station.id,
       stationOcppId: station.stationId,
@@ -1779,14 +2138,84 @@ export async function runReassertStations(
       );
     }
   });
-  // No settle here: reasserts are single-station and arrive in bursts after a
-  // fleet reconnect; the 5s settle made each queued job ~5s and a wave of
-  // reconnects monopolized the serialized fan-out queue for minutes. The
-  // drill-down's live currentStatus column is the accurate after-the-fact
-  // reading for these rows.
-  const statusAfter = await loadDerivedStatuses(targets.map((s) => s.id));
-  await recordFanoutOutcomes(event.id, 'reassert', outcomes, statusBefore, statusAfter, logger);
-  logger?.info({ eventId: event.id, stations: targets.length }, 'maintenance re-assert complete');
+  return { outcomes, statusBefore };
+}
+
+/**
+ * Finishes what the window could not at first (`finishAction`), decided again
+ * under the lock of the site. The result of a station that must be out is stored
+ * in the phase that took it out first, so Taken Offline counts its newest answer.
+ */
+async function runFinishStations(
+  event: MaintenanceEventRow,
+  logger?: ServiceLogger,
+): Promise<void> {
+  const due = new Map<string, { action: 'out' | 'in'; ids: string[]; phase: string }>();
+  for (const c of await loadFinishCandidates()) {
+    const action = c.eventId === event.id ? finishAction(c) : null;
+    if (action == null) continue;
+    // Out of service counts under Taken Offline, whatever sent it last; a lost
+    // release has no phase of its own yet.
+    const phase = action === 'out' ? c.offlinePhase : c.inoperative ? 'release' : c.phase;
+    const key = `${action}.${phase}`;
+    const group = due.get(key) ?? { action, ids: [], phase };
+    group.ids.push(c.stationDbId);
+    due.set(key, group);
+  }
+  for (const { action, ids, phase } of due.values()) {
+    const stations = await loadStations(ids);
+    if (action === 'in') await runReleaseStations(event, phase, logger, stations);
+    else await finishOutOfService(event, stations, phase, logger);
+  }
+}
+
+async function finishOutOfService(
+  event: MaintenanceEventRow,
+  stations: FanoutStation[],
+  phase: string,
+  logger?: ServiceLogger,
+): Promise<void> {
+  const { outcomes, statusBefore } = await commandOutOfService(
+    event,
+    stations,
+    logger,
+    makeActiveAbortCheck(event.id),
+  );
+  const ids = outcomes.map((o) => o.stationDbId);
+  const statusAfter = await loadDerivedStatusesAfterSettle(ids);
+  // An answer is not enough here: the station already said once that it would.
+  const available = await loadAvailableEvses(ids);
+  const checked = outcomes.map((o) => {
+    const evses = available.get(o.stationDbId);
+    if (o.commandStatus !== 'accepted' || evses == null) return o;
+    return {
+      ...o,
+      commandStatus: 'failed',
+      error: `The station accepted the change but still reports EVSE ${evses.join(', ')} as available`,
+    };
+  });
+  await recordFanoutOutcomes(event.id, phase, checked, statusBefore, statusAfter, logger);
+  logger?.info(
+    { eventId: event.id, stations: checked.length, phase },
+    'maintenance finish: stations commanded out of service again',
+  );
+  await publishStateChange(event.siteId, event.id);
+}
+
+/**
+ * Hands every window that still has to finish a station to the fan-out queue
+ * (the minute job). One job per window and minute, whichever worker finds it.
+ */
+export async function queueUnfinishedMaintenance(logger?: ServiceLogger): Promise<number> {
+  const due = (await loadFinishCandidates()).filter((c) => finishAction(c) != null);
+  const eventIds = [...new Set(due.map((c) => c.eventId))];
+  const minute = String(Math.floor(Date.now() / 60_000));
+  for (const eventId of eventIds) {
+    const event = await loadEventById(eventId);
+    if (event == null) continue;
+    await queueFanout({ eventId, siteId: event.siteId, phase: 'finish', nonce: minute }, logger);
+  }
+  return eventIds.length;
 }
 
 // A station moved to another site leaves the old site's window: it is

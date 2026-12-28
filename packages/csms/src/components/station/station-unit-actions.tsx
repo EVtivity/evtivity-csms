@@ -20,6 +20,8 @@ import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { CreateButton } from '@/components/create-button';
 import { useToast } from '@/components/ui/toast';
+import { positionErrors } from '@/lib/position-errors';
+import { changedFields } from '@/hooks/use-loaded-values';
 import { api, ApiError } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -49,6 +51,8 @@ export interface UnitNameDraft {
   model: string;
   latitude: string;
   longitude: string;
+  /** The fields of an edited unit as they were opened: a save sends the edited ones. */
+  opened?: UnitNameDraft;
 }
 
 /** A draft for a new unit: every field empty. */
@@ -66,7 +70,7 @@ export function emptyUnitDraft(): UnitNameDraft {
 
 /** The draft of an existing unit, its empty fields as empty strings. */
 export function unitDraftOf(unit: StationUnit): UnitNameDraft {
-  return {
+  const fields: UnitNameDraft = {
     id: unit.id,
     name: unit.name,
     serialNumber: unit.serialNumber ?? '',
@@ -75,6 +79,7 @@ export function unitDraftOf(unit: StationUnit): UnitNameDraft {
     latitude: unit.latitude ?? '',
     longitude: unit.longitude ?? '',
   };
+  return { ...fields, opened: fields };
 }
 
 /** The body of a create (empty fields left out) or an edit (empty fields clear). */
@@ -153,7 +158,10 @@ export function StationUnitNameDialog({
     mutationFn: (value: UnitNameDraft) =>
       value.id == null
         ? api.post(`/v1/stations/${stationId}/units`, unitDraftBody(value))
-        : api.patch(`/v1/stations/${stationId}/units/${value.id}`, unitDraftBody(value)),
+        : api.patch(
+            `/v1/stations/${stationId}/units/${value.id}`,
+            changedFields(unitDraftBody(value), unitDraftBody(value.opened ?? value)),
+          ),
     onSuccess: () => {
       savedToast();
       onDraftChange(null);
@@ -165,6 +173,10 @@ export function StationUnitNameDialog({
       }
     },
   });
+  // The draft whose save was refused for its position: a new or reopened draft starts without it.
+  const [refusedId, setRefusedId] = useState<string | null | undefined>(undefined);
+  const placeErrors = positionErrors(t, draft?.latitude ?? '', draft?.longitude ?? '');
+  const showPlaceErrors = draft != null && refusedId === draft.id;
   // The field takes the whole name and says that it is too long, so nothing is left out silently.
   const nameLength = draft?.name.length ?? 0;
   const nameTooLong = nameLength > UNIT_NAME_MAX;
@@ -188,10 +200,16 @@ export function StationUnitNameDialog({
           )}
         </DialogHeader>
         <form
+          noValidate
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (draft != null && !nameTooLong) save.mutate(draft);
+            if (draft == null || nameTooLong) return;
+            if (Object.keys(placeErrors).length > 0) {
+              setRefusedId(draft.id);
+              return;
+            }
+            save.mutate(draft);
           }}
         >
           <FormField
@@ -206,7 +224,6 @@ export function StationUnitNameDialog({
           >
             <Input
               id="station-unit-name"
-              required
               value={draft?.name ?? ''}
               onChange={(e) => {
                 if (draft != null) onDraftChange({ ...draft, name: e.target.value });
@@ -255,7 +272,11 @@ export function StationUnitNameDialog({
             />
           </FormField>
           <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-            <FormField id="station-unit-latitude" label={t('stations.latitude')}>
+            <FormField
+              id="station-unit-latitude"
+              label={t('stations.latitude')}
+              error={showPlaceErrors && placeErrors.latitude}
+            >
               <DecimalInput
                 id="station-unit-latitude"
                 grouping={false}
@@ -267,7 +288,11 @@ export function StationUnitNameDialog({
                 allowNegative
               />
             </FormField>
-            <FormField id="station-unit-longitude" label={t('stations.longitude')}>
+            <FormField
+              id="station-unit-longitude"
+              label={t('stations.longitude')}
+              error={showPlaceErrors && placeErrors.longitude}
+            >
               <DecimalInput
                 id="station-unit-longitude"
                 grouping={false}
@@ -403,6 +428,7 @@ export function StationUnitAssignDialog({
           </DialogDescription>
         </DialogHeader>
         <form
+          noValidate
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
@@ -414,7 +440,6 @@ export function StationUnitAssignDialog({
           <FormField id="station-unit-assign-evse" label={t('stationUnits.evse')}>
             <Select
               id="station-unit-assign-evse"
-              required
               value={evseId}
               onChange={(e) => {
                 setEvseId(e.target.value);
@@ -489,6 +514,7 @@ export function StationUnitRemoveEvseDialog({
           </DialogDescription>
         </DialogHeader>
         <form
+          noValidate
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
@@ -500,7 +526,6 @@ export function StationUnitRemoveEvseDialog({
           <FormField id="station-unit-remove-evse" label={t('stationUnits.evse')}>
             <Select
               id="station-unit-remove-evse"
-              required
               value={evseId}
               onChange={(e) => {
                 setEvseId(e.target.value);

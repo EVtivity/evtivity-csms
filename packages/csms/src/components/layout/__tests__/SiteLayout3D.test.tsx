@@ -101,11 +101,8 @@ import {
 import SiteLayout3D from '../SiteLayout3D';
 import { linkLabelText } from '../site-layout-overhead';
 import { stationBays } from '../site-layout-placement';
-import {
-  resolveCssColor,
-  stationStateColor,
-  stationStateTextColor,
-} from '@/lib/station-display-state';
+import { stationStateColor, stationStateTextColor } from '@evtivity/lib/charger-status';
+import { resolveCssColor } from '@/lib/css-color';
 import type { LayoutStation } from '../StationCard';
 import type { LayoutTerminal } from '../layout-terminals';
 import type { LinkPanel } from '../site-layout-links';
@@ -182,6 +179,7 @@ function renderView(
     logoUrl: string | null;
     insights: Map<string, LayoutInsight[]>;
     replaying: boolean;
+    replayedAt: string;
     drawKw: (id: string) => number | undefined;
     fullScreenFooter: React.ReactNode;
     onFullScreenChange: (on: boolean) => void;
@@ -210,6 +208,7 @@ function renderView(
           allocatedLimitKw={() => 120}
           insights={props.insights}
           replaying={props.replaying ?? false}
+          replayedAt={props.replayedAt}
           fullScreenFooter={props.fullScreenFooter}
           onFullScreenChange={props.onFullScreenChange}
           liveOcppSiteId={props.liveOcppSiteId}
@@ -224,6 +223,14 @@ function renderView(
 }
 
 beforeEach(() => {
+  // jsdom has no ResizeObserver.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   mockLanguage.current = 'en';
   scene.callbacks = null;
   scene.stations = [];
@@ -279,6 +286,7 @@ beforeEach(() => {
         scene.nudges.push(n);
       },
       viewDistance: () => 10,
+      designer: { screenBoxOf: () => null },
       energyLabelPoint: () => ({ x: 400, y: 80, depth: 0.6, distance: 20, visible: true }),
       avatarPoint: () => ({
         x: 120,
@@ -548,6 +556,41 @@ describe('SiteLayout3D', () => {
     expect(screen.queryByTestId('site-layout-3d-tooltip')).toBeNull();
   });
 
+  it('places open station details again when they grow, without a drawn frame', () => {
+    const grown: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(el: Element) {
+          if (el.getAttribute('data-testid') === 'station-layout-popup') grown.push(this.changed);
+        }
+        disconnect() {}
+      },
+    );
+    let height = 200;
+    const sizes = { clientWidth: () => 900, clientHeight: () => 400, offsetHeight: () => height };
+    const spies = Object.entries(sizes).map(([name, px]) =>
+      vi.spyOn(HTMLElement.prototype, name as keyof typeof sizes, 'get').mockImplementation(px),
+    );
+    renderView([station()]);
+    act(() => {
+      scene.callbacks?.onPick('sta_1');
+    });
+    act(() => {
+      scene.callbacks?.onFrame();
+    });
+    const popup = screen.getByTestId('station-layout-popup');
+    // Centered on its charger near the top edge: 12 px from it. Then higher than the room below.
+    scene.markerXs.set('sta_1', 100);
+    height = 376;
+    expect(grown).toHaveLength(1);
+    popup.style.top = '100px';
+    grown.at(-1)?.();
+    expect(popup.style.top).toBe('12px');
+    for (const spy of spies) spy.mockRestore();
+  });
+
   it('opens the popup with the station details on a click', () => {
     permissions.add('stations:read');
     renderView([
@@ -599,7 +642,16 @@ describe('SiteLayout3D', () => {
     });
     const popup = screen.getByTestId('station-layout-popup');
     expect(within(popup).getByTestId('layout-connection').textContent).toContain('LTE-M');
-    expect(within(popup).getByTestId('layout-signal').textContent).toBe('-78 dBm');
+    const signal = within(popup).getByTestId('layout-signal');
+    expect(signal.textContent).toBe('-78 dBm');
+    // No line breaks inside a word, nor between the number and its unit.
+    expect(signal.className).toContain('whitespace-nowrap');
+    const connection = within(popup).getByTestId('layout-connection').className;
+    expect(connection).toContain('flex-wrap');
+    expect(connection).toContain('wrap-normal');
+    expect(connection).toContain('break-keep');
+    expect(connection).not.toContain('wrap-anywhere');
+    expect(within(popup).getByText('LTE-M').className).toContain('whitespace-nowrap');
     expect(within(popup).getByTestId('layout-ocpp-version').textContent).toBe('2.0.1');
     // Only the branding (the charger plate colors, a query the layout page shares) is read.
     expect(getMock.mock.calls.filter((c) => c[0] !== '/v1/portal/branding')).toEqual([]);
@@ -1335,6 +1387,27 @@ describe('SiteLayout3D', () => {
     expect(links).toEqual(['/stations/sta_1', '/sessions/ses_1', '/drivers/drv_1']);
   });
 
+  it('counts the time of a session on a replayed day up to the replayed moment', () => {
+    renderView(
+      [
+        chargingStation({
+          id: 'ses_1',
+          startedAt: '2026-11-02T10:00:00.000Z',
+          energyDeliveredWh: 18400,
+          currentCostCents: 1234,
+          currency: 'USD',
+          driver: { id: 'drv_1', name: 'Jane Doe', avatar: null },
+        }),
+      ],
+      { replaying: true, replayedAt: '2026-11-02T10:25:00.000Z' },
+    );
+    const button = screen.getByTestId('site-layout-3d-avatar-sta_1').querySelector('button');
+    if (button != null) fireEvent.click(button);
+    const popup = screen.getByTestId('session-layout-popup');
+    expect(popup.textContent).toContain('25m');
+    expect(popup.textContent).toContain('sites.layoutView.sessionActiveReplay');
+  });
+
   it("floats one avatar per charging EVSE, each opening its own driver's session", () => {
     const ses = (id: string, name: string) => ({
       id,
@@ -1452,6 +1525,10 @@ describe('SiteLayout3D', () => {
     // jsdom lays nothing out: every badge measures 24 px here.
     const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(24);
     const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(24);
+    const picture = [
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800),
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600),
+    ];
     // Both markers at one point: they overlap.
     scene.markerXs.set('sta_1', 100);
     scene.markerXs.set('sta_2', 104);
@@ -1467,8 +1544,34 @@ describe('SiteLayout3D', () => {
       scene.callbacks?.onFrame();
     });
     expect(screen.getByTestId('site-layout-3d-avatar-sta_1').style.visibility).toBe('visible');
-    width.mockRestore();
-    height.mockRestore();
+    for (const spy of [width, height, ...picture]) spy.mockRestore();
+  });
+
+  it('keeps the avatar up close while the markers beside the picture overlap', () => {
+    const others = ['sta_2', 'sta_3', 'sta_4'];
+    renderView([
+      chargingStation({
+        id: 'ses_1',
+        startedAt: new Date().toISOString(),
+        energyDeliveredWh: 100,
+        currentCostCents: null,
+        currency: 'USD',
+        driver: { id: 'drv_1', name: 'Jane Doe', avatar: null },
+      }),
+      ...others.map((id, i) => station({ id, stationId: id, positionX: 220 + 200 * i })),
+    ]);
+    const size = { offsetWidth: 24, offsetHeight: 24, clientWidth: 800, clientHeight: 600 };
+    const spies = Object.entries(size).map(([name, px]) =>
+      vi.spyOn(HTMLElement.prototype, name as keyof typeof size, 'get').mockReturnValue(px),
+    );
+    scene.markerXs.set('sta_1', 100);
+    // Three on one point, right of the 800 px wide picture.
+    for (const id of others) scene.markerXs.set(id, 1200);
+    act(() => {
+      scene.callbacks?.onFrame();
+    });
+    expect(screen.getByTestId('site-layout-3d-avatar-sta_1').style.visibility).toBe('visible');
+    for (const spy of spies) spy.mockRestore();
   });
 
   describe('depot departure labels', () => {
@@ -2406,7 +2509,7 @@ describe('SiteLayout3D two-port curb post', () => {
     expect(full?.curbPair).toBeUndefined();
   });
 
-  it('draws each two-EVSE unit as a two-port curb post with a car per EVSE (owner decision 2026-11-13)', () => {
+  it('draws each two-EVSE unit as a two-port curb post with a car per EVSE', () => {
     const settings = streetSettings();
     const units = station({
       id: 'sta_units',

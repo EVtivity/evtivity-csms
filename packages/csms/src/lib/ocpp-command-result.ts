@@ -196,9 +196,23 @@ export function commandResultLines(result: CommandResponse, t: TFunction): Comma
   // A reason without words of its own keeps the code of the station.
   if (refusal != null) return [refusal];
   if (result.start != null) return [{ tone: 'success', text: translate(t, 'startAccepted') }];
+  // The answer to GetLocalListVersion has no status, only the version (OCPP 1.6 and 2.x name it
+  // differently). 0 is a station without a list, -1 a 1.6 station that keeps none.
+  const listVersion = response['listVersion'] ?? response['versionNumber'];
+  if (result.action === 'GetLocalListVersion' && typeof listVersion === 'number') {
+    return [
+      listVersion > 0
+        ? { tone: 'success', text: translate(t, 'listVersion', { version: listVersion }) }
+        : { tone: 'info', text: translate(t, 'listEmpty') },
+    ];
+  }
   const status = text(response['status']) || text(response['genericStatus']);
   if (status === '') return [{ tone: 'success', text: translate(t, 'confirmed') }];
   const reason = reasonLine(t, response);
+  // OCPP 1.6 has one answer for a connector without a lock and for one it does not have.
+  if (result.action === 'UnlockConnector' && status === 'NotSupported') {
+    return [{ tone: 'destructive', text: translate(t, 'cannotUnlock') }];
+  }
   return [statusLine(t, status), ...(reason != null ? [reason] : [])];
 }
 

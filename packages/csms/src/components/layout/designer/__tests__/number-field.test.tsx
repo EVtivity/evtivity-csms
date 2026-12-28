@@ -90,6 +90,38 @@ describe('NumberField', () => {
     expect(hint?.textContent).toBe('layoutDesigner.numberUnclear');
   });
 
+  it('applies a value when the field is left, as the keypad of a phone has no Enter', () => {
+    const f = open({ min: 0.3, max: 1000 });
+    fireEvent.change(f.input, { target: { value: '7.5' } });
+    fireEvent.blur(f.input);
+    expect(f.onApply.mock.calls).toEqual([[7.5]]);
+    expect(f.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops what was typed on Escape', () => {
+    const f = open({ min: 0.3, max: 1000 });
+    fireEvent.change(f.input, { target: { value: '7.5' } });
+    fireEvent.keyDown(f.input, { key: 'Escape' });
+    expect(f.onClose).toHaveBeenCalledTimes(1);
+    expect(f.onApply).not.toHaveBeenCalled();
+  });
+
+  it('closes without a change when it is left as it was opened', () => {
+    const f = open({ min: 0.3, max: 1000 });
+    fireEvent.blur(f.input);
+    expect(f.onClose).toHaveBeenCalledTimes(1);
+    expect(f.onApply).not.toHaveBeenCalled();
+  });
+
+  it('keeps a refused value open with its reason when the field is left', () => {
+    const f = open({ min: 0.3, max: 1000 });
+    fireEvent.change(f.input, { target: { value: '99999' } });
+    fireEvent.blur(f.input);
+    expect(f.onApply).not.toHaveBeenCalled();
+    expect(f.onClose).not.toHaveBeenCalled();
+    expect(f.input.getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('opens with its value chosen, so typing replaces it', async () => {
     const input = open({ min: 0.3, max: 1000 }).input as HTMLInputElement;
     await waitFor(() => {

@@ -115,7 +115,7 @@ export function DriverTokenPicker({
             <DialogBody className="space-y-2" data-testid="simulate-driver-cards">
               {tokens.isLoading ? (
                 <LoadingState />
-              ) : tokens.isError ? (
+              ) : tokens.isLoadingError ? (
                 <ErrorState
                   onRetry={() => {
                     void tokens.refetch();

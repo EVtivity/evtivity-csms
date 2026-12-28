@@ -37,6 +37,7 @@ function makeChain() {
     'having',
     'selectDistinct',
     'as',
+    'for',
   ];
   for (const m of methods) {
     chain[m] = vi.fn(() => chain);
@@ -83,9 +84,18 @@ vi.mock('@evtivity/database', async () => ({
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
+    // A transaction runs its callback on the same mock.
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { db } = await import('@evtivity/database');
+      return fn(db);
+    },
   },
   sites: {},
   vendors: {},
+  vehicles: {},
+  isLocalControllerEnabled: () => Promise.resolve(false),
+  siteCapacityKwSql: (siteId: string) => `SITE_CAPACITY(${siteId})`,
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
   chargingStations: { id: {}, siteId: {} },
   maintenanceEvents: {},
   chargingSessions: {},
@@ -106,7 +116,6 @@ vi.mock('@evtivity/database', async () => ({
   siteAuditLog: {},
   configTemplateAuditLog: {},
   clearFreeVendCache: vi.fn(),
-  clearElectricityRateCache: vi.fn(),
   getCompanyCurrency: vi.fn().mockResolvedValue('EUR'),
 }));
 
@@ -115,7 +124,7 @@ vi.mock('@evtivity/services/electricity-cost.service', () => ({
 }));
 
 vi.mock('drizzle-orm', () => {
-  const sqlFn = () => ({ as: vi.fn() });
+  const sqlFn = () => ({ as: vi.fn(), mapWith: vi.fn() });
   return {
     eq: vi.fn(),
     and: vi.fn(),
@@ -145,7 +154,7 @@ vi.mock('../lib/site-access.js', () => ({
 
 import { registerAuth } from '../plugins/auth.js';
 import { siteRoutes } from '../routes/sites.js';
-import { db, clearElectricityRateCache, markSitePlanStale, writeAudit } from '@evtivity/database';
+import { db, markSitePlanStale, writeAudit } from '@evtivity/database';
 import { recalculateSiteElectricityCost } from '@evtivity/services/electricity-cost.service';
 import { getUserSiteIds } from '../lib/site-access.js';
 
@@ -155,6 +164,12 @@ function lastInsertValues(): Record<string, unknown> {
   const results = (db.insert as ReturnType<typeof vi.fn>).mock.results;
   const chain = results[results.length - 1]?.value as { values: ReturnType<typeof vi.fn> };
   return chain.values.mock.calls[0]?.[0] as Record<string, unknown>;
+}
+
+function lastUpdateValues(): Record<string, unknown> {
+  const results = (db.update as ReturnType<typeof vi.fn>).mock.results;
+  const chain = results[results.length - 1]?.value as { set: ReturnType<typeof vi.fn> };
+  return chain.set.mock.calls[0]?.[0] as Record<string, unknown>;
 }
 
 function lastSiteAudit(): Record<string, unknown> | undefined {
@@ -186,7 +201,6 @@ describe('Electricity rate routes', () => {
   beforeEach(() => {
     setupDbResults();
     (db.insert as ReturnType<typeof vi.fn>).mockClear();
-    (clearElectricityRateCache as ReturnType<typeof vi.fn>).mockClear();
     (writeAudit as ReturnType<typeof vi.fn>).mockClear();
     getUserSiteIdsMock.mockReset();
     getUserSiteIdsMock.mockResolvedValue(null);
@@ -285,7 +299,6 @@ describe('Electricity rate routes', () => {
     expect(inserted.priority).toBe(0);
     expect(inserted.isDefault).toBe(true);
     expect(inserted.ratePerKwh).toBe('0.12');
-    expect(clearElectricityRateCache).toHaveBeenCalledWith(VALID_SITE_ID);
     const auditArgs = lastSiteAudit();
     expect(auditArgs).toMatchObject({
       entityId: VALID_SITE_ID,
@@ -362,7 +375,6 @@ describe('Electricity rate routes', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().ratePerKwh).toBe(0.15);
-    expect(clearElectricityRateCache).toHaveBeenCalledWith(VALID_SITE_ID);
     expect(lastSiteAudit()).toMatchObject({
       entityId: VALID_SITE_ID,
       action: 'electricity_rates_changed',
@@ -372,6 +384,28 @@ describe('Electricity rate routes', () => {
     });
     // Only the changed field is recorded.
     expect(lastSiteAudit()?.['after']).not.toHaveProperty('name');
+  });
+
+  // The page sends what its user edited: a field left out never overwrites the stored one.
+  it('PATCH writes only the fields sent', async () => {
+    const stored = {
+      id: 3,
+      siteId: VALID_SITE_ID,
+      name: 'Night',
+      ratePerKwh: '0.100000',
+      restrictions: { timeRange: { startTime: '22:00', endTime: '06:00' } },
+      priority: 10,
+      isDefault: false,
+    };
+    setupDbResults([stored], [{ ...stored, name: 'Late' }]);
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/sites/${VALID_SITE_ID}/electricity-rates/3`,
+      headers: authHeaders(),
+      payload: { name: 'Late' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(lastUpdateValues()).toEqual({ name: 'Late', updatedAt: expect.any(Date) as Date });
   });
 
   it('PATCH returns 404 when the period does not exist', async () => {
@@ -397,7 +431,6 @@ describe('Electricity rate routes', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().success).toBe(true);
-    expect(clearElectricityRateCache).toHaveBeenCalledWith(VALID_SITE_ID);
     expect(lastSiteAudit()).toMatchObject({
       entityId: VALID_SITE_ID,
       action: 'electricity_rates_changed',

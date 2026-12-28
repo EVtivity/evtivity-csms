@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LIVE_RESERVATION_STATUSES } from '@evtivity/lib/record-status';
 import { and, eq, notInArray } from 'drizzle-orm';
 import { db, fleetReservations, reservations } from '@evtivity/database';
 import type { ServiceLogger } from '@evtivity/lib';
@@ -23,7 +24,7 @@ export type FleetReservationStatus = (typeof FLEET_RESERVATION_STATUSES)[number]
 /** Sticky (P5): once stored, no later slot change moves the booking away from these. */
 export const FLEET_RESERVATION_TERMINAL_STATUSES = ['completed', 'expired', 'cancelled'] as const;
 
-const LIVE_SLOT = new Set(['scheduled', 'active', 'in_use']);
+const LIVE_SLOT = new Set<string>(LIVE_RESERVATION_STATUSES);
 const LOST_SLOT = new Set(['cancelled', 'expired']);
 
 export function isTerminalFleetReservationStatus(status: string): boolean {

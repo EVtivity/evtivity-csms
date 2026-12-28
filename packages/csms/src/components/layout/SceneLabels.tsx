@@ -13,7 +13,7 @@ import {
   stationDisplayState,
   stationStateLabelKey,
   stationStateTextColor,
-} from '@/lib/station-display-state';
+} from '@evtivity/lib/charger-status';
 import { formatNumber } from '@/lib/formatting';
 import { PowerBar } from '@/components/load-management/PowerBar';
 import type { LayoutStation } from './StationCard';
@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils';
 import { ConnectionBadge, StationStateIcon } from './StationStateIcon';
 import type { SiteSceneView } from './use-site-scene-view';
 import {
+  HOVER_LABEL_LAYER,
   OVERHEAD_BADGE_BACKGROUND,
   OVERHEAD_HIT_AREA,
   OVERHEAD_ICON_SHADOW,
@@ -99,6 +100,8 @@ interface SceneLabelsProps {
   region: SiteRegion;
   loadManaged: boolean;
   stationMarkers: boolean;
+  /** A replayed day: no load or supply of now. */
+  replaying: boolean;
   /** The open AI insights by station; absent while replaying (they are today's only). */
   insights: ReadonlyMap<string, readonly LayoutInsight[]> | undefined;
   avatars: readonly SceneAvatar[];
@@ -113,12 +116,16 @@ interface SceneLabelsProps {
   onSession: (avatarKey: string) => void;
 }
 
+/** The label of a plate, a sign or power equipment. */
+const EQUIPMENT_LABEL_CLASS = `${HOVER_LABEL_LAYER} absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs`;
+
 export function SceneLabels({
   overhead,
   view,
   region,
   loadManaged,
   stationMarkers,
+  replaying,
   insights,
   avatars,
   hoveredId,
@@ -147,15 +154,17 @@ export function SceneLabels({
           ref={keepElement(overhead.links, label.id)}
           data-testid={`site-layout-3d-link-${label.id}`}
           className={cn(
-            'absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-medium tabular-nums shadow-xs',
+            HOVER_LABEL_LAYER,
+            'absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-1.5 py-0.5 text-[11px] font-medium tabular-nums shadow-xs',
             label.kind === 'station'
-              ? 'border-primary/30 bg-card/85 text-muted-foreground'
-              : 'border-primary/50 bg-card/90 text-foreground',
+              ? 'border-primary/30 text-muted-foreground'
+              : 'border-primary/50 text-foreground',
           )}
           style={{ left: 0, top: 0, visibility: 'hidden' }}
         >
           {linkLabelText(label)}
           {loadManaged &&
+            !replaying &&
             label.kva !== undefined &&
             (() => {
               // A step-down transformer: its load against its capacity.
@@ -177,7 +186,7 @@ export function SceneLabels({
           key={a.id}
           ref={keepElement(overhead.energy, a.id)}
           data-testid={`site-layout-3d-energy-${a.id}`}
-          className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs"
+          className={EQUIPMENT_LABEL_CLASS}
           style={{ left: 0, top: 0, visibility: 'hidden' }}
         >
           {a.name}
@@ -192,6 +201,7 @@ export function SceneLabels({
             </span>
           )}
           {loadManaged &&
+            !replaying &&
             (() => {
               // The supply it counts as now: its credit with a fresh reading, none otherwise.
               const conn = connections.get(a.id);
@@ -223,7 +233,7 @@ export function SceneLabels({
                     ref={keepElement(overhead.evsePlates, key)}
                     role="tooltip"
                     data-testid={`site-layout-3d-evse-plate-${key}`}
-                    className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs"
+                    className={EQUIPMENT_LABEL_CLASS}
                     style={{ left: 0, top: 0, visibility: 'hidden' }}
                   >
                     {evsePlateLabel(t, i18n.language, e)}
@@ -240,7 +250,7 @@ export function SceneLabels({
             ref={keepElement(overhead.unitPlates, s.id)}
             role="tooltip"
             data-testid={`site-layout-3d-unit-plate-${s.id}`}
-            className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs"
+            className={EQUIPMENT_LABEL_CLASS}
             style={{ left: 0, top: 0, visibility: 'hidden' }}
           >
             {t('layout.units.plateLabel', {
@@ -260,7 +270,7 @@ export function SceneLabels({
             ref={keepElement(overhead.parkingSigns, s.id)}
             role="tooltip"
             data-testid={`site-layout-3d-parking-sign-${s.id}`}
-            className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs"
+            className={EQUIPMENT_LABEL_CLASS}
             style={{ left: 0, top: 0, visibility: 'hidden' }}
           >
             {t('sites.layoutSigns.de.parkingWhileCharging')}
@@ -275,7 +285,7 @@ export function SceneLabels({
             ref={keepElement(overhead.virtualSigns, s.id)}
             role="tooltip"
             data-testid={`site-layout-3d-virtual-sign-${s.id}`}
-            className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs"
+            className={EQUIPMENT_LABEL_CLASS}
             style={{ left: 0, top: 0, visibility: 'hidden' }}
           >
             {virtualSignTooltip(
@@ -293,7 +303,7 @@ export function SceneLabels({
           key={tr.id}
           ref={keepElement(overhead.transformers, tr.id)}
           data-testid={`site-layout-3d-transformer-${tr.id}`}
-          className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border bg-card px-2 py-0.5 text-xs font-semibold shadow-xs"
+          className={EQUIPMENT_LABEL_CLASS}
           style={{ left: 0, top: 0, visibility: 'hidden' }}
         >
           {tr.name}
@@ -303,6 +313,7 @@ export function SceneLabels({
             </span>
           )}
           {loadManaged &&
+            !replaying &&
             (() => {
               // Its load against its capacity (kVA times power factor and loading limit).
               const load = transformerLoadsById.get(tr.id);
@@ -337,6 +348,7 @@ export function SceneLabels({
               type="button"
               ref={keepElement(overhead.chips, s.id)}
               data-testid={`site-layout-3d-marker-${s.id}`}
+              data-scene-marker
               data-state={state}
               // The icon in its state color on a solid white round background, no
               // border or ring (OVERHEAD_BADGE_BACKGROUND); 24 px up close, scaled
@@ -372,6 +384,7 @@ export function SceneLabels({
                 fallback={null}
                 key={insight.id}
                 to={insight.path}
+                data-canvas-part
                 data-testid={`site-layout-3d-insight-${s.id}`}
                 title={insight.headline}
                 aria-label={t('sites.layoutView.insightMarker', {
@@ -398,7 +411,10 @@ export function SceneLabels({
             }}
             role="tooltip"
             data-testid="site-layout-3d-tooltip"
-            className="absolute z-10 flex -translate-x-1/2 -translate-y-full items-center gap-1 whitespace-nowrap rounded-md border bg-popover px-2 py-1 text-xs font-semibold text-popover-foreground shadow-md"
+            className={cn(
+              HOVER_LABEL_LAYER,
+              'absolute flex -translate-x-1/2 -translate-y-full items-center gap-1 whitespace-nowrap rounded-md border bg-popover px-2 py-1 text-xs font-semibold text-popover-foreground shadow-md',
+            )}
             style={{ left: 0, top: 0, visibility: 'hidden' }}
           >
             <span>{layoutChargerName(hovered, t)}</span>
@@ -412,7 +428,7 @@ export function SceneLabels({
           </div>
         );
       })()}
-      {avatars.map(({ key, station: s, session, own }) => {
+      {(stationMarkers ? avatars : []).map(({ key, station: s, session, own }) => {
         const driver = session?.driver ?? null;
         const names = splitDriverName(driver?.name ?? null);
         // A depot shows the departure the parked vehicle charges for above it.
@@ -458,6 +474,7 @@ export function SceneLabels({
             ) : (
               <button
                 type="button"
+                data-canvas-part
                 // The round picture on a solid white round background, no border or
                 // ring; 28 px up close, scaled down to 16 px (OVERHEAD_BADGE).
                 className={cn(

@@ -13,6 +13,7 @@ const packageAliases = Object.entries({
   '@evtivity/lib': 'packages/lib/src/index.ts',
   '@evtivity/database': 'packages/database/src/index.ts',
   '@evtivity/payments': 'packages/payments/src/index.ts',
+  '@evtivity/payments/reservation-access': 'packages/payments/src/reservation-access.ts',
   '@evtivity/sim-providers': 'packages/sim-providers/src/index.ts',
   '@evtivity/payment-terminals': 'packages/payment-terminals/src/index.ts',
   '@evtivity/payment-terminals/testing': 'packages/payment-terminals/src/testing/index.ts',

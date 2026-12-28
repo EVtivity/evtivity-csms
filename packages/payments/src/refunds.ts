@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isRefundablePayment } from '@evtivity/lib/record-status';
 import { db } from '@evtivity/database';
 import type { OpenRefundCall } from '@evtivity/database';
 import type { PaymentContext } from './context.js';
@@ -34,7 +35,8 @@ import {
   recordRefunds,
 } from './payment-records.js';
 import type { PaymentRecord, RecordedRefunds } from './payment-records.js';
-import { refundRefusals, refundRoom } from './refund-list.js';
+import { refundableCents } from '@evtivity/lib/payment-refundable';
+import { refundRefusals } from './refund-list.js';
 import type { ReportedRefund } from './refund-list.js';
 import { showTerminalRefunds, terminalRefundSource } from './terminal-payments.js';
 import { allocateRefund, paymentCharges, unlistedTopUpCents } from './top-ups.js';
@@ -198,10 +200,7 @@ export async function refundPaymentRecord(
     } else {
       locked = await lockSessionRecord(tx, request.sessionId);
     }
-    if (
-      locked == null ||
-      (locked.status !== 'captured' && locked.status !== 'partially_refunded')
-    ) {
+    if (locked == null || !isRefundablePayment(locked.status)) {
       return { status: 'no_captured_payment' };
     }
     const paymentId = locked.providerPaymentId;
@@ -220,7 +219,7 @@ export async function refundPaymentRecord(
     if (locked.openCall?.operation === 'refund' && locked.openCall.stoppedAt != null) {
       const { request: plan } = locked.openCall;
       const source = await refundSource(tx, locked, ctx);
-      const same = (request.amountCents ?? refundRoom(locked)) === plan.amountCents;
+      const same = (request.amountCents ?? refundableCents(locked)) === plan.amountCents;
       stopped = source.listRefunds != null && same;
       if (source.listRefunds != null && !same) {
         const refunds: ReportedRefund[] = [];
@@ -236,7 +235,7 @@ export async function refundPaymentRecord(
     }
     const open = locked.openCall;
     const captured = locked.capturedAmountCents ?? 0;
-    const remaining = refundRoom(locked);
+    const remaining = refundableCents(locked);
     if (open != null && (open.stoppedAt == null || stopped)) {
       if (open.operation !== 'refund') {
         return { status: 'operation_pending', operation: open.operation };

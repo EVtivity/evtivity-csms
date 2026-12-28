@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { CopyButton } from '@/components/ui/copy-button';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -119,8 +120,9 @@ export function RoamingPartnerCreate(): React.JSX.Element {
           {createdToken != null ? (
             <div className="space-y-4">
               <p className="text-sm">{t('roaming.partners.tokenCreated')}</p>
-              <div className="rounded-sm bg-muted p-3 text-xs break-all select-all">
-                {createdToken}
+              <div className="flex items-center gap-2 rounded-sm bg-muted p-3 text-xs">
+                <span className="break-all select-all">{createdToken}</span>
+                <CopyButton value={createdToken} />
               </div>
               <p className="text-xs text-muted-foreground">{t('roaming.partners.tokenWarning')}</p>
               <div className="flex justify-end">
@@ -146,7 +148,6 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                   onChange={(e) => {
                     setName(e.target.value);
                   }}
-                  placeholder="Partner Name"
                   invalid={hasSubmitted && errors.name != null}
                 />
               </FormField>

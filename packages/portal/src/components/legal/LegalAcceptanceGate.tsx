@@ -23,7 +23,12 @@ export function LegalAcceptanceGate({
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const logout = useAuth((s) => s.logout);
-  const { data, isLoading, isError, refetch } = useDriverLegal(toUiLanguage(i18n.language));
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useDriverLegal(toUiLanguage(i18n.language));
 
   if (isLoading) {
     return (

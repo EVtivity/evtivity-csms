@@ -34,7 +34,13 @@ export function LegalDocumentDetail(): React.JSX.Element {
   const { key = '' } = useParams<{ key: string }>();
   const [renaming, setRenaming] = useState(false);
   const valid = isSystemLegalDocumentKey(key) || isValidLegalDocumentKey(key);
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, key],
     queryFn: () => api.get<LegalDocumentData>(`/v1/legal-documents/${encodeURIComponent(key)}`),
     enabled: valid,
@@ -46,6 +52,7 @@ export function LegalDocumentDetail(): React.JSX.Element {
     return (
       <DetailPage backTo={BACK_TO} title={key}>
         <ErrorState
+          error={error}
           onRetry={() => {
             void refetch();
           }}

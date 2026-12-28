@@ -1,6 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isHexColor } from './charger-plate-colors.js';
+import { isEmailAddress } from './email-address.js';
+
 /** Text settings with a form of their own, checked by the page and the API. Empty is off. */
 interface TextSettingCheck {
   valid: (text: string) => boolean;
@@ -35,7 +38,34 @@ const measurementId: TextSettingCheck = {
   form: 'empty or a Google Analytics 4 measurement ID such as G-XXXXXXXXXX',
 };
 
+const emailAddress: TextSettingCheck = {
+  valid: (text) => text === '' || isEmailAddress(text),
+  form: 'empty or an email address',
+};
+
+/** A setting with fixed choices. Its readers take the first one for anything else. */
+const oneOf = (...choices: string[]): TextSettingCheck => ({
+  valid: (text) => choices.includes(text),
+  form: `one of: ${choices.join(', ')}`,
+});
+
 const CHECKS: Readonly<Record<string, TextSettingCheck>> = {
+  'adyen.environment': oneOf('test', 'live'),
+  'adyen.liveRegion': oneOf('eu', 'us', 'au', 'nea', 'in'),
+  'company.contactEmail': emailAddress,
+  'company.supportEmail': emailAddress,
+  'company.themeColor': {
+    valid: (text) => text === '' || isHexColor(text),
+    form: 'empty or a #rrggbb hex color',
+  },
+  'mobile.attestation.ios.environment': oneOf('development', 'production'),
+  'ocpp.registrationPolicy': oneOf('approval-required', 'open'),
+  'payments.provider': {
+    valid: (text) => text === '' || /^[a-z][a-z0-9-]{0,49}$/.test(text),
+    form: 'none or the id of a payment provider',
+  },
+  'simulated.resultMode': oneOf('sync', 'async'),
+  'stationMessage.pricingFormat': oneOf('compact', 'standard'),
   'marketing.gtagCsms': measurementId,
   'marketing.gtagPortal': measurementId,
   'sentry.dsn': {

@@ -16,6 +16,7 @@ const { putMock, getMock } = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
+    i18n: { language: 'en' },
     t: (key: string, options?: { basis?: string; from?: string; to?: string }) =>
       options?.basis != null
         ? `${key}:${options.basis}`

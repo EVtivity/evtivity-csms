@@ -50,6 +50,7 @@ function makeChain() {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  getReservationSettings: vi.fn().mockResolvedValue({ bufferMinutes: 0 }),
   // Takes its turn in the queued results, like the query it stands for.
   latestSessionPowerW: () =>
     (makeChain() as unknown as Promise<{ value: string; unit?: string }[]>).then(([row]) =>
@@ -60,11 +61,8 @@ vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   getGuestVelocityLimits: vi.fn(async () => ({ startsPerIpPerHour: 30, declinesPerIpPerHour: 5 })),
-  isStationLevelUnavailable: (
-    await vi.importActual<typeof import('../../../database/src/lib/station-status.js')>(
-      '../../../database/src/lib/station-status.js',
-    )
-  ).isStationLevelUnavailable,
+  isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
+    .isStationLevelUnavailable,
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyCountry: vi.fn(() => Promise.resolve('NL')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('net')),
@@ -109,6 +107,7 @@ vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   and: vi.fn(),
   isNull: vi.fn(),
+  inArray: vi.fn(),
   or: vi.fn(),
   ilike: vi.fn(),
   sql: vi.fn(),
@@ -157,7 +156,9 @@ vi.mock('@evtivity/payments', () => ({
   holdTerms: mockHoldTerms,
   guestHoldTerms: mockHoldTerms,
   rollbackGuestStart: mockRollbackGuestStart,
-  EvseTakenError: class EvseTakenError extends Error {},
+  EvseTakenError: class EvseTakenError extends Error {
+    reservation = null;
+  },
   closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
   otherGuestStartOpen: mockOtherGuestStartOpen,
   takeEvse: vi.fn(() => Promise.resolve()),
@@ -209,10 +210,6 @@ vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
 }));
 
 vi.mock('../lib/session-limit.js', () => ({ sessionLimitReached: vi.fn(async () => null) }));
-
-vi.mock('../lib/reservation-buffer.js', () => ({
-  isEvseInReservationBuffer: vi.fn().mockResolvedValue(false),
-}));
 
 vi.mock('@evtivity/services/maintenance.service', () => ({
   getActiveMaintenanceForStation: vi.fn().mockResolvedValue(null),
@@ -345,6 +342,25 @@ describe('Portal guest routes - gates and history', () => {
       });
       expect(response.statusCode).toBe(404);
       expect(response.json()).toEqual({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+    });
+
+    it.each([
+      [false, 403, 'CONNECTOR_RESERVED'],
+      [true, 409, 'RESERVATION_BUFFER_ACTIVE'],
+    ])('refuses before a cached status (upcoming: %s)', async (upcoming, status, code) => {
+      setupDbResults(
+        [{ id: 'sta_c', stationId: 'CS-C', isOnline: true, ocppProtocol: null }],
+        [{ id: 'rsv_000000000001', driverId: 'drv_000000000001', upcoming }],
+      );
+      mockGetCachedConnectorStatus.mockReturnValue({ status: 'occupied', cachedAt: Date.now() });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/check-status/CS-C/2',
+      });
+      expect(response.statusCode).toBe(status);
+      expect(response.json().code).toBe(code);
+      expect(mockGetCachedConnectorStatus).not.toHaveBeenCalled();
+      expect(triggerAndWaitForStatus).not.toHaveBeenCalled();
     });
 
     it('serves a cached status without triggering the station or charging the rate limit', async () => {
@@ -502,7 +518,7 @@ describe('Portal guest routes - gates and history', () => {
       });
       expect(response.statusCode).toBe(403);
       expect(response.json()).toEqual({
-        error: 'Connector is reserved',
+        error: 'Connector is reserved for another driver',
         code: 'CONNECTOR_RESERVED',
       });
     });

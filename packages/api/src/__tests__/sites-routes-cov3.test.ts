@@ -159,7 +159,6 @@ vi.mock('@evtivity/database', async () => {
     readSiteLayoutDesignType: vi.fn(async () => null),
     PG_UNIQUE_VIOLATION: '23505',
     clearFreeVendCache: vi.fn(),
-    clearElectricityRateCache: vi.fn(),
     pgErrorCode: (err: unknown) => (err as { code?: string } | null)?.code,
     PG_FOREIGN_KEY_VIOLATION: '23503',
     siteAuditLog: { name: 'site_audit_log' },
@@ -167,6 +166,10 @@ vi.mock('@evtivity/database', async () => {
     pricingAssignmentAuditLog: { name: 'pricing_assignment_audit_log' },
     sites: {},
     vendors: {},
+    vehicles: {},
+    isLocalControllerEnabled: () => Promise.resolve(false),
+    siteCapacityKwSql: (siteId: string) => `SITE_CAPACITY(${siteId})`,
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
     chargingStations: {
       id: { name: 'id', table: {} },
       siteId: { name: 'site_id', table: {} },

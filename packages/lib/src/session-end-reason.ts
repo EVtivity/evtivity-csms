@@ -147,3 +147,8 @@ export function sessionEndReason(
   if (stoppedReason == null || stoppedReason === '') return null;
   return (REASONS as Readonly<Record<string, SessionEndReason>>)[stoppedReason] ?? 'charger';
 }
+
+/** Something went wrong at the charger, so the car may not be charged. */
+export function endedByFault(reason: SessionEndReason | null): boolean {
+  return reason === 'fault' || reason === 'power_loss' || reason === 'emergency_stop';
+}

@@ -18,15 +18,14 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { ManagedTabLink } from './ManagedTabLink';
-import type { Refusal } from './use-canvas-editing';
+import type { Rect } from './label-places';
+import { barPlace } from './stage-place';
+import { freeBoxRound } from './use-free-area';
+import type { Refusal, Refusals } from './use-canvas-editing';
 import { SurfaceLookMenu } from './SurfaceLookMenu';
 import type { Appearance } from '@evtivity/lib/site-layout-design';
-
-/** The least space between the bar and the stage's sides, in px. */
-const EDGE_PX = 8;
 
 type ActionKey =
   | 'group'
@@ -39,8 +38,8 @@ type ActionKey =
   | 'delete';
 
 export function SelectionActions({
-  at,
-  below = false,
+  box,
+  taken,
   count,
   warning,
   grouped,
@@ -56,9 +55,10 @@ export function SelectionActions({
   refusals,
   siteId,
 }: {
-  at: { x: number; y: number };
-  /** The bar hangs under `at` (no room above the selection) instead of standing on it. */
-  below?: boolean;
+  /** What the selection draws, in px of the stage. */
+  box: Rect;
+  /** Its handles and labels: the bar never covers them. */
+  taken: readonly Rect[];
   count: number;
   /** A problem with where the selection stands (an overlap), shown before the buttons. */
   warning: string | null;
@@ -71,25 +71,36 @@ export function SelectionActions({
   onTurn: () => void;
   onMirror: () => void;
   onDelete: () => void;
-  /** Why Duplicate and Delete are off for this selection. */
-  refusals: { copy: Refusal | null; remove: Refusal | null };
+  /** Why Turn, Mirror, Duplicate and Delete are off for this selection. */
+  refusals: Refusals;
   siteId: string;
   look?:
     | { value: Appearance | undefined; onChange: (look: Appearance | undefined) => void }
     | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  // Kept inside the stage: the bar's own width, measured, against the stage's.
+  // Placed by its own size, measured, in what the panels leave free. Every render: the
+  // selection moves on the screen with the camera.
   const ref = useRef<HTMLDivElement>(null);
-  const [left, setLeft] = useState(at.x);
+  const [place, setPlace] = useState({ left: box.left, top: box.top });
   useLayoutEffect(() => {
     const el = ref.current;
-    const stage = el?.offsetParent;
-    if (el == null || !(stage instanceof HTMLElement)) return;
-    const half = el.offsetWidth / 2;
-    const max = stage.clientWidth - half - EDGE_PX;
-    setLeft(Math.max(half + EDGE_PX, Math.min(max, at.x)));
-  }, [at.x, at.y]);
+    const stage = el?.offsetParent?.getBoundingClientRect();
+    const free = el == null ? null : freeBoxRound(el);
+    if (el == null || stage == null || free == null) return;
+    const next = barPlace({
+      box,
+      taken,
+      free: {
+        left: free.left - stage.left,
+        right: free.right - stage.left,
+        top: free.top - stage.top,
+        bottom: free.bottom - stage.top,
+      },
+      size: { width: el.offsetWidth, height: el.offsetHeight },
+    });
+    setPlace((was) => (was.left === next.left && was.top === next.top ? was : next));
+  });
   const action = (
     key: ActionKey,
     icon: LucideIcon,
@@ -107,22 +118,21 @@ export function SelectionActions({
           onPin(true);
         }),
     action('duplicate', Copy, onDuplicate, refusals.copy),
-    action('turn', RotateCw, onTurn),
-    action('mirror', FlipHorizontal2, onMirror),
+    action('turn', RotateCw, onTurn, refusals.turn),
+    action('mirror', FlipHorizontal2, onMirror, refusals.turn),
     action('delete', Trash2, onDelete, refusals.remove),
   ];
   return (
     <div
       data-designer-ui
+      data-selection-bar
       role="toolbar"
       aria-label={t('layoutDesigner.selection.label', { count })}
       ref={ref}
-      className={cn(
-        // A phone narrower than the bar wraps it (the warning on its own line) inside the stage.
-        'pointer-events-auto absolute flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-lg border bg-card/95 p-0.5 shadow-md',
-        !below && '-translate-y-full',
-      )}
-      style={{ left, top: at.y }}
+      // A phone narrower than the bar wraps it (the warning on its own line) inside the stage.
+      // With its menu open it lies over the view cube and the notes.
+      className="pointer-events-auto absolute flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-0.5 rounded-lg border bg-card/95 p-0.5 shadow-md has-data-designer-menu:z-10"
+      style={place}
     >
       {warning != null && (
         <span
@@ -137,7 +147,7 @@ export function SelectionActions({
           {t('layoutDesigner.selection.count', { count })}
         </span>
       )}
-      {look != null && <SurfaceLookMenu value={look.value} onChange={look.onChange} />}
+      {look != null && <SurfaceLookMenu item={box} value={look.value} onChange={look.onChange} />}
       {actions.map(({ key, icon: Icon, run, refused }) => {
         const label = t(`layoutDesigner.selection.${key}`);
         return (

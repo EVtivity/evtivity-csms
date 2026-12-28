@@ -109,7 +109,7 @@ export function StripePaymentMethodDomainCard({
           <p className="text-sm text-muted-foreground">
             {t('settings.stripeWalletDomainNotConfigured')}
           </p>
-        ) : status.isError ? (
+        ) : status.isLoadingError ? (
           <FieldError>
             {t('settings.stripeWalletDomainLoadFailed')}
             {providerErrorMessage(status.error, t)}

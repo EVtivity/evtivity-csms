@@ -48,9 +48,16 @@ export const LAYERS = [
 ] as const;
 export type Layer = (typeof LAYERS)[number];
 
+/** The most characters of a label and of an item's name. */
+export const LABEL_TEXT_MAX = 80;
+/** The most characters of the number of a space. */
+export const SPACE_NUMBER_MAX = 12;
+/** The most characters of a sign's text. */
+export const SIGN_TEXT_MAX = 40;
+
 const elementId = z.string().min(1).max(64);
-const label = z.string().trim().min(1).max(80);
-const spaceNumber = z.string().trim().min(1).max(12);
+const label = z.string().trim().min(1).max(LABEL_TEXT_MAX);
+const spaceNumber = z.string().trim().min(1).max(SPACE_NUMBER_MAX);
 const heightM = z.number().positive().max(100);
 const stallAngle = z.literal(STALL_ANGLES);
 
@@ -198,7 +205,7 @@ export const ELEMENT_SCHEMAS = {
   road_sign: element('road_sign', pointGeometry, {
     face: z.enum(ROAD_SIGN_FACES),
     /** The operator's own legend (absent: the face's standard legend). */
-    text: z.string().trim().min(1).max(40).optional(),
+    text: z.string().trim().min(1).max(SIGN_TEXT_MAX).optional(),
   }),
   label: element('label', pointGeometry, { text: label }),
 };

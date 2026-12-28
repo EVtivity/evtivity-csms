@@ -190,9 +190,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/station-status.js',
   )),
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/driver-availability.js',
-  )),
+  ...(await vi.importActual<Record<string, unknown>>('@evtivity/lib/charger-status/sql')),
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/station-watch.js')),
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/session-pricing.js',

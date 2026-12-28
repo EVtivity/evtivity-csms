@@ -9,7 +9,7 @@
 
 import {
   bindDepartureSessions,
-  getElectricityRatePeriodsForSite,
+  loadElectricityRatePeriodsForSite,
   getSitePlan,
   getSitePlanSettings,
   isFleetChargingEnabled,
@@ -291,7 +291,9 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
     return plannedStations(storedEntries, storedIndex, sessions, slotStartsMs(stored?.slotStarts));
   }
 
-  const ratePeriods = await getElectricityRatePeriodsForSite(ctx.siteId);
+  // Read anew: a plan made with the rates of a minute ago charges in hours that are dear now, and
+  // the API that saved the new ones cannot clear the cache of this process.
+  const ratePeriods = await loadElectricityRatePeriodsForSite(ctx.siteId);
   const build = buildPlanInput({
     nowMs,
     bufferMinutes: settings.bufferMinutes,

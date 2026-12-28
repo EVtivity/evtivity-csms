@@ -31,14 +31,21 @@ export const rectGeometry = z.strictObject({
 });
 export type RectGeometry = z.infer<typeof rectGeometry>;
 
+/** What the shape checks below say; `elementFault` (`versions.ts`) reads them. */
+export const SHAPE_FAULT = {
+  crosses: 'polygon crosses itself',
+  noArea: 'polygon has no area',
+  noLength: 'polyline has no length',
+} as const;
+
 /** A closed outline; the last point joins the first. Its edges never cross. */
 export const polygonGeometry = z
   .strictObject({
     type: z.literal('polygon'),
     points: z.array(pointSchema).min(3).max(MAX_POINTS),
   })
-  .refine((g) => polygonArea(g.points) > 1e-6, { error: 'polygon has no area' })
-  .refine((g) => !selfIntersects(g.points, true), { error: 'polygon crosses itself' });
+  .refine((g) => polygonArea(g.points) > 1e-6, { error: SHAPE_FAULT.noArea })
+  .refine((g) => !selfIntersects(g.points, true), { error: SHAPE_FAULT.crosses });
 export type PolygonGeometry = z.infer<typeof polygonGeometry>;
 
 /** An open line of points with a width across it (a lane, a wall, a curb). */
@@ -48,7 +55,7 @@ export const polylineGeometry = z
     points: z.array(pointSchema).min(2).max(MAX_POINTS),
     widthM: size,
   })
-  .refine((g) => polylineLength(g.points) > 1e-6, { error: 'polyline has no length' });
+  .refine((g) => polylineLength(g.points) > 1e-6, { error: SHAPE_FAULT.noLength });
 export type PolylineGeometry = z.infer<typeof polylineGeometry>;
 
 /** One placed point with a turn (a bollard, a sign, a tree). */

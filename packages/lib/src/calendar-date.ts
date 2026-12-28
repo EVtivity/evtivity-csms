@@ -9,6 +9,13 @@
 
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+/**
+ * A day of the year without its year (`MM-DD`), 29 February included: the start and end of a
+ * season in a tariff or an electricity rate. No 02-30 and no 04-31.
+ */
+export const MONTH_DAY_PATTERN =
+  /^(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|02-(?:0[1-9]|[12]\d))$/;
+
 const pad = (n: number): string => String(n).padStart(2, '0');
 
 /** `YYYY-MM-DD` of a year, a month (1 to 12) and a day. */

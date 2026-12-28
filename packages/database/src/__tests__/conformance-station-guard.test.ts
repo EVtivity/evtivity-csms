@@ -45,6 +45,8 @@ const BY_ID_ONLY = new Set([
   'api/src/routes/sim-dashboard.ts',
   // Zone membership of one station, by its OCPP id (a conformance station is never a member).
   'api/src/lib/controller-zone-member.ts',
+  // Whether the station of a path exists, by its id.
+  'api/src/lib/path-params.ts',
   // Whether the controller of one station is online, by the controller id.
   'api/src/lib/station-stack-level.ts',
   // The station of one local list send, by its OCPP id.
@@ -92,6 +94,8 @@ const BY_ID_ONLY = new Set([
   'api/src/lib/site-layout-connectivity.ts',
   'api/src/lib/station-circuit.ts',
   'api/src/lib/station-command-audit.ts',
+  // Columns of one station row (units by its id, its controller); the list routes apply the helper.
+  'api/src/lib/station-list-columns.ts',
   'api/src/lib/station-log-window.ts',
   'api/src/lib/station-message-log.ts',
   'api/src/lib/support-case-scope.ts',

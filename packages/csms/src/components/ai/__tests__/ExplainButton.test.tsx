@@ -178,7 +178,7 @@ describe('Explain on the reservation page (TC-AI-RI-UI-02)', () => {
     expect(screen.queryByTestId('ai-explain')).toBeNull();
   });
 
-  it('hides Explain and the insight card while reservations are off (owner rule v0.1.45)', async () => {
+  it('hides Explain and the insight card while reservations are off', async () => {
     data.reservationEnabled = false;
     data.reservation = reservation({ status: 'expired' });
     data.insights = [{ id: 'ins1', kind: 'reservation_no_show', status: 'open' }];

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { operatorTone } from '@evtivity/lib/record-status';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { sessionDisplayCostCents } from '@evtivity/lib/session-cost';
@@ -19,7 +20,6 @@ import { ErrorState, LoadingState } from '@/components/ui/content-state';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 import { api } from '@/lib/api';
 import { formatCents, formatDuration, formatNumber } from '@/lib/formatting';
-import { sessionStatusVariant } from '@/lib/status-variants';
 import { stopReasonName } from '@/lib/plain-names';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { grossUnitPrice } from '@evtivity/lib/price-display';
@@ -135,7 +135,12 @@ export function FleetSessionDialog({
   const timezone = useUserTimezone();
   const chargingPointPath = useChargingPointPath();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: [...fleetSessionsKey(fleetId), 'view', sessionId],
     queryFn: () => api.get<FleetSessionView>(`/v1/fleets/${fleetId}/sessions/${sessionId}`),
   });
@@ -184,7 +189,7 @@ export function FleetSessionDialog({
                   }) || '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('common.status')}>
-                  <Badge variant={sessionStatusVariant(data.status, false)}>
+                  <Badge variant={operatorTone('session', data.status)}>
                     {t(`status.${data.status}`, { defaultValue: data.status })}
                   </Badge>
                 </DescriptionItem>

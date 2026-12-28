@@ -125,6 +125,8 @@ const PAINT_Y = 0.02;
 const OBSTACLE_M = 0.93;
 /** A wall sign's aluminum plate thickness (0.080 in sign blank, derived from common sign stock). */
 const WALL_SIGN_PLATE_M = 0.002;
+/** How far out from its wall a wall sign shows on the 2D plan, in meters. */
+const PLAN_WALL_SIGN_DEPTH_M = 0.2;
 /** A label lies on the ground and is drawn over everything: it can name a building too. */
 const LABEL_LIFT_M = 0.06;
 const LABEL_ORDER = 20;
@@ -472,6 +474,15 @@ function stripes(
 /** How the element shows on the 2D plan; undefined for a post or sign (the box of its model). */
 function planShapeOf(e: DesignElement): PlanShape | undefined {
   if (e.kind === 'tree') return { crown: e.geometry.at };
+  if (e.kind === 'wall_sign') {
+    // Seen from above the plate is a line: its area reaches a little out from the wall.
+    const { at, angleDeg } = e.geometry;
+    const t = (angleDeg * Math.PI) / 180;
+    const half = PLAN_WALL_SIGN_DEPTH_M / 2;
+    const center = { x: at.x - half * Math.sin(t), z: at.z + half * Math.cos(t) };
+    const plate = { widthM: WALL_SIGN.widthM, depthM: PLAN_WALL_SIGN_DEPTH_M, angleDeg };
+    return { areas: [rectCorners({ type: 'rect', center, ...plate })] };
+  }
   return e.geometry.type === 'point' ? undefined : { areas: areasOf(e) };
 }
 

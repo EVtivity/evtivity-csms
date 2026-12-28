@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { DateInput } from '@/components/ui/date-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { monthRanges, presetRange } from '@/lib/date-range';
+import { monthRanges, presetRange, rangeDays } from '@/lib/date-range';
 import { useUserTimezone } from '@/lib/timezone';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -26,6 +26,11 @@ interface PresetRangeProps extends BoundProps {
   to: string | null;
   onPresetChange: (days: number) => void;
   onCustomChange: (from: string, to: string) => void;
+  /**
+   * The most days the charts of this range take (`CHART_MAX_RANGE_DAYS`): a longer range, or a
+   * day after today, stays in the fields with a message and is not asked for.
+   */
+  maxRangeDays?: number | undefined;
 }
 
 /** Two days chosen directly, no presets. An empty string is an open end. */
@@ -94,14 +99,45 @@ function bounds(
   };
 }
 
+interface RefusedRange {
+  from: string;
+  to: string;
+  /** What is wrong with a day by itself. */
+  fromInFuture: boolean;
+  toInFuture: boolean;
+  /** What is wrong with the two together, told once each day is right by itself. */
+  range: 'order' | 'tooLong' | null;
+}
+
+/** Why two days are no range the charts can show, else null. */
+function rangeRefusal(
+  from: string,
+  to: string,
+  maxRangeDays: number | undefined,
+  today: string,
+): RefusedRange | null {
+  const fromInFuture = maxRangeDays != null && from > today;
+  const toInFuture = maxRangeDays != null && to > today;
+  const range =
+    fromInFuture || toInFuture
+      ? null
+      : from > to
+        ? 'order'
+        : maxRangeDays != null && rangeDays(from, to) > maxRangeDays
+          ? 'tooLong'
+          : null;
+  if (!fromInFuture && !toInFuture && range == null) return null;
+  return { from, to, fromInFuture, toInFuture, range };
+}
+
 function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const preset = props.days != null ? props : null;
   const fullWidth = props.days == null && props.fullWidth === true;
   const generatedId = useId();
-  // Two days typed in the wrong order stay in the fields with a message; the range before stands.
-  const [wrongOrder, setWrongOrder] = useState<{ from: string; to: string } | null>(null);
+  // Two days that make no range stay in the fields with a message; the range before stands.
+  const [refused, setRefused] = useState<RefusedRange | null>(null);
 
   let displayFrom: string;
   let displayTo: string;
@@ -113,12 +149,14 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
     const derived = presetRange(props.days, timezone);
     const presetFrom = props.from ?? derived.from;
     const presetTo = props.to ?? derived.to;
-    const onCustomChange = props.onCustomChange;
-    displayFrom = wrongOrder?.from ?? presetFrom;
-    displayTo = wrongOrder?.to ?? presetTo;
+    const { onCustomChange, maxRangeDays } = props;
+    const today = derived.to;
+    displayFrom = refused?.from ?? presetFrom;
+    displayTo = refused?.to ?? presetTo;
     const change = (from: string, to: string): void => {
-      setWrongOrder(from > to ? { from, to } : null);
-      if (from <= to) onCustomChange(from, to);
+      const refusal = rangeRefusal(from, to, maxRangeDays, today);
+      setRefused(refusal);
+      if (refusal == null) onCustomChange(from, to);
     };
     changeFrom = (value) => {
       if (value) change(value, displayTo);
@@ -145,7 +183,12 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
     preset?.from == null || preset.to == null
       ? undefined
       : MONTH_PRESETS.find((m) => months[m].from === preset.from && months[m].to === preset.to);
-  const errorId = `${generatedId}-error`;
+  const fromErrorId = `${generatedId}-from-error`;
+  const toErrorId = `${generatedId}-to-error`;
+  const rangeErrorId = `${generatedId}-range-error`;
+  const rangeError = refused?.range != null ? rangeErrorId : undefined;
+  const fromError = refused?.fromInFuture === true ? fromErrorId : rangeError;
+  const toError = refused?.toInFuture === true ? toErrorId : rangeError;
 
   const row = (
     <div
@@ -165,7 +208,7 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
           onChange={(e) => {
             const value = e.target.value;
             if (value === '') return;
-            setWrongOrder(null);
+            setRefused(null);
             const picked = MONTH_PRESETS.find((m) => m === value);
             if (picked != null) preset.onCustomChange(months[picked].from, months[picked].to);
             else preset.onPresetChange(Number(value));
@@ -198,9 +241,10 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
           aria-label={t('common.startDate')}
           value={displayFrom}
           min={props.minDate}
-          max={wrongOrder != null ? props.maxDate : fromMax}
+          max={refused != null ? props.maxDate : fromMax}
           onChange={changeFrom}
-          invalid={wrongOrder != null}
+          invalid={fromError != null}
+          aria-describedby={fromError}
           compact
           className={inputClass}
         />
@@ -211,22 +255,38 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
         <DateInput
           aria-label={t('common.endDate')}
           value={displayTo}
-          min={wrongOrder != null ? props.minDate : toMin}
+          min={refused != null ? props.minDate : toMin}
           max={props.maxDate}
           onChange={changeTo}
-          invalid={wrongOrder != null}
-          aria-describedby={wrongOrder != null ? errorId : undefined}
+          invalid={toError != null}
+          aria-describedby={toError}
           compact
           className={inputClass}
         />
       </div>
     </div>
   );
-  if (wrongOrder == null) return row;
+  if (refused == null) return row;
   return (
     <div className="space-y-1">
       {row}
-      <FieldError id={errorId}>{t('validation.endBeforeStart')}</FieldError>
+      {refused.fromInFuture && (
+        <FieldError id={fromErrorId}>
+          {`${t('common.startDate')}: ${t('validation.dayInFuture')}`}
+        </FieldError>
+      )}
+      {refused.toInFuture && (
+        <FieldError id={toErrorId}>
+          {`${t('common.endDate')}: ${t('validation.dayInFuture')}`}
+        </FieldError>
+      )}
+      {refused.range != null && (
+        <FieldError id={rangeErrorId}>
+          {refused.range === 'tooLong'
+            ? t('validation.rangeTooLong', { days: preset?.maxRangeDays })
+            : t('validation.endBeforeStart')}
+        </FieldError>
+      )}
     </div>
   );
 }

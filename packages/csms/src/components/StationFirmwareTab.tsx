@@ -75,7 +75,12 @@ export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.El
   };
   const firmwareSortQuery = new URLSearchParams(firmwareListSort.params).toString();
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['stations', stationId, 'firmware-history', page, limit, firmwareListSort.params],
     queryFn: () =>
       api.get<{ data: FirmwareUpdate[]; total: number }>(

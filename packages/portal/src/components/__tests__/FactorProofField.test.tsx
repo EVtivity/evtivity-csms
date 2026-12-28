@@ -242,6 +242,24 @@ describe('FactorProofField', () => {
     expect(screen.queryByText('factorProof.confirmFirst')).toBeNull();
   });
 
+  // Two messages at once: the server's "wrong code" and "confirm it's you first".
+  it('does not call a refused recovery code missing', () => {
+    const field = (rejection: { code: string } | null) => (
+      <FactorProofField
+        idPrefix="t"
+        kinds={['recovery_code']}
+        onChange={vi.fn()}
+        showMissing
+        rejection={rejection}
+      />
+    );
+    const { rerender } = render(field(null));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'aaaaa-bbbbb' } });
+    rerender(field({ code: 'MFA_CODE_INVALID' }));
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('');
+    expect(screen.queryByText('factorProof.confirmFirst')).toBeNull();
+  });
+
   describe('after a failed call that carried the proof', () => {
     function renderWith(kinds: string[], extra: Record<string, unknown> = {}) {
       const onChange = vi.fn<(p: FactorProof | null) => void>();

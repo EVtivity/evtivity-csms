@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { optionalEmailError } from '@/lib/field-checks';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -274,8 +275,10 @@ export function CompanySettings({
   const setMetaDescription = companyField('metaDescription');
   const setMetaKeywords = companyField('metaKeywords');
   const [question, setQuestion] = useState<'currency' | 'taxBasis' | null>(null);
-  const [plateColorsSubmitted, setPlateColorsSubmitted] = useState(false);
+  const [hasSubmitted, setHasSubmitted] = useState(false);
   const savedTaxBasis = resolveTaxBasis(settings?.['company.taxBasis']);
+  const contactEmailError = optionalEmailError(t, companyContactEmail);
+  const supportEmailError = optionalEmailError(t, companySupportEmail);
   const portalUrlError =
     normalizePortalUrl(companyPortalUrl) == null
       ? t('settings.companyPortalUrlInvalid')
@@ -509,7 +512,7 @@ export function CompanySettings({
             chargerColorAc={chargerColorAc}
             chargerColorDc={chargerColorDc}
             themeColor={companyThemeColor}
-            showErrors={plateColorsSubmitted}
+            showErrors={hasSubmitted}
             onChange={(key, value) => {
               companyField(key)(value);
             }}
@@ -562,9 +565,10 @@ export function CompanySettings({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setPlateColorsSubmitted(true);
+              setHasSubmitted(true);
               if (Object.keys(chargerPlateColorErrors(companyValues)).length > 0) return;
-              if (portalUrlError != null) return;
+              if (portalUrlError != null || contactEmailError != null || supportEmailError != null)
+                return;
               if (portalNeedsProof && portalProof == null) {
                 setPortalProofAsked(true);
                 return;
@@ -711,7 +715,11 @@ export function CompanySettings({
                 />
               </FormField>
 
-              <FormField id="company-contact-email" label={t('settings.companyContactEmail')}>
+              <FormField
+                id="company-contact-email"
+                label={t('settings.companyContactEmail')}
+                error={hasSubmitted && contactEmailError}
+              >
                 <Input
                   id="company-contact-email"
                   type="email"
@@ -722,7 +730,11 @@ export function CompanySettings({
                 />
               </FormField>
 
-              <FormField id="company-support-email" label={t('settings.companySupportEmail')}>
+              <FormField
+                id="company-support-email"
+                label={t('settings.companySupportEmail')}
+                error={hasSubmitted && supportEmailError}
+              >
                 <Input
                   id="company-support-email"
                   type="email"
@@ -797,7 +809,7 @@ export function CompanySettings({
               id="company-portal-url"
               label={t('settings.companyPortalUrl')}
               help={t('settings.companyPortalUrlHint')}
-              error={plateColorsSubmitted ? portalUrlError : undefined}
+              error={hasSubmitted ? portalUrlError : undefined}
             >
               <Input
                 id="company-portal-url"

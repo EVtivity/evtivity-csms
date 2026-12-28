@@ -37,6 +37,8 @@ function makeChain() {
   for (const m of methods) {
     chain[m] = vi.fn(() => chain);
   }
+  // The user row an edit locks is the one it read first.
+  chain['for'] = vi.fn(() => Promise.resolve(dbResults[0] ?? []));
   let awaited = false;
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
     if (!awaited) {
