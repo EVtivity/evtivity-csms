@@ -155,7 +155,7 @@ function createSqlMock() {
   (sqlFn as unknown as { unsafe: (text: string) => string }).unsafe = (text) => text;
   (sqlFn as unknown as { begin: (fn: (tx: unknown) => unknown) => unknown }).begin = (fn) =>
     fn(sqlFn);
-  return sqlFn as unknown;
+  return Object.assign(sqlFn, { options: { max: 20 } }) as unknown;
 }
 
 vi.mock('postgres', () => {

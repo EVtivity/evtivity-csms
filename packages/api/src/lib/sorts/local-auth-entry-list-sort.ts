@@ -20,5 +20,6 @@ export const localAuthEntryListSort = defineListSort(
   {
     tieBreaker: stationLocalAuthEntries.id,
     defaultOrder: [desc(stationLocalAuthEntries.addedAt), desc(stationLocalAuthEntries.id)],
+    worded: ['authStatus'],
   },
 );

@@ -20,7 +20,7 @@ import { limitCheckPath } from '@/components/station/limit-check/limit-check-typ
 import { api } from '@/lib/api';
 import { EmptyState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
-import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
+import { SearchCombobox } from '@/components/ui/search-combobox';
 import { getErrorMessage } from '@/lib/error-message';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { CancelButton } from '@/components/cancel-button';
@@ -117,39 +117,39 @@ export function AssignStationDialog({
           </Alert>
 
           <FormField id="assign-station-pick" label={t('loadManagement.station')} as="custom">
-            {selected != null ? (
-              <SearchComboboxSelection
-                id="assign-station-pick"
-                value={selected.stationId}
-                clearLabel={t('common.clear')}
-                onClear={() => {
-                  setSelectedId(null);
-                  mutation.reset();
-                }}
-              />
-            ) : (
-              <SearchCombobox
-                id="assign-station-pick"
-                query={filter}
-                onQueryChange={setFilter}
-                items={availableStations}
-                searched={unassigned.length > 0}
-                getKey={(station) => station.id}
-                placeholder={t('loadManagement.searchComponents')}
-                onSelect={(station) => {
-                  setSelectedId(station.id);
-                  setFilter('');
-                  mutation.reset();
-                }}
-                renderItem={(station) => (
-                  <span className="flex items-center gap-2">
-                    <Zap className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="min-w-0 break-words font-medium">{station.stationId}</span>
-                    <StationOnlineBadge isOnline={station.isOnline} className="ml-auto shrink-0" />
-                  </span>
-                )}
-              />
-            )}
+            <SearchCombobox
+              id="assign-station-pick"
+              query={filter}
+              onQueryChange={setFilter}
+              items={availableStations}
+              searched={unassigned.length > 0}
+              getKey={(station) => station.id}
+              placeholder={t('loadManagement.searchComponents')}
+              selection={
+                selected == null
+                  ? null
+                  : {
+                      value: selected.stationId,
+                      clearLabel: t('common.clear'),
+                      onClear: () => {
+                        setSelectedId(null);
+                        mutation.reset();
+                      },
+                    }
+              }
+              onSelect={(station) => {
+                setSelectedId(station.id);
+                setFilter('');
+                mutation.reset();
+              }}
+              renderItem={(station) => (
+                <span className="flex items-center gap-2">
+                  <Zap className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 break-words font-medium">{station.stationId}</span>
+                  <StationOnlineBadge isOnline={station.isOnline} className="ml-auto shrink-0" />
+                </span>
+              )}
+            />
             {selected == null && unassigned.length === 0 && (
               <EmptyState>{t('loadManagement.noAvailableStations')}</EmptyState>
             )}

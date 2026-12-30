@@ -38,6 +38,7 @@ function makeChain() {
     'returning',
     'set',
     'onConflictDoUpdate',
+    'for',
     'delete',
     'insert',
     'update',
@@ -58,6 +59,11 @@ function makeChain() {
   chain['catch'] = (reject?: (r: unknown) => unknown) => Promise.resolve([]).catch(reject);
   return chain;
 }
+
+const { pricingGroupExistsMock } = vi.hoisted(() => ({
+  pricingGroupExistsMock: vi.fn(() => Promise.resolve(true)),
+}));
+vi.mock('../lib/pricing-group-lookup.js', () => ({ pricingGroupExists: pricingGroupExistsMock }));
 
 vi.mock('../middleware/rbac.js', () => ({
   authorize:
@@ -118,6 +124,8 @@ vi.mock('@evtivity/database', () => ({
   sites: { id: 'id' },
   pricingGroupStations: { id: 'id', pricingGroupId: 'pricingGroupId' },
   pricingGroupSites: { id: 'id', pricingGroupId: 'pricingGroupId' },
+  pricingGroupDrivers: { id: 'id', pricingGroupId: 'pricingGroupId' },
+  pricingGroupFleets: { id: 'id', pricingGroupId: 'pricingGroupId' },
   ocpiTariffMappings: { ocpiTariffId: 'ocpiTariffId', pricingGroupId: 'pricingGroupId' },
   chargingSessions: { tariffId: 'tariffId' },
   sessionTariffSegments: { tariffId: 'tariffId' },
@@ -125,7 +133,12 @@ vi.mock('@evtivity/database', () => ({
   tariffAuditLog: {},
   holidayAuditLog: {},
   pricingAssignmentAuditLog: {},
+  stationAuditLog: {},
+  siteAuditLog: {},
+  driverAuditLog: {},
+  fleetAuditLog: {},
   writeAudit: vi.fn().mockResolvedValue(undefined),
+  insertAudits: vi.fn().mockResolvedValue(undefined),
   resolveGroupTariffs: vi.fn(() => Promise.resolve({ tariffs: [], current: null })),
   pickTariff: vi.fn(() => null),
   getPricingHolidays: vi.fn(() => Promise.resolve([])),
@@ -144,6 +157,7 @@ vi.mock('drizzle-orm', () => ({
   desc: vi.fn(),
   count: vi.fn(),
   asc: vi.fn(),
+  getTableColumns: vi.fn(() => ({})),
 }));
 
 import { registerAuth } from '../plugins/auth.js';
@@ -557,6 +571,18 @@ describe('Pricing routes', () => {
       expect(res.statusCode).toBe(401);
     });
 
+    it('answers 404 for a pricing group that is gone', async () => {
+      pricingGroupExistsMock.mockResolvedValueOnce(false);
+      const res = await app.inject({
+        method: 'POST',
+        url: `/pricing-groups/${VALID_GROUP_ID}/tariffs`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: 'Night' },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json<{ code: string }>().code).toBe('PRICING_GROUP_NOT_FOUND');
+    });
+
     it('creates a tariff in a pricing group', async () => {
       const created = {
         id: VALID_TARIFF_ID,
@@ -839,8 +865,8 @@ describe('Pricing routes', () => {
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
       };
-      // select group, count usage check (empty = no sessions), delete tariffs, delete group
-      setupDbResults([group], [], [], []);
+      // select group, two usage checks (empty = no sessions), its tariffs, the locked group
+      setupDbResults([group], [], [], [], [{ isDefault: false }]);
       const res = await app.inject({
         method: 'DELETE',
         url: `/pricing-groups/${VALID_GROUP_ID}`,

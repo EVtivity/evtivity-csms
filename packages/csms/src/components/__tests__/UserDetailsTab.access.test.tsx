@@ -124,6 +124,32 @@ describe('UserDetailsTab: the role decides the access', () => {
     expect(access.disabled).toBe(true);
   });
 
+  it.each([
+    ['a Finance Manager', 'rol_finance', 'sites'],
+    ['an Operator', 'rol_operator', 'all'],
+  ])('decides All Sites of %s with roles that load after Edit', async (_who, roleId, access) => {
+    const roles = [
+      ...ROLES,
+      { id: 'rol_finance', name: 'finance_manager', assignable: true },
+      { id: 'rol_other', name: 'viewer', assignable: true },
+    ];
+    const user = { ...SITE_USER, roleId, hasAllSiteAccess: true, siteIds: [] };
+    const tab = (loaded: typeof roles | undefined): React.JSX.Element => (
+      <QueryClientProvider client={queryClient}>
+        <UserDetailsTab user={user as never} userId="usr_1" roles={loaded} canAdminister />
+      </QueryClientProvider>
+    );
+    getMock.mockResolvedValue({ data: [] });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(tab(undefined));
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    rerender(tab(roles));
+    fireEvent.change(screen.getByLabelText('users.role'), { target: { value: 'rol_other' } });
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLSelectElement>('users.access.label').value).toBe(access);
+    });
+  });
+
   it('sends Sites with the new role when a Fleet Manager becomes an Operator', async () => {
     renderEdit(FLEET_USER);
     await screen.findByLabelText('users.access.label');

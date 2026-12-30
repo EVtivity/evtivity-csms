@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
-import { csvEscape, buildCsv, neutraliseSpreadsheetFormula } from '../csv-escape.js';
+import {
+  csvEscape,
+  buildCsv,
+  neutraliseSpreadsheetFormula,
+  unescapeCsvFormula,
+} from '../csv-escape.js';
 import { expectLinearTime } from './helpers/linear-time.js';
 
 describe('csvEscape', () => {
@@ -152,6 +157,62 @@ describe('csvEscape', () => {
     it('formula prefix combines with quoting when needed', () => {
       expect(csvEscape('=A1,B1')).toBe('"\'=A1,B1"');
     });
+  });
+});
+
+describe('unescapeCsvFormula', () => {
+  /** The value a CSV reader hands over: the cell without its RFC 4180 quotes. */
+  const read = (value: string): string => {
+    const cell = csvEscape(value);
+    return cell.startsWith('"') ? cell.slice(1, -1).replace(/""/g, '"') : cell;
+  };
+
+  it('takes away the one quote the export added, before every escaped character', () => {
+    for (const start of ['=', '+', '-', '@', '\t', '\r']) {
+      expect(csvEscape(`${start}x`)).toContain("'");
+      expect(unescapeCsvFormula(read(`${start}x`))).toBe(`${start}x`);
+    }
+    expect(unescapeCsvFormula("x;'=1")).toBe('x;=1');
+  });
+
+  it('keeps a quote of the value itself', () => {
+    expect(csvEscape("'=x")).toBe("''=x");
+    expect(unescapeCsvFormula("''=x")).toBe("'=x");
+    expect(csvEscape("'North'")).toBe("'North'");
+    expect(unescapeCsvFormula("'North'")).toBe("'North'");
+    expect(unescapeCsvFormula("'")).toBe("'");
+    expect(unescapeCsvFormula('')).toBe('');
+  });
+
+  it('gives back every value of the export, and no value starts a formula in the file', () => {
+    const alphabet = ["'", "'", ';', '\t', ' ', '\n', '\r', '=', '+', '-', '@', 'a', '1'];
+    let seed = 11;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor(seed / 65536);
+    };
+    for (let n = 0; n < 5000; n++) {
+      let value = '';
+      const length = next() % 9;
+      for (let k = 0; k < length; k++) value += alphabet[next() % alphabet.length] ?? '';
+      expect(unescapeCsvFormula(read(value)), JSON.stringify(value)).toBe(value);
+      if (!/^-?\d+$/.test(value)) {
+        expect(/^[=+\-@\t\r]/.test(read(value)), JSON.stringify(value)).toBe(false);
+      }
+    }
+  });
+
+  it('scans long runs of TABs and quotes in linear time', () => {
+    const crafted: [string, (scale: number) => string][] = [
+      ['TABs', (scale) => '\t'.repeat(12_500 * scale)],
+      ['quotes', (scale) => `x;${"'".repeat(12_500 * scale)}`],
+      ['semicolons and quotes', (scale) => ";'".repeat(6_250 * scale)],
+    ];
+    for (const [label, build] of crafted) {
+      expectLinearTime(label, build, (value) => {
+        unescapeCsvFormula(value);
+      });
+    }
   });
 });
 

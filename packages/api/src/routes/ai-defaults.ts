@@ -43,7 +43,15 @@ const modelOption = z
 const providerModels = z
   .object({
     id: z.string().describe('Provider id (anthropic, openai, gemini, deepseek)'),
-    defaultModel: z.string().describe('Model used when the model setting is empty'),
+    defaultModel: z.string().describe("The provider's default model"),
+    defaultModels: z
+      .object({
+        chatbot: z.string().describe('AI assistant'),
+        support: z.string().describe('Support case drafts'),
+        ops: z.string().describe('Automatic insights and background workers'),
+        driver: z.string().describe('Driver support'),
+      })
+      .describe('Model each part of the AI uses when its model setting is empty'),
     modelsDocsUrl: z.string().describe("The provider's official page listing its model ids"),
     models: z.array(modelOption).describe('Models known to this release'),
   })

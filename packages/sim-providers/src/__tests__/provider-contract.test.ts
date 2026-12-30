@@ -665,7 +665,7 @@ describe.each(SUBJECTS)('SIM provider contract: $name', (subject) => {
       'unsupported',
     ],
     ['a 429', () => ({ status: 429, headers: { 'retry-after': '7' } }), 'rate_limited'],
-    ['a 500', () => ({ status: 500, body: { success: false } }), 'unavailable'],
+    ['a 500', () => ({ status: 500, body: { success: false } }), 'bad_reply'],
   ];
 
   it.each(errorCases)('maps %s', async (_name, reply, kind) => {

@@ -33,10 +33,15 @@ export const OPERATOR_LOAD_MANAGEMENT_EVENTS = ['loadManagement.StationHeldCharg
 
 // Local Controller alerts: sent to operators who manage the controller's or station's site
 export const OPERATOR_LOCAL_CONTROLLER_EVENTS = [
+  'certificate.RenewalFailed',
+  'certificate.ChargerLost',
+  'certificate.BatchStopped',
+  'certificate.AuthorityExpiring',
   'localController.CertificateExpiring',
   'localController.Unregistered',
   'localController.Offline',
   'localController.Online',
+  'localController.SetupCodeUsed',
 ] as const;
 
 // Site host events: notifications sent to a site's contact

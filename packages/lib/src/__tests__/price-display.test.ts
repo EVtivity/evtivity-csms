@@ -3,6 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  TARIFF_PRICE_MAX,
+  tariffPriceProblem,
   costContainsTax,
   formatTaxRatePercent,
   grossUnitPrice,
@@ -806,5 +808,32 @@ describe('revenueFromGrossGroups', () => {
 
   it('returns zeros without groups', () => {
     expect(revenueFromGrossGroups([])).toEqual({ netCents: 0, taxCents: 0, grossCents: 0 });
+  });
+});
+
+describe('tariffPriceProblem', () => {
+  it.each(['', ' ', '0', '0.49', '.5', '5.', '0.1234', '0.12340000', '999999.9999', '007'])(
+    'takes %s',
+    (value) => {
+      expect(tariffPriceProblem(value)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['abc', 'not_a_number'],
+    ['0,49', 'not_a_number'],
+    ['Infinity', 'not_a_number'],
+    ['1e3', 'not_a_number'],
+    ['0x10', 'not_a_number'],
+    ['+1', 'not_a_number'],
+    ['-1', 'negative'],
+    ['1000000', 'too_high'],
+    ['0.12345', 'decimals'],
+  ])('refuses %s as %s', (value, problem) => {
+    expect(tariffPriceProblem(value)).toBe(problem);
+  });
+
+  it('takes the highest price itself', () => {
+    expect(tariffPriceProblem(String(TARIFF_PRICE_MAX))).toBeNull();
   });
 });

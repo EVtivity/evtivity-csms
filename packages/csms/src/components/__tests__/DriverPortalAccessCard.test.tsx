@@ -98,7 +98,7 @@ describe('DriverPortalAccessCard', () => {
     });
   });
 
-  it('shows the translated API error when the invite fails', async () => {
+  it('names the reason in the dialog, which stays open for a second try', async () => {
     postMock.mockRejectedValueOnce(
       new ApiError(409, { error: 'Driver is inactive', code: 'DRIVER_INACTIVE' }),
     );
@@ -107,13 +107,15 @@ describe('DriverPortalAccessCard', () => {
     fireEvent.click(inviteButton());
     fireEvent.click(screen.getByRole('button', { name: 'drivers.sendInvite' }));
 
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'translated:errors.DRIVER_INACTIVE',
+    );
+    expect(toastMock).not.toHaveBeenCalled();
+    postMock.mockResolvedValueOnce({ expiresAt: '2026-10-08T12:00:00.000Z' });
+    fireEvent.click(screen.getByRole('button', { name: 'drivers.sendInvite' }));
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: 'drivers.portalInviteFailed',
-          description: 'translated:errors.DRIVER_INACTIVE',
-          variant: 'destructive',
-        }),
+        expect.objectContaining({ title: 'drivers.portalInviteSent' }),
       );
     });
   });

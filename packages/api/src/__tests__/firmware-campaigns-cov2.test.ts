@@ -100,6 +100,9 @@ vi.mock('@evtivity/database', async () => ({
   client: {},
   newFirmwareRequestId: vi.fn(() => 4242),
   rejectFirmwareUpdate: vi.fn().mockResolvedValue(null),
+  isFirmwareCampaignActive: vi.fn().mockResolvedValue(true),
+  endUnsentCampaignUpdate: vi.fn().mockResolvedValue(undefined),
+  publishFirmwareCampaignChanges: vi.fn().mockResolvedValue(undefined),
   applyFirmwareCampaignStationStatus: vi
     .fn()
     .mockResolvedValue({ changed: true, campaignCompleted: false }),
@@ -394,11 +397,14 @@ describe('firmware campaign routes (cov2)', () => {
       setupDbResults([campaign()], [{ id: 'sta_1', stationId: 'CS-1', isOnline: true }], []);
       const res = await start();
       expect(res.statusCode).toBe(409);
-      expect(res.json()).toEqual({ error: 'Campaign is not in draft state', code: 'NOT_DRAFT' });
+      expect(res.json()).toEqual({
+        error: 'Only draft campaigns can be started',
+        code: 'NOT_DRAFT',
+      });
       expect(mockPublish).not.toHaveBeenCalled();
     });
 
-    it('still dispatches when the firmware_updates pre-insert fails, and warns', async () => {
+    it('sends nothing when the updates of the campaign cannot be recorded', async () => {
       setupDbResults(
         [campaign()],
         [{ id: 'sta_1', stationId: 'CS-1', isOnline: true }],
@@ -407,12 +413,9 @@ describe('firmware campaign routes (cov2)', () => {
         new Error('insert failed'),
       );
       const res = await start();
-      expect(res.statusCode).toBe(200);
-      expect(mockPublish).toHaveBeenCalledTimes(1);
-      expect(mockPublish.mock.calls[0]?.[0]).toBe('ocpp_commands');
-      expect(logs.map((l) => l.msg)).toContain(
-        'firmware-campaign: batch pre-insert of firmware_updates failed; campaign linkage will be missing for this campaign',
-      );
+      // The transaction rolls back: the campaign stays a draft and can be started again.
+      expect(res.statusCode).toBe(500);
+      expect(mockPublish).not.toHaveBeenCalled();
     });
 
     it('reports success and warns per station whose command could not be published', async () => {

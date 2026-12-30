@@ -1,6 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+/** The order of the OCPP names in a list: by letter, capital or not (SetDefaultTariff before SetDERControl). */
+export function byName(a: string, b: string): number {
+  return a.localeCompare(b, 'en');
+}
+
 /**
  * OCPP 2.1 configurable component/variable mapping.
  * Sourced from docs/OCPP-2.1/Appendices_CSV_v2.1/dm_components_vars.csv.
@@ -101,8 +106,8 @@ export const OCPP_21_VARIABLES: Record<string, string[]> = {
     'OrganizationName',
     'PnCEnabled',
     'ProtocolSupported',
-    'RequestMeteringReceipt',
     'RequestedEnergyTransferMode',
+    'RequestMeteringReceipt',
     'SeccId',
     'ServiceRenegotiationSupport',
     'SupportedProviders',
@@ -171,9 +176,9 @@ export const OCPP_21_VARIABLES: Record<string, string[]> = {
     'AdditionalRootCertificateCheck',
     'AllowSecurityProfileDowngrade',
     'BasicAuthPassword',
+    'CertificateEntries',
     'CertSigningRepeatTimes',
     'CertSigningWaitMinimum',
-    'CertificateEntries',
     'Identity',
     'MaxCertificateChainSize',
     'OrganizationName',
@@ -218,8 +223,8 @@ export const OCPP_21_VARIABLES: Record<string, string[]> = {
   TxCtrlr: [
     'AllowEnergyTransferResumption',
     'ChargingTime',
-    'EVConnectionTimeOut',
     'EnergyTransferResumptionRandomRange',
+    'EVConnectionTimeOut',
     'MaxEnergyOnInvalidId',
     'ResumptionTimeout',
     'StopTxOnEVSideDisconnect',
@@ -249,9 +254,9 @@ export const OCPP_16_KEYS: string[] = [
   'LocalAuthorizeOffline',
   'LocalPreAuthorize',
   'MaxEnergyOnInvalidId',
+  'MeterValuesAlignedData',
   'MeterValueSampleInterval',
   'MeterValuesSampledData',
-  'MeterValuesAlignedData',
   'MinimumStatusDuration',
   'NumberOfConnectors',
   'ResetRetries',

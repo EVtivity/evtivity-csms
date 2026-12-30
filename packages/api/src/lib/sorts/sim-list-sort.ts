@@ -43,6 +43,7 @@ type SimSortKey = keyof ReturnType<typeof simListColumns>;
 const options = {
   tieBreaker: sims.id,
   defaultOrder: [desc(sims.createdAt), desc(sims.id)],
+  worded: ['provider' as const, 'status' as const, 'providerStatus' as const, 'confirmed' as const],
 };
 
 /** The sortable columns of `GET /v1/sims` (`api/routes.md`, "List sorting"), all-site reader. */
@@ -61,10 +62,13 @@ export const simAttachmentListSort = defineListSort(
     source: simAttachments.source,
     attachedAt: simAttachments.attachedAt,
     detachedAt: simAttachments.detachedAt,
-    reason: simAttachments.detachReason,
+    // By what happened, a person's own act first; the page asks for the order of its words.
+    reason: sql`array_position(array['detached', 'replaced', 'displaced', 'iccid_changed', 'site_moved', 'deactivated']::text[], ${simAttachments.detachReason}::text)`,
   },
   {
     tieBreaker: simAttachments.id,
     defaultOrder: [desc(simAttachments.attachedAt), desc(simAttachments.id)],
+    worded: ['source', 'reason'],
+    shownAs: { reason: simAttachments.detachReason },
   },
 );

@@ -15,6 +15,7 @@ import {
   unconfirmedFallWh,
   endsBelowEnergy,
   watchQueue,
+  wrongTime,
 } from '../session-judge.js';
 import type { Arrival, ClockState, QueueWatch, RegisterState } from '../session-judge.js';
 
@@ -317,6 +318,22 @@ function meter(
   if (fallen != null) wrong.push(fallen);
   return { energy: registerEnergyWh(register), kinds, wrong, above: endsBelowEnergy(register) };
 }
+
+describe('the time a doubt names', () => {
+  const clock = judgeStart(d(-6 * YEAR), live(0));
+
+  it('is the start in another year, not the right time that contradicts it', () => {
+    expect(judgeTime(clock, d(5 * MIN), live(5 * MIN)).doubt).toBe(true);
+    expect(rel(wrongTime(clock, d(5 * MIN), d(5 * MIN)))).toBe(-6 * YEAR);
+  });
+
+  it('is the time of the message when that one cannot be true', () => {
+    expect(rel(wrongTime(clock, d(3 * YEAR), d(5 * MIN)))).toBe(3 * YEAR);
+    const right = judgeStart(d(0), live(0));
+    expect(rel(wrongTime(right, d(-YEAR), d(5 * MIN)))).toBe(-YEAR);
+    expect(rel(wrongTime(right, d(5 * MIN), d(5 * MIN)))).toBe(5 * MIN);
+  });
+});
 
 describe('session energy', () => {
   const good: [number, number][] = [

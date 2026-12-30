@@ -33,6 +33,7 @@ vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock })
 vi.mock('@/components/GoogleMapPicker', () => ({ GoogleMapPicker: () => null }));
 vi.mock('../StationAiInsightsRow', () => ({ StationAiInsightsRow: () => null }));
 
+import { ApiError } from '@/lib/api';
 import { StationInfoTab } from '../StationInfoTab';
 
 const STATION = {
@@ -95,6 +96,7 @@ function renderTab(simEnabled: boolean, station: Record<string, unknown> = STATI
 beforeEach(() => {
   perms.clear();
   perms.add('stations:write');
+  perms.add('sims:write');
 });
 
 afterEach(() => {
@@ -188,6 +190,41 @@ describe('StationInfoTab ICCID and IMSI', () => {
     expect(apiMock.patch.mock.calls[0]?.[1]).toMatchObject({ iccid: '8901260000000000002F' });
   });
 
+  /** The SIM status the form reads for a person without the right to SIMs. */
+  function simStatus(attachment: { confirmedAt: string | null } | null): void {
+    const others = apiMock.get.getMockImplementation() as (url: string) => Promise<unknown>;
+    apiMock.get.mockImplementation((url: string) =>
+      url === '/v1/stations/st1/sim' ? Promise.resolve({ attachment }) : others(url),
+    );
+  }
+
+  it('locks the ICCID of a confirmed SIM without sims:write, says why and never sends it', async () => {
+    perms.delete('sims:write');
+    renderTab(true);
+    simStatus({ confirmedAt: '2026-10-02T00:00:00Z' });
+    fireEvent.click(screen.getByRole('button', { name: /common.edit/ }));
+    expect(await screen.findByText('stations.sim.iccidConfirmedHint')).toBeTruthy();
+    const field = screen.getByLabelText<HTMLInputElement>('stations.iccid');
+    expect(field.disabled).toBe(true);
+    expect(field.value).toBe(STATION.iccid);
+    fireEvent.change(screen.getByLabelText('stations.model'), { target: { value: 'M2' } });
+    fireEvent.submit(screen.getByLabelText('stations.model').closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/stations/st1', { model: 'M2' });
+    });
+  });
+
+  it('takes an ICCID without sims:write while the SIM is not confirmed', async () => {
+    perms.delete('sims:write');
+    renderTab(true);
+    simStatus({ confirmedAt: null });
+    fireEvent.click(screen.getByRole('button', { name: /common.edit/ }));
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('stations.iccid').disabled).toBe(false);
+    });
+    expect(screen.queryByText('stations.sim.iccidConfirmedHint')).toBeNull();
+  });
+
   it('leaves an unchanged ICCID out of the save', async () => {
     renderTab(true);
     fireEvent.click(screen.getByRole('button', { name: /common.edit/ }));
@@ -275,6 +312,63 @@ describe('StationInfoTab ICCID and IMSI', () => {
     cleanup();
     renderTab(false);
     expect(screen.queryByText('stations.ocppUrlViaController')).toBeNull();
+  });
+
+  it('keeps the name of a site that is gone and says so at the field', async () => {
+    renderTab(false, { ...STATION, siteId: 'sit_gone', siteName: 'Old Site' });
+    apiMock.patch.mockRejectedValue(new ApiError(404, { error: 'x', code: 'SITE_NOT_FOUND' }));
+    fireEvent.click(screen.getByRole('button', { name: /common.edit/ }));
+    expect(screen.getByLabelText<HTMLInputElement>('stations.site').value).toBe('Old Site');
+    fireEvent.submit(screen.getByLabelText('stations.model').closest('form') as HTMLFormElement);
+    expect(await screen.findAllByText('x')).toHaveLength(1);
+    expect(screen.getByLabelText<HTMLInputElement>('stations.site').value).toBe('Old Site');
+  });
+
+  it('never saves "no site" after the chosen site was deleted', async () => {
+    renderTab(false, { ...STATION, siteId: 'sit_1', siteName: 'Old Site' });
+    let deleted = false;
+    apiMock.get.mockImplementation((url: string) => {
+      if (url === '/v1/sites/sit_2') {
+        return deleted
+          ? Promise.reject(new ApiError(404, { error: 'x', code: 'SITE_NOT_FOUND' }))
+          : Promise.resolve({ id: 'sit_2', name: 'New Site' });
+      }
+      if (url.startsWith('/v1/sites?')) {
+        return Promise.resolve({ data: [{ id: 'sit_2', name: 'New Site' }], total: 1 });
+      }
+      return Promise.resolve([]);
+    });
+    apiMock.patch.mockRejectedValue(new ApiError(404, { error: 'x', code: 'SITE_NOT_FOUND' }));
+    fireEvent.click(screen.getByRole('button', { name: /common.edit/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }));
+    fireEvent.focus(screen.getByLabelText('stations.site'));
+    fireEvent.click(await screen.findByRole('option', { name: /New Site/ }));
+    const site = () => screen.getByLabelText<HTMLInputElement>('stations.site');
+    const form = site().closest('form') as HTMLFormElement;
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/sit_2');
+    });
+
+    deleted = true;
+    const reads = () => apiMock.get.mock.calls.filter(([url]) => url === '/v1/sites/sit_2').length;
+    const before = reads();
+    fireEvent.submit(form);
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+    expect(apiMock.patch.mock.calls.map(([, body]) => body as unknown)).toEqual([
+      { siteId: 'sit_2' },
+    ]);
+    expect(await screen.findByText('x')).toBeTruthy();
+    expect(site().value).toBe('New Site');
+
+    // The next Save is held back once the picker knows it.
+    await waitFor(() => {
+      expect(client.getQueryState(['sites', 'sit_2'])?.status).toBe('error');
+    });
+    fireEvent.submit(form);
+    expect(document.activeElement).toBe(site());
+    expect(apiMock.patch).toHaveBeenCalledTimes(1);
   });
 
   it('reloads the SIM lists after a changed ICCID', async () => {

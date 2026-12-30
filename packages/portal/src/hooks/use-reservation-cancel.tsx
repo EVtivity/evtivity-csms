@@ -85,12 +85,24 @@ export function useReservationCancel(timezone: string | undefined): {
 
   const cancelMutation = useMutation({
     mutationFn: ({ reservation, price }: Question) =>
-      api.delete(
-        `/v1/portal/reservations/${reservation.id}?agreedFeeCents=${String(price.grossCents)}`,
+      api.delete<{
+        feeChargeFailed?: boolean;
+        feeUnconfirmed?: boolean;
+        alreadyCancelled?: boolean;
+      }>(
+        `/v1/portal/reservations/${reservation.id}?agreedFeeCents=${String(price.grossCents)}&agreedCurrency=${price.currency}`,
       ),
-    onSuccess: (_reply, { reservation }) => {
+    onSuccess: (reply, { reservation }) => {
       refresh(reservation.id);
       setQuestion(null);
+      // The driver agreed to a fee: he is told when it was not taken.
+      if (reply.alreadyCancelled === true) {
+        toast({ title: t('reservations.alreadyCancelled') });
+      } else if (reply.feeUnconfirmed === true) {
+        toast({ variant: 'warning', title: t('reservations.cancelledFeeUnconfirmed') });
+      } else if (reply.feeChargeFailed === true) {
+        toast({ variant: 'warning', title: t('reservations.cancelledFeeNotTaken') });
+      }
     },
     onError: (err: unknown, asked) => {
       const price = changedPrice(err);

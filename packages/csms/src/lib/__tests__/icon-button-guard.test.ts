@@ -57,8 +57,6 @@ const OWNED: Record<string, string> = {
  */
 const ALLOWED: Record<string, string> = {
   'csms/components/ai/AttachmentPicker.tsx X': 'the remove X on an attachment thumbnail chip',
-  'csms/components/support/CaseInfoSidebar.tsx Trash2':
-    'the delete control inside an attachment chip of the case sidebar',
   'csms/components/search-input.tsx X': 'the clear X inside the shared search field',
 };
 

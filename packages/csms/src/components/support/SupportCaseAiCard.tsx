@@ -8,6 +8,7 @@ import type {
   DriverAiState,
   SupportCaseResolutionSource,
 } from '@evtivity/lib/driver-ai';
+import { LANGUAGE_NAMES } from '@evtivity/lib/languages';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/timezone';
@@ -102,7 +103,9 @@ export function SupportCaseAiCard({
             <Field label={t('supportCases.ai.consentAt')}>
               {formatDateTime(consent.at, timezone)}
             </Field>
-            <Field label={t('supportCases.ai.consentLanguage')}>{consent.language}</Field>
+            <Field label={t('supportCases.ai.consentLanguage')}>
+              {(LANGUAGE_NAMES as Record<string, string>)[consent.language] ?? consent.language}
+            </Field>
             <Field label={t('supportCases.ai.noticeVersion')}>
               {String(consent.noticeVersion)}
             </Field>

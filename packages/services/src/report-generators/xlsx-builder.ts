@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import ExcelJS from 'exceljs';
-import { DateCell, FixedCell, MoneyCell, PercentCell } from './report-cells.js';
+import { CodeCell, DateCell, FixedCell, MoneyCell, PercentCell } from './report-cells.js';
 
 // ExcelJS's published `Column` interface omits `eachCell`, but the runtime
 // objects in `sheet.columns` do expose it (see exceljs/lib/doc/column.js).
@@ -23,6 +23,7 @@ function cellValue(value: unknown): unknown {
   if (value instanceof FixedCell) return value.value;
   if (value instanceof PercentCell) return value.value;
   if (value instanceof DateCell) return value.value;
+  if (value instanceof CodeCell) return value.code;
   // A string becomes a string cell, which no spreadsheet evaluates, so it
   // needs none of the CSV formula quoting (a leading quote would show).
   // ExcelJS writes a formula only for a `{ formula }` value.

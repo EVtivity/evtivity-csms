@@ -53,6 +53,7 @@ function renderSection(onCountry = vi.fn(), onProvider = vi.fn()): void {
       <PncLocalCaSection
         emaidCountry="US"
         emaidProviderId="EVT"
+        submitted={false}
         onEmaidCountryChange={onCountry}
         onEmaidProviderIdChange={onProvider}
       />

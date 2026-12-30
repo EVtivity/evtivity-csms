@@ -114,6 +114,17 @@ describe('switching reCAPTCHA on', () => {
     expect(putMock).not.toHaveBeenCalled();
   });
 
+  it('says at the field that a key is too long, and sends nothing', async () => {
+    renderWith({ 'security.recaptcha.enabled': false });
+    for (const id of ['recaptcha-site-key', 'recaptcha-secret-key']) {
+      const input = document.getElementById(id) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: 'k'.repeat(256) } });
+    }
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    expect(await screen.findAllByText('validation.maxLength')).toHaveLength(2);
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
   it('refuses a threshold outside 0 to 1 instead of moving it', async () => {
     renderWith(stored);
     type('recaptcha-threshold', '7');

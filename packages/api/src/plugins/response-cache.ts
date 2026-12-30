@@ -55,7 +55,10 @@ export const CACHE_RULES: CacheRule[] = [
   // Dashboard aggregations
   { pattern: '/v1/dashboard/*', ttlSeconds: 10, tags: ['dashboard'] },
   // Detail pages and sub-resources
-  { pattern: '/v1/sites/*', ttlSeconds: 5, tags: ['sites'] },
+  // Two tags: a station or session event clears the pages of the sites (layout, stations, metrics),
+  // never the site list: of its live figures it shows only the power draw, which waits for the TTL
+  // as every meter value does. A write clears both through 'sites'.
+  { pattern: '/v1/sites/*', ttlSeconds: 5, tags: ['sites', 'site-pages'] },
   { pattern: '/v1/stations/*', ttlSeconds: 5, tags: ['stations'] },
   { pattern: '/v1/sessions/*', ttlSeconds: 5, tags: ['sessions'] },
   { pattern: '/v1/support-cases/*', ttlSeconds: 5, tags: ['support-cases'] },
@@ -63,39 +66,83 @@ export const CACHE_RULES: CacheRule[] = [
   { pattern: '/v1/portal/chargers/*', ttlSeconds: 10, tags: ['portal'] },
 ];
 
-// Writes to a resource bust its own tag plus these extras.
+const ALL_CACHE_TAGS: readonly string[] = [...new Set(CACHE_RULES.flatMap((rule) => rule.tags))];
+
+// Writes to a resource bust its own tag plus these extras: the tags of every
+// cached read that shows what the write changed. Only writes of people and
+// their API clients land here; the one frequent write, the reading of a battery
+// or solar array, marks itself unchanged.
 export const CROSS_INVALIDATION: Record<string, string[]> = {
-  // Session lists show the site name and the electricity cost a site's
-  // recalculation fills (POST /v1/sites/:id/electricity-cost/recalculate).
-  sites: ['dashboard', 'sessions'],
-  // Portal charger pages show station availability (stationUnavailable).
-  stations: ['dashboard', 'portal'],
-  sessions: ['dashboard'],
-  // The page of a session shows its payment, what is owed and its invoice.
-  payments: ['sessions', 'dashboard'],
+  // Session, station and reservation lists show the site name, and session lists the
+  // electricity cost a site's recalculation fills (POST
+  // /v1/sites/:id/electricity-cost/recalculate). The circuit, priority and limit method of a
+  // station, its pricing and its maintenance are written under its site; maintenance also
+  // cancels reservations. The portal shows the site, its prices and its free chargers.
+  sites: ['dashboard', 'sessions', 'stations', 'reservations', 'portal'],
+  // Portal charger pages show station availability (stationUnavailable). The site list counts
+  // the stations, and the site's own tabs and layout show them.
+  stations: ['dashboard', 'portal', 'sites'],
+  // The Sessions and Metrics tabs of a site and a station; a site's depot plan shows the
+  // vehicle of a session.
+  sessions: ['dashboard', 'sites', 'stations'],
+  // The page of a session shows its payment, what is owed and its invoice. The Sessions and
+  // Metrics tabs of its site and station show the payment and the revenue.
+  payments: ['sessions', 'dashboard', 'sites', 'stations'],
   invoices: ['sessions'],
-  'pricing-groups': ['pricing'],
-  'pricing-holidays': ['pricing'],
+  'received-payments': ['sessions'],
+  // The site layout and the station show what is reserved, the portal which chargers are free.
+  reservations: ['sites', 'stations', 'portal'],
+  'fleet-reservations': ['reservations', 'sites', 'stations', 'portal'],
+  // The depot plan and the layout of a site show its departures and its depot system. Departures
+  // are created under /v1/fleets/:id too, as are fleet cards and reservations; users show the
+  // names of their fleets.
+  departures: ['sites'],
+  'departure-schedules': ['sites'],
+  'depot-systems': ['sites'],
+  fleets: ['sites', 'tokens', 'reservations', 'users'],
+  // Prices show on the station (active tariff), the site layout and the portal.
+  'pricing-groups': ['pricing', 'sites', 'stations', 'portal'],
+  'pricing-holidays': ['pricing', 'sites', 'stations', 'portal'],
   holidays: ['pricing'],
-  // GET /v1/roles marks the Fleet Manager role unassignable while fleet.enabled is off.
-  settings: ['security', 'roles'],
+  // GET /v1/roles marks the Fleet Manager role unassignable while fleet.enabled is off. The AI
+  // insights scope, fleet charging, currency and price display change what the others show.
+  settings: ['security', 'roles', 'sites', 'stations', 'dashboard', 'portal'],
   security: ['security'],
-  drivers: ['tokens'],
+  // Lists name the driver, fleets count their drivers, and the depot plan names the vehicle.
+  drivers: ['tokens', 'fleets', 'sessions', 'reservations', 'support-cases', 'sites'],
   tokens: ['drivers'],
   // A Local Controller join or leave changes the station's membership (station detail and
   // lists, the Connect Through Local Controller action), and a delegation changes the site's
   // panels and load management.
-  'local-controllers': ['stations', 'sites'],
+  'local-controllers': ['stations', 'sites', 'dashboard'],
+  // Simulated stations are stations (POST /v1/css/stations creates one).
+  css: ['stations', 'sites', 'dashboard', 'portal'],
+  // The Firmware tab, the template differences and the event alerts of a station.
+  'firmware-campaigns': ['stations'],
+  'config-templates': ['stations'],
+  'event-alert-rules': ['stations'],
+  // The SIM and its connection show on the station, the template names on its charging profiles.
+  sims: ['stations'],
+  'smart-charging': ['stations'],
+  // Sign and Reject change the certificate list and the requests of a station.
+  pnc: ['stations'],
+  // A roaming session names the partner, the portal shows the chargers of the partners.
+  ocpi: ['sessions', 'portal'],
 };
 
 // A station's SIM status and timeline change with every Refresh of that
 // station, the live OCPP messages of a site with every message, and a battery
 // or solar reading every few seconds, which the 5 s station and site rules
-// would hide. Checked before CACHE_RULES.
+// would hide. The impact of a maintenance window on its stations also follows
+// what drivers do in the portal, and an operator decides by it. Checked before
+// CACHE_RULES.
 const UNCACHED_PATHS: readonly RegExp[] = [
   /^\/v1\/stations\/[^/]+\/sim(?:\/|$)/,
+  // The steps of a certificate installation, each some seconds apart.
+  /^\/v1\/stations\/[^/]+\/certificate-install$/,
   /^\/v1\/sites\/[^/]+\/ocpp-messages$/,
   /^\/v1\/sites\/[^/]+\/energy-assets\/[^/]+\/reading$/,
+  /^\/v1\/sites\/[^/]+\/maintenance\/station-preview$/,
 ];
 
 export function matchCacheRule(pathname: string): CacheRule | null {
@@ -121,9 +168,16 @@ export function tagsForWrite(resource: string): string[] {
   return [resource, ...(CROSS_INVALIDATION[resource] ?? [])];
 }
 
-function requestUserId(request: FastifyRequest): string {
-  const user = request.user as { userId?: string; driverId?: string } | undefined;
-  return user?.userId ?? user?.driverId ?? 'anon';
+/**
+ * Who asked. An API key is a caller of its own: some answers tell it less than the session of
+ * its user (`userForCaller`), so neither ever gets an answer made for the other.
+ */
+function requestCaller(request: FastifyRequest): string {
+  const user = request.user as
+    | { userId?: string; driverId?: string; isApiKey?: boolean; apiKeyId?: string }
+    | undefined;
+  const id = user?.userId ?? user?.driverId ?? 'anon';
+  return user?.isApiKey === true ? `${id}:key:${user.apiKeyId ?? ''}` : id;
 }
 
 /**
@@ -140,12 +194,12 @@ async function requestScopeHash(request: FastifyRequest): Promise<string> {
 
 export function buildCacheKey(
   tagVersions: string,
-  userId: string,
+  caller: string,
   scopeHash: string,
   url: string,
 ): string {
   const urlHash = createHash('sha256').update(url).digest('hex').slice(0, 16);
-  return `rc:${tagVersions}:${userId}:${scopeHash}:${urlHash}`;
+  return `rc:${tagVersions}:${caller}:${scopeHash}:${urlHash}`;
 }
 
 interface CacheCtx {
@@ -177,14 +231,6 @@ export interface ResponseCacheRedis {
   get(key: string): Promise<string | null>;
   setex(key: string, seconds: number, value: string): Promise<unknown>;
   incr(key: string): Promise<number>;
-  scan(
-    cursor: string,
-    matchToken: 'MATCH',
-    pattern: string,
-    countToken: 'COUNT',
-    count: number,
-  ): Promise<[string, string[]]>;
-  del(...keys: string[]): Promise<number>;
 }
 
 let cacheRedis: ResponseCacheRedis | null = null;
@@ -222,69 +268,115 @@ export function setResponseCacheRedis(redis: ResponseCacheRedis | null): void {
 }
 
 /**
- * CSMS events that change dashboard figures. The CSMS refetches the
- * dashboard on them, so the dashboard cache tag is bumped first and the
- * refetch reads fresh data instead of a response cached before the event.
+ * The cache tags a CSMS event makes old: the tags of every cached read that shows the state it
+ * changed. Nothing else clears them, since the change comes from a station, a worker job or a
+ * driver, not from a write under /v1. They are bumped before the event is forwarded, so the
+ * refetch it triggers reads fresh data.
+ *
+ * Changes of state only: `meter.values` and `session.updated` come with every meter value, and
+ * clear no more than the dashboard figures. The other pages show a new value within their TTL.
  */
-export const DASHBOARD_EVENT_TYPES: ReadonlySet<string> = new Set([
-  'station.status',
-  'session.started',
-  'session.ended',
-  'meter.values',
-  'payment.settled',
-  'ocpp.health',
+export const EVENT_CACHE_TAGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['station.status', ['dashboard', 'stations', 'site-pages', 'portal']],
+  // The token list says which RFID card charges now.
+  ['session.started', ['dashboard', 'sessions', 'stations', 'site-pages', 'tokens']],
+  ['session.ended', ['dashboard', 'sessions', 'stations', 'site-pages', 'tokens']],
+  ['reservation.changed', ['reservations', 'stations', 'site-pages', 'portal']],
+  // The site list shows the maintenance too; a started one cancels reservations.
+  ['maintenance.changed', ['sites', 'stations', 'reservations', 'portal']],
+  // Also a prepaid balance after a session, and an RFID card the driver changed in the portal.
+  ['token.changed', ['tokens', 'drivers']],
+  ['meter.values', ['dashboard']],
+  ['payment.settled', ['dashboard', 'sessions']],
+  ['ocpp.health', ['dashboard']],
   // The Load Management chart: a new allocation and its replies.
-  'load.updated',
+  ['load.updated', ['dashboard']],
+  // Published before the write has answered, and the hook that clears the tags runs after that,
+  // so a page that is told of the change could read the old list again.
+  ['site.changed', ['sites']],
+  ['notification.logged', ['notifications']],
 ]);
 
 /**
- * Shortest time between two bumps of the dashboard tag by one API process.
- * Below the CSMS refetch delay for events (5 s), so the refetch an event
- * triggers always comes after the bump that covers it.
+ * Events a page reads again on at once, not after the CSMS delay: their tag is bumped for each
+ * one. People write these messages, so they are few.
  */
-export const DASHBOARD_BUMP_INTERVAL_MS = 2_000;
+const IMMEDIATE_EVENT_TAGS: ReadonlyMap<string, string> = new Map([
+  ['supportCase.created', 'support-cases'],
+  ['supportCase.updated', 'support-cases'],
+  ['supportCase.newMessage', 'support-cases'],
+]);
 
-let lastDashboardBumpAt = 0;
-let trailingDashboardBump: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Shortest time between two bumps of one tag by one API process. Below the
+ * CSMS refetch delay for events (5 s), so the refetch an event triggers
+ * comes after the bump that covers it. For an event late in a running delay
+ * the CSMS reads once more (`LATE_EVENT_MS`, `use-event-stream.ts`).
+ */
+export const EVENT_BUMP_INTERVAL_MS = 2_000;
 
-function bumpDashboardTag(now: number): void {
-  lastDashboardBumpAt = now;
+const eventBumps = new Map<
+  string,
+  { at: number; trailing: ReturnType<typeof setTimeout> | null }
+>();
+
+function bumpEventTag(tag: string, now: number): void {
+  eventBumps.set(tag, { at: now, trailing: null });
+  incrementTag(tag);
+}
+
+function incrementTag(tag: string): void {
   try {
     void getCacheRedis()
-      .incr('rc:ver:dashboard')
+      .incr(`rc:ver:${tag}`)
       .catch((err: unknown) => {
-        logger.debug({ err }, 'Dashboard cache bump failed, entries expire by TTL');
+        logger.debug({ err, tag }, 'Cache bump for an event failed, entries expire by TTL');
       });
   } catch (err) {
-    logger.debug({ err }, 'Dashboard cache bump skipped, no cache connection');
+    logger.debug({ err, tag }, 'Cache bump for an event skipped, no cache connection');
   }
 }
 
 /**
- * Bump the dashboard cache tag for a CSMS event, at most once per
- * DASHBOARD_BUMP_INTERVAL_MS: an event inside the interval schedules one
- * bump at its end, so the last event of a burst is always covered.
+ * Bump the cache tags of a CSMS event before it is forwarded, each at most once
+ * per EVENT_BUMP_INTERVAL_MS: an event inside the interval schedules one bump
+ * at its end, so the last event of a burst is always covered.
  */
-export function noteDashboardEvent(eventType: unknown, now: number = Date.now()): void {
-  if (typeof eventType !== 'string' || !DASHBOARD_EVENT_TYPES.has(eventType)) return;
-  const wait = lastDashboardBumpAt + DASHBOARD_BUMP_INTERVAL_MS - now;
-  if (wait <= 0) {
-    bumpDashboardTag(now);
+export function noteCsmsEvent(eventType: unknown, now: number = Date.now()): void {
+  if (typeof eventType !== 'string') return;
+  const immediate = IMMEDIATE_EVENT_TAGS.get(eventType);
+  if (immediate != null) incrementTag(immediate);
+  for (const tag of EVENT_CACHE_TAGS.get(eventType) ?? []) noteTag(tag, now);
+}
+
+/**
+ * Bump the tag of the public charger pages for a status event of a station a
+ * guest watches. The portal reads again at once, so no bump may wait; it is
+ * called for watched stations only.
+ */
+export function noteWatchedStationEvent(): void {
+  incrementTag('portal');
+}
+
+function noteTag(tag: string, now: number): void {
+  const last = eventBumps.get(tag);
+  const wait = last == null ? 0 : last.at + EVENT_BUMP_INTERVAL_MS - now;
+  if (last == null || wait <= 0) {
+    if (last?.trailing != null) clearTimeout(last.trailing);
+    bumpEventTag(tag, now);
     return;
   }
-  if (trailingDashboardBump != null) return;
-  trailingDashboardBump = setTimeout(() => {
-    trailingDashboardBump = null;
-    bumpDashboardTag(Date.now());
+  if (last.trailing != null) return;
+  last.trailing = setTimeout(() => {
+    bumpEventTag(tag, Date.now());
   }, wait);
-  trailingDashboardBump.unref();
+  last.trailing.unref();
 }
 
 /** Resets the bump throttle (tests). */
-export function resetDashboardBumpThrottle(): void {
-  if (trailingDashboardBump != null) clearTimeout(trailingDashboardBump);
-  trailingDashboardBump = null;
-  lastDashboardBumpAt = 0;
+export function resetEventBumpThrottle(): void {
+  for (const { trailing } of eventBumps.values()) if (trailing != null) clearTimeout(trailing);
+  eventBumps.clear();
 }
 
 async function versionedKey(
@@ -297,7 +389,7 @@ async function versionedKey(
     requestScopeHash(request),
   ]);
   const tagVersions = versions.map((v) => v ?? '0').join(':');
-  return buildCacheKey(tagVersions, requestUserId(request), scopeHash, request.url);
+  return buildCacheKey(tagVersions, requestCaller(request), scopeHash, request.url);
 }
 
 export function registerResponseCache(app: FastifyInstance): void {
@@ -428,14 +520,10 @@ export function cacheRoutes(app: FastifyInstance): void {
         return;
       try {
         const redis = getCacheRedis();
-        let cursor = '0';
-        let deleted = 0;
-        do {
-          const [next, keys] = await redis.scan(cursor, 'MATCH', 'rc:ver:*', 'COUNT', 200);
-          cursor = next;
-          if (keys.length > 0) deleted += await redis.del(...keys);
-        } while (cursor !== '0');
-        request.log.info({ deleted }, 'response cache flushed');
+        // A counter goes up and is never deleted: starting at 0 again, a version would be used
+        // twice, and the answers cached under it before the flush would be served again.
+        await Promise.all(ALL_CACHE_TAGS.map((tag) => redis.incr(`rc:ver:${tag}`)));
+        request.log.info({ tags: ALL_CACHE_TAGS.length }, 'response cache flushed');
         return { success: true };
       } catch (err) {
         request.log.warn({ err }, 'Response cache flush failed, cache backend unreachable');

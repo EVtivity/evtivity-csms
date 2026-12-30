@@ -24,5 +24,6 @@ export const fleetInvoiceListSort = defineListSort(
   {
     tieBreaker: invoices.id,
     defaultOrder: [desc(invoices.createdAt), desc(invoices.id)],
+    worded: ['status'],
   },
 );

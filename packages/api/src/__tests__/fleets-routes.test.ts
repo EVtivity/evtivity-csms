@@ -8,11 +8,9 @@ vi.mock('../lib/fleet-scope.js', async () =>
 );
 
 const fleetUserSessions = vi.hoisted(() => ({
-  assignments: new Map<string, string[]>(),
   end: vi.fn(() => Promise.resolve()),
 }));
 vi.mock('../lib/fleet-user-sessions.js', () => ({
-  fleetUserAssignmentsOf: vi.fn(() => Promise.resolve(fleetUserSessions.assignments)),
   endDeletedFleetUserSessions: fleetUserSessions.end,
 }));
 
@@ -96,6 +94,7 @@ vi.mock('../lib/fleet-billing-access.js', async (importOriginal) => ({
 // db.select(...).from(table).where(eq(table.id, ...)) and resolves with the
 // returned array; mockResolvedValue provides a thenable matching that shape.
 const mockDbResults = vi.hoisted(() => ({ findRow: true }));
+const isOperatorStation = vi.hoisted(() => vi.fn(() => ({ predicate: 'isOperatorStation' })));
 vi.mock('@evtivity/services/station-derived-status', () => ({
   buildDerivedStatusSubquery: vi.fn(() => 'status'),
   buildStatusReasonSubquery: vi.fn(() => null),
@@ -141,6 +140,7 @@ vi.mock('@evtivity/database', () => {
     return chain;
   };
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
     evses: {},
     connectors: {},
     stationUnits: {},
@@ -153,6 +153,10 @@ vi.mock('@evtivity/database', () => {
     },
     drivers: {},
     chargingStations: {},
+    isOperatorStation,
+    pgErrorCode: (err: { code?: string }) => err.code,
+    pgConstraintName: (err: { constraint_name?: string }) => err.constraint_name,
+    PG_FOREIGN_KEY_VIOLATION: '23503',
     pricingGroups: {},
     // Read by the list sort definitions the routes import.
     fleets: {},
@@ -196,6 +200,7 @@ const heldPayments = vi.hoisted(() => ({
   fleetMembers: [] as string[],
 }));
 
+import { LIST_SEARCH_MAX } from '@evtivity/lib/list-search';
 import { registerAuth } from '../plugins/auth.js';
 import { fleetRoutes } from '../routes/fleets.js';
 import { writeAudit } from '@evtivity/database';
@@ -840,6 +845,7 @@ describe('Fleet routes - handler logic', () => {
       ['a zero limit', { creditLimitCents: 0 }],
       ['a negative limit', { creditLimitCents: -5 }],
       ['a fractional limit', { creditLimitCents: 10.5 }],
+      ['a limit above the highest one', { creditLimitCents: 2_147_483_648 }],
       ['a warning percent of 0', { warningPercent: 0 }],
       ['a warning percent of 100', { warningPercent: 100 }],
     ])('rejects %s', async (_name, payload) => {
@@ -910,11 +916,16 @@ describe('Fleet routes - handler logic', () => {
   });
 
   describe('DELETE /v1/fleets/:id', () => {
-    it('returns 409 FLEET_HAS_OPEN_BILLING while sessions are billed to the fleet', async () => {
+    it.each([
+      'FLEET_HAS_OPEN_BILLING',
+      'FLEET_HAS_INVOICES',
+      'FLEET_HAS_RESERVATIONS',
+      'FLEET_HAS_CARDS',
+      'FLEET_HAS_DRIVERS',
+      'FLEET_HAS_STATIONS',
+    ])('returns 409 %s of the service', async (code) => {
       const { AppError } = await import('@evtivity/lib');
-      mockFleetService.deleteFleet.mockRejectedValue(
-        new AppError('The fleet has sessions billed to its account', 409, 'FLEET_HAS_OPEN_BILLING'),
-      );
+      mockFleetService.deleteFleet.mockRejectedValue(new AppError('Not empty', 409, code));
 
       const response = await app.inject({
         method: 'DELETE',
@@ -923,39 +934,7 @@ describe('Fleet routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(409);
-      expect(response.json().code).toBe('FLEET_HAS_OPEN_BILLING');
-    });
-
-    it('returns 409 FLEET_HAS_RESERVATIONS while fleet reservations name the fleet', async () => {
-      const { AppError } = await import('@evtivity/lib');
-      mockFleetService.deleteFleet.mockRejectedValue(
-        new AppError('The fleet has fleet reservations', 409, 'FLEET_HAS_RESERVATIONS'),
-      );
-
-      const response = await app.inject({
-        method: 'DELETE',
-        url: `/fleets/${VALID_FLEET_ID}`,
-        headers: { authorization: 'Bearer ' + token },
-      });
-
-      expect(response.statusCode).toBe(409);
-      expect(response.json().code).toBe('FLEET_HAS_RESERVATIONS');
-    });
-
-    it('returns 409 FLEET_HAS_CARDS while the fleet owns RFID cards', async () => {
-      const { AppError } = await import('@evtivity/lib');
-      mockFleetService.deleteFleet.mockRejectedValue(
-        new AppError('The fleet owns RFID cards', 409, 'FLEET_HAS_CARDS'),
-      );
-
-      const response = await app.inject({
-        method: 'DELETE',
-        url: `/fleets/${VALID_FLEET_ID}`,
-        headers: { authorization: 'Bearer ' + token },
-      });
-
-      expect(response.statusCode).toBe(409);
-      expect(response.json().code).toBe('FLEET_HAS_CARDS');
+      expect(response.json()).toEqual({ error: 'Not empty', code });
     });
 
     it('deletes fleet and returns it', async () => {
@@ -968,7 +947,7 @@ describe('Fleet routes - handler logic', () => {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      mockFleetService.deleteFleet.mockResolvedValue(fleet);
+      mockFleetService.deleteFleet.mockResolvedValue({ fleet, fleetUsers: new Map() });
 
       const response = await app.inject({
         method: 'DELETE',
@@ -980,18 +959,20 @@ describe('Fleet routes - handler logic', () => {
       expect(response.json().name).toBe('Deleted Fleet');
     });
 
-    it('ends the sessions of the fleet users the deleted fleet held, read before the delete', async () => {
+    it('ends the sessions of the fleet users the deleted fleet held', async () => {
       const held = new Map([['usr_000000000009', [VALID_FLEET_ID, 'flt_000000000077']]]);
-      fleetUserSessions.assignments = held;
       fleetUserSessions.end.mockClear();
       mockFleetService.deleteFleet.mockResolvedValue({
-        id: VALID_FLEET_ID,
-        name: 'Gone',
-        description: null,
-        accountBillingEnabled: false,
-        ...BILLING_PROFILE,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        fleet: {
+          id: VALID_FLEET_ID,
+          name: 'Gone',
+          description: null,
+          accountBillingEnabled: false,
+          ...BILLING_PROFILE,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        fleetUsers: held,
       });
       const response = await app.inject({
         method: 'DELETE',
@@ -1005,7 +986,6 @@ describe('Fleet routes - handler logic', () => {
         expect.objectContaining({ actor: expect.any(String) }),
         expect.anything(),
       );
-      fleetUserSessions.assignments = new Map();
     });
 
     it('ends no session when the delete is refused', async () => {
@@ -1375,6 +1355,7 @@ describe('Fleet routes - handler logic', () => {
           id: VALID_SECONDARY_ID,
           stationId: 'CS001',
           siteId: null,
+          siteName: null,
           model: 'Model X',
           securityProfile: null,
           ocppProtocol: null,
@@ -1464,6 +1445,8 @@ describe('Fleet routes - handler logic', () => {
 
       expect(response.statusCode).toBe(201);
       expect(response.json().stationId).toBe('sta_000000000001');
+      // No Local Controller and no conformance test station.
+      expect(isOperatorStation).toHaveBeenCalled();
     });
 
     it('returns 400 for missing stationId', async () => {
@@ -1569,9 +1552,24 @@ describe('Fleet routes - handler logic', () => {
             10,
             { sort, order },
             { kind: 'sites', siteIds: null },
+            { search: undefined },
           );
         }
       }
+    });
+
+    it('passes the search on and refuses one longer than a search takes', async () => {
+      mockFleetService.getFleetVehicles.mockResolvedValue({ data: [], total: 0 });
+      const get = (search: string) =>
+        app.inject({
+          method: 'GET',
+          url: `/fleets/${VALID_FLEET_ID}/vehicles?search=${search}`,
+          headers: { authorization: 'Bearer ' + token },
+        });
+      expect((await get('BUS')).statusCode).toBe(200);
+      expect(mockFleetService.getFleetVehicles.mock.lastCall?.at(-1)).toEqual({ search: 'BUS' });
+      expect((await get('x'.repeat(LIST_SEARCH_MAX))).statusCode).toBe(200);
+      expect((await get('x'.repeat(LIST_SEARCH_MAX + 1))).statusCode).toBe(400);
     });
 
     it('refuses a sort key it does not offer and an unknown order', async () => {
@@ -1644,6 +1642,7 @@ describe('Fleet routes - handler logic', () => {
           order: undefined,
         },
         { from: null, to: null, days: null, driverId: undefined, tokenId: undefined },
+        true,
       );
     });
 
@@ -1721,6 +1720,7 @@ describe('Fleet routes - handler logic', () => {
             { kind: 'sites', siteIds: null },
             { sort, order },
             { from: null, to: null, days: null, driverId: undefined, tokenId: undefined },
+            true,
           );
         }
       }
@@ -1908,6 +1908,24 @@ describe('Fleet routes - handler logic', () => {
 
       expect(response.statusCode).toBe(201);
       expect(response.json().pricingGroupId).toBe('pgr_000000000001');
+    });
+
+    it.each([
+      ['pricing_group_fleets_fleet_id_fleets_id_fk', 'FLEET_NOT_FOUND'],
+      ['pricing_group_fleets_pricing_group_id_pricing_groups_id_fk', 'PRICING_GROUP_NOT_FOUND'],
+    ])('names what was deleted meanwhile (%s)', async (constraint, code) => {
+      mockFleetService.getFleet.mockResolvedValue({ id: VALID_FLEET_ID, name: 'Fleet 1' });
+      mockFleetService.addPricingGroupToFleet.mockRejectedValueOnce(
+        Object.assign(new Error('fk'), { code: '23503', constraint_name: constraint }),
+      );
+      const response = await app.inject({
+        method: 'POST',
+        url: `/fleets/${VALID_FLEET_ID}/pricing-groups`,
+        headers: { authorization: 'Bearer ' + token },
+        payload: { pricingGroupId: 'pgr_000000000001' },
+      });
+      expect(response.statusCode).toBe(404);
+      expect(response.json().code).toBe(code);
     });
 
     it('returns 400 for missing pricingGroupId', async () => {
@@ -2099,6 +2117,7 @@ describe('Fleet routes - handler logic', () => {
         { kind: 'sites', siteIds: [OWN_SITE] },
         expect.any(Object),
         expect.any(Object),
+        true,
       );
       expect(mockFleetService.getFleetMetrics).toHaveBeenCalledWith(
         VALID_FLEET_ID,
@@ -2389,6 +2408,7 @@ describe('Fleet routes - fleet user (access scope fleets)', () => {
       headers: auth(),
     });
     expect(tooLong.statusCode).toBe(400);
+    expect(tooLong.json().code).toBe('SESSION_EXPORT_RANGE_TOO_LONG');
   });
 
   it('lists only the assigned fleets through the fleet reader', async () => {
@@ -2635,6 +2655,7 @@ describe('Fleet routes - fleet user (access scope fleets)', () => {
       FLEET_READER,
       expect.any(Object),
       expect.any(Object),
+      true,
     );
     expect(mockFleetService.getFleetMetrics).toHaveBeenCalledWith(
       VALID_FLEET_ID,
@@ -2793,6 +2814,7 @@ describe('Fleet routes - reduced session view for fleet users', () => {
       expect.any(Number),
       expect.any(Object),
       { kind: 'fleets', fleetIds: [VALID_FLEET_ID], paymentsRead: false },
+      { search: undefined },
     );
   });
 });

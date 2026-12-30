@@ -64,6 +64,7 @@ vi.mock('@/hooks/use-feature-flags', () => ({
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { ApiError } from '@/lib/api';
 import { FleetDeparturesTab } from '../FleetDeparturesTab';
 
 const departure = {
@@ -295,16 +296,16 @@ describe('FleetDeparturesTab expected arrival', () => {
     await screen.findByTestId('departure-row-vdp_1');
     fireEvent.click(screen.getByRole('button', { name: 'fleets.departures.addDeparture' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('fleets.departures.vehicle'), {
-      target: { value: 'veh_1' },
-    });
+    // The vehicle is searched in the fleet's own list.
+    fireEvent.focus(within(dialog).getByLabelText('fleets.departures.vehicle'));
+    fireEvent.click(await within(dialog).findByRole('option', { name: /BUS-12/ }));
     // The depot is picked from the site search; it gives the depot's time zone.
     fireEvent.focus(within(dialog).getByLabelText('fleets.departures.depot'));
     fireEvent.click(await within(dialog).findByRole('option', { name: 'Northgate Depot' }));
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.departureDate'), {
       target: { value: day },
     });
-    fireEvent.change(within(dialog).getAllByLabelText('common.hour')[0] as HTMLElement, {
+    fireEvent.change(within(dialog).getByLabelText('fleets.departures.departureTime common.hour'), {
       target: { value: '10' },
     });
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.energyKwh'), {
@@ -319,7 +320,7 @@ describe('FleetDeparturesTab expected arrival', () => {
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.arrivalDate'), {
       target: { value: day },
     });
-    fireEvent.change(within(dialog).getAllByLabelText('common.hour')[1] as HTMLElement, {
+    fireEvent.change(within(dialog).getByLabelText('fleets.departures.arrivalTime common.hour'), {
       target: { value: '08' },
     });
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.arrivalSocPercent'), {
@@ -336,12 +337,27 @@ describe('FleetDeparturesTab expected arrival', () => {
     expect(body['expectedArrivalSocPercent']).toBe(40);
   });
 
+  it('names the battery field of the vehicle when its size is missing', async () => {
+    postMock.mockRejectedValueOnce(
+      new ApiError(400, {
+        code: 'VALIDATION_ERROR',
+        error: 'needs the battery capacity',
+        details: { field: 'batteryCapacityKwh' },
+      }),
+    );
+    const dialog = await openAdd();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.departures.addDeparture' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'fleets.departures.batteryMissing',
+    );
+  });
+
   it('refuses an arrival after the departure and a state of charge over 100', async () => {
     const dialog = await openAdd();
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.arrivalDate'), {
       target: { value: day },
     });
-    fireEvent.change(within(dialog).getAllByLabelText('common.hour')[1] as HTMLElement, {
+    fireEvent.change(within(dialog).getByLabelText('fleets.departures.arrivalTime common.hour'), {
       target: { value: '11' },
     });
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.arrivalSocPercent'), {
@@ -361,8 +377,36 @@ describe('FleetDeparturesTab expected arrival', () => {
       target: { value: day },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.departures.addDeparture' }));
-    expect(await within(dialog).findByText('fleets.departures.arrivalIncomplete')).toBeTruthy();
+    // The text stands at the part that is missing.
+    expect((await within(dialog).findByText('fleets.departures.arrivalIncomplete')).id).toBe(
+      'departure-arrival-time-error',
+    );
     expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('gives the empty date and the empty time each its own error', async () => {
+    mockReads();
+    wrap();
+    await screen.findByTestId('departure-row-vdp_1');
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.departures.addDeparture' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.departures.addDeparture' }));
+    await waitFor(() => {
+      expect(document.getElementById('departure-date-error')?.textContent).toBe(
+        'validation.required',
+      );
+    });
+    expect(document.getElementById('departure-time-error')?.textContent).toBe(
+      'validation.required',
+    );
+    expect(postMock).not.toHaveBeenCalled();
+
+    // A date by itself leaves only the time marked.
+    fireEvent.change(within(dialog).getByLabelText('fleets.departures.departureDate'), {
+      target: { value: day },
+    });
+    expect(document.getElementById('departure-date-error')).toBeNull();
+    expect(document.getElementById('departure-time-error')).not.toBeNull();
   });
 });
 
@@ -436,6 +480,16 @@ describe('FleetDeparturesTab', () => {
     ).toBeTruthy();
   });
 
+  it('names the maximum and the time it is reached', async () => {
+    state.planning = true;
+    mockRows([{ ...depotDeparture, predictedMaxReadyAt: '2026-06-02T10:30:00.000Z' }]);
+    wrap();
+    const row = await screen.findByTestId('departure-row-vdp_9');
+    expect(
+      within(row).getByText(/^fleets\.departures\.predictedMaxReady:max=90%,time=/),
+    ).toBeTruthy();
+  });
+
   it('offers no write controls without fleets:write', async () => {
     state.canWrite = false;
     mockReads();
@@ -447,7 +501,9 @@ describe('FleetDeparturesTab', () => {
     expect(screen.queryByLabelText('fleets.departures.cancelDeparture')).toBeNull();
     expect(screen.queryByLabelText('fleets.departures.editSchedule')).toBeNull();
     // The vehicle list is only read for the dialogs.
-    expect(getMock).not.toHaveBeenCalledWith('/v1/fleets/flt_1/vehicles?page=1&limit=100');
+    expect(
+      getMock.mock.calls.filter(([url]) => String(url).startsWith('/v1/fleets/flt_1/vehicles')),
+    ).toEqual([]);
   });
 
   it('cancels a departure only after the confirmation', async () => {

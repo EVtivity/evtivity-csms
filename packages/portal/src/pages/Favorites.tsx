@@ -63,7 +63,7 @@ export function Favorites(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('favorites.title')} />
+      <PageHeader title={t('favorites.title')} fallbackTo="/account" />
 
       {isLoading && <LoadingState />}
 

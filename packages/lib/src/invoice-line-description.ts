@@ -78,11 +78,13 @@ export interface InvoiceLineSession {
   components?: Partial<Record<'energy' | 'time' | 'sessionFee' | 'idleFee', number>>;
 }
 
-/** How the renderer prints dates, times and energy in the invoice language. */
+/** How the renderer prints dates, times and numbers in the invoice language and number format. */
 export interface InvoiceLineFormatters {
   date: (iso: string) => string;
   time: (iso: string) => string;
   kwh: (wh: number) => string;
+  /** A plain number in the number format of the template. */
+  number: (value: number, fractionDigits: number) => string;
 }
 
 function metaOf(metadata: unknown): Record<string, unknown> {
@@ -124,7 +126,7 @@ function partText(
   const session = invoiceLineSession(metadata);
   switch (part) {
     case 'summary':
-      return describeLineSummary(labels, description, metadata);
+      return describeLineSummary(labels, description, metadata, fmt.number);
     case 'place':
       return lineItemPlace(metadata);
     case 'date':

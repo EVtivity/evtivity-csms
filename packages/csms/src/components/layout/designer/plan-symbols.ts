@@ -23,7 +23,7 @@ import { PICK_SHAPE } from './pick-shapes';
 import * as THREE from 'three';
 import type { Point } from '@evtivity/lib/site-layout-design';
 import { SCENE_COLORS } from '../site-layout-colors';
-import { MERGED_BODY_BOX } from '../site-layout-scene-merge';
+import { MERGED_BODY_BOX, standingBox } from '../site-layout-scene-merge';
 
 /** Over the paving, paint and floor plan; drawn without depth, so it covers the models. */
 const SYMBOL_Y = 0.05;
@@ -180,6 +180,8 @@ function footprintOf(
   const box = new THREE.Box3();
   // Invisible pick boxes count only where nothing visible is left (a merged station).
   const hidden = new THREE.Box3();
+  /** What of a charger body stands on the ground: its arms over the bays do not count. */
+  const standing = new THREE.Box3();
   const part = new THREE.Box3();
   const local = new THREE.Matrix4();
   // A parked vehicle stands in its space, not on the charger's footprint: its
@@ -214,11 +216,13 @@ function footprintOf(
     if (part.max.y < GROUND_PART_M) return;
     // A pick shape is the size of its element (a picket fence at its full width).
     (lit || mesh.name === PICK_SHAPE ? box : hidden).union(part);
+    if (lit && frame !== o) standing.union(standingBox(geometry, local, part));
   });
   if (box.isEmpty()) box.copy(hidden);
   if (box.isEmpty()) return null;
+  const { min, max } = standing.isEmpty() ? box : standing;
   return {
-    box: { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z },
+    box: { minX: min.x, maxX: max.x, minZ: min.z, maxZ: max.z },
     topM: box.max.y,
   };
 }

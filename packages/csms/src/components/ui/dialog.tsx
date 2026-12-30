@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { useEscapeLayer } from './escape-layer';
+import { FieldLock } from './field-lock';
 
 type DialogVariant = 'center' | 'sheet';
 
@@ -313,7 +314,8 @@ function DialogContent({
         <X className="h-4 w-4" />
         <span className="sr-only">{t('common.close')}</span>
       </button>
-      {children}
+      {/* A dialog has its own rights: the lock of the form that opens it ends here. */}
+      <FieldLock locked={false}>{children}</FieldLock>
     </div>
   );
 }
@@ -419,6 +421,8 @@ function DialogFooter({
 }: React.HTMLAttributes<HTMLDivElement>): React.JSX.Element {
   return (
     <div
+      // A list of options keeps clear of it (`popover-listbox.tsx`).
+      data-dialog-footer=""
       className={cn(
         // gap, not space-x: stacked buttons on a phone need the space too.
         'flex flex-col-reverse gap-2 sm:flex-row sm:justify-end [&>button]:w-full sm:[&>button]:w-auto',

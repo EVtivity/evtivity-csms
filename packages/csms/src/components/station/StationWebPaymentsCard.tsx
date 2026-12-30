@@ -102,6 +102,31 @@ function parseIntInRange(value: string, min: number, max: number): number | null
 }
 
 /**
+ * The last check with the station beside the stored report. The answer to a check is stored too, a
+ * moment later than the check, and a report never says that something is missing or that a check got
+ * no answer. So a report replaces a check only when it is newer and says something else. What the
+ * shown one leaves open stays known, whichever came first.
+ */
+export function mergeSupport(
+  known: WebPaymentSupport | undefined,
+  next: WebPaymentSupport,
+): WebPaymentSupport {
+  if (known == null) return next;
+  const replaces =
+    next.source === 'station' ||
+    known.source !== 'station' ||
+    (next.status !== 'unknown' &&
+      next.status !== known.status &&
+      (next.checkedAt ?? '') > (known.checkedAt ?? ''));
+  const [shown, other] = replaces ? [next, known] : [known, next];
+  return {
+    ...shown,
+    urlParameters: shown.urlParameters ?? other.urlParameters,
+    qrCodeQualityAvailable: shown.qrCodeQualityAvailable ?? other.qrCodeQualityAvailable,
+  };
+}
+
+/**
  * Dynamic QR codes (OCPP 2.1 C25): the CSMS sets WebPaymentsCtrlr on the
  * station and checks the one-time password in every scanned QR code.
  */
@@ -162,8 +187,12 @@ export function StationWebPaymentsCard({
   const supportKey = ['stations', stationId, 'web-payments', 'support'];
   const { data: support } = useQuery({
     queryKey: supportKey,
-    queryFn: () =>
-      api.get<WebPaymentSupport>(`/v1/stations/${stationId}/web-payments/support?live=false`),
+    queryFn: async () => {
+      const stored = await api.get<WebPaymentSupport>(
+        `/v1/stations/${stationId}/web-payments/support?live=false`,
+      );
+      return mergeSupport(queryClient.getQueryData<WebPaymentSupport>(supportKey), stored);
+    },
     enabled: supported,
     staleTime: 60_000,
   });
@@ -171,7 +200,9 @@ export function StationWebPaymentsCard({
     mutationFn: () =>
       api.get<WebPaymentSupport>(`/v1/stations/${stationId}/web-payments/support?live=true`),
     onSuccess: (result: WebPaymentSupport) => {
-      queryClient.setQueryData(supportKey, result);
+      queryClient.setQueryData<WebPaymentSupport>(supportKey, (known) =>
+        mergeSupport(known, result),
+      );
     },
     onError: (err: unknown) => {
       toast({
@@ -186,7 +217,8 @@ export function StationWebPaymentsCard({
   const length = lengthEdit ?? String(data?.defaults?.totpLength ?? 8);
   const quality = qualityEdit ?? data?.defaults?.qrCodeQuality ?? '';
   // A station that answered UnknownVariable for QRCodeQuality gets none.
-  const qualityUnavailable = support?.qrCodeQualityAvailable === false;
+  const qualityUnavailable =
+    support?.qrCodeQualityAvailable === false || data?.qrCodeQualityStatus === 'not_supported';
   const validitySeconds = parseIntInRange(validity, 6, 3600);
   const totpLength = parseIntInRange(length, 6, 32);
   const notSupported = support?.status === 'not_supported';
@@ -237,7 +269,9 @@ export function StationWebPaymentsCard({
               <Alert variant="warning" data-testid="dynamic-qr-unconfirmed">
                 <AlertTriangle className="h-4 w-4" />
                 <AlertDescription>
-                  {t('stations.dynamicQrUnconfirmed', { rotate: t('stations.dynamicQrRotate') })}
+                  {canWrite
+                    ? t('stations.dynamicQrUnconfirmed', { rotate: t('stations.dynamicQrRotate') })
+                    : t('stations.dynamicQrUnconfirmedReadOnly')}
                 </AlertDescription>
               </Alert>
             )}
@@ -245,7 +279,9 @@ export function StationWebPaymentsCard({
               <Alert variant="info" data-testid="dynamic-qr-template-outdated">
                 <Info className="h-4 w-4" />
                 <AlertDescription>
-                  {t('stations.dynamicQrTemplateOutdated', { url: data.currentUrlTemplate })}
+                  {canWrite
+                    ? t('stations.dynamicQrTemplateOutdated', { url: data.currentUrlTemplate })
+                    : t('stations.dynamicQrTemplateOutdatedReadOnly')}
                 </AlertDescription>
               </Alert>
             )}
@@ -270,11 +306,10 @@ export function StationWebPaymentsCard({
                           : support.urlParameters.join(', ')}
                     </DescriptionItem>
                     <DescriptionItem label={t('stations.dynamicQrQualitySupport')}>
-                      {support.qrCodeQualityAvailable == null
-                        ? t('stations.dynamicQrNotReported')
-                        : support.qrCodeQualityAvailable
-                          ? t('stations.dynamicQrQualityAvailable')
-                          : t('stations.dynamicQrQualityNotAvailable')}
+                      {/* Asked or not, a station without the setting does not report it. */}
+                      {support.qrCodeQualityAvailable === true
+                        ? t('stations.dynamicQrQualityAvailable')
+                        : t('stations.dynamicQrNotReported')}
                     </DescriptionItem>
                   </DescriptionList>
                 )}
@@ -322,7 +357,7 @@ export function StationWebPaymentsCard({
                   span={2}
                   valueClassName="min-w-0 text-xs"
                 >
-                  {data.urlTemplate != null && <IdText value={data.urlTemplate} />}
+                  {data.urlTemplate != null && <IdText value={data.urlTemplate} wrap />}
                 </DescriptionItem>
               </DescriptionList>
             )}
@@ -351,6 +386,7 @@ export function StationWebPaymentsCard({
                       id="dynamic-qr-validity"
                       inputMode="numeric"
                       value={validity}
+                      disabled={notSupported}
                       onChange={(e) => {
                         setValidity(e.target.value);
                       }}
@@ -369,6 +405,7 @@ export function StationWebPaymentsCard({
                       id="dynamic-qr-length"
                       inputMode="numeric"
                       value={length}
+                      disabled={notSupported}
                       onChange={(e) => {
                         setLength(e.target.value);
                       }}
@@ -386,7 +423,7 @@ export function StationWebPaymentsCard({
                     <Select
                       id="dynamic-qr-quality"
                       value={qualityUnavailable ? '' : quality}
-                      disabled={qualityUnavailable}
+                      disabled={qualityUnavailable || notSupported}
                       onChange={(e) => {
                         setQuality(e.target.value);
                       }}

@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -32,7 +33,7 @@ export function FleetCreate(): React.JSX.Element {
   const [description, setDescription] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: { name: string; description?: string }) =>
       api.post<Fleet>('/v1/fleets', body),
     onSuccess: (created) => {

@@ -3,11 +3,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-import { UNREADABLE_NUMBER } from '@/lib/typed-decimal';
+import { numberRefused, UNREADABLE_NUMBER } from '@/lib/typed-decimal';
 import { FormField } from '../ui/form-field';
 import { Input } from '../ui/input';
 
@@ -117,5 +117,21 @@ describe('Input type="number"', () => {
     fireEvent.click(screen.getByText('reset'));
     expect(cleared).toHaveBeenCalledWith('');
     expect(screen.queryByText('validation.invalidNumber')).toBeNull();
+  });
+});
+
+describe('Input type="number" and a refused save', () => {
+  it('marks a text it cannot read while the cursor is still in the field', () => {
+    render(<Harness onChange={() => undefined} />);
+    const input = screen.getByLabelText<HTMLInputElement>('limit');
+    fireEvent.focus(input);
+    type(input, '', true);
+    expect(screen.queryByText('validation.invalidNumber')).toBeNull();
+    act(numberRefused);
+    expect(screen.getByText('validation.invalidNumber')).toBeTruthy();
+    // The refused save puts the focus into the field: the message stays.
+    fireEvent.blur(input);
+    fireEvent.focus(input);
+    expect(screen.getByText('validation.invalidNumber')).toBeTruthy();
   });
 });

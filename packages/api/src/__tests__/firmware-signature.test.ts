@@ -55,4 +55,15 @@ describe('assertFirmwareSignature', () => {
       assertFirmwareSignature(FIRMWARE_SIGNING_CERTIFICATE, undefined);
     }).toThrow('signingCertificate and signature must be set together');
   });
+
+  it.each([
+    [FIRMWARE_SIGNING_CERTIFICATE, undefined, 'signature'],
+    [undefined, FIRMWARE_SIGNATURE, 'signingCertificate'],
+    [FIRMWARE_SIGNING_CERTIFICATE, 'not base64!', 'signature'],
+    ['not a certificate', FIRMWARE_SIGNATURE, 'signingCertificate'],
+  ])('names the refused field (%#)', (certificate, signature, field) => {
+    expect(() => {
+      assertFirmwareSignature(certificate, signature);
+    }).toThrow(expect.objectContaining({ statusCode: 400, details: { field } }));
+  });
 });

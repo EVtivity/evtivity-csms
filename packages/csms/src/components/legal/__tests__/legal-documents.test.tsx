@@ -40,17 +40,23 @@ vi.mock('@/lib/timezone', () => ({
   formatDateTime: (value: string) => value,
 }));
 vi.mock('@/components/wysiwyg-editor', () => ({
-  WysiwygEditor: ({ value, onChange }: { value: string; onChange: (html: string) => void }) => (
-    <textarea
-      data-testid="wysiwyg"
-      value={value}
-      onChange={(e) => {
-        onChange(e.target.value);
-      }}
-    />
-  ),
+  // Reads the lock of its page, like the real editor.
+  WysiwygEditor: ({ value, onChange }: { value: string; onChange: (html: string) => void }) => {
+    const locked = useFieldLocked();
+    return (
+      <textarea
+        data-testid="wysiwyg"
+        value={value}
+        disabled={locked}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+      />
+    );
+  },
 }));
 
+import { useFieldLocked } from '@/components/ui/field-lock';
 import { legalDocumentWarnings, type LegalDocumentDetail } from '@/lib/legal-documents';
 import { LegalDocumentWarnings } from '../LegalDocumentWarnings';
 import { LegalDraftEditor } from '../LegalDraftEditor';
@@ -158,6 +164,85 @@ describe('LegalDraftEditor', () => {
     expect(screen.queryByTestId('legal-draft-conflict')).toBeNull();
   });
 
+  it('discards the draft it loaded and keeps a newer one, with the reload', async () => {
+    api.delete.mockRejectedValue(
+      new ApiError(409, { error: 'changed', code: 'LEGAL_DOCUMENT_DRAFT_CHANGED' }),
+    );
+    const onReload = vi.fn().mockResolvedValue({
+      ...DOC,
+      draft: { en: '<p>theirs</p>' },
+      draftUpdatedAt: '2026-12-05T10:30:00.000Z',
+    });
+    wrap(
+      <LegalDraftEditor documentName="Terms of Service" doc={DOC} canWrite onReload={onReload} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /discardDraft/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /discardDraft/ }));
+    const conflict = await screen.findByTestId('legal-draft-conflict');
+    expect(api.delete).toHaveBeenCalledWith(
+      '/v1/legal-documents/terms_of_service/draft?baseUpdatedAt=2026-12-05T10%3A00%3A00.000Z',
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(within(conflict).getByRole('button', { name: /legalDocuments.editor.reload/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId<HTMLTextAreaElement>('wysiwyg').value).toBe('<p>theirs</p>');
+    });
+    expect(screen.queryByTestId('legal-draft-conflict')).toBeNull();
+  });
+
+  it.each([
+    [DOC.current, DOC.template, 'legalDocuments.editor.noDraft'],
+    [null, DOC.template, 'legalDocuments.editor.noDraftTemplate'],
+    [null, null, 'legalDocuments.editor.noDraftEmpty'],
+  ])('says what the editor starts from without a draft (%#)', (current, template, text) => {
+    wrap(
+      <LegalDraftEditor
+        documentName="Terms of Service"
+        doc={{
+          ...DOC,
+          hasDraft: false,
+          draft: null,
+          draftUpdatedAt: null,
+          current,
+          currentVersion: current?.number ?? null,
+          template,
+        }}
+        canWrite
+        onReload={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it('opens Publish empty again after a publish', async () => {
+    api.get.mockResolvedValue({ activeDrivers: 0, driversAsked: 0, nextVersion: 3 });
+    api.post.mockResolvedValue({});
+    wrap(
+      <LegalDraftEditor documentName="Terms of Service" doc={DOC} canWrite onReload={vi.fn()} />,
+    );
+    const open = () => {
+      fireEvent.click(screen.getByRole('button', { name: /legalDocuments.editor.publish/ }));
+    };
+    open();
+    fireEvent.change(await screen.findByLabelText('legalDocuments.publish.changeNote'), {
+      target: { value: 'New fees' },
+    });
+    fireEvent.click(screen.getByLabelText('legalDocuments.publish.renewalMinor'));
+    fireEvent.click(screen.getByRole('button', { name: /legalDocuments.publish.confirm/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    open();
+    const note = await screen.findByLabelText<HTMLTextAreaElement>(
+      'legalDocuments.publish.changeNote',
+    );
+    expect(note.value).toBe('');
+    expect(
+      screen.getByLabelText<HTMLInputElement>('legalDocuments.publish.renewalRequired').checked,
+    ).toBe(true);
+  });
+
   it('publishes with the draft time and version number it loaded and offers the reload on a 409 (LA-L1)', async () => {
     api.get.mockResolvedValue({ activeDrivers: 0, driversAsked: 0, nextVersion: 3 });
     api.post.mockRejectedValue(
@@ -221,6 +306,9 @@ describe('LegalDraftEditor', () => {
     );
     expect(screen.queryByRole('button', { name: /legalDocuments.editor.publish/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /saveDraft/ })).toBeNull();
+    // The text is locked, the languages are not: a reader reads every one.
+    expect(screen.getByTestId<HTMLTextAreaElement>('wysiwyg').disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deutsch' }).disabled).toBe(false);
   });
 });
 
@@ -235,6 +323,7 @@ describe('LegalPublishDialog', () => {
         documentKey="terms_of_service"
         documentName="Terms of Service"
         nextVersion={3}
+        requirement="accept"
         placeholders={[]}
         isPending={false}
         error={null}
@@ -261,6 +350,7 @@ describe('LegalPublishDialog', () => {
         documentKey="terms_of_service"
         documentName="Terms of Service"
         nextVersion={3}
+        requirement="accept"
         placeholders={[]}
         isPending={false}
         error={null}
@@ -286,6 +376,43 @@ describe('LegalPublishDialog', () => {
   });
 });
 
+describe('LegalPublishDialog and who is asked', () => {
+  function open(nextVersion: number, requirement: 'none' | 'accept'): void {
+    api.get.mockResolvedValue({ activeDrivers: 7, driversAsked: 7, nextVersion });
+    wrap(
+      <LegalPublishDialog
+        open
+        onOpenChange={vi.fn()}
+        documentKey="terms_of_service"
+        documentName="Terms of Service"
+        nextVersion={nextVersion}
+        requirement={requirement}
+        placeholders={[]}
+        isPending={false}
+        error={null}
+        onPublish={vi.fn()}
+      />,
+    );
+  }
+
+  it('says that a first version asks drivers also as a minor change', async () => {
+    open(1, 'accept');
+    expect(screen.queryByLabelText('legalDocuments.publish.renewalMinor')).toBeNull();
+    fireEvent.click(screen.getByLabelText('legalDocuments.versions.renewalMinor'));
+    expect((await screen.findByTestId('legal-impact-count')).textContent).toBe(
+      'legalDocuments.impact.driversAsked:7',
+    );
+    expect(screen.getByText('legalDocuments.impact.firstVersion')).toBeTruthy();
+    expect(screen.queryByTestId('legal-impact-minor')).toBeNull();
+  });
+
+  it('asks nobody for a document without a requirement', () => {
+    open(1, 'none');
+    expect(screen.getByTestId('legal-impact-minor')).toBeTruthy();
+    expect(screen.queryByTestId('legal-impact-warning')).toBeNull();
+  });
+});
+
 describe('LegalPublishDialog placeholders (OD-5)', () => {
   it('lists the placeholders and publishes only after the explicit confirmation', () => {
     api.get.mockResolvedValue({ activeDrivers: 1, driversAsked: 1, nextVersion: 3 });
@@ -297,6 +424,7 @@ describe('LegalPublishDialog placeholders (OD-5)', () => {
         documentKey="terms_of_service"
         documentName="Terms of Service"
         nextVersion={3}
+        requirement="accept"
         placeholders={['[Company Name]', '[Contact Email]']}
         isPending={false}
         error={null}
@@ -369,6 +497,8 @@ describe('LegalRequirementCard', () => {
     expect((await within(dialog).findByTestId('legal-impact-count')).textContent).toBe(
       'legalDocuments.impact.driversAsked:37',
     );
+    // The requirement can be set back, unlike a published version.
+    expect(within(dialog).queryByText('legalDocuments.impact.irreversible')).toBeNull();
     expect(api.get).toHaveBeenCalledWith(
       '/v1/legal-documents/privacy_policy/publish-impact?change=requirement&requirement=accept',
     );

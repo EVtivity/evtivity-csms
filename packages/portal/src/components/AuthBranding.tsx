@@ -191,7 +191,7 @@ export function AuthFooter({
       </div>
       {addressParts.length > 0 && <p>{addressParts.join(', ')}</p>}
       {branding?.contactEmail != null && branding.contactEmail !== '' && (
-        <p>{branding.contactEmail}</p>
+        <p className="wrap-anywhere">{branding.contactEmail}</p>
       )}
       {branding?.supportPhone != null && branding.supportPhone !== '' && (
         <p>{branding.supportPhone}</p>

@@ -11,9 +11,9 @@ const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: vi.fn().mockResolvedValue({}), put: putMock, post: vi.fn() },
-  getApiErrorFieldDetails: () => ({}),
 }));
 
 import { NotificationSettings } from '../settings/NotificationSettings';

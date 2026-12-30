@@ -45,13 +45,6 @@ export interface PaymentTerminal {
   updatedAt: string;
 }
 
-/** States in which the hold can still be released (`POST .../void`). */
-export const VOIDABLE_TXN_STATES: ReadonlySet<string> = new Set([
-  'requested',
-  'presenting',
-  'authorized',
-]);
-
 /** One payment of `GET /v1/payment-terminals/:id/transactions`. */
 export interface TerminalTransaction {
   id: string;
@@ -66,6 +59,8 @@ export interface TerminalTransaction {
   cardBrand: string | null;
   declineCode: string | null;
   failureReason: string | null;
+  /** What the provider really did with the hold of a payment that ended without money. */
+  release: 'released' | 'nothing_to_release' | 'not_confirmed' | null;
   siteId: string | null;
   stationId: string | null;
   evseNumber: number | null;
@@ -174,12 +169,18 @@ export function txnStateVariant(
 const TXN_REASONS = [
   'authorized_amount_out_of_range',
   'charging_not_started',
+  'connector_not_available',
+  'connector_not_chosen',
+  'connector_not_offered',
+  'connector_waited_for',
   'currency_mismatch',
+  'late_authorization',
   'no_cost',
   'operator_void',
   'provider_failed',
   'start_expired',
   'terminal_unpaired',
+  'void_not_found',
 ] as const;
 
 /**

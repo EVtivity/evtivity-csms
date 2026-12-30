@@ -35,7 +35,7 @@ export function UserCombobox({ placeholder, ...props }: UserComboboxProps): Reac
       getLabel={userComboboxLabel}
       renderItem={(user) => (
         <>
-          <span className="font-medium">{userComboboxLabel(user)}</span>
+          <span className="font-medium">{userComboboxLabel(user)}</span>{' '}
           {userComboboxLabel(user) !== user.email && (
             <span className="ml-2 text-muted-foreground">{user.email}</span>
           )}

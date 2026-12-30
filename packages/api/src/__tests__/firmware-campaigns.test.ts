@@ -130,7 +130,10 @@ vi.mock('@evtivity/database', async () => ({
   firmwareUpdates: {},
   client: {},
   rejectFirmwareUpdate: vi.fn().mockResolvedValue(null),
-  dropQueuedCampaignFirmwareUpdates: vi.fn().mockResolvedValue(0),
+  dropQueuedCampaignFirmwareUpdates: vi.fn().mockResolvedValue([]),
+  isFirmwareCampaignActive: vi.fn().mockResolvedValue(true),
+  endUnsentCampaignUpdate: vi.fn().mockResolvedValue(undefined),
+  publishFirmwareCampaignChanges: vi.fn().mockResolvedValue(undefined),
   newFirmwareRequestId: vi.fn(() => 4242),
   applyFirmwareCampaignStationStatus: vi
     .fn()
@@ -481,6 +484,10 @@ describe('Firmware campaign routes', () => {
       ['a zero retry interval', { retryInterval: 0 }],
       ['a retry interval over a day', { retryInterval: 86_401 }],
       ['an install time without a zone', { installDateTime: '2030-01-01T02:00:00' }],
+      ['a name over 200 characters', { name: 'n'.repeat(201) }],
+      ['a version over 100 characters', { version: 'v'.repeat(101) }],
+      ['a file URL', { firmwareUrl: 'file:///etc/passwd' }],
+      ['a URL without a host', { firmwareUrl: 'https:///fw.bin' }],
     ])('refuses %s', async (_label, fields) => {
       const response = await app.inject({
         method: 'POST',
@@ -725,6 +732,20 @@ describe('Firmware campaign routes', () => {
       expect(response.statusCode).toBe(200);
       const body = JSON.parse(response.body);
       expect(body.name).toBe('Updated campaign');
+    });
+
+    it.each([
+      ['a name over 200 characters', { name: 'n'.repeat(201) }],
+      ['a version over 100 characters', { version: 'v'.repeat(101) }],
+      ['a URL a station cannot download from', { firmwareUrl: 'javascript:alert(1)' }],
+    ])('refuses %s', async (_label, fields) => {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/v1/firmware-campaigns/camp-001',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(fields),
+      });
+      expect(response.statusCode).toBe(400);
     });
 
     it('returns 409 NOT_DRAFT when a Start commits between the read and the update', async () => {
@@ -1136,6 +1157,90 @@ describe('Firmware campaign routes', () => {
         expect(payload.payload.firmware.location).toBe('https://example.com/fw.bin');
         expect(payload.payload.firmware).not.toHaveProperty('signature');
       }
+    });
+
+    it('sends nothing when the campaign was cancelled between the start and the send', async () => {
+      const campaign = {
+        id: 'camp-001',
+        name: 'Draft campaign',
+        firmwareUrl: 'https://example.com/fw.bin',
+        status: 'draft',
+        targetFilter: { siteId: 'site-001' },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setupDbResults(
+        [campaign],
+        [{ id: 'sta-uuid-001', stationId: 'STATION-001', isOnline: true }],
+        [{ id: 'camp-001' }],
+        [],
+        [],
+      );
+      vi.mocked(databaseModule.isFirmwareCampaignActive).mockResolvedValueOnce(false);
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/firmware-campaigns/camp-001/start',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(mockPublish).not.toHaveBeenCalled();
+      expect(vi.mocked(databaseModule.endUnsentCampaignUpdate)).toHaveBeenCalledWith(
+        databaseModule.client,
+        { stationUuid: 'sta-uuid-001', requestId: 4242 },
+      );
+    });
+
+    it('sends no PublishFirmware when the campaign was cancelled while the start ran', async () => {
+      const campaign = {
+        id: 'camp-001',
+        name: 'Served',
+        firmwareUrl: 'https://example.com/fw.bin',
+        status: 'draft',
+        serveFromLocalController: true,
+        firmwareChecksum: '0123456789abcdef0123456789abcdef',
+        targetFilter: { siteId: 'site-001' },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      const publication = {
+        id: 5,
+        campaignId: 'camp-001',
+        controllerStationId: 'sta-lc',
+        requestId: 77,
+      };
+      vi.mocked(databaseModule.isLocalControllerEnabled).mockResolvedValueOnce(true);
+      vi.mocked(databaseModule.createFirmwareCampaignPublications).mockResolvedValueOnce([
+        publication,
+      ]);
+      setupDbResults(
+        [campaign],
+        [{ id: 'sta-1', stationId: 'STATION-1', isOnline: true, localControllerId: 'sta-lc' }],
+        [{ id: 'camp-001' }],
+        [],
+        [{ id: 'sta-lc', stationId: 'LC-1' }],
+      );
+      // Active at the first look, cancelled right before the send to the controller.
+      vi.mocked(databaseModule.isFirmwareCampaignActive)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/firmware-campaigns/camp-001/start',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(mockPublish).not.toHaveBeenCalled();
+      expect(vi.mocked(databaseModule.recordFirmwarePublicationStatus)).toHaveBeenCalledWith(
+        databaseModule.client,
+        {
+          controllerStationId: 'sta-lc',
+          requestId: 77,
+          status: 'CampaignCanceled',
+          location: null,
+        },
+      );
     });
 
     it('starts only the stations on the firmware version of the target filter', async () => {
@@ -1582,7 +1687,10 @@ describe('Firmware campaign routes', () => {
         body: JSON.stringify({ firmwareUrl: 'ftp://fw:%5Bredacted%5D@other.example.com/fw.bin' }),
       });
       expect(response.statusCode).toBe(400);
-      expect(JSON.parse(response.body).code).toBe('VALIDATION_ERROR');
+      expect(JSON.parse(response.body)).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        field: 'firmwareUrl',
+      });
       expect(vi.mocked(db.update)).not.toHaveBeenCalled();
     });
 

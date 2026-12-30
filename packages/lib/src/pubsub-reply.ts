@@ -20,6 +20,11 @@ export interface AwaitReplyOptions {
   replyAfterSentMs?: number;
   /** Give up when no sent marker arrived this long after the send (a request still queued). */
   sentWithinMs?: number;
+  /**
+   * A reply that counts no more once the sent marker came: one of a process that does not know
+   * whether another one has sent the request.
+   */
+  overruledBySent?: (reply: Record<string, unknown>) => boolean;
 }
 
 /**
@@ -56,6 +61,7 @@ export async function awaitPubSubReply<T extends { commandId: string }>(
 ): Promise<T | null> {
   let subscription: Subscription | null = null;
   let settled = false;
+  let wasSent = false;
 
   const release = (): void => {
     const current = subscription;
@@ -97,8 +103,10 @@ export async function awaitPubSubReply<T extends { commandId: string }>(
             if (options.replyAfterSentMs != null && afterSent == null) {
               afterSent = setTimeout(giveUp, options.replyAfterSentMs);
             }
+            wasSent = true;
             return;
           }
+          if (wasSent && options.overruledBySent?.({ ...parsed }) === true) return;
           settled = true;
           clearTimeout(timeout);
           clearNotSent();

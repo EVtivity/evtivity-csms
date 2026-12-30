@@ -11,6 +11,31 @@ import {
 
 export * from './price-basis.js';
 
+/** The highest price a tariff takes, in the company currency (a kWh, a minute, a session). */
+export const TARIFF_PRICE_MAX = 999_999.9999;
+
+/** The decimals a tariff price takes: what every price display shows (`formatUnitPrice`). */
+export const TARIFF_PRICE_DECIMALS = 4;
+
+/**
+ * A tariff price as the API takes it: "." as the decimal separator, 0 to TARIFF_PRICE_MAX,
+ * at most TARIFF_PRICE_DECIMALS decimals (zeros after them change nothing and are allowed).
+ */
+export const TARIFF_PRICE_PATTERN = /^(?:0*\d{1,6}(?:\.\d{0,4}0*)?|\.\d{1,4}0*)$/;
+
+/** Why a typed price is refused, or null. An empty price means no price. */
+export function tariffPriceProblem(
+  value: string,
+): 'not_a_number' | 'negative' | 'too_high' | 'decimals' | null {
+  const text = value.trim();
+  if (text === '' || TARIFF_PRICE_PATTERN.test(text)) return null;
+  // Digits only: Number() also reads 1e3 and 0x10.
+  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(text)) return 'not_a_number';
+  const price = Number(text);
+  if (price < 0) return 'negative';
+  return price > TARIFF_PRICE_MAX ? 'too_high' : 'decimals';
+}
+
 /**
  * The single place for tax and price-display logic: how tariff prices are
  * entered (tax basis), whether prices shown to drivers include tax ('gross')

@@ -175,6 +175,20 @@ export function judgeTime(
 }
 
 /**
+ * What the station said wrongly when `stationAt` was refused: a time that can be true is refused
+ * only because the start named another clock, so the start is the wrong one.
+ */
+export function wrongTime(clock: ClockState, stationAt: Date, receivedAt: Date): Date {
+  const station = stationAt.getTime();
+  const canBeTrue =
+    station >= clock.startedAt.getTime() - CLOCK_TOLERANCE_MS &&
+    station <= receivedAt.getTime() + CLOCK_TOLERANCE_MS;
+  return clock.offsetMs !== 0 && canBeTrue
+    ? new Date(clock.startedAt.getTime() - clock.offsetMs)
+    : stationAt;
+}
+
+/**
  * How long the session can have run at `at`. The judge accepts a clock that is wrong by
  * CLOCK_TOLERANCE_MS, so its times alone prove no shorter one. When the start and this
  * message (`liveAt`) both arrived as they happened, their arrivals tell it. Else either

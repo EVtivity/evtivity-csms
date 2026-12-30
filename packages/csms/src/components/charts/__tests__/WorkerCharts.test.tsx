@@ -193,6 +193,11 @@ describe('worker charts', () => {
       />,
     );
     expect(captured.options?.xaxis?.categories).toEqual(['reports']);
+    const labels = captured.options?.xaxis?.labels as { formatter: (value: string) => string };
+    expect(['0', '1.5'].map((value) => labels.formatter(value))).toEqual([
+      '0',
+      'dashboard.worker.seconds:1.5',
+    ]);
     expect((captured.series as Series).map((s) => s.data)).toEqual([[1.23], [2.5]]);
     expect(durationSeconds(999)).toBe(1);
   });

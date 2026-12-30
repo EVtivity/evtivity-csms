@@ -17,8 +17,16 @@ import { useToast } from '@/components/ui/toast';
 import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { paymentDayError, usePaymentDay, usePaymentSubmission } from '@/lib/payment-day';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
+import {
+  invalidateLedgerViews,
+  isLedgerConflict,
+} from '@/components/payments/received-payment-types';
+import {
+  ledgerErrorMessage,
+  useLedgerTries,
+  type LedgerTry,
+} from '@/components/payments/use-ledger-try';
 import { RECORDABLE_PAYMENT_METHODS } from '@/components/invoices/payment-labels';
 import { FormField } from '@/components/ui/form-field';
 
@@ -43,7 +51,7 @@ interface RecordPaymentDialogProps {
  * Records money that arrived for one invoice and assigns it there. The part
  * above what the invoice still owes stays on the payment as credit. Mount it
  * only while open: each opening is one submission with its own request id, and
- * a retry after a failure sends the same id, so the payment is recorded once.
+ * a retry after a lost answer sends the same request, so the payment is recorded once.
  */
 export function RecordPaymentDialog({
   invoice,
@@ -70,7 +78,8 @@ export function RecordPaymentDialog({
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (amount === '') errors['amount'] = t('validation.required');
-    else if (amountCents == null || amountCents < 1) {
+    else if (amountCents == null) errors['amount'] = t('validation.invalidNumber');
+    else if (amountCents < 1) {
       errors['amount'] = t('validation.min', { min: formatCents(1, invoice.currency) });
     } else if (amountCents > PAYMENT_MAX_CENTS) {
       errors['amount'] = t('validation.max', {
@@ -97,26 +106,37 @@ export function RecordPaymentDialog({
         ? { payerDriverId: invoice.driverId }
         : {};
 
+  const tries = useLedgerTries<Record<string, unknown>>([
+    amount,
+    receivedAt,
+    method,
+    reference,
+    note,
+  ]);
+  function bodyOf(cents: number): Record<string, unknown> {
+    const trimmedReference = reference.trim();
+    const trimmedNote = note.trim();
+    return {
+      requestId: submission.requestId,
+      amountCents: cents,
+      currency: invoice.currency,
+      receivedAt: submission.instantOf(receivedAt, timezone),
+      method,
+      ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
+      ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
+      ...payer,
+      allocations: [
+        { invoiceId: invoice.id, amountCents: Math.min(cents, invoice.outstandingCents) },
+      ],
+    };
+  }
   const mutation = useMutation({
-    mutationFn: ({ cents, again = false }: { cents: number; again?: boolean }) => {
-      const trimmedReference = reference.trim();
-      const trimmedNote = note.trim();
-      return api.post('/v1/received-payments', {
-        requestId: submission.requestId,
-        amountCents: cents,
+    mutationFn: ({ sent, again }: { sent: LedgerTry<Record<string, unknown>>; again: boolean }) =>
+      api.post('/v1/received-payments', {
+        ...sent.body,
         // The first one may have been saved while its answer was lost: ask before a second.
         ...(again ? {} : { refuseSimilar: true }),
-        currency: invoice.currency,
-        receivedAt: submission.instantOf(receivedAt, timezone),
-        method,
-        ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
-        ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
-        ...payer,
-        allocations: [
-          { invoiceId: invoice.id, amountCents: Math.min(cents, invoice.outstandingCents) },
-        ],
-      });
-    },
+      }),
     onSuccess: () => {
       toast({ variant: 'success', title: t('invoices.recordPaymentSuccess') });
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -125,11 +145,37 @@ export function RecordPaymentDialog({
       void queryClient.invalidateQueries({ queryKey: ['finance'] });
       onOpenChange(false);
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, { sent }) => {
+      tries.failed(err, sent);
       if (isRecordedAlready(err)) return;
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      // Somebody else was first: show what the invoice owes now.
+      if (isLedgerConflict(err)) invalidateLedgerViews(queryClient);
+      toast({ variant: 'destructive', title: ledgerErrorMessage(err, t) });
     },
   });
+  function send(cents: number, again = false): void {
+    setReceivedAt(receivedAt);
+    mutation.mutate({ sent: tries.next(() => bodyOf(cents)), again });
+  }
+
+  // Paid or credited meanwhile, also by a first try whose answer was lost: nothing can be assigned.
+  if (invoice.outstandingCents <= 0 && !mutation.isPending && !mutation.isSuccess) {
+    return (
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        variant="default"
+        closeOnly
+        title={t('invoices.recordPayment')}
+        description={t(
+          // After a try the answer was lost, or it was paid by it: never claim that nothing was saved.
+          tries.maybeSaved ? 'invoices.maybeRecorded' : 'invoices.nothingOutstanding',
+        )}
+        confirmLabel={t('invoices.recordPayment')}
+        onConfirm={() => false}
+      />
+    );
+  }
 
   if (amountCents != null && isRecordedAlready(mutation.error)) {
     return (
@@ -139,7 +185,7 @@ export function RecordPaymentDialog({
           mutation.reset();
         }}
         onConfirm={() => {
-          mutation.mutate({ cents: amountCents, again: true });
+          send(amountCents, true);
         }}
       />
     );
@@ -161,8 +207,7 @@ export function RecordPaymentDialog({
         confirmLabel={t('invoices.paymentOverConfirm')}
         isPending={mutation.isPending}
         onConfirm={() => {
-          setReceivedAt(receivedAt);
-          mutation.mutate({ cents: amountCents });
+          send(amountCents);
           return false;
         }}
       />
@@ -186,12 +231,11 @@ export function RecordPaymentDialog({
         if (Object.keys(errors).length > 0 || amountCents == null || mutation.isPending) {
           return false;
         }
-        if (overpaid) {
+        if (overpaid && !tries.repeats) {
           setAskOverpaid(true);
           return false;
         }
-        setReceivedAt(receivedAt);
-        mutation.mutate({ cents: amountCents });
+        send(amountCents);
         return false;
       }}
     >

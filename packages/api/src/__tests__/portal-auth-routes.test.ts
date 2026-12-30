@@ -1514,6 +1514,15 @@ describe('Portal auth routes - handler logic', () => {
 
     it('records the answers in the registration transaction with the request evidence', async () => {
       const database = await import('@evtivity/database');
+      let committed: Promise<unknown> | undefined;
+      const audit = vi.fn(async () => {
+        committed = vi.mocked(database.db.transaction).mock.results.at(-1)?.value as Promise<never>;
+        await committed;
+      });
+      vi.mocked(database.recordRegistrationLegalAcceptances).mockResolvedValueOnce({
+        owed: [],
+        audit,
+      });
       vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValueOnce(OWED as never);
       setupDbResults([], [{ id: DRIVER_ID, firstName: 'John', lastName: 'Doe' }], [], []);
       const answers = [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }];
@@ -1531,6 +1540,12 @@ describe('Portal auth routes - handler logic', () => {
         answers,
         { channel: 'registration', ipAddress: '127.0.0.1', userAgent: 'UA/2' },
       );
+      // The history row follows the commit: inside it, this wait would never end.
+      await vi.waitFor(() => {
+        expect(audit).toHaveBeenCalledTimes(1);
+      });
+      await expect(audit.mock.results[0]?.value).resolves.toBeUndefined();
+      expect(committed).toBeDefined();
     });
 
     it('takes the documentType of a client written before custom documents as the key', async () => {

@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
+import { optionalEmailError } from '@/lib/field-checks';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { MfaResetPanel } from '@/components/user/MfaResetPanel';
@@ -146,10 +147,8 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
   const emailRequired = driver.portalAccess?.status === 'active';
 
   function startEdit(): void {
-    // Chosen for a reactivation, never by an edit of a driver who is active already.
-    setReactivateTokenIds(
-      new Set(driver.isActive ? [] : (driver.tokensRevokedWithDriver ?? []).map((r) => r.id)),
-    );
+    // An RFID card comes back only when a person chooses it.
+    setReactivateTokenIds(new Set());
     updateMutation.reset();
     setEditing(true);
   }
@@ -164,6 +163,9 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
     }
     if (emailRequired && email.trim() === '') {
       errors.email = t('validation.required');
+    } else if (email !== base.email) {
+      const wrong = optionalEmailError(t, email);
+      if (wrong != null) errors.email = wrong;
     }
     return errors;
   }

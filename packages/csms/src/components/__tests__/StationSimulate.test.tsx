@@ -106,6 +106,18 @@ describe('StationSimulate', () => {
     },
   );
 
+  it.each([
+    ['9', 'simulate.evseUnknown'],
+    ['0', 'validation.wholeNumberRange'],
+    ['', 'validation.required'],
+  ])('refuses the EVSE ID "%s" and sends nothing', async (value, message) => {
+    renderTab('ocpp2.1');
+    fireEvent.change(screen.getByLabelText('simulate.evseId'), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.plugIn' }));
+    expect(await screen.findByText(message)).toBeDefined();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
   it('sends Start Charging with an RFID card that has no active session', async () => {
     tokenRows(false);
     renderTab('ocpp2.1', true, 'occupied');

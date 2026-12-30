@@ -3,9 +3,13 @@
 
 import {
   client,
+  completeFinishedFirmwareCampaigns,
+  dispatchUnsentPublishedMembers,
+  endCancelledFirmwareCampaignStations,
+  endLostFirmwareCommands,
   failTimedOutFirmwareUpdates,
+  publishFirmwareCampaignChanges,
   rejectFirmwareUpdate,
-  type TimedOutFirmwareUpdate,
 } from '@evtivity/database';
 import { FIRMWARE_UPDATE_TIMEOUT_GRACE_MS } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -55,46 +59,67 @@ export async function offlineCommandCleanupHandler(log: Logger): Promise<void> {
     }
   }
 
+  // The stations of a cancelled campaign whose cancel could not finish, or whose update was
+  // queued only after it: the station must not get the update any more, and no Local Controller
+  // its PublishFirmware.
+  try {
+    const ended = await endCancelledFirmwareCampaignStations(client, log);
+    if (ended.length > 0) {
+      log.info({ count: ended.length }, 'Ended open stations of cancelled campaigns');
+      await publishFirmwareCampaignChanges(getPubSub(), ended, log);
+    }
+  } catch (err) {
+    log.warn({ err }, 'Failed to end the stations of cancelled campaigns; the next run retries');
+  }
+
+  // A command that got lost, or expired without ending its update: nothing else ends its station.
+  try {
+    const lost = await endLostFirmwareCommands(client, log);
+    if (lost.length > 0) {
+      log.info({ count: lost.length }, 'Ended campaign stations whose firmware command was lost');
+      await publishFirmwareCampaignChanges(getPubSub(), lost, log);
+    }
+  } catch (err) {
+    log.warn({ err }, 'Failed to end the lost firmware commands; the next run retries');
+  }
+
   // An UpdateFirmware the station never answered and never reported on ends after the grace, so
   // its campaign can complete (the station may have accepted, so it waits twenty command timeouts).
   try {
-    const timedOut = await failTimedOutFirmwareUpdates(client, {
-      graceMs: FIRMWARE_UPDATE_TIMEOUT_GRACE_MS,
-      actor: 'system',
-      actorLabel: 'Firmware update timeout',
-    });
+    const timedOut = await failTimedOutFirmwareUpdates(
+      client,
+      {
+        graceMs: FIRMWARE_UPDATE_TIMEOUT_GRACE_MS,
+        actor: 'system',
+        actorLabel: 'Firmware update timeout',
+      },
+      log,
+    );
     if (timedOut.length > 0) {
       log.info({ count: timedOut.length }, 'Ended firmware updates the station never answered');
-    }
-    // The same notices as the OCPP projection, so open campaign pages refresh.
-    for (const ended of timedOut) {
-      await notifyCampaignChange(ended, log);
+      // The same notices as the OCPP projection, so open campaign pages refresh.
+      await publishFirmwareCampaignChanges(getPubSub(), timedOut, log);
     }
   } catch (err) {
     log.warn({ err }, 'Failed to end the unanswered firmware updates; the next run retries');
   }
-}
 
-async function notifyCampaignChange(ended: TimedOutFirmwareUpdate, log: Logger): Promise<void> {
-  const events = ['firmwareCampaign.stationUpdated'];
-  if (ended.campaignCompleted) events.push('firmwareCampaign.completed');
-  for (const eventType of events) {
-    try {
-      await getPubSub().publish(
-        'csms_events',
-        JSON.stringify({
-          eventType,
-          stationId: ended.stationUuid,
-          siteId: ended.siteId,
-          sessionId: null,
-          campaignId: ended.campaignId,
-        }),
-      );
-    } catch (err) {
-      log.warn(
-        { err, eventType, campaignId: ended.campaignId },
-        'Firmware campaign notice not published; the page shows it on its next load',
-      );
+  // The OCPP process stopped between recording a publication and sending its members.
+  try {
+    const sent = await dispatchUnsentPublishedMembers(client, getPubSub(), log);
+    if (sent.length > 0) log.info({ count: sent.length }, 'Sent published firmware to members');
+  } catch (err) {
+    log.warn({ err }, 'Failed to send published firmware to members; the next run retries');
+  }
+
+  // Last: every station finished, but nobody completed the campaign.
+  try {
+    const completed = await completeFinishedFirmwareCampaigns(client, log);
+    if (completed.length > 0) {
+      log.info({ count: completed.length }, 'Completed firmware campaigns without open stations');
+      await publishFirmwareCampaignChanges(getPubSub(), completed, log);
     }
+  } catch (err) {
+    log.warn({ err }, 'Failed to complete finished firmware campaigns; the next run retries');
   }
 }

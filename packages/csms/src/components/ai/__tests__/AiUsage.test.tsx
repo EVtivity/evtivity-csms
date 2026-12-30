@@ -116,10 +116,19 @@ describe('Settings > AI > Usage (TC-AI-US-11)', () => {
     expect(screen.getByText('aiUsage.unattributed')).toBeTruthy();
     expect(screen.getByText('aiUsage.surface.insight')).toBeTruthy();
     expect((await screen.findByTestId('ai-usage-top-user')).textContent).toBe('Ada Ops');
-    // Company at 90% of 80% warns; the site is over budget.
+    // The company used 90%, past the warning level of 80%; the site is over budget.
     const warnings = screen.getByTestId('ai-usage-warnings').textContent;
-    expect(warnings).toContain('aiUsage.thresholdWarningCompany(80)');
+    expect(warnings).toContain('aiUsage.thresholdWarningCompany(90)');
     expect(warnings).toContain('aiUsage.thresholdExceededSite(Harbor Garage)');
+  });
+
+  it('offers Retry when the usage cannot load', async () => {
+    apiMock.get.mockRejectedValue(new Error('offline'));
+    wrap(<AiUsageTab warnPercent={80} />);
+    const retry = await screen.findByRole('button', { name: 'common.retry' });
+    apiMock.get.mockResolvedValue(USAGE);
+    fireEvent.click(retry);
+    expect((await screen.findByTestId('ai-usage-company-used')).textContent).toBe('900');
   });
 
   it('asks for the picked month', async () => {

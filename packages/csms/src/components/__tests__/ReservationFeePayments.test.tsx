@@ -44,7 +44,9 @@ const fee = {
 
 function renderCard(): void {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <ReservationFeePayments reservationId="rsv_1" timezone="UTC" />
     </QueryClientProvider>,
   );
@@ -58,6 +60,14 @@ afterEach(() => {
 });
 
 describe('ReservationFeePayments', () => {
+  it('says that the fee payments could not be loaded, and loads them again on Retry', async () => {
+    permissions.add('payments:read');
+    getMock.mockResolvedValue([fee]).mockRejectedValueOnce(new Error('500'));
+    renderCard();
+    fireEvent.click(await screen.findByText('common.retry'));
+    expect(await screen.findByText('reservations.feePayment.noShow')).toBeDefined();
+  });
+
   it('refunds a fee through the reservation fee refund route', async () => {
     permissions.add('payments:read');
     permissions.add('payments:write');
@@ -79,6 +89,7 @@ describe('ReservationFeePayments', () => {
       expect(postMock).toHaveBeenCalledWith('/v1/reservations/rsv_1/fee-payments/7/refund', {
         amountCents: 1190,
         reason: 'Station was out of order',
+        requestId: expect.any(String) as string,
       });
     });
   });

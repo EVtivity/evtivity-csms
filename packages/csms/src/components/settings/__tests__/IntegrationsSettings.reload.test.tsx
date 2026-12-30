@@ -410,3 +410,40 @@ describe('IntegrationsSettings secrets after a reload of a dirty card', () => {
     expect(call?.[1]).not.toHaveProperty('hubjectClientSecret');
   });
 });
+
+describe('eMAID prefix of the local contract authority', () => {
+  it('names a wrong country code and provider ID at their fields and sends nothing', async () => {
+    pncData = {
+      'pnc.enabled': true,
+      'pnc.provider': 'local',
+      'pnc.local.emaidCountry': 'US',
+      'pnc.local.emaidProviderId': 'EVT',
+      'pnc.expirationWarningDays': 30,
+      'pnc.expirationCriticalDays': 7,
+    };
+    setup('pnc', {});
+    await waitFor(() => {
+      expect(input('pnc-emaid-country').value).toBe('US');
+    });
+    const save = screen.getByRole('button', { name: 'common.save' });
+    type('pnc-emaid-country', 'U1');
+    type('pnc-emaid-provider', 'Q1');
+    expect(screen.queryByText('settings.pncEmaidCountryInvalid')).toBeNull();
+    fireEvent.click(save);
+    expect(input('pnc-emaid-country').getAttribute('aria-describedby')).toContain('-error');
+    expect(screen.getByText('settings.pncEmaidCountryInvalid')).toBeTruthy();
+    expect(screen.getByText('settings.pncEmaidProviderIdInvalid')).toBeTruthy();
+    type('pnc-emaid-country', 'DE');
+    fireEvent.click(save);
+    expect(screen.queryByText('settings.pncEmaidCountryInvalid')).toBeNull();
+    expect(apiMock.put).not.toHaveBeenCalled();
+    type('pnc-emaid-provider', 'Q12');
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith('/v1/pnc/settings', {
+        localEmaidCountry: 'DE',
+        localEmaidProviderId: 'Q12',
+      });
+    });
+  });
+});

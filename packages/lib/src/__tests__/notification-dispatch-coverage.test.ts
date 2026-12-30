@@ -178,6 +178,16 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
   // -----------------------------------------------------------------------
 
   describe('wrapEmailHtml fallback', () => {
+    it.each(['<p>Layout without the text</p>', '{{#if companyLogo}}{{{content}}}{{/if}}'])(
+      'sends the text in the built-in layout when the stored one lacks it: %s',
+      (layout) => {
+        const result = notificationDispatchModule.wrapEmailHtml('<p>Body</p>', 'Acme', layout);
+        expect(result).toContain('<p>Body</p>');
+        expect(result).toContain('<!DOCTYPE html>');
+        expect(result).not.toContain('Layout without the text');
+      },
+    );
+
     it('falls back to default wrapper when custom template fails to compile', async () => {
       const { wrapEmailHtml } = notificationDispatchModule;
       // Unclosed Handlebars block expression throws at compile time.
@@ -397,7 +407,7 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
   });
 
   describe('sendWebhook edge cases', () => {
-    it('logs at most 2 KiB of a large error reply', async () => {
+    it('logs no part of an error reply and does not read it', async () => {
       const { sendWebhook } = notificationDispatchModule;
       const pulled = { bytes: 0 };
       const chunk = new Uint8Array(64 * 1024).fill(65);
@@ -416,7 +426,8 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
       const result = await sendWebhook('https://webhook.test.com/hook', 'Sub', 'Body', {});
       expect(result).toBe('http_error');
       const call = logMock.error.mock.calls.find((c) => c[1] === 'Webhook delivery failed');
-      expect((call?.[0] as { body: string }).body.length).toBeLessThanOrEqual(2048);
+      // Many servers repeat the path of the request in the reply, and the path can hold a secret.
+      expect(call?.[0]).toEqual({ status: 500, host: 'webhook.test.com' });
       expect(pulled.bytes).toBeLessThan(5 * 1024 * 1024);
     });
 
@@ -590,6 +601,40 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
       );
 
       expect(result.body).toBe('<p>EN custom</p>');
+    });
+  });
+
+  describe('renderTemplate of a web call', () => {
+    const render = async (language: string, dir: string) => {
+      const { renderTemplate } = notificationDispatchModule;
+      return renderTemplate(
+        'webhook',
+        'ocpp.Heartbeat',
+        language,
+        { companyName: 'Co' },
+        sql as never,
+        undefined,
+        dir,
+      );
+    };
+
+    it('uses the text saved for the webhook', async () => {
+      setupSqlResults([{ subject: 'Hook', body_html: 'Hook {{companyName}}' }]);
+      expect(await render('en', '/t-hook-1')).toEqual({ subject: 'Hook', body: 'Hook Co' });
+    });
+
+    it('uses the text of the email when none was saved for the webhook', async () => {
+      setupSqlResults([], [{ subject: 'Mail', body_html: '<p>{{companyName}}</p>' }]);
+      expect(await render('en', '/t-hook-2')).toEqual({ subject: 'Mail', body: '<p>Co</p>' });
+    });
+
+    it('keeps the language of the recipient before a webhook text in English', async () => {
+      setupSqlResults(
+        [],
+        [{ subject: 'Post', body_html: 'Deutsch' }],
+        [{ subject: 'Hook', body_html: 'English' }],
+      );
+      expect((await render('de', '/t-hook-3')).body).toBe('Deutsch');
     });
   });
 

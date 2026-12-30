@@ -115,6 +115,36 @@ describe('PaymentReturn', () => {
     expect(screen.getByText('paymentProviders.adyen.return.viewSession')).toBeTruthy();
   });
 
+  it.each([
+    ['flow=method&provider=adyen&attemptId=a1', 'notSaved', 'backToMethods'],
+    ['flow=guest&token=tok_1', 'guestNotChecked', 'viewSession'],
+  ])('says in words that the link %s is refused, without Retry', async (query, text, back) => {
+    postMock.mockRejectedValue(
+      new ApiError(400, {
+        error: 'Validation error',
+        code: 'VALIDATION_ERROR',
+        details: [{ path: '/attemptId', message: 'must match format "uuid"' }],
+      }),
+    );
+    renderAt(`/payments/return?${query}&redirectResult=rr`);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(`paymentProviders.adyen.return.${text}`);
+    expect(screen.queryByRole('button', { name: 'errors.retry' })).toBeNull();
+    expect(screen.getByText(`paymentProviders.adyen.return.${back}`)).toBeTruthy();
+  });
+
+  it.each([
+    [404, 'SESSION_NOT_FOUND', false],
+    [409, 'GUEST_START_CLOSED', false],
+    [429, 'RATE_LIMITED', true],
+    [504, 'STATION_TIMEOUT', true],
+  ])('after %i %s offers Retry: %s', async (status, code, offered) => {
+    postMock.mockRejectedValue(new ApiError(status, { error: 'Why', code }));
+    renderAt('/payments/return?flow=guest&token=tok_1&redirectResult=rr');
+    expect((await screen.findByRole('alert')).textContent).toBe('Why');
+    expect(screen.queryByRole('button', { name: 'errors.retry' }) != null).toBe(offered);
+  });
+
   it('explains an incomplete link without calling the API', () => {
     renderAt('/payments/return?flow=guest&token=tok_1');
     expect(screen.getByText('paymentProviders.adyen.return.invalid')).toBeTruthy();

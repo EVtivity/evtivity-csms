@@ -4,12 +4,13 @@
 import { useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { LoadingLogo } from '@/components/loading-logo';
-import { Card, CardContent } from '@/components/ui/card';
+import { FeatureOffCard } from '@/components/feature-off-card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SimRefreshRangeDialog } from '@/components/sim/SimRefreshControls';
 import { useSimRefresh } from '@/components/sim/use-sim-refresh';
@@ -19,10 +20,10 @@ import { SimProviderDataTab } from '@/components/sims/SimProviderDataTab';
 import { simDetailKey, type SimDetailData } from '@/components/sims/sim-detail';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useTab } from '@/hooks/use-tab';
-import { api, ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
+import { isMissingRecord } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
-import { ErrorState } from '@/components/ui/content-state';
 
 /**
  * One SIM of the inventory. The page follows the SIM features (a SIM provider
@@ -37,11 +38,7 @@ export function SimDetail(): React.JSX.Element {
   if (!flags.simEnabled) {
     return (
       <DetailPage backTo="/sims" title={t('sims.title')}>
-        <Card>
-          <CardContent className="p-6 text-center text-muted-foreground">
-            {t('sims.featureOff')}
-          </CardContent>
-        </Card>
+        <FeatureOffCard>{t('sims.featureOff')}</FeatureOffCard>
       </DetailPage>
     );
   }
@@ -58,20 +55,15 @@ function SimDetailLoader({ id }: { id: string }): React.JSX.Element {
   });
 
   if (sim.isLoading) return <LoadingLogo />;
-  if (sim.data == null) {
-    const notFound = sim.error instanceof ApiError && sim.error.status === 404;
+  // Also for a SIM on the screen: another person deleted it since.
+  if (sim.data == null || isMissingRecord(sim.error)) {
     return (
-      <DetailPage backTo="/sims" title={t('sims.title')}>
-        {notFound ? (
-          <p className="text-center text-sm text-muted-foreground">{t('sims.detail.notFound')}</p>
-        ) : (
-          <ErrorState
-            onRetry={() => {
-              void sim.refetch();
-            }}
-          />
-        )}
-      </DetailPage>
+      <DetailLoadError
+        backTo="/sims"
+        title={t('sims.title')}
+        error={sim.error}
+        onRetry={sim.refetch}
+      />
     );
   }
   // Keyed by id: Prev and Next start the Refresh state of the next SIM afresh.

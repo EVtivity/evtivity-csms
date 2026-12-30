@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
@@ -47,7 +48,7 @@ export function SessionOwedNotice({
   const queryClient = useQueryClient();
   // Invoices span every site, so they need access to all of them.
   const canCreate = useHasCompanyWidePermission('invoices:write');
-  const invoice = useMutation({
+  const invoice = useCreateMutation({
     mutationFn: () =>
       api.post<{ invoice: { id: string } }>(`/v1/invoices/session/${sessionId}`, {}),
     onSuccess: (created) => {

@@ -19,11 +19,19 @@ import { GeneralName, GeneralSubtree, GeneralSubtrees, NameConstraints } from '@
 import { client } from '@evtivity/database';
 import { createLogger, decryptSettingOrNull, tryParseJson } from '@evtivity/lib';
 import {
+  isServedHost,
   LC_CERTIFICATE_VALIDITY_DAYS,
   LC_OPERATOR_CA_SETTING_KEY,
   LOCAL_CONTROLLER_DNS_NAME,
   servedHostsFromEnv,
 } from '@evtivity/lib/local-controller';
+import {
+  certificateBlocks,
+  importSigningKey,
+  privateKeyPem,
+  randomSerial,
+  signingAlgorithmOf,
+} from './ca-common.js';
 import { lcCsrProblem, lcSignedChainProblem } from './lc-certificate.js';
 
 x509.cryptoProvider.set(webcrypto as unknown as Crypto);
@@ -66,47 +74,6 @@ export interface LcOperatorCaInfo {
   certificate: string;
   /** The key is ECDSA P-256, which OCA advises to replace (advisory 2026-001). */
   weakCurve: boolean;
-}
-
-interface SigningAlgorithm {
-  importParams: EcKeyImportParams | RsaHashedImportParams;
-  sign: EcdsaParams | Algorithm;
-}
-
-const CURVES: Record<string, { curve: string; hash: string }> = {
-  prime256v1: { curve: 'P-256', hash: 'SHA-256' },
-  secp384r1: { curve: 'P-384', hash: 'SHA-384' },
-  secp521r1: { curve: 'P-521', hash: 'SHA-512' },
-};
-
-/** The WebCrypto algorithm of a private key: ECDSA P-256, P-384, P-521 or RSA of 2048 bits or more. */
-function signingAlgorithmOf(key: crypto.KeyObject): SigningAlgorithm | null {
-  if (key.asymmetricKeyType === 'ec') {
-    const named = CURVES[key.asymmetricKeyDetails?.namedCurve ?? ''];
-    if (named == null) return null;
-    return {
-      importParams: { name: 'ECDSA', namedCurve: named.curve },
-      sign: { name: 'ECDSA', hash: named.hash },
-    };
-  }
-  if (key.asymmetricKeyType === 'rsa' && (key.asymmetricKeyDetails?.modulusLength ?? 0) >= 2048) {
-    return {
-      importParams: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      sign: { name: 'RSASSA-PKCS1-v1_5' },
-    };
-  }
-  return null;
-}
-
-/** 16 random octets with the high bit cleared, so the INTEGER is positive. */
-function randomSerial(): string {
-  const bytes = crypto.randomBytes(16);
-  bytes[0] = (bytes[0] ?? 0) & 0x7f;
-  return bytes.toString('hex');
-}
-
-function pemBlocks(pem: string): string[] {
-  return pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
 }
 
 /** Why a controller domain suffix is not usable, or null: a hostname, no leading dot, no wildcard. */
@@ -248,10 +215,7 @@ export async function generateLcOperatorCa(
       nameConstraintsExtension(suffix),
     ],
   });
-  const der = Buffer.from(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey));
-  const privateKey = crypto
-    .createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })
-    .export({ format: 'pem', type: 'pkcs8' });
+  const privateKey = await privateKeyPem(keys.privateKey);
   return {
     version: 1,
     source: 'generated',
@@ -280,7 +244,7 @@ export function checkUploadedLcOperatorCa(
   const suffix = dnsSuffix.toLowerCase();
   const suffixProblem = lcDnsSuffixProblem(suffix);
   if (suffixProblem != null) return { problem: suffixProblem };
-  const blocks = pemBlocks(certificatePem);
+  const blocks = certificateBlocks(certificatePem);
   if (blocks.length !== 1) return { problem: 'Provide exactly one PEM certificate' };
   const pem = blocks[0] ?? '';
   let cert: x509.X509Certificate;
@@ -422,7 +386,7 @@ export async function signLcCsrWithOperatorCa(
 ): Promise<string> {
   // Checked again at signing: a host the CSMS serves, added to
   // the configuration after the name was registered, is never signed.
-  if (servedHosts.includes(dnsName.toLowerCase())) {
+  if (isServedHost(dnsName, servedHosts)) {
     throw new Error('The DNS name is a host the CSMS serves');
   }
   // The CA signs only names under its controller domain suffix, uploaded CAs included.
@@ -437,17 +401,7 @@ export async function signLcCsrWithOperatorCa(
   const request = new x509.Pkcs10CertificateRequest(csrPem);
   if (!(await request.verify())) throw new Error('The CSR signature does not verify');
   const caCert = new x509.X509Certificate(ca.certificate);
-  const keyObject = crypto.createPrivateKey({ key: ca.privateKey, format: 'pem' });
-  const algorithm = signingAlgorithmOf(keyObject);
-  if (algorithm == null) throw new Error('The CA key type is not supported');
-  const der = keyObject.export({ format: 'der', type: 'pkcs8' });
-  const signingKey = (await webcrypto.subtle.importKey(
-    'pkcs8',
-    der,
-    algorithm.importParams,
-    false,
-    ['sign'],
-  )) as CryptoKey;
+  const { signingKey, algorithm } = await importSigningKey(ca.privateKey);
   const notBefore = new Date(now.getTime() - SKEW_MS);
   let notAfter = new Date(notBefore.getTime() + LC_CERTIFICATE_VALIDITY_DAYS * DAY_MS);
   if (notAfter > caCert.notAfter) notAfter = caCert.notAfter;
@@ -460,7 +414,7 @@ export async function signLcCsrWithOperatorCa(
     issuer: caCert.subject,
     notBefore,
     notAfter,
-    signingAlgorithm: algorithm.sign,
+    signingAlgorithm: algorithm,
     publicKey: request.publicKey,
     signingKey,
     extensions: [

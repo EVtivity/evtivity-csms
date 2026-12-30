@@ -40,8 +40,8 @@ import { Stations } from '../Stations';
 import { CsrRequestsTab } from '@/components/certificates/CsrRequestsTab';
 import { StationCertificatesTab } from '@/components/certificates/StationCertificatesTab';
 import { EmailLogTab } from '@/components/notifications/EmailLogTab';
+import { MessageLogTab } from '@/components/notifications/MessageLogTab';
 import { PushLogTab } from '@/components/notifications/PushLogTab';
-import { SmsLogTab } from '@/components/notifications/SmsLogTab';
 import { GeneratedReportsTab } from '@/components/reports/GeneratedReportsTab';
 import { Tabs } from '@/components/ui/tabs';
 import { AccessLogs } from '../AccessLogs';
@@ -92,12 +92,18 @@ describe('a list that does not load', () => {
     ['/v1/pnc/station-certificates?', inTab('station', <StationCertificatesTab />)],
     ['/v1/notifications?', inTab('email', <EmailLogTab />)],
     ['/v1/notifications?', inTab('push', <PushLogTab />)],
-    ['/v1/notifications?', inTab('sms', <SmsLogTab />)],
+    ['/v1/notifications?', inTab('sms', <MessageLogTab channel="sms" />)],
+    ['/v1/notifications?', inTab('webhook', <MessageLogTab channel="webhook" />)],
     ['/v1/reports?', inTab('reports', <GeneratedReportsTab />)],
   ])('%s shows the error, and Retry asks again', async (list, Page) => {
-    getMock.mockRejectedValue(new ApiError(500, null));
+    // The pickers of the filters have a Retry of their own.
+    getMock.mockImplementation((url: string) =>
+      url.startsWith(list) ? Promise.reject(new ApiError(500, null)) : new Promise(() => undefined),
+    );
     show(Page);
-    const retry = await screen.findByRole('button', { name: 'common.retry' });
+    // A filter above the list that did not load either has a Retry of its own.
+    const retry = (await screen.findAllByRole('button', { name: 'common.retry' })).at(-1);
+    if (retry == null) throw new Error('no Retry');
     const asked = (): number => getMock.mock.calls.filter(([url]) => url.startsWith(list)).length;
     const before = asked();
     fireEvent.click(retry);

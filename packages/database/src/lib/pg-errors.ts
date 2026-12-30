@@ -5,6 +5,8 @@
 export const PG_UNIQUE_VIOLATION = '23505';
 /** SQLSTATE foreign_key_violation. */
 export const PG_FOREIGN_KEY_VIOLATION = '23503';
+/** SQLSTATE lock_not_available: `lock_timeout` ended a wait for a lock. */
+export const PG_LOCK_NOT_AVAILABLE = '55P03';
 
 /**
  * The Postgres driver error behind `err`: drizzle-orm wraps every driver error
@@ -28,6 +30,11 @@ function driverError(err: unknown): Record<string, unknown> | null {
 export function pgErrorCode(err: unknown): string | undefined {
   const code = driverError(err)?.['code'];
   return typeof code === 'string' ? code : undefined;
+}
+
+/** True when `lock_timeout` ended the statement: its transaction stored nothing. */
+export function isPgLockTimeout(err: unknown): boolean {
+  return pgErrorCode(err) === PG_LOCK_NOT_AVAILABLE;
 }
 
 /** Constraint name of a Postgres constraint violation (drizzle-wrapped or raw). */

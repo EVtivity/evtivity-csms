@@ -164,7 +164,7 @@ export function SetPassword(): React.JSX.Element {
             className="space-y-4"
           >
             <FormField id="field-auth-email-label" label={t('auth.emailLabel')} as="group">
-              <p className="text-sm text-muted-foreground">{email}</p>
+              <p className="text-sm text-muted-foreground wrap-anywhere">{email}</p>
             </FormField>
             <FormField
               id="currentPassword"

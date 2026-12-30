@@ -60,7 +60,7 @@ export function DescriptionItem({
 }: {
   label: React.ReactNode;
   children: React.ReactNode;
-  /** `2` spans both columns of the `grid` layout. */
+  /** `2` spans both columns of the `grid` layout; in `inline` the value stands under its label, over the full width. */
   span?: 2;
   /** `end` right-aligns the value with tabular digits (amounts and counts). */
   align?: 'end';
@@ -83,6 +83,7 @@ export function DescriptionItem({
       className={cn(
         layout === 'grid' ? 'min-w-0' : layout === 'bar' ? 'flex items-baseline gap-1' : 'contents',
         layout === 'grid' && span === 2 && 'md:col-span-2',
+        layout === 'inline' && span === 2 && 'block space-y-1 sm:col-span-2',
         className,
       )}
       data-testid={testId}

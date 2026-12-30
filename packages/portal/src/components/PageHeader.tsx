@@ -1,35 +1,38 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useLocation, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { isVisitStart } from '@/hooks/use-back-to-parent';
+import { useBackOrTo } from '@/hooks/use-back-to-parent';
 
-interface PageHeaderProps {
+/** Where Back leads. Every page names one, so none leads out of the app or nowhere. */
+export type PageBack =
+  /** Always this page. */
+  | { backTo: string; fallbackTo?: never; onBack?: never }
+  /** The page before, or this one when the page is the first of the visit (a link, its address). */
+  | { fallbackTo: string; backTo?: never; onBack?: never }
+  /** For a page whose Back depends on how it was opened. */
+  | { onBack: () => void; backTo?: never; fallbackTo?: never };
+
+export type PageHeaderProps = PageBack & {
   title: React.ReactNode;
   /** Under the title: the copyable id, a case number or a short line of text. */
   subtitle?: React.ReactNode;
-  backTo?: string | number;
-  // Where a history back goes when the page is the first one of the visit
-  // (opened from a link or a page load), which has nothing to go back to.
-  fallbackTo?: string;
-  // Replaces backTo for pages whose back depends on how they were opened.
-  onBack?: () => void;
   children?: React.ReactNode;
-}
+};
 
 export function PageHeader({
   title,
   subtitle,
-  backTo = -1,
+  backTo,
   fallbackTo,
   onBack,
   children,
 }: PageHeaderProps): React.JSX.Element {
   const navigate = useNavigate();
-  const location = useLocation();
+  const backOrFallback = useBackOrTo(fallbackTo ?? '/');
   const { t } = useTranslation();
 
   return (
@@ -40,15 +43,9 @@ export function PageHeader({
           size="icon"
           className="shrink-0"
           onClick={() => {
-            if (onBack != null) {
-              onBack();
-            } else if (typeof backTo === 'string') {
-              void navigate(backTo);
-            } else if (fallbackTo != null && isVisitStart(location)) {
-              void navigate(fallbackTo, { replace: true });
-            } else {
-              void navigate(backTo);
-            }
+            if (onBack != null) onBack();
+            else if (backTo != null) void navigate(backTo);
+            else backOrFallback();
           }}
           aria-label={t('common.back')}
         >

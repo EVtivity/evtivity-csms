@@ -42,6 +42,10 @@ const SOURCE_OF_LIST: Record<string, string> = {
   '/v1/users': '/users',
   '/v1/ocpi/partners': '/roaming',
   '/v1/pricing-groups': '/pricing',
+  '/v1/payment-terminals': '/payment-terminals',
+  '/v1/config-templates': '/station-configurations',
+  '/v1/smart-charging/templates': '/smart-charging',
+  '/v1/local-controllers': '/local-controllers',
   '/v1/invoices': '/invoices',
 };
 

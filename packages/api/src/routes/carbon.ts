@@ -15,7 +15,7 @@ import { arrayResponse, itemResponse, errorWith } from '../lib/response-schemas.
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
-import { buildCsv } from '@evtivity/lib';
+import { buildCsv, ValidationError } from '@evtivity/lib';
 
 const carbonFactorItem = z
   .object({
@@ -152,6 +152,16 @@ function buildCarbonWhereClause(opts: {
   return sql.join(fragments, sql` AND `);
 }
 
+/**
+ * Dates that are turned around find nothing, which looks like "no CO₂ data": the report and its
+ * export refuse them. (Not a Zod refine: the conversion to JSON Schema drops it.)
+ */
+function refuseReversedDates(from: string | undefined, to: string | undefined): void {
+  if (from != null && to != null && from > to) {
+    throw new ValidationError('"from" date must be on or before "to" date');
+  }
+}
+
 export function carbonRoutes(app: FastifyInstance): void {
   // GET /carbon/factors - list all carbon intensity factors
   app.get(
@@ -231,20 +241,9 @@ export function carbonRoutes(app: FastifyInstance): void {
         },
       },
     },
-    async (request, reply) => {
+    async (request) => {
       const { from, to, siteId } = request.query as z.infer<typeof reportQuery>;
-      // from > to silently returns empty rows from the SQL aggregation,
-      // which looks identical to "no carbon data exists" in the UI. Surface
-      // the swapped input as a 400 so the operator sees the cause. (Cannot
-      // use Zod .refine() here because the JSON Schema conversion strips refines
-      // when converting to the JSON Schema Fastify actually validates.)
-      if (from != null && to != null && from > to) {
-        await reply.status(400).send({
-          error: '"from" date must be on or before "to" date',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
+      refuseReversedDates(from, to);
       const user = request.user as { userId: string };
       const userSiteIds = await getUserSiteIds(user.userId);
       const timeZone = await getSystemTimezone();
@@ -349,6 +348,7 @@ export function carbonRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { from, to, siteId } = request.query as z.infer<typeof reportQuery>;
+      refuseReversedDates(from, to);
       const user = request.user as { userId: string };
       const userSiteIds = await getUserSiteIds(user.userId);
       const timeZone = await getSystemTimezone();

@@ -17,8 +17,7 @@ import { useToast } from '@/components/ui/toast';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { aiRequestErrorText } from '../ai-error-text';
-import type { AiInsightActionView, AiInsightView } from './insight-api';
-import { useDecideInsightAction } from './insight-api';
+import type { AiInsightActionView, AiInsightView, DecideInsightAction } from './insight-api';
 import {
   actionLabel,
   actionRan,
@@ -26,6 +25,7 @@ import {
   actionTransactionId,
   billingText,
   isActionOpen,
+  isActionRunning,
   readActionSummary,
 } from './insight-action';
 
@@ -34,25 +34,26 @@ import {
  * standard ConfirmDialog. Confirm sends the `argsHash` the user saw, so an
  * action that changed since cannot run. Hidden without `aiInsights:write`
  * and once the action is decided or expired. A refusal (stale, expired,
- * already decided) shows inline; a decision that went through raises a
- * toast that closes on its own.
+ * already decided, gone) shows on the card (`InsightActionError`); a decision
+ * that went through raises a toast that closes on its own.
  */
 export function InsightActionDecision({
   insightId,
   insightStatus,
   action,
   sentence,
+  decide,
 }: {
   insightId: string;
   /** The insight's one status: only `pending` takes a decision. */
   insightStatus: string;
   action: AiInsightActionView;
   sentence: string;
+  decide: DecideInsightAction;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const { toast } = useToast();
   const canWrite = useHasPermission('aiInsights:write');
-  const decide = useDecideInsightAction();
   const [dialog, setDialog] = useState<'confirm' | 'reject' | null>(null);
   if (!canWrite) return null;
   const open = isActionOpen(insightStatus, action);
@@ -104,12 +105,6 @@ export function InsightActionDecision({
           }}
         />
       </div>
-      {decide.error != null && (
-        <Alert variant="destructive" role="alert" data-testid="ai-action-error">
-          <AlertCircle />
-          <AlertDescription>{aiRequestErrorText(decide.error, t)}</AlertDescription>
-        </Alert>
-      )}
       <ConfirmDialog
         open={dialog === 'confirm'}
         onOpenChange={(next) => {
@@ -148,6 +143,21 @@ export function InsightActionDecision({
 }
 
 /**
+ * Why a decision was refused. The card shows it, not the action: the refusal
+ * stays when the insight has no action anymore.
+ */
+export function InsightActionError({ error }: { error: unknown }): React.JSX.Element | null {
+  const { t } = useTranslation();
+  if (error == null) return null;
+  return (
+    <Alert variant="destructive" role="alert" data-testid="ai-action-error">
+      <AlertCircle />
+      <AlertDescription>{aiRequestErrorText(error, t)}</AlertDescription>
+    </Alert>
+  );
+}
+
+/**
  * The action an insight carries (a background worker suggestion), inside the
  * insight card: what runs (the localized sentence), its expiry (the insight's
  * one status badge covers the action),
@@ -159,8 +169,11 @@ export function InsightActionDecision({
  */
 export function InsightActionSection({
   insight,
+  decide,
 }: {
   insight: AiInsightView;
+  /** The card's: it shows a refusal. */
+  decide: DecideInsightAction;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -260,11 +273,19 @@ export function InsightActionSection({
         </pre>
       </Collapsible>
 
+      {isActionRunning(insight.status, action) && (
+        // The confirm keeps the action until its result is stored.
+        <p role="status" className="text-muted-foreground" data-testid="ai-insight-action-running">
+          {t('aiInsights.action.running')}
+        </p>
+      )}
+
       <InsightActionDecision
         insightId={insight.id}
         insightStatus={insight.status}
         action={action}
         sentence={sentence}
+        decide={decide}
       />
     </div>
   );

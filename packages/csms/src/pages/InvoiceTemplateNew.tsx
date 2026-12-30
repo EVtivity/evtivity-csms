@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
@@ -33,7 +34,7 @@ export function InvoiceTemplateNew(): React.JSX.Element {
     queryFn: () => api.get<InvoiceTemplateSummary[]>('/v1/invoice-templates'),
   });
 
-  const create = useMutation({
+  const create = useCreateMutation({
     mutationFn: () =>
       api.post<InvoiceTemplateSummary>('/v1/invoice-templates', {
         name: name.trim(),

@@ -28,7 +28,6 @@ vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = {
     useHasPermission: (p: string) => perms.has(p),
-    useHasAllSiteAccess: () => access.allSites,
     useHasCompanyWidePermission: (p: string) => access.allSites && perms.has(p),
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
@@ -97,13 +96,6 @@ afterEach(() => {
 });
 
 describe('SimProvidersSettings', () => {
-  it('reads the settings only with access to every site', () => {
-    access.allSites = false;
-    renderSettings();
-    expect(screen.getByText('settings.sim.allSitesOnly')).toBeTruthy();
-    expect(apiMock.get).not.toHaveBeenCalled();
-  });
-
   it('shows the Hologram, Session History and station signal cards', async () => {
     renderSettings();
     expect(await screen.findByText('settings.sim.hologramTitle')).toBeTruthy();
@@ -118,6 +110,23 @@ describe('SimProvidersSettings', () => {
     );
     expect(screen.getByText('settings.sim.sessionHistoryNote')).toBeTruthy();
     expect(screen.getByText('settings.sim.stationSignalHint')).toBeTruthy();
+  });
+
+  it('says why the tab no longer opens once the access to every site is gone', async () => {
+    renderSettings();
+    await screen.findByText('settings.sim.hologramTitle');
+    apiMock.get.mockRejectedValue(new ApiError(404, { code: 'SETTING_NOT_FOUND' }));
+    client.removeQueries();
+    cleanup();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <SimProvidersSettings />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('common.allSiteAccessRequired')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
   });
 
   it('links to the SIMs page only with sims:read', async () => {

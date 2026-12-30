@@ -49,6 +49,18 @@ export {
   type LcOperatorCa,
   type LcOperatorCaInfo,
 } from './services/pki/lc-operator-ca.js';
+export { generateChargerCa, MAX_ORGANIZATION_LENGTH } from './services/pki/charger-ca.js';
+export {
+  CHARGER_CA_PROBLEMS,
+  checkImportedChargerCa,
+  type ChargerCaProblem,
+  type ImportedChargerCa,
+} from './services/pki/charger-ca-import.js';
+export {
+  acceptHandSignedCertificate,
+  HAND_SIGN_PROBLEMS,
+  type HandSignProblem,
+} from './services/pki/charger-hand-sign.js';
 export {
   csrSubject,
   sendSignedCertificate,

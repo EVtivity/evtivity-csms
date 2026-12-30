@@ -16,16 +16,24 @@ import {
   newCustomInvoiceColumn,
 } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTableColumn } from '@evtivity/lib/invoice-template-document';
-import { layoutInvoiceColumns } from '@evtivity/lib/invoice-table-layout';
+import {
+  INVOICE_TABLE_LAYOUT,
+  INVOICE_TABLE_WIDTH,
+  layoutInvoiceColumns,
+} from '@evtivity/lib/invoice-table-layout';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { plainRichText } from '@evtivity/lib/invoice-rich-text';
 import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
 import { DIN5008_PRESETS, mmToPt } from '@evtivity/lib/invoice-din5008';
-import { billToDetailLines, smallInvoiceApplies } from '../invoice-layout-renderer.js';
+import {
+  billToDetailLines,
+  measureInvoiceTableColumns,
+  smallInvoiceApplies,
+} from '../invoice-layout-renderer.js';
 import { sanitizeLetterheadPdf } from '../invoice-letterhead.js';
 import { pdfContent, pdfObjects, pdfTextRuns, pdfTextStyles } from './helpers/pdf-text.js';
 import type { PdfTextRun } from './helpers/pdf-text.js';
-import { renderTestInvoice } from './helpers/render-invoice.js';
+import { renderTestInvoice, testSnapshot } from './helpers/render-invoice.js';
 import type { TestRenderOptions } from './helpers/render-invoice.js';
 import { cleanLetterhead } from './helpers/letterhead-fixtures.js';
 import { reverseChargeCase } from './fixtures/einvoice-cases.js';
@@ -227,6 +235,12 @@ describe('invoice layout renderer', () => {
     });
     expect(lines).toContain('\u008018,40');
     expect(lines).not.toContain('\u008018.40');
+    // The kWh of the session lines follow the format too.
+    const fleet = await text(goldenCase('fleet-by-driver'), {
+      document: doc({ numberFormat: 'dotComma' }),
+    });
+    expect(fleet.some((l) => /\(\d+,\d{2} kWh\)/.test(l))).toBe(true);
+    expect(fleet.some((l) => /\d\.\d{2} kWh/.test(l))).toBe(false);
   });
 
   it('prints a discount sub-row under a discounted line and the discount totals', async () => {
@@ -356,11 +370,24 @@ describe('line table columns', () => {
     (columns: InvoiceTableColumn[]) =>
     (d: InvoiceTemplateDocument): InvoiceTemplateDocument => ({ ...d, columns });
 
+  const weightBoxes = (document: InvoiceTemplateDocument) =>
+    layoutInvoiceColumns(
+      document.columns,
+      measureInvoiceTableColumns({
+        detail: weights.detail,
+        snapshot: testSnapshot(weights.detail, { settings: GOLDEN_SETTINGS, document }),
+        document,
+        logo: null,
+        hasLetterhead: false,
+      }),
+      INVOICE_TABLE_WIDTH,
+      INVOICE_TABLE_LAYOUT,
+    );
+
   it('splits the width by weight and keeps each column inside its box', async () => {
     const document = weights.document?.(doc()) ?? doc();
     const pdf = await render(weights, () => document);
-    // Every column has a weight, so no measured width enters the layout.
-    const boxes = layoutInvoiceColumns(document.columns, []);
+    const boxes = weightBoxes(document);
     const runs = pdfTextRuns(pdf)[0] ?? [];
     const header = (text: string) => runs.find((r) => r.text === text);
     const gross = boxes[6];
@@ -373,7 +400,7 @@ describe('line table columns', () => {
   it('centers a centered column and right-aligns by default', async () => {
     const document = weights.document?.(doc()) ?? doc();
     const pdf = await render(weights, () => document);
-    const box = layoutInvoiceColumns(document.columns, [])[1];
+    const box = weightBoxes(document)[1];
     const runs = (pdfTextRuns(pdf)[0] ?? []).filter((r) => r.text === '1');
     expect(runs.length).toBe(3);
     const center = MARGIN + (box?.x ?? 0) + (box?.width ?? 0) / 2;
@@ -869,6 +896,25 @@ describe('auto column widths', () => {
     const short = pdfTextRuns(await renderLong('AC'));
     const shortX = short[0]?.find((r) => r.text === 'TARIFF')?.x ?? 0;
     expect(shortX).toBeGreaterThan(headerX[0] ?? 0);
+  });
+
+  it('shares the room without a description, and leaves an earlier invoice as it was issued', async () => {
+    const c = goldenCase('custom-column');
+    const document = doc({
+      columns: [
+        defaultInvoiceColumn('quantity'),
+        defaultInvoiceColumn('net'),
+        { ...newCustomInvoiceColumn(), text: 'A1' },
+      ],
+    });
+    const customX = async (tableLayout: number | null): Promise<number> => {
+      const pdf = await renderTestInvoice(c.detail, { document, tableLayout });
+      return (pdfTextRuns(pdf)[0] ?? []).find((r) => r.text === 'A1')?.x ?? 0;
+    };
+    // The first layout left the last column beside the narrow number columns.
+    expect(await customX(null)).toBeGreaterThan(MARGIN);
+    expect(await customX(null)).toBeLessThan(MARGIN + 150);
+    expect(await customX(INVOICE_TABLE_LAYOUT)).toBeGreaterThan(MARGIN + 250);
   });
 
   it('never wraps a header while the table fits', async () => {

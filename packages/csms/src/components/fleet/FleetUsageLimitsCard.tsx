@@ -9,7 +9,6 @@ import { USAGE_LIMIT_BOUNDS } from '@evtivity/lib/fleet-usage-limits';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogBody,
@@ -30,7 +29,7 @@ import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { parseUsageLimitInput } from '@/components/fleet/FleetCardChargeFields';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 type UsageKind = 'daily_sessions' | 'concurrent_sessions' | 'energy' | 'pool_spend';
@@ -347,8 +346,19 @@ function FleetUsageLimitsDialog({
               const id = `fleet-usage-${key}`;
               const invalid = hasSubmitted && value === 'invalid';
               return (
-                <div key={field} className="grid gap-2">
-                  <Label htmlFor={id}>{t(`fleets.usageLimits.${key}`)}</Label>
+                <FormField
+                  key={field}
+                  id={id}
+                  label={t(`fleets.usageLimits.${key}`)}
+                  help={t(`fleets.usageLimits.${key}Hint`)}
+                  error={
+                    invalid &&
+                    t('fleets.usageLimits.invalidWhole', {
+                      min: formatNumber(bounds.min, 0),
+                      max: formatNumber(bounds.max, 0),
+                    })
+                  }
+                >
                   <Input
                     id={id}
                     type="number"
@@ -360,33 +370,32 @@ function FleetUsageLimitsDialog({
                       setCounts((prev) => ({ ...prev, [field]: e.target.value }));
                       mutation.reset();
                     }}
-                    aria-describedby={`${id}-hint`}
-                    aria-invalid={invalid ? true : undefined}
-                    invalid={invalid}
                   />
-                  {invalid && (
-                    <FieldError>
-                      {t('fleets.usageLimits.invalidWhole', {
-                        min: formatNumber(bounds.min, 0),
-                        max: formatNumber(bounds.max, 0),
-                      })}
-                    </FieldError>
-                  )}
-                  <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-                    {t(`fleets.usageLimits.${key}Hint`)}
-                  </p>
-                </div>
+                </FormField>
               );
             })}
             {parsedSpends.map(({ field, key, bounds, value }) => {
               const id = `fleet-usage-${key}`;
               const invalid = hasSubmitted && value === 'invalid';
               return (
-                <div key={field} className="grid gap-2">
-                  <Label htmlFor={id}>
-                    {t(`fleets.usageLimits.${key}`)}
-                    {currency !== '' ? ` (${currency})` : ''}
-                  </Label>
+                <FormField
+                  key={field}
+                  id={id}
+                  label={
+                    <>
+                      {t(`fleets.usageLimits.${key}`)}
+                      {currency !== '' ? ` (${currency})` : ''}
+                    </>
+                  }
+                  help={t(`fleets.usageLimits.${key}Hint`)}
+                  error={
+                    invalid &&
+                    t('fleets.usageLimits.invalidAmount', {
+                      min: formatCents(bounds.min, currency),
+                      max: formatCents(bounds.max, currency),
+                    })
+                  }
+                >
                   <DecimalInput
                     id={id}
                     value={spends[field]}
@@ -395,22 +404,8 @@ function FleetUsageLimitsDialog({
                       mutation.reset();
                     }}
                     decimalScale={2}
-                    aria-describedby={`${id}-hint`}
-                    aria-invalid={invalid ? true : undefined}
-                    invalid={invalid}
                   />
-                  {invalid && (
-                    <FieldError>
-                      {t('fleets.usageLimits.invalidAmount', {
-                        min: formatCents(bounds.min, currency),
-                        max: formatCents(bounds.max, currency),
-                      })}
-                    </FieldError>
-                  )}
-                  <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-                    {t(`fleets.usageLimits.${key}Hint`)}
-                  </p>
-                </div>
+                </FormField>
               );
             })}
             <FormField

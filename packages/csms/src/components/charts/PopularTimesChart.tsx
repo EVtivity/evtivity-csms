@@ -5,9 +5,11 @@ import { useMemo, useState } from 'react';
 import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '@/lib/formatting';
+import { formatNumber, formatNumberUpTo, uiLocale } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
+import { CHART_COLORS, getGridColor, valueAxis } from '@/lib/chart-theme';
+import { hourOfDayLabel } from '@evtivity/lib/calendar-date';
+import { getZonedComponents } from '@evtivity/lib/time-window';
 import { Users } from 'lucide-react';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ChartCard } from '@/components/charts/ChartCard';
@@ -21,17 +23,12 @@ interface PopularTimesData {
 interface PopularTimesChartProps {
   data: PopularTimesData[];
   weeks?: number;
+  /** The time zone the days and hours of `data` count in: the site's. */
+  timezone: string;
 }
 
 const DOW_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
-
-function formatHour(hour: number): string {
-  if (hour === 0) return '12a';
-  if (hour < 12) return `${String(hour)}a`;
-  if (hour === 12) return '12p';
-  return `${String(hour - 12)}p`;
-}
 
 function getBusynessKey(ratio: number): string {
   if (ratio <= 0.25) return 'charts.usuallyNotBusy';
@@ -40,12 +37,16 @@ function getBusynessKey(ratio: number): string {
   return 'charts.usuallyVeryBusy';
 }
 
-export function PopularTimesChart({ data, weeks = 4 }: PopularTimesChartProps): React.JSX.Element {
+export function PopularTimesChart({
+  data,
+  weeks = 4,
+  timezone,
+}: PopularTimesChartProps): React.JSX.Element {
   const { t } = useTranslation();
+  const locale = uiLocale();
   const isDark = useAuth((s) => s.theme) === 'dark';
-  const today = new Date().getDay();
+  const { dayOfWeek: today, hour: currentHour } = getZonedComponents(new Date(), timezone);
   const [selectedDow, setSelectedDow] = useState(today);
-  const currentHour = new Date().getHours();
 
   const dayData = HOURS.map((hour) => {
     const entry = data.find((d) => d.dow === selectedDow && d.hour === hour);
@@ -88,7 +89,7 @@ export function PopularTimesChart({ data, weeks = 4 }: PopularTimesChartProps): 
       legend: { show: false },
       dataLabels: { enabled: false },
       xaxis: {
-        categories: HOURS.map(formatHour),
+        categories: HOURS.map((hour) => hourOfDayLabel(hour, locale)),
         labels: {
           style: { fontSize: '11px' },
           rotate: 0,
@@ -98,14 +99,14 @@ export function PopularTimesChart({ data, weeks = 4 }: PopularTimesChartProps): 
         axisTicks: { show: false },
       },
       yaxis: {
-        max: Math.ceil(maxForDay * 1.1) || 1,
+        ...valueAxis([maxForDay]),
         labels: {
           formatter: (val: number) => formatNumber(val, 0),
         },
       },
       tooltip: {
         y: {
-          formatter: (val: number) => `${String(val)} ${t('charts.avgSessions')}`,
+          formatter: (val: number) => `${formatNumberUpTo(val, 1)} ${t('charts.avgSessions')}`,
         },
       },
       colors: barColors,
@@ -125,7 +126,7 @@ export function PopularTimesChart({ data, weeks = 4 }: PopularTimesChartProps): 
         },
       ],
     }),
-    [isDark, barColors, maxForDay, t],
+    [isDark, barColors, maxForDay, locale, t],
   );
 
   const series = useMemo(() => [{ name: t('charts.avgSessions'), data: dayData }], [t, dayData]);
@@ -149,7 +150,7 @@ export function PopularTimesChart({ data, weeks = 4 }: PopularTimesChartProps): 
           {busynessRatio != null && (
             <div className="flex items-center gap-1.5 text-sm">
               <Users className="h-4 w-4 text-muted-foreground" />
-              <span className="font-medium">{formatHour(currentHour).toUpperCase()}:</span>
+              <span className="font-medium">{hourOfDayLabel(currentHour, locale)}:</span>
               <span className="text-muted-foreground">
                 {t(getBusynessKey(busynessRatio) as never)}
               </span>

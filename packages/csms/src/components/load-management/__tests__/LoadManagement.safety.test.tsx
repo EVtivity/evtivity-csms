@@ -97,7 +97,7 @@ describe('LoadManagement electrical safety notice', () => {
     });
     renderTab();
 
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     expect(screen.queryByTestId(NOTICE)).toBeNull();
   });
 
@@ -105,7 +105,7 @@ describe('LoadManagement electrical safety notice', () => {
     apiMock.get.mockResolvedValue({ config: null, hierarchy: [], stations: [] });
     renderTab();
 
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     expect(screen.queryByTestId(NOTICE)).toBeNull();
     fireEvent.click(screen.getByLabelText('loadManagement.enableLoadManagement'));
     expect(screen.getByTestId(NOTICE)).toBeTruthy();

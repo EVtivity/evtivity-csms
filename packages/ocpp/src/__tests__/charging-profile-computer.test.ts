@@ -11,7 +11,6 @@ const fleetMock = vi.hoisted(() => ({
   isIso15118Enabled: vi.fn(() => Promise.resolve(true)),
   markSitePlanStale: vi.fn(() => Promise.resolve(true)),
   markLoadManagementStale: vi.fn(() => Promise.resolve(true)),
-  requestLoadManagementRecompute: vi.fn(() => Promise.resolve()),
   applyStationLimitEvent: vi.fn((): Promise<boolean> => Promise.resolve(true)),
 }));
 
@@ -21,7 +20,6 @@ vi.mock('@evtivity/database', async (importOriginal) => ({
   isIso15118Enabled: fleetMock.isIso15118Enabled,
   markSitePlanStale: fleetMock.markSitePlanStale,
   markLoadManagementStale: fleetMock.markLoadManagementStale,
-  requestLoadManagementRecompute: fleetMock.requestLoadManagementRecompute,
   applyStationLimitEvent: fleetMock.applyStationLimitEvent,
   operatorStationSql: (await importOriginal<typeof import('@evtivity/database')>())
     .operatorStationSql,
@@ -73,6 +71,9 @@ function createSqlMock(...results: unknown[][]): unknown {
 }
 
 const NOW = new Date('2026-10-13T10:00:00.000Z');
+const siteRows = {
+  requestRecompute: vi.fn((_stationOcppId: string, _trigger: string) => undefined),
+};
 
 function sentCommand(pubsub: PubSubClient): Record<string, unknown> {
   const call = vi.mocked(pubsub.publish).mock.calls.find((c) => c[0] === 'ocpp_commands');
@@ -169,6 +170,7 @@ describe('computeAndSendChargingProfile', () => {
         },
         maxScheduleTuples: 3,
       },
+      siteRows,
       NOW,
     );
 
@@ -205,7 +207,7 @@ describe('computeAndSendChargingProfile', () => {
   it('sends a load-managed station on any method no TxProfile and asks for a recompute', async () => {
     for (const loadLimitMethod of ['station_max', 'evse_defaults_l1', 'evse_defaults_l0']) {
       vi.mocked(pubsub.publish).mockClear();
-      fleetMock.requestLoadManagementRecompute.mockClear();
+      siteRows.requestRecompute.mockClear();
       capMock.sessionProfileCap.mockResolvedValueOnce({
         capKw: 7,
         perEvse: true,
@@ -226,6 +228,7 @@ describe('computeAndSendChargingProfile', () => {
           },
           maxScheduleTuples: 3,
         },
+        siteRows,
         NOW,
       );
       const published = (pubsub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -233,11 +236,7 @@ describe('computeAndSendChargingProfile', () => {
       );
       expect(published, loadLimitMethod).toHaveLength(0);
       expect(fleetMock.applyStationLimitEvent).not.toHaveBeenCalled();
-      expect(fleetMock.requestLoadManagementRecompute).toHaveBeenCalledWith(
-        sql,
-        { stationOcppId: 'CS-1' },
-        'iso15118_needs',
-      );
+      expect(siteRows.requestRecompute).toHaveBeenCalledWith('CS-1', 'iso15118_needs');
     }
   });
 
@@ -255,11 +254,12 @@ describe('computeAndSendChargingProfile', () => {
         chargingNeeds: { requestedEnergyTransfer: 'AC_single_phase' },
         maxScheduleTuples: 3,
       },
+      siteRows,
       NOW,
     );
     expect(vi.mocked(pubsub.publish)).not.toHaveBeenCalled();
     expect(fleetMock.applyStationLimitEvent).not.toHaveBeenCalled();
-    expect(fleetMock.requestLoadManagementRecompute).not.toHaveBeenCalled();
+    expect(siteRows.requestRecompute).not.toHaveBeenCalled();
   });
 
   it('never allows more than the EVSE limit or the tariff limit of the session', async () => {
@@ -275,6 +275,7 @@ describe('computeAndSendChargingProfile', () => {
         transactionId: 'tx-1',
         chargingNeeds: { requestedEnergyTransfer: 'AC_three_phase' },
       },
+      siteRows,
       NOW,
     );
     expect(capMock.capKwMock).toHaveBeenCalledWith('sta_1', 'tx-1');
@@ -299,6 +300,7 @@ describe('computeAndSendChargingProfile', () => {
         transactionId: 'tx-1',
         chargingNeeds: { requestedEnergyTransfer: 'AC_three_phase' },
       },
+      siteRows,
       NOW,
     );
     const payload = sentCommand(pubsub).payload as {
@@ -326,6 +328,7 @@ describe('computeAndSendChargingProfile', () => {
         },
         maxScheduleTuples: 1,
       },
+      siteRows,
       NOW,
     );
     const payload = sentCommand(pubsub).payload as {
@@ -359,6 +362,7 @@ describe('computeAndSendChargingProfile', () => {
         transactionId: 'tx-1',
         chargingNeeds: { requestedEnergyTransfer: 'AC_single_phase' },
       },
+      siteRows,
       NOW,
     );
     const profile = (sentCommand(pubsub).payload as Record<string, unknown>).chargingProfile as {
@@ -442,7 +446,7 @@ describe('a session the depot plan charges', () => {
 
   it('sends no profile and marks the site plan stale at a Departure Aware site', async () => {
     const sql = createSqlMock([{ site_id: 'sit_depot' }]);
-    await computeAndSendChargingProfile(sql as never, pubsub, input, NOW);
+    await computeAndSendChargingProfile(sql as never, pubsub, input, siteRows, NOW);
     expect(pubsub.publish).not.toHaveBeenCalled();
     expect(fleetMock.markSitePlanStale).toHaveBeenCalledWith(
       'sit_depot',
@@ -461,7 +465,7 @@ describe('a session the depot plan charges', () => {
 
   it('computes the profile as before for an unplanned session or another strategy', async () => {
     const sql = createSqlMock([], [{ max_power_kw: 22 }], []);
-    await computeAndSendChargingProfile(sql as never, pubsub, input, NOW);
+    await computeAndSendChargingProfile(sql as never, pubsub, input, siteRows, NOW);
     expect(fleetMock.markSitePlanStale).not.toHaveBeenCalled();
     expect(sentCommand(pubsub).action).toBe('SetChargingProfile');
   });

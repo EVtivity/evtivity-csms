@@ -253,7 +253,7 @@ const createBody = z.object({
 const writeRequestId = z
   .guid()
   .describe(
-    'Client id of this request: a repeat with the same id returns the payment as it is (200) and records nothing; an id used for another payment or action is 400 VALIDATION_ERROR',
+    'Client id of this request: a repeat with the same id returns the payment as it is (200) and records nothing; an id used for another payment or action is 400 VALIDATION_ERROR, with other values 409 PAYMENT_REQUEST_ID_REUSED',
   );
 
 const allocateBody = z.object({
@@ -634,6 +634,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           409: errorWith('The allocation cannot be made', [
             ...LEDGER_409,
             ERROR_CODES.PROVIDER_PAYMENT_LOCKED,
+            ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
           ]),
         },
       },
@@ -670,6 +671,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           409: errorWith('The allocation was already released', [
             ERROR_CODES.PAYMENT_ALLOCATION_ALREADY_RELEASED,
             ERROR_CODES.PROVIDER_PAYMENT_LOCKED,
+            ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
           ]),
         },
       },
@@ -705,6 +707,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           409: errorWith('The payment was already reversed, or a provider captured it', [
             ERROR_CODES.PAYMENT_ALREADY_REVERSED,
             ERROR_CODES.PROVIDER_PAYMENT_LOCKED,
+            ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
           ]),
         },
       },
@@ -739,6 +742,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
             ERROR_CODES.PAYMENT_REFUND_EXCEEDS_REMAINDER,
             ERROR_CODES.PAYMENT_ALREADY_REVERSED,
             ERROR_CODES.PROVIDER_PAYMENT_LOCKED,
+            ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
           ]),
         },
       },

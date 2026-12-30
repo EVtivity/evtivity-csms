@@ -6,19 +6,19 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
+} from '@/lib/chart-theme';
+import { countText } from '@/lib/count-text';
 import { formatNumber } from '@/lib/formatting';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartBody, type QueryState } from './ChartBody';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 import { ChartCard } from '@/components/charts/ChartCard';
-
-const ROW_HEIGHT_PX = 36;
-const AXIS_HEIGHT_PX = 80;
-
-/** Grows with the number of types so every bar keeps a readable row. */
-export function connectorChartHeight(typeCount: number): number {
-  return Math.max(CHART_HEIGHT, typeCount * ROW_HEIGHT_PX + AXIS_HEIGHT_PX);
-}
 
 export interface EvsesByConnectorTypePoint {
   connectorType: string;
@@ -66,6 +66,7 @@ export function EvsesByConnectorTypeChart({
       plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '60%' } },
       xaxis: {
         type: 'category',
+        ...valueAxis(data.map((d) => d.evseCount)),
         categories: labels,
         title: { text: t('dashboard.chartEvses') },
         labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
@@ -82,12 +83,21 @@ export function EvsesByConnectorTypeChart({
         y: {
           formatter: (val: number, opts?: { dataPointIndex?: number }) =>
             t('dashboard.connectorTypeTooltip', {
-              evses: formatNumber(val, 0),
-              connectors: formatNumber(data[opts?.dataPointIndex ?? -1]?.connectorCount ?? 0, 0),
+              evses: countText(t, 'evses', val),
+              connectors: countText(
+                t,
+                'connectors',
+                data[opts?.dataPointIndex ?? -1]?.connectorCount ?? 0,
+              ),
             }),
         },
       },
       colors: [CHART_COLORS.secondary],
+      responsive: barRowsResponsive(
+        data.length,
+        data.map((d) => d.evseCount),
+        { rowHeight: 36 },
+      ),
     }),
     [isDark, labels, data, t, i18n.language],
   );
@@ -105,7 +115,7 @@ export function EvsesByConnectorTypeChart({
           options={options}
           series={series}
           type="bar"
-          height={connectorChartHeight(data.length)}
+          height={barRowsHeight(data.length, 36)}
         />
       </ChartBody>
     </ChartCard>

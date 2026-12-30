@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LETTERHEAD_REMOVED_KINDS } from '@evtivity/lib/invoice-template-document';
+import type { LetterheadRemovedKind } from '@evtivity/lib/invoice-template-document';
 import { LETTERHEAD_MAX_BYTES } from '@evtivity/lib/upload-limits';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream } from '@cantoo/pdf-lib';
 import type { PDFObject } from '@cantoo/pdf-lib';
@@ -69,7 +71,7 @@ export type LetterheadRejection =
   | 'active_content';
 
 export type LetterheadResult =
-  | { ok: true; pdf: Buffer }
+  | { ok: true; pdf: Buffer; removed: LetterheadRemovedKind[] }
   | { ok: false; reason: LetterheadRejection };
 
 const ALLOWED_FILTERS = [PDFName.of('FlateDecode'), PDFName.of('DCTDecode')];
@@ -98,10 +100,11 @@ export function loadedStreamsFit(doc: PDFDocument): boolean {
   for (let object = pending.pop(); object != null; object = pending.pop()) {
     if (seen.has(object)) continue;
     seen.add(object);
-    if (object instanceof PDFArray) pending.push(...object.asArray());
-    else if (object instanceof PDFDict) pending.push(...object.values());
+    // One at a time: a spread of more than about 120,000 entries throws RangeError.
+    if (object instanceof PDFArray) for (const item of object.asArray()) pending.push(item);
+    else if (object instanceof PDFDict) for (const value of object.values()) pending.push(value);
     else if (object instanceof PDFRawStream) {
-      pending.push(...object.dict.values());
+      for (const value of object.dict.values()) pending.push(value);
       const filter = allowedFilter(object.dict);
       if (filter == null) return false;
       if (filter !== 'flate') continue;
@@ -128,11 +131,119 @@ export function hasActiveContent(pdf: Buffer): boolean {
   return FORBIDDEN_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/** The kind of one PDF action, or null for a jump inside the document, which a page never shows. */
+function actionKind(action: PDFObject | undefined): LetterheadRemovedKind | null {
+  if (!(action instanceof PDFDict)) return null;
+  switch (action.lookup(PDFName.of('S'))) {
+    case undefined:
+    case PDFName.of('GoTo'):
+      return null;
+    case PDFName.of('URI'):
+    case PDFName.of('GoToR'):
+    case PDFName.of('GoToE'):
+    case PDFName.of('Named'):
+      return 'links';
+    case PDFName.of('SubmitForm'):
+    case PDFName.of('ResetForm'):
+    case PDFName.of('ImportData'):
+      return 'forms';
+    default:
+      return 'scripts';
+  }
+}
+
+/** Annotations and actions looked at to name what the clean copy loses; the copy never has them. */
+const REMOVED_SCAN_LIMIT = 100_000;
+
+/**
+ * What the clean copy loses of a document, each kind once. Every dictionary is read once however
+ * often the file names it, and at most `REMOVED_SCAN_LIMIT` entries in all, so a crafted file
+ * cannot hold the process. Past the limit a kind may go unnamed: the copy is clean either way.
+ */
+class RemovedScan {
+  readonly kinds = new Set<LetterheadRemovedKind>();
+  private readonly seen = new Set<PDFDict>();
+  private left = REMOVED_SCAN_LIMIT;
+
+  /** Counts one entry; false once the limit is reached. */
+  private take(): boolean {
+    this.left -= 1;
+    return this.left >= 0;
+  }
+
+  /** The actions of an `AA` dictionary, or of an owner's `A` or `OpenAction` entry. */
+  private actions(owner: PDFDict, key: 'A' | 'OpenAction' | 'AA'): void {
+    const value = owner.lookup(PDFName.of(key));
+    if (!(value instanceof PDFDict) || this.seen.has(value)) return;
+    this.seen.add(value);
+    if (key !== 'AA') {
+      this.action(value);
+      return;
+    }
+    for (const event of value.keys()) {
+      if (!this.take()) return;
+      this.action(value.lookup(event));
+    }
+  }
+
+  private action(action: PDFObject | undefined): void {
+    const kind = actionKind(action);
+    if (kind != null) this.kinds.add(kind);
+  }
+
+  /** Its form, scripts and attached files. */
+  catalog(catalog: PDFDict): void {
+    this.actions(catalog, 'OpenAction');
+    this.actions(catalog, 'AA');
+    const form = catalog.lookup(PDFName.of('AcroForm'));
+    if (form instanceof PDFDict && (hasItems(form, 'Fields') || form.has(PDFName.of('XFA')))) {
+      this.kinds.add('forms');
+    }
+    if (hasNames(catalog, 'JavaScript')) this.kinds.add('scripts');
+    if (hasNames(catalog, 'EmbeddedFiles') || hasItems(catalog, 'AF')) {
+      this.kinds.add('attachments');
+    }
+  }
+
+  /** The links, form fields, files and other annotations of one page. */
+  page(page: PDFDict): void {
+    this.actions(page, 'AA');
+    const annotations = page.lookup(PDFName.of('Annots'));
+    if (!(annotations instanceof PDFArray)) return;
+    for (let i = 0; i < annotations.size() && this.take(); i++) {
+      const annotation = annotations.lookup(i);
+      if (!(annotation instanceof PDFDict) || this.seen.has(annotation)) continue;
+      this.seen.add(annotation);
+      this.actions(annotation, 'A');
+      this.actions(annotation, 'AA');
+      const subtype = annotation.lookup(PDFName.of('Subtype'));
+      if (subtype === PDFName.of('Link')) this.kinds.add('links');
+      else if (subtype === PDFName.of('Widget')) this.kinds.add('forms');
+      else if (subtype === PDFName.of('FileAttachment')) this.kinds.add('attachments');
+      // The window of a note: the note itself counts.
+      else if (subtype !== PDFName.of('Popup')) this.kinds.add('annotations');
+    }
+  }
+}
+
+/** A name tree of the catalog's `Names` with at least one entry. */
+function hasNames(catalog: PDFDict, key: 'JavaScript' | 'EmbeddedFiles'): boolean {
+  const names = catalog.lookup(PDFName.of('Names'));
+  const tree = names instanceof PDFDict ? names.lookup(PDFName.of(key)) : undefined;
+  return tree instanceof PDFDict && ['Names', 'Kids'].some((part) => hasItems(tree, part));
+}
+
+function hasItems(dict: PDFDict, key: string): boolean {
+  const list = dict.lookup(PDFName.of(key));
+  return list instanceof PDFArray && list.size() > 0;
+}
+
 /**
  * Checks an uploaded letterhead (1 or 2 A4 pages, at most 2 MB) and returns
  * one clean PDF with the same page drawings: the catalog and page keys that
  * carry actions, forms, links, outlines and embedded files are removed, every
  * page is redrawn into a new document, and the result is scanned again.
+ * `removed` names what the file held of them, each kind once.
  */
 export async function sanitizeLetterheadPdf(bytes: Buffer): Promise<LetterheadResult> {
   if (bytes.length > LETTERHEAD_MAX_BYTES) return { ok: false, reason: 'too_large' };
@@ -150,6 +261,8 @@ export async function sanitizeLetterheadPdf(bytes: Buffer): Promise<LetterheadRe
   }
   if (src.isEncrypted) return { ok: false, reason: 'encrypted' };
   if (!loadedStreamsFit(src)) return { ok: false, reason: 'unreadable' };
+  const removed = new RemovedScan();
+  removed.catalog(src.catalog);
   for (const key of ['AcroForm', 'OpenAction', 'Names', 'AA', 'Outlines', 'URI']) {
     src.catalog.delete(PDFName.of(key));
   }
@@ -162,6 +275,7 @@ export async function sanitizeLetterheadPdf(bytes: Buffer): Promise<LetterheadRe
     if (Math.abs(width - A4.width) > A4_TOLERANCE || Math.abs(height - A4.height) > A4_TOLERANCE) {
       return { ok: false, reason: 'not_a4' };
     }
+    removed.page(page.node);
     for (const key of ['Annots', 'AA']) page.node.delete(PDFName.of(key));
   }
   const clean = await PDFDocument.create({ updateMetadata: false });
@@ -172,7 +286,11 @@ export async function sanitizeLetterheadPdf(bytes: Buffer): Promise<LetterheadRe
   }
   const out = Buffer.from(await clean.save({ useObjectStreams: false }));
   if (hasActiveContent(out)) return { ok: false, reason: 'active_content' };
-  return { ok: true, pdf: out };
+  return {
+    ok: true,
+    pdf: out,
+    removed: LETTERHEAD_REMOVED_KINDS.filter((kind) => removed.kinds.has(kind)),
+  };
 }
 
 /**

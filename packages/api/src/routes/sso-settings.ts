@@ -34,7 +34,7 @@ import {
   sessionProofErrorFields,
 } from '../lib/session-proof.js';
 import { isEmailDomain, isSsoEntryPoint, ssoValueIsChecked } from '@evtivity/lib/sso-settings';
-import { readSsoCertificate } from '../lib/sso-certificate.js';
+import { readSsoCertificate, ssoCertificateText } from '../lib/sso-certificate.js';
 import { sendSecurityNotice } from '../lib/security-notice.js';
 
 // SSO decides who signs in as which operator: company-wide, so a
@@ -405,6 +405,7 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
             await reply.status(403).send({
               error: 'The default role must not grant more than your own permissions',
               code: 'PERMISSIONS_EXCEED_OWN',
+              details: { role: role.name },
             });
             return null;
           }
@@ -437,7 +438,7 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
 
         if (certChanged && sent.cert !== undefined) {
           try {
-            const encrypted = encryptString(sent.cert, getEncryptionKey());
+            const encrypted = encryptString(ssoCertificateText(sent.cert), getEncryptionKey());
             written.push({ key: 'sso.certEnc', value: encrypted });
           } catch (err) {
             request.log.error(

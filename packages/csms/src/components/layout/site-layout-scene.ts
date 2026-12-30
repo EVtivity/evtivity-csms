@@ -74,6 +74,7 @@ import { installDesigned } from './site-layout-scene-designed';
 import { designerSceneApi } from './designer/scene-api';
 import { installMerge } from './site-layout-scene-merge';
 import { installStations } from './site-layout-scene-stations';
+import { createPageScroll } from './site-layout-page-scroll';
 import { installRebuild } from './site-layout-scene-rebuild';
 import { createDaylight } from './site-layout-daylight';
 import { evsePlateLights, installEvsePlates } from './site-layout-scene-evse-plates';
@@ -152,6 +153,7 @@ export function createSiteScene(
   // Panning moves along the ground, like a map, so the view never lifts off the site.
   controls.screenSpacePanning = false;
   controls.maxDistance = 400;
+  const pageScroll = createPageScroll(controls, renderer.domElement);
   const fog = new THREE.Fog(0xffffff, 100, 400);
   scn.fog = fog;
   scene.fog = fog;
@@ -630,6 +632,7 @@ export function createSiteScene(
     setFreeArea: scn.setFreeArea,
     setPlanView: scn.setPlanView,
     setLeftDrag: scn.setLeftDrag,
+    setPageScroll: pageScroll.set,
     orbitAngles() {
       const sph = new THREE.Spherical().setFromVector3(
         new THREE.Vector3().subVectors(camera.position, controls.target),
@@ -703,6 +706,7 @@ export function createSiteScene(
       for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave'] as const) {
         scn.canvas.removeEventListener(type, onCanvasPointer);
       }
+      pageScroll.dispose();
       controls.dispose();
       scn.disposeBuild();
       for (const kit of scn.carKits.values()) for (const g of kit.geometries) g.dispose();

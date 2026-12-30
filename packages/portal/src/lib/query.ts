@@ -1,9 +1,14 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { type Query, QueryCache, QueryClient } from '@tanstack/react-query';
+import { notifyManager, type Query, QueryCache, QueryClient } from '@tanstack/react-query';
 import { keepLoadErrors } from './keep-load-error';
 import { ApiError } from './api';
+
+// The library tells the page through a timer that a write has started, and the browser hands a
+// waiting second click over before the timer: the button was not off yet and the write went out
+// twice (double-press.test.tsx). A microtask runs before any other click.
+notifyManager.setScheduler(queueMicrotask);
 
 /**
  * A refresh that fails keeps what the page shows. Not when the server says that the record is gone

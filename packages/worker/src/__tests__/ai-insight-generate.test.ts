@@ -291,6 +291,8 @@ describe('insight generation', () => {
       scope: SCOPE,
     });
     expect(adapter.calls).toHaveLength(0);
+    // No cooldown starts: the subject can be analyzed as soon as there is budget again.
+    expect(svc.claimInsightCooldown).not.toHaveBeenCalled();
   });
 
   it('a provider out of credit or quota skips with provider_paused and makes no provider request', async () => {
@@ -1081,9 +1083,46 @@ describe('TC-AI-IN-33 insight translation job', () => {
       expect(recordUsage).toHaveBeenCalledWith(
         expect.objectContaining({ surface: 'insight_translation', insightId: 'ain_1' }),
       );
-      expect(svc.storeInsightTranslation).toHaveBeenCalledWith('ain_1', lang, translated);
+      expect(svc.storeInsightTranslation).toHaveBeenCalledWith('ain_1', lang, translated, null);
     });
   }
+
+  describe('with notes on the suggested steps', () => {
+    const NOTE = 'Look for ice in the socket.';
+    const withNotes = () =>
+      svc.getInsightRow.mockResolvedValue(
+        row({
+          fixes: [{ code: 'contact_station_vendor' }, { code: 'inspect_connector', note: NOTE }],
+        }),
+      );
+    const stored = () => vi.mocked(svc.storeInsightTranslation).mock.calls[0];
+
+    it('TC-AI-IN-33 sends the notes along and stores each at its step', async () => {
+      withNotes();
+      const { d, adapter } = deps([
+        { events: answer(JSON.stringify({ summary: 'Kurz', notes: ['Auf Eis prüfen.'] })) },
+      ]);
+      expect(await translateInsight('ain_1', 'de', d, log)).toBe('translated');
+      const user = adapter.calls[0]?.messages[0]?.parts[0];
+      expect(user?.type === 'text' ? user.text : '').toContain(NOTE);
+      expect(adapter.calls[0]?.system[0]?.text).toContain('"notes"');
+      expect(stored()).toEqual(['ain_1', 'de', 'Kurz', [null, 'Auf Eis prüfen.']]);
+    });
+
+    it('TC-AI-IN-33 leaves the notes as written when their number does not match', async () => {
+      withNotes();
+      const { d } = deps([{ events: answer(JSON.stringify({ summary: 'Kurz', notes: [] })) }]);
+      expect(await translateInsight('ain_1', 'de', d, log)).toBe('translated');
+      expect(stored()).toEqual(['ain_1', 'de', 'Kurz', null]);
+    });
+
+    it('TC-AI-IN-33 an answer that is no JSON is stored unavailable', async () => {
+      withNotes();
+      const { d } = deps([{ events: answer('Kurz') }]);
+      expect(await translateInsight('ain_1', 'de', d, log)).toBe('unavailable');
+      expect(stored()).toEqual(['ain_1', 'de', null]);
+    });
+  });
 
   it('TC-AI-IN-33 a translation over the cap is stored cut to INSIGHT_TRANSLATION_MAX_LENGTH', async () => {
     const long = 'Die Station hat die Verbindung verloren. '.repeat(40);

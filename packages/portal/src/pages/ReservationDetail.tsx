@@ -4,6 +4,7 @@
 import { driverTone, isOpenReservation } from '@evtivity/lib/record-status';
 import { Info } from 'lucide-react';
 import type { ReservationCancelCause } from '@evtivity/lib/reservation-cancel-cause';
+import { DetailLoadError } from '@/components/DetailLoadError';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { PageHeader } from '@/components/PageHeader';
 import { Link, useParams } from 'react-router';
@@ -15,7 +16,6 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LinkCard } from '@/components/ui/link-card';
 import { Badge } from '@/components/ui/badge';
-import { ErrorCard } from '@/components/ui/error-card';
 import { api } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { useReservationCancel } from '@/hooks/use-reservation-cancel';
@@ -32,6 +32,7 @@ import {
 import { useDriverTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
 interface ReservationDetailData {
   id: string;
@@ -68,7 +69,12 @@ export function ReservationDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const timezone = useDriverTimezone();
 
-  const { data: reservation, isLoading } = useQuery({
+  const {
+    data: reservation,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-reservation', id],
     queryFn: () => api.get<ReservationDetailData>(`/v1/portal/reservations/${id ?? ''}`),
     enabled: id != null,
@@ -83,7 +89,14 @@ export function ReservationDetail(): React.JSX.Element {
   }
 
   if (reservation == null) {
-    return <ErrorCard message={t('reservationDetail.notFound')} />;
+    return (
+      <DetailLoadError
+        title={t('reservationDetail.title')}
+        fallbackTo="/reservations"
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const address = [reservation.siteAddress, reservation.siteCity, reservation.siteState]
@@ -102,6 +115,7 @@ export function ReservationDetail(): React.JSX.Element {
       <PageHeader
         title={t('reservationDetail.title')}
         subtitle={<CopyableId id={reservation.id} />}
+        fallbackTo="/reservations"
       >
         <Badge variant={driverTone('reservation', reservation.status)}>
           {t(`reservations.${reservation.status}`)}
@@ -129,7 +143,7 @@ export function ReservationDetail(): React.JSX.Element {
           {address.length > 0 && <p className="text-xs text-muted-foreground">{address}</p>}
           {reservation.evseId != null && (
             <p className="text-xs text-muted-foreground">
-              {t('reservations.connector')}: {reservation.evseId}
+              {t('sessions.evseNumber', { id: reservation.evseId })}
             </p>
           )}
         </CardContent>
@@ -141,11 +155,9 @@ export function ReservationDetail(): React.JSX.Element {
         </CardHeader>
         <CardContent>
           <DescriptionList>
-            {reservation.startsAt != null && (
-              <DescriptionItem label={t('reservations.startsAt')}>
-                {formatDate(reservation.startsAt, pageTimezone)}
-              </DescriptionItem>
-            )}
+            <DescriptionItem label={t('reservations.startsAt')}>
+              {formatDate(reservationStart(reservation), pageTimezone)}
+            </DescriptionItem>
             <DescriptionItem label={t('reservations.expiresAt')}>
               {formatDate(reservation.expiresAt, pageTimezone)}
             </DescriptionItem>

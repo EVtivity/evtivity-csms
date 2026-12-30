@@ -17,5 +17,6 @@ export const receivedPaymentListSort = defineListSort(
   {
     tieBreaker: receivedPayments.id,
     defaultOrder: [desc(receivedPayments.receivedAt), desc(receivedPayments.id)],
+    worded: ['method'],
   },
 );

@@ -10,7 +10,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
-import { downloadApiFile } from '@/lib/csv-download';
+import { apiFileName, downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatFileSize } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -45,6 +45,8 @@ const REPORT_SORT_KEYS = [
   'createdAt',
 ] as const;
 
+const REPORT_STATUSES = ['pending', 'generating', 'completed', 'failed'] as const;
+
 interface Report {
   id: string;
   name: string;
@@ -66,7 +68,14 @@ export function GeneratedReportsTab(): React.JSX.Element {
   const [typeFilter, setTypeFilter] = useState('');
   const { all: reportTypes } = useReportTypes();
 
-  const listSort = useListSort(REPORT_SORT_KEYS);
+  const listSort = useListSort(REPORT_SORT_KEYS, {
+    reportType: Object.fromEntries(
+      reportTypes.map(({ type }) => [type, t(`reports.types.${type}`, type)]),
+    ),
+    status: Object.fromEntries(
+      REPORT_STATUSES.map((status) => [status, t(`reports.statuses.${status}`, status)]),
+    ),
+  });
   const extraParams = useMemo(
     () => ({ ...(typeFilter ? { reportType: typeFilter } : {}), ...listSort.params }),
     [typeFilter, listSort.params],
@@ -159,11 +168,9 @@ export function GeneratedReportsTab(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={7}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={7}>
@@ -194,7 +201,9 @@ export function GeneratedReportsTab(): React.JSX.Element {
                           size="sm"
                           onClick={() => {
                             // A download is listed in the page's History.
-                            downloadApiFile(`/v1/reports/${report.id}/download`, report.name)
+                            downloadApiFile(`/v1/reports/${report.id}/download`, (headers) =>
+                              apiFileName(headers, report.name),
+                            )
                               .catch((err: unknown) => {
                                 toast({ title: getErrorMessage(err, t), variant: 'destructive' });
                               })
@@ -240,7 +249,7 @@ export function GeneratedReportsTab(): React.JSX.Element {
             if (!open) setDeleteId(null);
           }}
           title={t('reports.deleteReport')}
-          description={t('reports.reportDeleted')}
+          description={t('reports.confirmDeleteReport')}
           confirmLabel={t('common.delete')}
           confirmIcon={<Trash2 className="h-4 w-4" />}
           onConfirm={() => {

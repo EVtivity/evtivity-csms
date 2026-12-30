@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { LetterheadRemovedKind } from '@evtivity/lib/invoice-template-document';
 import { LETTERHEAD_MAX_BYTES } from '@evtivity/lib/upload-limits';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -45,7 +46,8 @@ function refusalReason(err: unknown): Reason | null {
 
 /**
  * The template letterhead: one PDF of one or two A4 pages, uploaded into
- * quarantine, checked and cleaned by the server, then named in the next save.
+ * quarantine, checked and cleaned by the server, then named in the next save. A note says
+ * what the cleaning took out of the file.
  */
 export function LetterheadField({
   letterheadSha256,
@@ -56,16 +58,19 @@ export function LetterheadField({
   const input = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<LetterheadRemovedKind[]>([]);
   const [noStorage, setNoStorage] = useState(false);
+
+  const refusedText = (reason: Reason): string =>
+    t('invoiceTemplates.letterheadRefused', {
+      reason: t(`invoiceTemplates.letterheadReasons.${reason}`),
+    });
 
   async function upload(file: File): Promise<void> {
     setError(null);
+    setRemoved([]);
     if (file.size > LETTERHEAD_MAX_BYTES) {
-      setError(
-        t('invoiceTemplates.letterheadRefused', {
-          reason: t('invoiceTemplates.letterheadReasons.too_large'),
-        }),
-      );
+      setError(refusedText('too_large'));
       return;
     }
     setPending(true);
@@ -75,13 +80,17 @@ export function LetterheadField({
         { contentType: 'application/pdf', fileSize: file.size },
       );
       const sent = await sendStorageUpload(ticket, file);
-      if (!sent.ok) throw new Error(t('invoiceTemplates.letterheadReasons.not_uploaded'));
-      const stored = await api.post<{ sha256: string }>(
+      if (!sent.ok) {
+        setError(refusedText('not_uploaded'));
+        return;
+      }
+      const stored = await api.post<{ sha256: string; removed: LetterheadRemovedKind[] }>(
         '/v1/invoice-templates/letterheads/confirm',
         {
           s3Key: ticket.s3Key,
         },
       );
+      setRemoved(stored.removed);
       onChange(stored.sha256);
     } catch (err) {
       if (getApiErrorCode(err) === 'STORAGE_NOT_CONFIGURED') {
@@ -90,11 +99,10 @@ export function LetterheadField({
       }
       const reason = refusalReason(err);
       setError(
-        reason != null
-          ? t('invoiceTemplates.letterheadRefused', {
-              reason: t(`invoiceTemplates.letterheadReasons.${reason}`),
-            })
-          : getErrorMessage(err, t, 'invoiceTemplates.letterheadReasons.not_uploaded'),
+        // Storage that cannot be reached (`TypeError`) took no file either.
+        reason != null || !(err instanceof ApiError)
+          ? refusedText(reason ?? 'not_uploaded')
+          : getErrorMessage(err, t),
       );
     } finally {
       setPending(false);
@@ -140,11 +148,21 @@ export function LetterheadField({
             label={t('invoiceTemplates.letterheadRemove')}
             disabled={disabled || pending}
             onClick={() => {
+              setRemoved([]);
               onChange(null);
             }}
           />
         )}
       </div>
+      {removed.length > 0 && (
+        <InfoNote tone="warning" role="status">
+          {t('invoiceTemplates.letterheadRemoved.note', {
+            kinds: removed
+              .map((kind) => t(`invoiceTemplates.letterheadRemoved.kinds.${kind}`))
+              .join(', '),
+          })}
+        </InfoNote>
+      )}
       {noStorage && (
         <InfoNote tone="warning">{t('invoiceTemplates.letterheadStorageMissing')}</InfoNote>
       )}

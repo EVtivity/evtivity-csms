@@ -44,7 +44,13 @@ vi.mock('@/lib/api', () => {
       super(`API error ${String(status)}`);
     }
   }
-  return { api: { get: h.get, post: h.post, patch: h.patch, delete: h.del }, ApiError };
+  const getApiErrorCode = (err: unknown): string | null =>
+    err instanceof ApiError ? ((err.body as { code?: string } | null)?.code ?? null) : null;
+  return {
+    api: { get: h.get, post: h.post, patch: h.patch, delete: h.del },
+    ApiError,
+    getApiErrorCode,
+  };
 });
 vi.mock('@/components/saved-message', () => ({ useSavedToast: () => vi.fn() }));
 
@@ -230,7 +236,6 @@ describe('FleetCardsTab', () => {
         tokenType: 'ISO14443',
         label: 'Van 9',
         driverId: 'drv_1',
-        chargeScope: 'network',
       });
     });
   });
@@ -281,6 +286,67 @@ describe('FleetCardsTab', () => {
     expect(within(dialog).queryByText(/checkFields/)).toBeNull();
   });
 
+  it.each(['active', 'suspended', 'deactivated'])(
+    'says at the field that the RFID card is already in this fleet and %s',
+    async (status) => {
+      mockGets([]);
+      h.post.mockRejectedValue(
+        new ApiError(409, {
+          error: 'This RFID card is already in this fleet',
+          code: 'TOKEN_DUPLICATE',
+          details: { field: 'idToken', status },
+        }),
+      );
+      renderTab();
+      fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.addCard' }));
+      const dialog = await screen.findByRole('dialog');
+      const field = within(dialog).getByLabelText('fleets.cards.value');
+      fireEvent.change(field, { target: { value: 'CARD-1' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+      expect(await within(dialog).findByText(`fleets.cards.inThisFleet.${status}`)).toBeTruthy();
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+    },
+  );
+
+  it('tells a fleet user that an operator turned the RFID card off, not to edit its row', async () => {
+    h.fleetUser = true;
+    mockGets([]);
+    h.post.mockRejectedValue(
+      new ApiError(409, {
+        error: 'This RFID card is already in this fleet',
+        code: 'TOKEN_DUPLICATE',
+        details: { field: 'idToken', status: 'suspended', blockedByOperator: true },
+      }),
+    );
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.addCard' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.value'), {
+      target: { value: 'CARD-1' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+    expect(await within(dialog).findByText('fleets.cards.lockedByOperator')).toBeTruthy();
+    expect(within(dialog).queryByText('fleets.cards.inThisFleet.suspended')).toBeNull();
+  });
+
+  it.each([
+    ['a number that is registered', 'CARD-1', 'fleets.cards.valueKnown'],
+    ['a number of 256 characters', 'A'.repeat(256), 'validation.maxLength'],
+  ])('names what is wrong at the field for %s', async (_, value, message) => {
+    mockGets([]);
+    h.post.mockRejectedValue(
+      new ApiError(409, { error: 'Token already registered', code: 'TOKEN_DUPLICATE' }),
+    );
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.addCard' }));
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getByLabelText('fleets.cards.value');
+    fireEvent.change(field, { target: { value } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+    expect(await within(dialog).findByText(message)).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('sends only the changed fields of an edit', async () => {
     mockGets([card({})]);
     h.patch.mockResolvedValue(card({}));
@@ -321,7 +387,6 @@ describe('FleetCardsTab', () => {
       expect(h.post).toHaveBeenCalledWith('/v1/fleets/flt_1/cards', {
         idToken: 'CARD-0009',
         tokenType: 'ISO15693',
-        chargeScope: 'network',
       });
     });
   });
@@ -377,6 +442,34 @@ describe('FleetCardsTab', () => {
     await waitFor(() => {
       expect(h.del).toHaveBeenCalledWith('/v1/fleets/flt_1/cards/dtk_1');
     });
+  });
+
+  it('closes the question and reads the list again when the card left the fleet', async () => {
+    h.fleetUser = false;
+    mockGets([card({})]);
+    h.del.mockRejectedValue(new ApiError(404, { error: 'x', code: 'TOKEN_NOT_FOUND' }));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.deactivate' }));
+    const dialog = await screen.findByRole('dialog', { name: 'fleets.cards.deactivateTitle' });
+    mockGets([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.deactivate' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByText('CARD-0001')).toBeNull();
+    });
+  });
+
+  it('says RFID card in a refused save and shows the new status in the list', async () => {
+    mockGets([card({ isActive: false, status: 'suspended' })]);
+    h.patch.mockRejectedValue(new ApiError(404, { error: 'x', code: 'TOKEN_NOT_FOUND' }));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.editCard' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('tokens.label'), { target: { value: 'New' } });
+    mockGets([card({ isActive: false, status: 'deactivated' })]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    expect(await within(dialog).findByText('fleets.cards.gone')).toBeTruthy();
+    expect(await screen.findByText('fleets.cards.status.deactivated')).toBeTruthy();
   });
 });
 

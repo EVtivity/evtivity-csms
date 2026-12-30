@@ -39,6 +39,7 @@ import {
   type TerminalSimResult,
 } from './sim-inventory.service.js';
 import type { SameAuditFields } from '@evtivity/database';
+import type { TerminalRelease } from '@evtivity/payments';
 
 /** Who acts: the audit fields and the user written as creator and SIM attacher. */
 export interface TerminalActor {
@@ -50,6 +51,12 @@ export interface TerminalActor {
 interface Ctx {
   actor: TerminalActor;
   log?: ServiceLogger;
+}
+
+/** A change that can take the SIM out of the terminal. */
+interface SimChangeCtx extends Ctx {
+  /** False: a confirmed SIM stays, the change throws 403 (`assertMayEndAttachment`). */
+  canChangeSims: boolean;
 }
 
 /** The audit view of a terminal: no credentials (a terminal has none), the pairing and the states. */
@@ -181,9 +188,9 @@ export async function createPaymentTerminal(
 export async function updatePaymentTerminal(
   id: string,
   changes: TerminalFieldChanges,
-  ctx: Ctx,
+  ctx: SimChangeCtx,
 ): Promise<UpdateTerminalResult> {
-  const result = await updateTerminal(id, changes);
+  const result = await updateTerminal(id, changes, ctx.canChangeSims);
   if (result.kind === 'updated') {
     const before = terminalAuditView(result.before);
     const after = terminalAuditView(result.after);
@@ -198,9 +205,9 @@ export async function updatePaymentTerminal(
 export async function pairPaymentTerminal(
   id: string,
   pairing: TerminalPairing,
-  ctx: Ctx,
+  ctx: SimChangeCtx,
 ): Promise<PairTerminalResult> {
-  const result = await pairTerminal(id, pairing);
+  const result = await pairTerminal(id, pairing, ctx.canChangeSims);
   if (result.kind === 'paired') {
     await audit(
       id,
@@ -246,8 +253,11 @@ export async function setPaymentTerminalStatus(
   return result;
 }
 
-export async function deletePaymentTerminal(id: string, ctx: Ctx): Promise<DeleteTerminalResult> {
-  const result = await deleteTerminal(id);
+export async function deletePaymentTerminal(
+  id: string,
+  ctx: SimChangeCtx,
+): Promise<DeleteTerminalResult> {
+  const result = await deleteTerminal(id, ctx.canChangeSims);
   if (result.kind === 'deleted') {
     await audit(
       id,
@@ -340,7 +350,8 @@ export async function detachPaymentTerminalSim(id: string, ctx: Ctx): Promise<bo
 
 /**
  * An operator money action on a terminal (a payment started from the CSMS, a
- * hold released): the transaction id, state and amounts, never card data.
+ * hold released): the transaction id, state and amounts, never card data. A
+ * void also records what the provider really did with the hold (`holdRelease`).
  */
 export async function auditPaymentTerminalAction(
   id: string,
@@ -354,6 +365,7 @@ export async function auditPaymentTerminalAction(
     currency: string;
   },
   ctx: Ctx,
+  release?: TerminalRelease,
 ): Promise<void> {
   await audit(
     id,
@@ -366,6 +378,7 @@ export async function auditPaymentTerminalAction(
       requestedCents: transaction.requestedCents,
       authorizedCents: transaction.authorizedCents,
       currency: transaction.currency,
+      ...(release != null ? { holdRelease: release } : {}),
     },
     null,
     false,

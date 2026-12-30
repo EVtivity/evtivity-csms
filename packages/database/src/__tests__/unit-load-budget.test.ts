@@ -7,6 +7,8 @@ const { state, writeAuditMock } = vi.hoisted(() => ({
   state: {
     results: [] as unknown[][],
     index: 0,
+    /** The connector values of the EVSEs of the unit, one row per connector. */
+    ratings: [] as Array<Record<string, unknown>>,
     ops: [] as Array<{ op: string; table: unknown; calls: Array<[string, unknown[]]> }>,
   },
   writeAuditMock: vi.fn(),
@@ -26,6 +28,7 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
     'for',
     'onConflictDoUpdate',
     'limit',
+    'orderBy',
   ]) {
     chain[m] = vi.fn((...args: unknown[]) => {
       entry.calls.push([m, args]);
@@ -34,6 +37,16 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
     });
   }
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
+    // The locked EVSEs of the unit, then the values of their connectors.
+    if (entry.table === evses && entry.calls.some(([m]) => m === 'for')) {
+      return Promise.resolve(state.ratings.map((_, i) => ({ id: `evs_${String(i)}` }))).then(
+        resolve,
+        reject,
+      );
+    }
+    if (state.ops.at(-2)?.table === evses && state.ops.at(-2)?.calls.some(([m]) => m === 'for')) {
+      if (state.ratings.length > 0) return Promise.resolve(state.ratings).then(resolve, reject);
+    }
     const r = state.results[state.index] ?? [];
     state.index++;
     return Promise.resolve(r).then(resolve, reject);
@@ -56,6 +69,7 @@ vi.mock('../lib/audit.js', () => ({ writeAudit: writeAuditMock }));
 
 import { clearUnitLoadBudget, setUnitLoadBudget } from '../lib/load-management-unit-budgets.js';
 import { LoadTreeValidationError } from '../lib/load-management-tree.js';
+import { evses } from '../schema/assets.js';
 import { stationUnitLoadBudgets } from '../schema/load-management.js';
 
 const SITE = 'sit_1';
@@ -84,10 +98,61 @@ beforeEach(() => {
   state.results = [];
   state.index = 0;
   state.ops = [];
+  state.ratings = [];
   writeAuditMock.mockReset();
 });
 
 describe('setUnitLoadBudget', () => {
+  it('names the EVSEs whose connectors lack the value the budget counts', async () => {
+    const rated = (evseNumber: number, kw: string | null, amps: number | null) => ({
+      evseNumber,
+      maxPowerKw: kw,
+      maxCurrentAmps: amps,
+    });
+    const set = async (kind: 'ac' | 'dc', ratings: Array<Record<string, unknown>>) => {
+      state.index = 0;
+      state.ops = [];
+      state.ratings = ratings;
+      state.results = [
+        [],
+        [{ circuitId: 'cir_1' }],
+        [{ name: 'Box 1' }],
+        [],
+        [],
+        [{ country: 'US' }],
+        [acRow()],
+        [acRow()],
+      ];
+      return setUnitLoadBudget(
+        {
+          ...INPUT,
+          budget: kind === 'ac' ? { kind, maxCurrentA: 32, phases: 3 } : { kind, maxPowerKw: 50 },
+        },
+        CTX,
+      );
+    };
+    const values = [
+      rated(3, null, null),
+      rated(1, '0', null),
+      rated(2, '22', null),
+      rated(2, null, 32),
+      rated(4, null, 32),
+      rated(1, null, null),
+    ];
+    expect(await set('ac', values)).toEqual({
+      ok: false,
+      reason: 'rating_missing',
+      evseNumbers: [1, 3],
+    });
+    expect(state.ops.some((o) => o.op === 'insert')).toBe(false);
+    // The current of a connector says nothing about a rating in kW.
+    expect(await set('dc', values)).toMatchObject({ evseNumbers: [1, 2, 3, 4] });
+    expect(await set('ac', [rated(1, '22', null), rated(2, null, 32)])).toMatchObject({ ok: true });
+    // A change of a connector value waits for the EVSE rows.
+    const lock = state.ops.find((o) => o.table === evses && o.calls.some(([m]) => m === 'for'));
+    expect(lock?.calls.find(([m]) => m === 'for')?.[1]).toEqual(['no key update']);
+  });
+
   it('stores an AC budget with the circuit phases and audits it', async () => {
     state.results = [
       [],

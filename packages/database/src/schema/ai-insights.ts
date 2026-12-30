@@ -167,6 +167,8 @@ export const aiInsightTexts = pgTable(
     language: varchar('language', { length: 10 }).notNull(),
     /** Null while a translation is pending or when it could not be made. */
     summary: text('summary'),
+    /** Translated notes of the insight's `fixes`, one entry (or null) per fix. */
+    fixNotes: jsonb('fix_notes').$type<(string | null)[]>(),
     /** `ready`, `pending` or `unavailable`. */
     status: varchar('status', { length: 16 }).notNull(),
     /** `generated` (the canonical text) or `translated`. */

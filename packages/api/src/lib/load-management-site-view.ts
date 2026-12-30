@@ -757,6 +757,21 @@ export const loadManagementItem = z
       .describe(
         'Charging stations load management cannot bound put these nodes over their limit, with no lever left (I1 unavoidable breach); null when none',
       ),
+    unitsWithoutRatings: z
+      .array(
+        z.object({
+          stationDbId: z.string().describe('Station ID'),
+          stationId: z.string().describe('OCPP station identifier'),
+          unitId: z.string().describe('Station Unit ID'),
+          unitName: z.string().describe('Unit name'),
+          evseNumbers: z
+            .array(z.number().int())
+            .describe('OCPP EVSE numbers with a connector without the value'),
+        }),
+      )
+      .describe(
+        'Units with a fuse or power rating and an EVSE whose connector lacks the value the rating counts it by (AC: maximum current or power, DC: maximum power). Their rating may not be held until the value is entered',
+      ),
     simulatedEnergyAssetsAllowed: z
       .boolean()
       .describe(
@@ -858,7 +873,9 @@ export async function siteUnmanagedLoads(siteId: string): Promise<
     .where(eq(panelsTable.siteId, siteId));
   const byId = new Map<number, (typeof rows)[number]>();
   for (const row of [...rows, ...circuitRows]) byId.set(row.id, row);
-  return [...byId.values()].map((row) => ({
+  // In a fixed order: a changed load would move in the order of the database.
+  const ordered = [...byId.values()].sort((a, b) => a.id - b.id);
+  return ordered.map((row) => ({
     id: row.id,
     name: row.name,
     estimatedDrawKw: Number(row.estimatedDrawKw),

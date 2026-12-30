@@ -603,7 +603,10 @@ describe('reportSchedulerHandler', () => {
     await dispatch('report-id-123');
     expect(mockEnqueueReport).toHaveBeenCalledWith('report-id-123');
     // Schedule advancement computed from the schedule cadence.
-    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null);
+    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null, {
+      // The next run comes after the one just done, also when this clock is ahead.
+      dueAt: new Date('2026-01-01T06:00:00Z'),
+    });
     expect(log.info).toHaveBeenCalledWith(
       expect.objectContaining({ scheduleId: 'sch_1', reportId: 'report-id-123' }),
       'Scheduled report queued',
@@ -770,6 +773,7 @@ describe('reportSchedulerHandler', () => {
         format: 'csv',
         filters: { siteId: 'site_1' },
         siteScope: ['site_1'],
+        columns: expect.any(Object) as object,
         scheduleId: 'sch_1',
       },
       { actor: 'system', actorLabel: 'report-scheduler' },
@@ -827,7 +831,10 @@ describe('reportSchedulerHandler', () => {
     expect(mockQueueReport).not.toHaveBeenCalled();
     expect(mockScheduleRunScope).not.toHaveBeenCalled();
     expect(mockSendEmail).not.toHaveBeenCalled();
-    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null);
+    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null, {
+      // The next run comes after the one just done, also when this clock is ahead.
+      dueAt: new Date('2026-01-01T06:00:00Z'),
+    });
     expect(log.warn).toHaveBeenCalledWith(
       { scheduleId: 'sch_1', createdById: 'usr_1', reason },
       'Scheduled report skipped, its creator cannot read this report',
@@ -845,7 +852,10 @@ describe('reportSchedulerHandler', () => {
 
     expect(mockQueueReport).not.toHaveBeenCalled();
     expect(mockSendEmail).not.toHaveBeenCalled();
-    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null);
+    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null, {
+      // The next run comes after the one just done, also when this clock is ahead.
+      dueAt: new Date('2026-01-01T06:00:00Z'),
+    });
     expect(log.warn).toHaveBeenCalledWith(
       { scheduleId: 'sch_1', createdById: 'usr_1', reason: 'creator_lost_all_sites' },
       'Scheduled report skipped, its creator cannot read this report',

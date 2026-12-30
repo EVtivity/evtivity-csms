@@ -48,11 +48,13 @@ vi.mock('@evtivity/database', () => {
       update: vi.fn(() => chain()),
     },
     displayMessages: {},
+    chargingSessions: {},
     chargingStations: {},
   };
 });
 
 vi.mock('drizzle-orm', () => ({
+  notBetween: vi.fn(),
   eq: vi.fn(),
   and: vi.fn(),
   sql: Object.assign(vi.fn(), { raw: vi.fn() }),
@@ -124,6 +126,21 @@ describe('display message routes (cov3)', () => {
     m.writeAudit.mockReset().mockResolvedValue(undefined);
     m.getUserSiteIds.mockReset().mockResolvedValue([SITE_A]);
     m.checkStationSiteAccess.mockReset().mockResolvedValue(true);
+  });
+
+  it('refuses a message for a transaction that does not run at the station, before anything is stored', async () => {
+    m.getUserSiteIds.mockResolvedValue(null);
+    m.results = [[station], []];
+    const res = await app.inject({
+      method: 'POST',
+      url: `/stations/${STATION}/display-messages`,
+      headers,
+      payload: { ...payload, transactionId: 'no-such-transaction' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'MESSAGE_TRANSACTION_NOT_RUNNING' });
+    expect(m.send).not.toHaveBeenCalled();
+    expect(m.writeAudit).not.toHaveBeenCalled();
   });
 
   it('answers 404 to the list of a station outside the caller sites', async () => {

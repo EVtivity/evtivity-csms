@@ -219,7 +219,7 @@ describe('status moves', () => {
   };
 
   it('activates in one transaction and upserts the canonical text', async () => {
-    h.fake.queue('update:ai_insights', [{ id: 'ain_1' }]);
+    h.fake.queue('update:ai_insights', [{ id: 'ain_1', kind: 'station_offline', triggerKey: 'k' }]);
     expect(await svc.activateInsight('ain_1', result)).toBe(true);
     const [upd] = h.fake.find('update', 'ai_insights');
     expect(upd!.inTx).toBe(true);
@@ -234,8 +234,24 @@ describe('status moves', () => {
     });
   });
 
+  it('replaces the insight a regeneration was asked for, once it has its result', async () => {
+    const triggerKey = 'regenerate:ain_old:1760000000000';
+    h.fake.queue('update:ai_insights', [{ id: 'ain_1', kind: 'site_incident', triggerKey }]);
+    expect(await svc.activateInsight('ain_1', result)).toBe(true);
+    const updates = h.fake.find('update', 'ai_insights');
+    expect(updates.every((u) => u.inTx)).toBe(true);
+    // The members move to the new incident, then the old one ends.
+    expect(updates.slice(1).map((u) => u.set)).toEqual([
+      expect.objectContaining({ parentInsightId: 'ain_1' }),
+      expect.objectContaining({ status: 'superseded' }),
+    ]);
+    expect(await sqlParams(opArgs(updates[2], 'where')?.[0])).toEqual(
+      expect.arrayContaining(['ain_old', 'open']),
+    );
+  });
+
   it('writes no text for a rule insight and nothing after a lost compare-and-set', async () => {
-    h.fake.queue('update:ai_insights', [{ id: 'ain_1' }]);
+    h.fake.queue('update:ai_insights', [{ id: 'ain_1', kind: 'station_offline', triggerKey: 'k' }]);
     expect(
       await svc.activateInsight('ain_1', { ...result, summary: null, feedbackUsed: true }),
     ).toBe(true);
@@ -444,28 +460,14 @@ describe('regenerateInsight', () => {
     const [ins] = h.fake.find('insert', 'ai_insights');
     expect(ins!.values).toMatchObject({ status: 'analyzing', requestedBy: 'usr_1' });
     expect((ins!.values as { triggerKey: string }).triggerKey).toMatch(/^regenerate:ain_1:\d+$/);
-    const updates = h.fake.find('update', 'ai_insights');
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.set).toMatchObject({ status: 'superseded' });
+    // The old insight stays until the new one has its result.
+    expect(h.fake.find('update', 'ai_insights')).toHaveLength(0);
     expect(h.audits).toEqual([
       expect.objectContaining({
         entityId: 'ain_1',
         action: 'regenerated',
         after: { newInsightId: 'ain_new', feedbackUsed: true },
       }),
-    ]);
-  });
-
-  it('moves the members of a site incident to the new incident', async () => {
-    h.fake.queue('select:ai_insights', [row({ kind: 'site_incident', status: 'resolved' })]);
-    h.fake.queue('select:ai_insights', []);
-    h.fake.queue('insert:ai_insights', [{ id: 'ain_new' }]);
-    const out = await svc.regenerateInsight('ain_1', actor);
-    expect(out).toMatchObject({ status: 'created', feedbackUsed: false });
-    const updates = h.fake.find('update', 'ai_insights');
-    expect(updates.map((u) => u.set)).toEqual([
-      expect.objectContaining({ parentInsightId: 'ain_new' }),
-      expect.objectContaining({ status: 'superseded' }),
     ]);
   });
 
@@ -490,7 +492,8 @@ describe('translations', () => {
   it('stores a ready text or unavailable, only on a pending row', async () => {
     h.fake.queue('update:ai_insight_texts', [{ insightId: 'ain_1' }]);
     expect(await svc.storeInsightTranslation('ain_1', 'de', 'Text')).toBe(true);
-    expect(h.fake.calls[0]!.set).toMatchObject({ summary: 'Text', status: 'ready' });
+    expect(h.fake.calls[0]!.set).toMatchObject({ summary: 'Text', fixNotes: null });
+    expect(h.fake.calls[0]!.set).toMatchObject({ status: 'ready' });
     expect(await svc.storeInsightTranslation('ain_1', 'de', null)).toBe(false);
     expect(h.fake.calls[1]!.set).toMatchObject({ summary: null, status: 'unavailable' });
   });
@@ -694,6 +697,28 @@ describe('toInsightDto and originalSummary', () => {
       basisAt: '2026-11-01T10:00:00.000Z',
       action: null,
     });
+  });
+
+  it('shows the note of each step in the requested language, else as it was written', () => {
+    const fixes = [{ code: 'gone_code' }, { code: 'monitor', note: 'Look.' }];
+    const view = (fixNotes: (string | null)[] | null) =>
+      svc.toInsightDto(
+        row({ fixes }),
+        {
+          requested: {
+            insightId: 'ain_1',
+            language: 'de',
+            summary: 'Hallo',
+            fixNotes,
+            status: 'ready',
+          },
+        },
+        { language: 'de', stale: false },
+      ).fixes;
+    expect(view([null, 'Schauen.'])).toEqual([
+      { code: 'monitor', note: 'Schauen.', originalNote: 'Look.' },
+    ]);
+    expect(view(null)).toEqual([{ code: 'monitor', note: 'Look.' }]);
   });
 
   it('reports pending for a pending text or an analyzing insight, else unavailable', () => {

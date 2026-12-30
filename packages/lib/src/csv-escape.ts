@@ -22,6 +22,17 @@ const SPLIT_SEPARATORS = new Set([';', '\t']);
 const SPLIT_FORMULA_CHARS = new Set(['=', '+', '-', '@']);
 const WHITESPACE = /\s/;
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
+// A value a person typed may itself begin with quotes before a formula
+// character (`'=x`). It gets one more, so `unescapeCsvFormula` takes exactly
+// the quote this file added away and every value survives the round trip.
+const QUOTE = "'";
+
+/** The index of the first character at or after `from` that is not a quote. */
+function afterQuotes(text: string, from: number): number {
+  let i = from;
+  while (text.charAt(i) === QUOTE) i++;
+  return i;
+}
 
 function neutraliseSplitFormulas(text: string): string {
   let out = '';
@@ -36,10 +47,11 @@ function neutraliseSplitFormulas(text: string): string {
     // so the run is read once.
     let j = i + 1;
     while (j < text.length && WHITESPACE.test(text.charAt(j))) j++;
-    if (j < text.length && SPLIT_FORMULA_CHARS.has(text.charAt(j))) {
-      out += `${text.slice(copied, j)}'`;
+    const formula = afterQuotes(text, j);
+    if (formula < text.length && SPLIT_FORMULA_CHARS.has(text.charAt(formula))) {
+      out += text.slice(copied, j) + QUOTE;
       copied = j;
-      j++;
+      j = formula + 1;
     }
     i = j;
   }
@@ -48,7 +60,38 @@ function neutraliseSplitFormulas(text: string): string {
 
 export function neutraliseSpreadsheetFormula(value: string): string {
   if (value === '') return value;
-  return FORMULA_PREFIXES.has(value.charAt(0)) ? `'${value}` : value;
+  return FORMULA_PREFIXES.has(value.charAt(afterQuotes(value, 0))) ? QUOTE + value : value;
+}
+
+/**
+ * The value of a CSV cell without the quotes the export added before a formula character: the
+ * inverse of the formula step of `csvEscape`, for every CSV import. A quote before anything else
+ * belongs to the value and stays. The result is text to store, never a cell to write unescaped.
+ */
+export function unescapeCsvFormula(cell: string): string {
+  const text =
+    cell.startsWith(QUOTE) && FORMULA_PREFIXES.has(cell.charAt(afterQuotes(cell, 0)))
+      ? cell.slice(1)
+      : cell;
+  let out = '';
+  let copied = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (!SPLIT_SEPARATORS.has(text.charAt(i))) {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < text.length && WHITESPACE.test(text.charAt(j))) j++;
+    const formula = afterQuotes(text, j);
+    if (formula > j && SPLIT_FORMULA_CHARS.has(text.charAt(formula))) {
+      out += text.slice(copied, j);
+      copied = j + 1;
+      j = formula + 1;
+    }
+    i = j;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
 }
 
 export function csvEscape(value: unknown): string {

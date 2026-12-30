@@ -15,7 +15,6 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { SECURITY_SEVERITIES, type SecuritySeverity } from '@evtivity/lib/security-severity';
-import { Badge } from '@/components/ui/badge';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
@@ -29,9 +28,8 @@ import {
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { useAuth, useHasPermission } from '@/lib/auth';
-import { escapeChartText, securitySeverityColors } from '@/lib/chart-theme';
-import { formatNumber } from '@/lib/formatting';
-import { SEVERITY_VARIANT } from '@/lib/severity';
+import { escapeChartText, donutOptions, securitySeverityColors } from '@/lib/chart-theme';
+import { SeverityBadge } from '@/components/severity-badge';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 import { ChartBody, queryState } from './ChartBody';
@@ -119,14 +117,12 @@ export function SecurityEventsCard(): React.JSX.Element {
   const series = useMemo(() => SECURITY_SEVERITIES.map((s) => counts?.[s] ?? 0), [counts]);
   const options = useMemo<ApexOptions>(() => {
     const colors = securitySeverityColors(isDark);
-    return {
-      chart: { type: 'donut', fontFamily: 'inherit', background: 'transparent' },
-      theme: { mode: isDark ? 'dark' : 'light' },
-      labels: SECURITY_SEVERITIES.map((s) => escapeChartText(t(`severity.${s}`))),
-      colors: SECURITY_SEVERITIES.map((s) => colors[s]),
-      legend: { position: 'bottom' },
-      dataLabels: { formatter: (val: number) => `${formatNumber(val, 0)}%` },
-    };
+    return donutOptions(
+      isDark,
+      SECURITY_SEVERITIES.map((s) => escapeChartText(t(`severity.${s}`))),
+      SECURITY_SEVERITIES.map((s) => colors[s]),
+      { digits: 0 },
+    );
   }, [isDark, t, i18n.language]);
 
   const stations = events.data?.stations ?? [];
@@ -275,12 +271,7 @@ export function SecurityEventsCard(): React.JSX.Element {
                           </TableCell>
                           <TableCell>{row.siteName ?? '-'}</TableCell>
                           <TableCell>
-                            <Badge
-                              variant={SEVERITY_VARIANT[row.worstSeverity] ?? 'outline'}
-                              className={cn(critical && 'text-destructive-foreground')}
-                            >
-                              {t(`severity.${row.worstSeverity}`)}
-                            </Badge>
+                            <SeverityBadge severity={row.worstSeverity} />
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{row.total}</TableCell>
                           <TableCell className="whitespace-nowrap text-xs">

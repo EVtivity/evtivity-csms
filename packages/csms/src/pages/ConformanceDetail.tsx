@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { CheckCircle, XCircle, MinusCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { LoadingLogo } from '@/components/loading-logo';
 import { StatTile } from '@/components/ui/stat-tile';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -16,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
+  ExpandedTableRow,
   Table,
   TableBody,
   TableCell,
@@ -27,7 +29,7 @@ import { ListFilterBar } from '@/components/FilterBar';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { api } from '@/lib/api';
-import { formatNumber } from '@/lib/formatting';
+import { formatNumber, formatPercentFixed } from '@/lib/formatting';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { Pagination } from '@/components/ui/pagination';
 import { FieldError } from '@/components/ui/field-error';
@@ -89,6 +91,13 @@ interface ModuleSummary {
   notApplicable: number;
 }
 
+const LIST_PATH = '/settings?tab=conformance';
+
+/** The label of a test or step status; a status a newer server adds shows as sent. */
+function testStatusLabel(status: string, t: TFunction): string {
+  return t(`conformance.statuses.${status}`, { defaultValue: status });
+}
+
 function testStatusBadge(status: string, t: TFunction): React.JSX.Element {
   const variants: Record<string, 'success' | 'destructive' | 'secondary' | 'warning' | 'info'> = {
     passed: 'success',
@@ -97,17 +106,13 @@ function testStatusBadge(status: string, t: TFunction): React.JSX.Element {
     error: 'warning',
     notApplicable: 'info',
   };
-  return (
-    <Badge variant={variants[status] ?? 'secondary'}>
-      {status === 'notApplicable' ? t('conformance.notApplicable') : status}
-    </Badge>
-  );
+  return <Badge variant={variants[status] ?? 'secondary'}>{testStatusLabel(status, t)}</Badge>;
 }
 
 /** Pass rate over the tests that apply: the PICS excludes notApplicable tests. */
 function passRate(passed: number, total: number, notApplicable: number, digits: number): string {
   const applicable = total - notApplicable;
-  return applicable > 0 ? `${formatNumber((passed / applicable) * 100, digits)}%` : '-';
+  return applicable > 0 ? formatPercentFixed((passed / applicable) * 100, digits) : '-';
 }
 
 export function ConformanceDetail(): React.JSX.Element {
@@ -120,7 +125,12 @@ export function ConformanceDetail(): React.JSX.Element {
 
   const [isPolling, setIsPolling] = useState(true);
 
-  const { data: detail, isLoading } = useQuery({
+  const {
+    data: detail,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['octt-runs', runId, moduleFilter, statusFilter],
     queryFn: () => {
       let url = `/v1/octt/runs/${runId ?? ''}`;
@@ -130,7 +140,8 @@ export function ConformanceDetail(): React.JSX.Element {
       if (params.toString() !== '') url += `?${params.toString()}`;
       return api.get<{ run: OcttRun; results: TestResult[] }>(url);
     },
-    refetchInterval: isPolling ? 3000 : false,
+    // Nothing loaded: the page shows the error and waits for Retry.
+    refetchInterval: (query) => (isPolling && query.state.data != null ? 3000 : false),
   });
   // A new module or status filter starts at page 1.
   const {
@@ -172,14 +183,26 @@ export function ConformanceDetail(): React.JSX.Element {
   }
 
   const run = detail?.run;
-  if (run == null) return <p>{t('conformance.notFound')}</p>;
+  if (run == null) {
+    return (
+      <DetailLoadError
+        backTo={LIST_PATH}
+        title={t('conformance.title')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
+  }
 
   const rate = passRate(run.passed, run.totalTests, run.notApplicable, 1);
-  const modules = [...new Set(detail?.results.map((r) => r.module) ?? [])].sort();
+  // Every module of the run: the results hold only those of the chosen filters.
+  const modules = [
+    ...new Set((moduleSummary ?? detail?.results ?? []).map((entry) => entry.module)),
+  ].sort();
 
   return (
     <DetailPage
-      backTo="/conformance"
+      backTo={LIST_PATH}
       title={
         <>
           {t('conformance.runDetail')} #{run.id}
@@ -394,54 +417,64 @@ function ResultRow({
         </TableCell>
       </TableRow>
       {expanded && (
-        <TableRow>
-          <TableCell colSpan={6} className="bg-muted/30 p-4">
-            {result.error != null && <FieldError className="mb-2">{result.error}</FieldError>}
-            {result.status === 'notApplicable' ? (
-              <div className="space-y-1 text-sm" data-testid="conformance-not-applicable-reason">
-                {result.notApplicableItem != null && (
-                  <p className="text-muted-foreground">
-                    {t('conformance.picsItem')}: {result.notApplicableItem}
-                  </p>
-                )}
-                <p>{result.notApplicableReason ?? t('conformance.notApplicable')}</p>
-              </div>
-            ) : result.steps != null && result.steps.length > 0 ? (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-12">#</TableHead>
-                    <TableHead>{t('conformance.stepDescription')}</TableHead>
-                    <TableHead>{t('conformance.expected')}</TableHead>
-                    <TableHead>{t('conformance.actual')}</TableHead>
-                    <TableHead>{t('conformance.status')}</TableHead>
+        <ExpandedTableRow colSpan={6}>
+          {result.error != null && <FieldError className="mb-2">{result.error}</FieldError>}
+          {result.status === 'notApplicable' ? (
+            <div className="space-y-1 text-sm" data-testid="conformance-not-applicable-reason">
+              {result.notApplicableItem != null && (
+                <p className="text-muted-foreground">
+                  {t('conformance.picsItem')}: {result.notApplicableItem}
+                </p>
+              )}
+              <p>{result.notApplicableReason ?? t('conformance.notApplicable')}</p>
+            </div>
+          ) : result.steps != null && result.steps.length > 0 ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-12">#</TableHead>
+                  <TableHead>{t('conformance.stepDescription')}</TableHead>
+                  <TableHead>{t('conformance.expected')}</TableHead>
+                  <TableHead>{t('conformance.actual')}</TableHead>
+                  <TableHead>{t('conformance.status')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {result.steps.map((step) => (
+                  <TableRow key={step.step}>
+                    <TableCell>{step.step}</TableCell>
+                    <TableCell>{step.description}</TableCell>
+                    <TableCell className="text-xs">{step.expected ?? '-'}</TableCell>
+                    <TableCell className="text-xs">{step.actual ?? '-'}</TableCell>
+                    <TableCell>
+                      {step.status === 'passed' ? (
+                        <CheckCircle
+                          className="h-4 w-4 text-success"
+                          role="img"
+                          aria-label={testStatusLabel(step.status, t)}
+                        />
+                      ) : step.status === 'skipped' ? (
+                        <MinusCircle
+                          className="h-4 w-4 text-muted-foreground"
+                          role="img"
+                          aria-label={testStatusLabel(step.status, t)}
+                        />
+                      ) : (
+                        <XCircle
+                          className="h-4 w-4 text-destructive"
+                          role="img"
+                          aria-label={testStatusLabel(step.status, t)}
+                        />
+                      )}
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {result.steps.map((step) => (
-                    <TableRow key={step.step}>
-                      <TableCell>{step.step}</TableCell>
-                      <TableCell>{step.description}</TableCell>
-                      <TableCell className="text-xs">{step.expected ?? '-'}</TableCell>
-                      <TableCell className="text-xs">{step.actual ?? '-'}</TableCell>
-                      <TableCell>
-                        {step.status === 'passed' ? (
-                          <CheckCircle className="h-4 w-4 text-success" />
-                        ) : step.status === 'skipped' ? (
-                          <MinusCircle className="h-4 w-4 text-muted-foreground" />
-                        ) : (
-                          <XCircle className="h-4 w-4 text-destructive" />
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : (
-              <EmptyState>{t('conformance.noSteps')}</EmptyState>
-            )}
-          </TableCell>
-        </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <EmptyState>{t('conformance.noSteps')}</EmptyState>
+          )}
+        </ExpandedTableRow>
       )}
     </>
   );

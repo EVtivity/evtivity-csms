@@ -172,6 +172,8 @@ describe('DataRetentionSettings', () => {
     fireEvent.change(sim, { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
     expect(await screen.findByText('validation.min {"min":7}')).toBeTruthy();
+    fireEvent.change(sim, { target: { value: '12.5' } });
+    expect(await screen.findByText(/^validation\.wholeNumberRange/)).toBeTruthy();
     expect(apiMock.put).not.toHaveBeenCalled();
   });
 

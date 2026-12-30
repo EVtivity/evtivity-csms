@@ -18,5 +18,6 @@ export const ocpiSessionListSort = defineListSort(
   {
     tieBreaker: ocpiRoamingSessions.id,
     defaultOrder: [desc(ocpiRoamingSessions.createdAt), desc(ocpiRoamingSessions.id)],
+    worded: ['status'],
   },
 );

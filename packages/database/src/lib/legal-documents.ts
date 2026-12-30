@@ -11,7 +11,6 @@
 // same transaction and raises the document's revision when drivers can see it.
 
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
-import { createLogger } from '@evtivity/lib';
 import {
   LEGAL_DOCUMENT_ACTIVE_LIMIT,
   legalNamesProblems,
@@ -27,10 +26,8 @@ import { sanitizeLegalTexts } from '@evtivity/lib/legal-html';
 import { db } from '../config.js';
 import { legalDocuments, legalDocumentVersions } from '../schema/legal-documents.js';
 import { legalDocumentAuditLog } from '../schema/audit.js';
-import { writeAudit, type WriteAuditArgs } from './audit.js';
+import { insertAudits, type WriteAuditArgs } from './audit.js';
 import type { SameAuditFields } from './audit.js';
-
-const logger = createLogger('legal-documents');
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -314,6 +311,7 @@ async function nextSortOrder(tx: Tx): Promise<number> {
   return (row?.n ?? -1) + 1;
 }
 
+/** Stored with the change, or the change is undone (`insertAudits`). */
 async function audit<B, A>(
   tx: Tx,
   doc: Pick<LegalDocumentRow, 'id' | 'key'>,
@@ -323,19 +321,20 @@ async function audit<B, A>(
   after: A & SameAuditFields<B, A>,
   notes: string | null = null,
 ): Promise<void> {
-  await writeAudit<unknown, unknown>(
-    { table: legalDocumentAuditLog, idColumn: 'legal_document_id' },
-    {
-      entityId: doc.id,
-      entityIdSnapshot: doc.key,
-      action,
-      ...actor,
-      before: before,
-      after: after,
-      notes,
-    },
+  await insertAudits<unknown, unknown>(
     tx,
-    logger,
+    { table: legalDocumentAuditLog, idColumn: 'legal_document_id' },
+    [
+      {
+        entityId: doc.id,
+        entityIdSnapshot: doc.key,
+        action,
+        ...actor,
+        before: before,
+        after: after,
+        notes,
+      },
+    ],
   );
 }
 
@@ -739,10 +738,7 @@ export async function saveLegalDocumentDraft(
   const draft = normalizeLegalTexts(sanitizeLegalTexts(texts));
   return db.transaction(async (tx) => {
     const doc = await lockActiveDocument(tx, key);
-    const stored = doc.draftText == null ? null : (doc.draftUpdatedAt?.getTime() ?? null);
-    if (stored !== (baseUpdatedAt?.getTime() ?? null)) {
-      throw new LegalDocumentDraftChangedError(doc.draftText == null ? null : doc.draftUpdatedAt);
-    }
+    assertDraftUnchanged(doc, baseUpdatedAt);
     if (doc.draftText != null && JSON.stringify(textsOf(doc.draftText)) === JSON.stringify(draft)) {
       return { changed: false, draftUpdatedAt: doc.draftUpdatedAt };
     }
@@ -763,13 +759,31 @@ export async function saveLegalDocumentDraft(
   });
 }
 
-/** Removes the draft. Without a draft nothing is written. */
+/**
+ * Refuses a change of the draft when the stored draft time is not the one the
+ * caller loaded (null for no draft).
+ */
+function assertDraftUnchanged(doc: LegalDocumentRow, baseUpdatedAt: Date | null): void {
+  const stored = doc.draftText == null ? null : (doc.draftUpdatedAt?.getTime() ?? null);
+  if (stored !== (baseUpdatedAt?.getTime() ?? null)) {
+    throw new LegalDocumentDraftChangedError(doc.draftText == null ? null : doc.draftUpdatedAt);
+  }
+}
+
+/**
+ * Removes the draft the caller loaded. `baseUpdatedAt` is its time (null for
+ * no draft); any other stored time refuses the discard with
+ * `LegalDocumentDraftChangedError`, so nobody removes a draft they never saw.
+ * Without a draft nothing is written.
+ */
 export async function discardLegalDocumentDraft(
   key: LegalDocumentKey,
+  baseUpdatedAt: Date | null,
   actor: LegalDocumentActor,
 ): Promise<{ changed: boolean }> {
   const changed = await db.transaction(async (tx) => {
     const doc = await lockActiveDocument(tx, key);
+    assertDraftUnchanged(doc, baseUpdatedAt);
     if (doc.draftText == null) return false;
     await tx
       .update(legalDocuments)

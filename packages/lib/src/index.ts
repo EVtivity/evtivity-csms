@@ -22,6 +22,8 @@ export type { Logger, ServiceLogger } from './logger.js';
 
 export {
   AppError,
+  RefusedError,
+  StationRefusedError,
   ValidationError,
   NotFoundError,
   AuthError,
@@ -58,12 +60,13 @@ export {
   compileAllowedTemplate,
   EMAIL_BODY_TEMPLATE,
   EMAIL_LAYOUT_TEMPLATE,
+  EmailLayoutContentMissingError,
   TemplateNotAllowedError,
   type AllowedTemplateOptions,
   type TemplateRenderer,
 } from './template-safety.js';
 
-export { csvEscape, buildCsv } from './csv-escape.js';
+export { csvEscape, buildCsv, unescapeCsvFormula } from './csv-escape.js';
 export { escapeLikePattern } from './like-pattern.js';
 
 export { verifyRecaptcha } from './recaptcha.js';
@@ -232,6 +235,10 @@ export {
   stationDisconnectPayload,
   parseStationDisconnect,
   publishStationDisconnect,
+  CHARGER_TRUST_KIND,
+  chargerTrustPayload,
+  isChargerTrustMessage,
+  publishChargerTrustChanged,
 } from './station-auth-invalidation.js';
 export type { StationOcppProtocol, StationPasswordError } from './station-password.js';
 export {
@@ -400,17 +407,24 @@ export {
   ocpiTokenTypeOf,
 } from './ocpi-token-types.js';
 export type { OcpiTokenTypeName } from './ocpi-token-types.js';
+export { certificateBlocks, holdsOtherPem, holdsPrivateKey } from './pem.js';
 export {
   FIRMWARE_SIGNING_CERTIFICATE_MAX_LENGTH,
   FIRMWARE_SIGNATURE_MAX_LENGTH,
   isBase64,
   isPemCertificate,
+  FIRMWARE_SIGNATURE_REASONS,
   validateFirmwareSignature,
 } from './firmware-signature.js';
 export type { FirmwareSignatureError } from './firmware-signature.js';
 export {
   FIRMWARE_RETRIES_MAX,
   FIRMWARE_RETRY_INTERVAL_MAX_SECONDS,
+  FIRMWARE_CAMPAIGN_NAME_MAX_LENGTH,
+  FIRMWARE_VERSION_MAX_LENGTH,
+  FIRMWARE_URL_MAX_LENGTH,
+  FIRMWARE_URL_PATTERN,
+  isFirmwareUrl,
   buildCampaignUpdateFirmware,
 } from './firmware-campaign.js';
 export type { FirmwareCampaignCommandSource } from './firmware-campaign.js';
@@ -498,10 +512,11 @@ export {
   loadDbTemplate,
   compileTemplate,
   renderTemplate,
+  templateChannelsOf,
   sendEmail,
   sendSms,
+  sendSmsWithReason,
   sendWebhook,
-  logNotification,
   dispatchDriverNotification,
   dispatchSystemNotification,
   clearNotificationSettingsCache,
@@ -515,6 +530,7 @@ export {
   recordNotificationAttempt,
   DATE_VARIABLE_NAMES,
   formatDateVariables,
+  namesSiteTimezone,
   redactSensitiveNotificationContent,
   webhookSignature,
   WEBHOOK_SIGNING_SECRET_KEY,
@@ -676,6 +692,10 @@ export {
   dispatchOneShotStationMessage,
   clearStationMessage,
   STATION_MESSAGE_NOT_IMPLEMENTED_SLOT,
+  FIRST_STATION_MESSAGE_SLOT,
+  LAST_STATION_MESSAGE_SLOT,
+  isStationMessageSlot,
+  nextDisplayMessageId,
 } from './station-message-dispatch.js';
 export type {
   OneShotStationMessageOptions,
@@ -1101,9 +1121,12 @@ export {
   CONNECTOR_POWER_KW_DECIMALS,
   CONNECTOR_RATING_MIN,
   CONNECTOR_TYPES,
+  OPERATOR_CONNECTOR_TYPES,
   hasAtMostDecimals,
   CONNECTOR_MAX_POWER_REQUIRED_MESSAGE,
   connectorNeedsMaxPower,
+  hasNoRating,
+  missesUnitRatingValue,
   evseChargingKind,
   isDcConnector,
   stationChargingKind,
@@ -1170,3 +1193,4 @@ export {
   OCPP_COMMAND_RESPONSE_TIMEOUT_MS,
 } from './ocpp-command-timeout.js';
 export { trimTrailingSlashes } from './trailing-slashes.js';
+export { PUSH_INTERRUPTED, PUSH_REPLACED, PUSH_STATION_MOVED } from './push-reasons.js';

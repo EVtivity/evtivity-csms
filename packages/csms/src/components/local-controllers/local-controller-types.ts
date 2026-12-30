@@ -64,6 +64,8 @@ export interface LocalControllerDetail extends LocalController {
   platform: string | null;
   /** The installed package (native): its updater and keys change only with a package. */
   packageVersion: string | null;
+  /** Its chargers with a certificate may be out, because it has no list of the authorities. */
+  stationTrustProblem: { reason: 'refused' | 'missing' | 'too_many'; chargers: number } | null;
   setupCodeExpiresAt: string | null;
   /** Why no setup code can be made; null when it can. */
   setupProblem: 'securityProfile' | 'stationUrl' | 'rootCa' | null;
@@ -84,6 +86,18 @@ export interface LocalControllerDetail extends LocalController {
 }
 
 export type MemberListDelivery = 'accepted' | 'rejected' | 'unreachable' | 'not_applicable';
+
+/**
+ * The text for a member list the controller did not take after a station joined
+ * or left, null when there is nothing to do.
+ */
+export function memberListProblemKey(
+  delivery: MemberListDelivery | undefined,
+): 'localControllers.station.listRefused' | 'localControllers.station.listNotReached' | null {
+  if (delivery === 'rejected') return 'localControllers.station.listRefused';
+  if (delivery === 'unreachable') return 'localControllers.station.listNotReached';
+  return null;
+}
 
 export const LOCAL_CONTROLLERS_KEY = ['local-controllers'] as const;
 

@@ -3,20 +3,30 @@
 
 import type { FastifyRequest } from 'fastify';
 import type { OpenPaymentCall } from '@evtivity/database';
-import { refundableCents, type RefundableParts } from '@evtivity/lib/payment-refundable';
+import {
+  capturedCents,
+  refundableCents,
+  type RefundableParts,
+} from '@evtivity/lib/payment-refundable';
 import { hideInvisibleUsers } from './user-management-scope.js';
 
 interface PaymentRow extends RefundableParts {
+  status: string;
   openCall: OpenPaymentCall | null;
   lastActorUserId: string | null;
 }
 
 type PaymentReply<T> = Omit<T, 'openCall'> & { refundableCents: number };
 
+/** What can still be refunded: nothing of a payment that failed. */
+export const stillRefundable = (record: RefundableParts & { status: string }): number =>
+  record.status === 'failed' ? 0 : refundableCents(record);
+
 /**
  * Payment records as a reply carries them: without the stored request to the payment
  * provider (its idempotency key, who asked, the fee), and the last actor only when the
- * caller may see that user, and with what can still be refunded. A route that says something about the request adds
+ * caller may see that user, with what was really taken (`capturedCents`) and what can still be
+ * refunded. A route that says something about the request adds
  * `openRequestOf`. Every reply with a payment record goes through here.
  */
 export async function paymentReplies<T extends PaymentRow>(
@@ -26,7 +36,8 @@ export async function paymentReplies<T extends PaymentRow>(
   const shown = await hideInvisibleUsers(request, records, ['lastActorUserId']);
   return shown.map((record) => {
     const { openCall, ...reply } = record;
-    return { ...reply, refundableCents: refundableCents({ ...record, openCall }) };
+    const taken = { ...reply, capturedAmountCents: capturedCents(record) };
+    return { ...taken, refundableCents: stillRefundable({ ...record, openCall }) };
   });
 }
 

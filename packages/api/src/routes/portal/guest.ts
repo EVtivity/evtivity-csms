@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isStartable } from '@evtivity/lib/charger-status';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
+import { PAYMENT_FAILURE_KINDS, paymentFailure } from '@evtivity/lib/payment-failure';
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -414,7 +416,9 @@ const guestStatusResponse = z
       .max(500)
       .nullable()
       .optional()
-      .describe('Failure reason from Stripe or the OCPP layer when status is failed'),
+      .describe(
+        `Why the payment failed when status is failed, as a code: ${PAYMENT_FAILURE_KINDS.join(', ')}`,
+      ),
     faulted: z
       .boolean()
       .optional()
@@ -536,7 +540,7 @@ const guestStartBody = z.object({
     .describe(
       'Stripe only: charger-config paymentProvider.onBehalfOf that the card form was built for (null for none). When it differs from the payout account of the site now, no hold is placed and the start answers 409 PAYMENT_SETUP_CHANGED (reload charger-config and pay again). Omitted, nothing is compared',
     ),
-  guestEmail: z.email().max(255).optional(),
+  guestEmail: z.email().max(EMAIL_ADDRESS_MAX).optional(),
   maxEnergyWh: z
     .number()
     .int()
@@ -595,7 +599,7 @@ const receiptEmailBody = z.object({
   startKey: startKeyField.describe(
     'The key of the start (startKey): only the device that started the session holds it',
   ),
-  email: z.email().max(255).describe('The corrected address'),
+  email: z.email().max(EMAIL_ADDRESS_MAX).describe('The corrected address'),
 });
 
 /** A mistyped address needs one correction; more would be a way to email strangers. */
@@ -2067,14 +2071,14 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           }
         }
 
-        // Include failure reason from payment record if present
+        // The kind only: the text of the payment provider is for operators.
         if (result['status'] === 'failed') {
           const [payment] = await db
             .select({ failureReason: paymentRecords.failureReason })
             .from(paymentRecords)
             .where(eq(paymentRecords.sessionId, guest.chargingSessionId));
           if (payment?.failureReason != null) {
-            result['failureReason'] = payment.failureReason;
+            result['failureReason'] = paymentFailure(payment.failureReason).kind;
           }
         }
       }

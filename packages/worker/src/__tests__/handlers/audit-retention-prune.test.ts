@@ -4,8 +4,9 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import type { Logger } from 'pino';
 
-const { mockPruneOldRows } = vi.hoisted(() => ({
+const { mockPruneOldRows, mockPruneInstalls } = vi.hoisted(() => ({
   mockPruneOldRows: vi.fn(),
+  mockPruneInstalls: vi.fn(),
 }));
 
 // A fixed AUDIT_TABLES shape so the expected table-name list is deterministic.
@@ -26,7 +27,12 @@ function makeSettingsChain(): Record<string, unknown> {
   return chain;
 }
 
+vi.mock('@evtivity/services/certificate-install', () => ({
+  pruneCertificateInstalls: mockPruneInstalls,
+}));
+
 vi.mock('@evtivity/database', () => ({
+  client: {},
   db: {
     select: vi.fn(() => makeSettingsChain()),
   },
@@ -63,9 +69,17 @@ beforeEach(() => {
   settingValue = undefined;
   mockPruneOldRows.mockReset();
   mockPruneOldRows.mockResolvedValue(0);
+  mockPruneInstalls.mockReset().mockResolvedValue(0);
 });
 
 describe('auditRetentionPruneHandler', () => {
+  it('prunes finished certificate installations also while the retention is off', async () => {
+    settingValue = 0;
+    await auditRetentionPruneModule.auditRetentionPruneHandler(makeLog());
+    expect(mockPruneInstalls).toHaveBeenCalledOnce();
+    expect(mockPruneOldRows).not.toHaveBeenCalled();
+  });
+
   it('uses the default retention (1095 days) when the setting row is missing', async () => {
     settingValue = undefined; // no row
     const { auditRetentionPruneHandler } = auditRetentionPruneModule;

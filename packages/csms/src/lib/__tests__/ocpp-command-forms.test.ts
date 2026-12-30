@@ -10,6 +10,7 @@ import {
   type OcppRequestSchema,
 } from '@evtivity/lib/ocpp-command-schema';
 import { CSMS_ACTIONS, CSMS_ACTIONS_16, CSMS_ACTIONS_201 } from '../ocpp-command-actions';
+import { byName, OCPP_16_KEYS, OCPP_21_VARIABLES } from '../ocpp-variables';
 import {
   formToPayloadJson,
   formValuesToPayload,
@@ -26,6 +27,22 @@ const SCHEMAS = import.meta.glob<string>('../../../../../schemas/ocpp-*/*.json',
   eager: true,
 });
 const now = new Date('2026-05-06T07:08:09.000Z');
+
+describe('the lists of OCPP names', () => {
+  it.each<[string, readonly string[]]>([
+    ['the 2.1 commands', CSMS_ACTIONS],
+    ['the 2.0.1 commands', CSMS_ACTIONS_201],
+    ['the 1.6 commands', CSMS_ACTIONS_16],
+    ['the 1.6 keys', OCPP_16_KEYS],
+    ...Object.entries(OCPP_21_VARIABLES),
+  ])('sort %s by letter, capital or not', (_name, names) => {
+    expect(names).toEqual([...names].sort(byName));
+  });
+
+  it('puts SetDefaultTariff before SetDERControl', () => {
+    expect(['SetDERControl', 'SetDefaultTariff'].sort(byName)[0]).toBe('SetDefaultTariff');
+  });
+});
 
 function commandDef(version: OcppCommandVersion, action: string) {
   const content = SCHEMAS[`../../../../../schemas/${ocppRequestSchemaPath(version, action)}`];

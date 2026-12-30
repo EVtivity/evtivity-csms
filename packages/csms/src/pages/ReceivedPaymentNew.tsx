@@ -5,7 +5,8 @@ import { PAYMENT_MAX_CENTS } from '@evtivity/lib/finance-lists';
 import { isRecordedAlready, PaymentAgainDialog } from '@/components/payments/PaymentAgainDialog';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import {
   SUPPORTED_CURRENCIES,
@@ -28,7 +29,16 @@ import { useCreatedToast } from '@/components/saved-message';
 import { receivedPaymentPath } from '@/components/invoices/InvoicePaymentsCard';
 import { RECORDABLE_PAYMENT_METHODS } from '@/components/invoices/payment-labels';
 import { InvoiceCombobox, type PayableInvoice } from '@/components/payments/invoice-combobox';
-import { isPayerMismatch } from '@/components/payments/received-payment-types';
+import {
+  isLedgerConflict,
+  isPayerMismatch,
+  readOutstandingCents,
+} from '@/components/payments/received-payment-types';
+import {
+  ledgerErrorMessage,
+  useLedgerTries,
+  type LedgerTry,
+} from '@/components/payments/use-ledger-try';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { useCompanyTimezone } from '@/hooks/use-company-timezone';
@@ -96,40 +106,68 @@ function ReceivedPaymentForm(): React.JSX.Element {
   // beta.2): set from the rows shown when ticked, cleared when the payer or a row changes.
   const [confirmedInvoiceIds, setConfirmedInvoiceIds] = useState<string[] | null>(null);
 
-  const create = useMutation({
-    mutationFn: ({ again }: { again: boolean }) => {
-      const trimmedReference = reference.trim();
-      const trimmedNote = note.trim();
-      return api.post<{ id: string }>('/v1/received-payments', {
-        requestId: submission.requestId,
-        amountCents,
+  const tries = useLedgerTries<object>([
+    [amount, currency, receivedAt, method, reference, note],
+    [payerType, driver?.id, fleet?.id],
+    allocations.map((a) => [a.invoice?.id, a.amount]),
+    confirmedInvoiceIds,
+  ]);
+  function bodyOf(): object {
+    const trimmedReference = reference.trim();
+    const trimmedNote = note.trim();
+    return {
+      requestId: submission.requestId,
+      amountCents,
+      currency,
+      receivedAt: submission.instantOf(receivedAt, timezone),
+      method,
+      ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
+      ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
+      ...(payerType === 'driver' && driver != null ? { payerDriverId: driver.id } : {}),
+      ...(payerType === 'fleet' && fleet != null ? { payerFleetId: fleet.id } : {}),
+      ...(allocations.length > 0
+        ? {
+            allocations: allocations.map((a) => ({
+              invoiceId: a.invoice?.id ?? '',
+              amountCents: parseMajorInputToCents(a.amount) ?? 0,
+            })),
+            ...(confirmedInvoiceIds != null && confirmedInvoiceIds.length > 0
+              ? { confirmOtherPayerInvoiceIds: confirmedInvoiceIds }
+              : {}),
+          }
+        : {}),
+    };
+  }
+  const create = useCreateMutation({
+    mutationFn: ({ sent, again }: { sent: LedgerTry<object>; again: boolean }) =>
+      api.post<{ id: string }>('/v1/received-payments', {
+        ...sent.body,
         ...(again ? {} : { refuseSimilar: true }),
-        currency,
-        receivedAt: submission.instantOf(receivedAt, timezone),
-        method,
-        ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
-        ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
-        ...(payerType === 'driver' && driver != null ? { payerDriverId: driver.id } : {}),
-        ...(payerType === 'fleet' && fleet != null ? { payerFleetId: fleet.id } : {}),
-        ...(allocations.length > 0
-          ? {
-              allocations: allocations.map((a) => ({
-                invoiceId: a.invoice?.id ?? '',
-                amountCents: parseMajorInputToCents(a.amount) ?? 0,
-              })),
-              ...(confirmedInvoiceIds != null && confirmedInvoiceIds.length > 0
-                ? { confirmOtherPayerInvoiceIds: confirmedInvoiceIds }
-                : {}),
-            }
-          : {}),
-      });
-    },
+      }),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['received-payments'] });
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
       void queryClient.invalidateQueries({ queryKey: ['finance'] });
       createdToast();
       void navigate(receivedPaymentPath(created.id));
+    },
+    onError: (err: unknown, { sent }) => {
+      tries.failed(err, sent);
+      if (!isLedgerConflict(err) || isPayerMismatch(err) || isRecordedAlready(err)) return;
+      // An invoice was paid meanwhile: show what each one owes now.
+      for (const { invoice: picked } of allocations) {
+        if (picked == null) continue;
+        void readOutstandingCents(picked.id).then((outstandingCents) => {
+          if (outstandingCents == null) return;
+          setAllocations((list) =>
+            list.map((a) =>
+              a.invoice?.id === picked.id
+                ? { ...a, invoice: { ...a.invoice, outstandingCents } }
+                : a,
+            ),
+          );
+        });
+      }
     },
   });
 
@@ -156,13 +194,22 @@ function ReceivedPaymentForm(): React.JSX.Element {
       const cents = parseMajorInputToCents(draft.amount);
       if (draft.invoice == null) {
         errors[`invoice-${String(draft.key)}`] = t('finance.payments.allocationInvoiceRequired');
+      } else if (draft.invoice.outstandingCents <= 0) {
+        errors[`invoice-${String(draft.key)}`] = t(
+          // The person's own first try may have paid it.
+          tries.maybeSaved ? 'invoices.maybeRecorded' : 'finance.payments.invoiceChanged',
+        );
       }
       if (draft.amount === '') errors[`amount-${String(draft.key)}`] = t('validation.required');
       else if (cents == null || cents < 1) {
         errors[`amount-${String(draft.key)}`] = t('validation.min', {
           min: formatCents(1, currency),
         });
-      } else if (draft.invoice != null && cents > draft.invoice.outstandingCents) {
+      } else if (
+        draft.invoice != null &&
+        draft.invoice.outstandingCents > 0 &&
+        cents > draft.invoice.outstandingCents
+      ) {
         errors[`amount-${String(draft.key)}`] = t('finance.payments.allocationOverOutstanding', {
           amount: formatCents(draft.invoice.outstandingCents, currency),
         });
@@ -224,7 +271,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0 || create.isPending) return;
     setReceivedAt(receivedAt);
-    create.mutate({ again: false });
+    create.mutate({ sent: tries.next(bodyOf), again: false });
   }
 
   const pickedInvoiceIds = allocations
@@ -505,11 +552,11 @@ function ReceivedPaymentForm(): React.JSX.Element {
               isPending={create.isPending}
               onCancel={changed}
               onConfirm={() => {
-                create.mutate({ again: true });
+                create.mutate({ sent: tries.next(bodyOf), again: true });
               }}
             />
           ) : (
-            <SaveError error={create.error} />
+            <SaveError>{ledgerErrorMessage(create.error, t)}</SaveError>
           ))}
         {(confirmedInvoiceIds != null || (create.isError && isPayerMismatch(create.error))) && (
           <CheckboxField

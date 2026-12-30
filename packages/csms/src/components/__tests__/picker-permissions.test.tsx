@@ -44,6 +44,7 @@ import { PricingGroupCombobox } from '../pricing-group-combobox';
 import { InvoiceCombobox } from '../payments/invoice-combobox';
 import { FleetCardCombobox } from '../fleet/FleetCardCombobox';
 import { FleetMemberCombobox } from '../fleet/FleetMemberCombobox';
+import { FleetVehicleCombobox } from '../fleet/FleetVehicleCombobox';
 
 interface PickerCase {
   name: string;
@@ -54,6 +55,8 @@ interface PickerCase {
   allSites?: boolean;
   /** The start of the list request the picker sends when allowed. */
   request: string;
+  /** What stands there without the permission; nothing by default. */
+  without?: string;
 }
 
 const noop = (): void => undefined;
@@ -70,6 +73,7 @@ const CASES: PickerCase[] = [
     node: <SiteMultiPicker idPrefix="p" siteIds={['sit_1']} onSiteIdsChange={noop} />,
     permissions: ['sites:read'],
     request: '/v1/sites?',
+    without: 'sites.picker.noAccess',
   },
   {
     name: 'StationCombobox',
@@ -132,6 +136,12 @@ const CASES: PickerCase[] = [
     permissions: ['fleets:read'],
     request: '/v1/fleets/flt_1/drivers?',
   },
+  {
+    name: 'FleetVehicleCombobox',
+    node: <FleetVehicleCombobox id="vehicle" fleetId="flt_1" value="" onChange={noop} />,
+    permissions: ['fleets:read'],
+    request: '/v1/fleets/flt_1/vehicles?',
+  },
 ];
 
 function signIn(permissions: string[], hasAllSiteAccess: boolean): void {
@@ -151,9 +161,11 @@ afterEach(() => {
 
 describe('shared pickers check their source list', () => {
   for (const c of CASES) {
-    it(`${c.name}: renders nothing and sends no request without ${c.permissions.join(' and ')}`, () => {
+    it(`${c.name}: offers no pick and sends no request without ${c.permissions.join(' and ')}`, () => {
       signIn([], true);
-      expect(show(c.node).innerHTML).toBe('');
+      const shown = show(c.node);
+      if (c.without == null) expect(shown.innerHTML).toBe('');
+      else expect(shown.textContent).toBe(c.without);
       expect(h.get).not.toHaveBeenCalled();
     });
 
@@ -213,6 +225,7 @@ interface LookupCase {
   request: string;
   /** The full list request it never sends without the read. */
   full: string;
+  without?: string;
 }
 
 const LOOKUP_CASES: LookupCase[] = [
@@ -229,6 +242,7 @@ const LOOKUP_CASES: LookupCase[] = [
     search: 'sites:search',
     request: '/v1/lookups/sites?',
     full: '/v1/sites',
+    without: 'sites.picker.noAccess',
   },
   {
     name: 'StationCombobox',
@@ -268,7 +282,9 @@ describe('site and station pickers with the search permission only (D28)', () =>
         accessScope: 'fleets',
         fleetIds: ['flt_1'],
       });
-      expect(show(c.node).innerHTML).toBe('');
+      const shown = show(c.node);
+      if (c.without == null) expect(shown.innerHTML).toBe('');
+      else expect(shown.textContent).toBe(c.without);
       expect(h.get).not.toHaveBeenCalled();
     });
   }

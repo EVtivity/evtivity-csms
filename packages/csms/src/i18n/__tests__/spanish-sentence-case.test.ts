@@ -21,7 +21,7 @@ const NAMES = new Set(
     'Apple Google Pay Maps Stripe Twilio Hologram Hubject Sentry Cloudflare Wasabi Connect Enter Ping ' +
     'Plug Charge Autocharge Charging Station Simulator Local Controller Basic Auth Access Key Secret ' +
     'Noto Sans Serif Plex Peppol Billing Payment Service Gateway Ubuntu Fedora Unión Europea Reino Unido ' +
-    'Estados Unidos Mensajes'
+    'Estados Unidos Mensajes NIST Handbook Wh'
   ).split(' '),
 );
 
@@ -46,6 +46,8 @@ describe('Spanish labels', () => {
         return (
           /^[A-ZÁÉÍÓÚÑ][a-záéíóúñü]+$/.test(bare) &&
           !NAMES.has(bare) &&
+          // The page Settings, as in "desactivados en Configuración".
+          !(bare === 'Configuración' && words[i] === 'en') &&
           !['/', '-', '>'].includes(words[i] ?? '') &&
           !/\b(Av|Re|Pág|Mayús)\b/.test(text)
         );

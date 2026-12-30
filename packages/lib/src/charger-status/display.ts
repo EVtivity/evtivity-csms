@@ -142,13 +142,42 @@ export const STATUS_COLORS: Record<ConnectorStatus | 'removed', string> = {
 };
 
 /**
- * Status colors of a chart slice. A slice has no icon beside it, so faulted is the only red and
- * unavailable gets a color of its own.
+ * Status colors of a chart slice, per theme. A slice has no icon beside it, so statuses that share
+ * a tone get another shade of it: no two slices look the same. `offline` holds the connectors of
+ * offline stations (`connectorCountStatusSql`).
  */
-export const STATUS_SLICE_COLORS: Record<string, string> = {
-  ...STATUS_COLORS,
-  unavailable: '#475569',
+const STATUS_SLICE_COLORS: Record<
+  'light' | 'dark',
+  Record<ConnectorStatus | 'offline' | 'removed', string>
+> = {
+  light: {
+    ...STATUS_COLORS,
+    occupied: '#1e3a8a',
+    preparing: '#155e75',
+    discharging: '#166534',
+    suspended_evse: '#b45309',
+    idle: '#78350f',
+    unavailable: '#475569',
+    offline: '#94a3b8',
+  },
+  dark: {
+    ...STATUS_COLORS,
+    occupied: '#bfdbfe',
+    preparing: '#a5f3fc',
+    discharging: '#bbf7d0',
+    suspended_evse: '#fcd34d',
+    idle: '#fef3c7',
+    unavailable: '#94a3b8',
+    offline: '#64748b',
+    removed: '#475569',
+  },
 };
+
+/** The color of a status slice in a theme, gray for an unknown status. */
+export function statusSliceColor(status: string, dark: boolean): string {
+  const colors: Record<string, string> = STATUS_SLICE_COLORS[dark ? 'dark' : 'light'];
+  return colors[status] ?? '#6b7280';
+}
 
 /** Status colors of small line icons on a card, per theme (`iconOnLight`). */
 export const STATUS_ICON_COLORS: Record<'light' | 'dark', Record<string, string>> = {
@@ -214,6 +243,13 @@ export function stationStateLabelKey(
   state: StationDisplayState,
 ): `sites.layoutState.${StationDisplayState}` {
   return `sites.layoutState.${state}`;
+}
+
+/** The language key of a number of stations in a state ("3 Offline"), with `count`. */
+export function stationStateCountKey(
+  state: StationDisplayState,
+): `sites.layoutCount.${StationDisplayState}` {
+  return `sites.layoutCount.${state}`;
 }
 
 /**

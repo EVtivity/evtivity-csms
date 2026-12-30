@@ -19,7 +19,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { useStationFaults } from '@/hooks/use-station-faults';
-import { requiredError, wholeNumberError } from '@/lib/field-checks';
+import { minimumError, requiredError, wholeNumberError } from '@/lib/field-checks';
 import { stationFaultText } from '@/lib/station-fault-text';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { EmptyState } from '@/components/ui/content-state';
@@ -39,6 +39,8 @@ import {
 import {
   CONNECTOR_CURRENT_AMPS_DECIMALS,
   CONNECTOR_POWER_KW_DECIMALS,
+  CONNECTOR_RATING_MIN,
+  connectorNeedsMaxPower,
 } from '@evtivity/lib/connector-power';
 import {
   Dialog,
@@ -62,7 +64,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
 import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import { changedFields } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { Select } from '@/components/ui/select';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
@@ -165,6 +167,11 @@ interface ConnectorFormRow {
 
 /** The highest EVSE or connector number the dialogs take. */
 const CONNECTOR_ID_MAX = 9999;
+/** The refusals of an edit that name the connector and the field that needs a value. */
+const RATING_REFUSALS: readonly string[] = [
+  'CONNECTOR_RATING_REQUIRED',
+  'UNIT_BUDGET_NEEDS_CONNECTOR_RATING',
+];
 
 export function ConnectorStatus({
   data: evses,
@@ -257,7 +264,7 @@ export function ConnectorStatus({
       if (code === 'NO_ACTIVE_SESSION') {
         toast({ variant: 'warning', title: t('stations.noActiveSession') });
       } else {
-        // STATION_OFFLINE (the stop is queued for the reconnect), STATION_TIMEOUT, ...
+        // SESSION_STOP_REJECTED, SESSION_STOP_QUEUED (sent at the reconnect), STATION_TIMEOUT, ...
         toast({
           variant: 'destructive',
           title: getErrorMessage(err, t, 'stations.stopSessionFailed'),
@@ -321,9 +328,12 @@ export function ConnectorStatus({
 
   // A refused EVSE or connector change (duplicate number, a plug in use, an
   // EVSE with charging history) is shown by `meta: { errorToast: true }`.
+  // The table reads again after a refusal too: another person may have changed or removed it.
   const invalidateConnectors = {
-    onSuccess: () => {
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['stations', stationId, 'connectors'] });
+      // The unit card names the EVSEs without a value.
+      void queryClient.invalidateQueries({ queryKey: ['stations', stationId, 'units'] });
     },
   };
 
@@ -370,11 +380,37 @@ export function ConnectorStatus({
         connectorId: number;
         connectorType?: string;
         maxPowerKw?: number;
-        maxCurrentAmps?: number;
+        maxCurrentAmps?: number | null;
       }[];
     }) => api.patch(`/v1/stations/${stationId}/evses/${String(evseId)}`, { connectors }),
     ...invalidateConnectors,
   });
+
+  /** The rating the API refused the edit for, with its message for the field. */
+  const editError = updateEvseMutation.error;
+  let ratingRefusal: { connectorId: string; field: string; message: string } | null = null;
+  if (
+    editError != null &&
+    editError instanceof ApiError &&
+    RATING_REFUSALS.includes(getApiErrorCode(editError) ?? '')
+  ) {
+    const { details } = editError.body as {
+      details?: { connectorId?: number; field?: string };
+    };
+    ratingRefusal = {
+      connectorId: String(details?.connectorId),
+      field: details?.field ?? '',
+      message: getErrorMessage(editError, t),
+    };
+  }
+  /** The refusal at a field that is still empty. */
+  function refusedRating(
+    c: { connectorId: string; maxPowerKw: string; maxCurrentAmps: string },
+    field: 'maxPowerKw' | 'maxCurrentAmps',
+  ): string | undefined {
+    if (ratingRefusal?.connectorId !== c.connectorId || ratingRefusal.field !== field) return;
+    return c[field] === '' ? ratingRefusal.message : undefined;
+  }
 
   const addConnectorMutation = useMutation({
     meta: { errorToast: true },
@@ -428,15 +464,50 @@ export function ConnectorStatus({
   });
 
   /** What a connector still needs; the numbers go up to what OCPP and the API take. */
-  function connectorErrors(c: { connectorId: string; connectorType: string; maxPowerKw: string }) {
+  function connectorErrors(c: {
+    connectorId: string;
+    connectorType: string;
+    maxPowerKw: string;
+    maxCurrentAmps: string;
+  }) {
     return {
       connectorId: wholeNumberError(t, c.connectorId, 1, CONNECTOR_ID_MAX),
       connectorType: c.connectorType === '' ? t('validation.selectRequired') : undefined,
-      maxPowerKw: requiredError(t, c.maxPowerKw),
+      maxPowerKw:
+        requiredError(t, c.maxPowerKw) ?? minimumError(t, c.maxPowerKw, CONNECTOR_RATING_MIN),
+      maxCurrentAmps: minimumError(t, c.maxCurrentAmps, CONNECTOR_RATING_MIN),
+    };
+  }
+  /** An edited connector needs a Max Power or a Max Current; a stored Max Power cannot be cleared. */
+  function editErrors(c: (typeof editConnectors)[number], i: number) {
+    const powerNeeded =
+      (openedConnectors[i]?.maxPowerKw ?? '') !== '' || connectorNeedsMaxPower(c.connectorType);
+    const errors = connectorErrors(c);
+    // A rating the station reported and nobody edits is not checked.
+    for (const field of ['maxPowerKw', 'maxCurrentAmps'] as const) {
+      if (c[field] !== '' && c[field] === openedConnectors[i]?.[field]) errors[field] = undefined;
+    }
+    if (powerNeeded || c.maxPowerKw !== '') return errors;
+    return {
+      ...errors,
+      maxPowerKw: c.maxCurrentAmps === '' ? t('errors.CONNECTOR_RATING_REQUIRED') : undefined,
     };
   }
   const isComplete = (errors: object): boolean =>
     Object.values(errors).every((error) => error == null);
+  /** The number another EVSE or connector already has, at its field until it changes. */
+  function takenNumber(error: unknown, code: string, name: string, value: string) {
+    const body = getApiErrorCode(error) === code ? (error as ApiError).body : null;
+    const { details } = (body ?? {}) as { details?: Record<string, unknown> };
+    return details?.[name] === Number(value) ? getErrorMessage(error, t) : undefined;
+  }
+  const evseTaken = takenNumber(createEvseMutation.error, 'DUPLICATE_EVSE_ID', 'evseId', newEvseId);
+  const connectorTaken = takenNumber(
+    addConnectorMutation.error,
+    'DUPLICATE_CONNECTOR_ID',
+    'connectorId',
+    newConnector.connectorId,
+  );
   const newEvseIdError = wholeNumberError(t, newEvseId, 1, CONNECTOR_ID_MAX);
   const newEvseErrors = connectorErrors(newEvseConnector);
   const newConnectorErrors = connectorErrors(newConnector);
@@ -466,14 +537,6 @@ export function ConnectorStatus({
         onSuccess: () => {
           if (unitId != null) assignNewEvseUnitMutation.mutate({ evseId, unitId });
           setAddEvseOpen(false);
-          setNewEvseId('');
-          setNewEvseUnitId('');
-          setNewEvseConnector({
-            connectorId: '1',
-            connectorType: 'CCS2',
-            maxPowerKw: '',
-            maxCurrentAmps: '',
-          });
         },
       },
     );
@@ -510,15 +573,16 @@ export function ConnectorStatus({
   function handleEditEvse(e: React.SyntheticEvent): void {
     e.preventDefault();
     setRefused('edit');
-    if (!editConnectors.every((c) => isComplete(connectorErrors(c)))) return;
+    if (!editConnectors.every((c, i) => isComplete(editErrors(c, i)))) return;
     const edited = editConnectors.flatMap((c, i) => {
       const opened = openedConnectors[i];
       const { connectorType, maxPowerKw, maxCurrentAmps } = changedFields(c, opened ?? c);
       const values = {
         ...(connectorType != null ? { connectorType } : {}),
         ...(maxPowerKw != null ? { maxPowerKw: Number(maxPowerKw) } : {}),
-        ...(maxCurrentAmps != null && maxCurrentAmps !== ''
-          ? { maxCurrentAmps: Number(maxCurrentAmps) }
+        // An emptied Max Current is cleared.
+        ...(maxCurrentAmps != null
+          ? { maxCurrentAmps: maxCurrentAmps === '' ? null : Number(maxCurrentAmps) }
           : {}),
       };
       return Object.keys(values).length > 0
@@ -541,6 +605,7 @@ export function ConnectorStatus({
 
   function openEditEvse(evse: Evse): void {
     setRefused(null);
+    updateEvseMutation.reset();
     setEditEvseId(evse.evseId);
     const rows = evse.connectors.map((c) => ({
       connectorId: String(c.connectorId),
@@ -561,6 +626,7 @@ export function ConnectorStatus({
 
   function openAddConnector(evseId: number): void {
     setRefused(null);
+    addConnectorMutation.reset();
     setAddConnectorEvseId(evseId);
     setNewConnector({ connectorId: '', connectorType: 'CCS2', maxPowerKw: '', maxCurrentAmps: '' });
     setAddConnectorOpen(true);
@@ -872,10 +938,17 @@ export function ConnectorStatus({
             access="stations:write"
             label={t('stations.addEvse')}
             onClick={() => {
-              if (ocppProtocol === 'ocpp1.6') {
-                setNewEvseConnector((prev) => ({ ...prev, connectorId: newEvseId }));
-              }
+              // A new EVSE starts empty; on OCPP 1.6 its connector follows the EVSE ID.
+              setNewEvseId('');
+              setNewEvseUnitId('');
+              setNewEvseConnector({
+                connectorId: ocppProtocol === 'ocpp1.6' ? '' : '1',
+                connectorType: 'CCS2',
+                maxPowerKw: '',
+                maxCurrentAmps: '',
+              });
               setRefused(null);
+              createEvseMutation.reset();
               setAddEvseOpen(true);
             }}
           />
@@ -892,7 +965,7 @@ export function ConnectorStatus({
               : t('charts.evseProtocolNote')}
         </AlertDescription>
       </Alert>
-      {data.length === 0 ? (
+      {data.length === 0 && units.length === 0 ? (
         <EmptyState>{t('charts.noEvsesConfigured')}</EmptyState>
       ) : (
         <StationUnitTree
@@ -914,7 +987,7 @@ export function ConnectorStatus({
             <FormField
               id="new-evse-id"
               label={t('stations.evseIdLabel')}
-              error={refused === 'evse' && newEvseIdError}
+              error={(refused === 'evse' && newEvseIdError) || evseTaken}
             >
               <Input
                 id="new-evse-id"
@@ -981,7 +1054,11 @@ export function ConnectorStatus({
               />
               <MaxPowerKindHint connectorType={newEvseConnector.connectorType} />
             </FormField>
-            <FormField id="new-evse-conn-current" label={t('stations.maxCurrent')}>
+            <FormField
+              id="new-evse-conn-current"
+              label={t('stations.maxCurrent')}
+              error={refused === 'evse' && newEvseErrors.maxCurrentAmps}
+            >
               <DecimalInput
                 id="new-evse-conn-current"
                 decimalScale={CONNECTOR_CURRENT_AMPS_DECIMALS}
@@ -1036,7 +1113,7 @@ export function ConnectorStatus({
             <FormField
               id="add-conn-id"
               label={t('stations.connectorIdLabel')}
-              error={refused === 'connector' && newConnectorErrors.connectorId}
+              error={(refused === 'connector' && newConnectorErrors.connectorId) || connectorTaken}
             >
               <Input
                 id="add-conn-id"
@@ -1082,7 +1159,11 @@ export function ConnectorStatus({
               />
               <MaxPowerKindHint connectorType={newConnector.connectorType} />
             </FormField>
-            <FormField id="add-conn-current" label={t('stations.maxCurrent')}>
+            <FormField
+              id="add-conn-current"
+              label={t('stations.maxCurrent')}
+              error={refused === 'connector' && newConnectorErrors.maxCurrentAmps}
+            >
               <DecimalInput
                 id="add-conn-current"
                 decimalScale={CONNECTOR_CURRENT_AMPS_DECIMALS}
@@ -1127,7 +1208,7 @@ export function ConnectorStatus({
                   <FormField
                     id={`edit-type-${String(i)}`}
                     label={t('stations.connectorType')}
-                    error={refused === 'edit' && connectorErrors(c).connectorType}
+                    error={refused === 'edit' && editErrors(c, i).connectorType}
                     compact
                   >
                     <Select
@@ -1149,13 +1230,19 @@ export function ConnectorStatus({
                   <FormField
                     id={`edit-power-${String(i)}`}
                     label={t('stations.maxPower')}
-                    error={refused === 'edit' && connectorErrors(c).maxPowerKw}
+                    error={
+                      (refused === 'edit' && editErrors(c, i).maxPowerKw) ||
+                      refusedRating(c, 'maxPowerKw')
+                    }
                     as="custom"
                     compact
                   >
                     <DecimalInput
                       id={`edit-power-${String(i)}`}
-                      invalid={refused === 'edit' && connectorErrors(c).maxPowerKw != null}
+                      invalid={
+                        (refused === 'edit' && editErrors(c, i).maxPowerKw != null) ||
+                        refusedRating(c, 'maxPowerKw') != null
+                      }
                       aria-describedby={`edit-power-${String(i)}-error`}
                       decimalScale={CONNECTOR_POWER_KW_DECIMALS}
                       value={c.maxPowerKw}
@@ -1173,10 +1260,20 @@ export function ConnectorStatus({
                   <FormField
                     id={`edit-current-${String(i)}`}
                     label={t('stations.maxCurrent')}
+                    error={
+                      (refused === 'edit' && editErrors(c, i).maxCurrentAmps) ||
+                      refusedRating(c, 'maxCurrentAmps')
+                    }
+                    as="custom"
                     compact
                   >
                     <DecimalInput
                       id={`edit-current-${String(i)}`}
+                      invalid={
+                        (refused === 'edit' && editErrors(c, i).maxCurrentAmps != null) ||
+                        refusedRating(c, 'maxCurrentAmps') != null
+                      }
+                      aria-describedby={`edit-current-${String(i)}-error`}
                       decimalScale={CONNECTOR_CURRENT_AMPS_DECIMALS}
                       value={c.maxCurrentAmps}
                       onChange={(value) => {

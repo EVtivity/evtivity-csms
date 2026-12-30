@@ -194,11 +194,9 @@ export function SimsTable({
         </TableHeader>
         <TableBody>
           {isLoading && (
-            <TableRow>
-              <TableCell colSpan={colCount} className="text-center text-muted-foreground">
-                <LoadingLogo size="inline" />
-              </TableCell>
-            </TableRow>
+            <TableStateRow colSpan={colCount}>
+              <LoadingLogo size="inline" />
+            </TableStateRow>
           )}
           {isError && !isLoading && (
             <TableStateRow colSpan={colCount}>

@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { certificateSignIn } from '@evtivity/services/certificate-install';
+import { offeredPasswordOf } from '@evtivity/services/station-security-state';
 import { roundedUtilization } from '@evtivity/lib/utilization';
 import {
   REMOVAL_BLOCKING_STATUSES,
@@ -84,6 +86,11 @@ import {
   sessionUnit,
   sessionUnitJoin,
 } from '../lib/session-charging-point.js';
+import {
+  sessionVehicleShape,
+  sessionVehicleColumns,
+  withVehicleCapture,
+} from '../lib/session-list-columns.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { AI_INSIGHT_SCOPE_REASONS } from '@evtivity/lib/ai-insights';
 import { SECURITY_SEVERITIES } from '@evtivity/lib/security-severity';
@@ -106,14 +113,25 @@ import {
 } from '../lib/station-reported-fields.js';
 import {
   assertNotLimitCheckProfileId,
+  assertTemplateProfileIdAllowed,
   assertProfileIdAllowed,
+  loadManagedStationIds,
   maxExternalConstraintsIds,
 } from '../lib/charging-profile-id.js';
 import {
   loadManagementProfileConflict,
   templateProfilePayload,
 } from '../lib/load-management-profile-conflict.js';
-import { clearProfileSlotBeforePush } from '../lib/charging-profile-push.js';
+import {
+  clearProfileSlotBeforePush,
+  pushFailureInfo,
+  stationAnswered,
+  type SlotClear,
+} from '../lib/charging-profile-push.js';
+import {
+  templateProblemReply,
+  templateStateProblem,
+} from '../lib/charging-profile-template-rules.js';
 import { requestSessionEnd } from '../lib/session-end.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
 import { requestStationMessageRepush } from '@evtivity/services/station-message.service';
@@ -159,12 +177,14 @@ import {
   eventAlerts,
   chargingProfileTemplates,
   guestSessions,
+  vehicles,
   pricingAssignmentAuditLog,
 } from '@evtivity/database';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { assertWholePosition, coordinateField } from '../lib/coordinate-field.js';
 import { sessionListSort } from '../lib/sorts/session-list-sort.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
+import { certificatesOnly } from '../lib/certificate-only.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
@@ -236,6 +256,7 @@ import { publishStationStatusChanged } from '../lib/station-status-events.js';
 import { publishOcpiLocationPush, publishOcpiStationSiteMove } from '../lib/ocpi-location-push.js';
 import {
   changeSecurityProfile,
+  acceptOnlyOldPassword,
   changeStationPassword,
   rotateStationPassword,
 } from '../services/station-security.service.js';
@@ -270,7 +291,7 @@ import {
   OCPP21_ONLY_MONITOR_TYPES,
   OCPP21_ONLY_PROFILE_PURPOSES,
   CHARGING_KINDS,
-  CONNECTOR_TYPES,
+  OPERATOR_CONNECTOR_TYPES,
   DATA_PLANS,
   DATA_PLAN_SOURCES,
   escapeLikePattern,
@@ -280,9 +301,15 @@ import {
 } from '@evtivity/lib';
 import { ocppVersionMismatchReason } from '../lib/ocpp-version-mismatch.js';
 import {
+  sendCommandFailure,
+  stationChangeTimeoutResponse,
+  stationTimeoutResponse,
+} from '../lib/command-failure.js';
+import {
   connectorCurrentAmpsSchema,
   connectorPowerKwSchema,
 } from '../lib/connector-rating-schema.js';
+import { findRatingRefusal } from '../lib/connector-ratings.js';
 import {
   canReadMoney,
   maskMoneyFields,
@@ -292,13 +319,14 @@ import {
 import { authorize, authorizeStationWrite, requestHasPermission } from '../middleware/rbac.js';
 import { sessionsAtSites } from '../lib/session-site-scope.js';
 import { refuseSecurityProfileChange } from '../lib/security-profile-permission.js';
+import { refuseConfirmedSimChange, SIM_CHANGE_PERMISSION } from '../lib/sim-change-permission.js';
 import { ocppCommandRoutePermissions } from '@evtivity/lib/ocpp-command-permissions';
 import {
   assertNoBootOwnedVariables,
   assertNoCredentialVariables,
 } from '../lib/station-credential-guard.js';
 import { invalidateStationSiteCaches } from '../lib/station-site-invalidation.js';
-import { setVariableTarget } from '@evtivity/services/config-push';
+import { isTaken, setVariableTarget, unansweredVariables } from '@evtivity/services/config-push';
 import type { ConfigPushVariable } from '@evtivity/services/config-push';
 import { templateRefusalDetails } from './config-templates.js';
 import { chargingProfileOcpp201Refusal } from '../lib/template-protocols.js';
@@ -318,6 +346,12 @@ async function siteExists(siteId: string | null | undefined): Promise<boolean> {
 
 // An EVSE or connector that sessions, reservations or meter values refer to
 // is kept: deleting it would fail their foreign keys.
+/** Only a user with access to every site has stations without a site. */
+const STATION_SITE_REQUIRED = {
+  error: 'Only a user with access to every site can have a station without a site',
+  code: 'STATION_SITE_REQUIRED',
+} as const;
+
 const EVSE_HAS_HISTORY = {
   error: 'The EVSE or connector has charging history and cannot be deleted. Retire it instead.',
   code: 'EVSE_HAS_HISTORY',
@@ -474,20 +508,29 @@ const createStationBody = z.object({
     ),
 });
 
+/** Nobody has installed or uploaded a certificate for a station that does not exist yet. */
+const NEW_STATION_CERTIFICATE_MISSING = {
+  error:
+    'A new station has no certificate the CSMS knows, so security profile 3 would lock it out. Create it with another profile and install a certificate',
+  code: 'STATION_CERTIFICATE_MISSING',
+};
+
 const updateStationBody = z.object({
   model: z
     .string()
     .max(255)
+    .nullable()
     .optional()
     .describe(
-      'Read-only once a BootNotification reported it: another value answers 409 STATION_REPORTED_FIELD_LOCKED',
+      'Null removes it. Read-only once a BootNotification reported it: another value answers 409 STATION_REPORTED_FIELD_LOCKED',
     ),
   serialNumber: z
     .string()
     .max(255)
+    .nullable()
     .optional()
     .describe(
-      'Read-only once a BootNotification reported one: another value answers 409 STATION_REPORTED_FIELD_LOCKED. A station that booted without a serial number keeps it editable',
+      'Null removes it. Read-only once a BootNotification reported one: another value answers 409 STATION_REPORTED_FIELD_LOCKED. A station that booted without a serial number keeps it editable',
     ),
   availability: z
     .enum(['available', 'unavailable'])
@@ -504,6 +547,18 @@ const updateStationBody = z.object({
     .optional()
     .describe('OCPP security profile (0=none, 1=basic auth, 2=TLS+basic auth, 3=mTLS)'),
   password: stationPassword.optional(),
+  confirmMayStillSwitch: z
+    .boolean()
+    .optional()
+    .describe(
+      'Change the security profile although the station may still switch to its certificate by itself (409 CHARGER_MAY_STILL_SWITCH): it is shut out then',
+    ),
+  confirmCertificateUnknown: z
+    .boolean()
+    .optional()
+    .describe(
+      'Change to security profile 3 although the CSMS does not know whether the station behind its Local Controller has a certificate (409 STATION_CERTIFICATE_UNKNOWN): without one it is shut out',
+    ),
   ocppInterface: z
     .enum(OCPP201_NETWORK_INTERFACES)
     .optional()
@@ -563,6 +618,12 @@ const setCredentialsBody = z.object({
   password: stationPassword,
 });
 
+const restartNeeded = z
+  .boolean()
+  .describe(
+    'The station uses the new password after its next restart (RebootRequired). The CSMS accepts the old and the new one until it signs in with the new one.',
+  );
+const passwordRotationResponse = z.object({ success: z.literal(true), restartNeeded }).loose();
 const passwordChangeResponse = z
   .object({
     appliedTo: z
@@ -570,6 +631,7 @@ const passwordChangeResponse = z
       .describe(
         'station: the station accepted the password. stored: saved for an offline station or one not using a password yet; configure it on the station.',
       ),
+    restartNeeded,
   })
   .loose();
 
@@ -819,6 +881,22 @@ const stationDetail = z
     hasPassword: z
       .boolean()
       .describe('Whether a Basic Auth password is configured for this station'),
+    certificateSignIn: z
+      .enum(['yes', 'no', 'unknown'])
+      .describe(
+        'Whether the station can sign in with a certificate of its own (security profile 3). unknown: it connects through a Local Controller and the CSMS knows no certificate of it',
+      ),
+    offeredPassword: z
+      .object({
+        since: z.coerce.date().describe('Since when two passwords are accepted'),
+        restartNeeded: z
+          .boolean()
+          .describe('The station has stored the new password and uses it after its next restart'),
+      })
+      .nullable()
+      .describe(
+        'Set while the station may hold a new password it has not used yet: the CSMS accepts the old and the new one',
+      ),
     metadata: z
       .record(z.string(), z.unknown())
       .nullable()
@@ -995,7 +1073,7 @@ const stationUpdated = stationCreated
       ])
       .optional()
       .describe(
-        'Present only when the body held iccid and a SIM provider or station signal reads are on. attached: the SIM is now attached to the station (confirmed when the person has access to every site); attached_elsewhere: the SIM stays attached to another target and the station has no SIM attachment; unchanged: the station already held the SIM; none: no ICCID, the attachment was closed; sim_inactive: the SIM is inactive, nothing was attached and the station has no SIM attachment; attach_conflict: other changes to the SIM attachments ran at the same time, nothing was attached and a Refresh of the station attaches the ICCID later',
+        'Present only when the body held iccid and a SIM provider or station signal reads are on. attached: the SIM is now attached to the station (confirmed when the person has access to every site and sims:write); attached_elsewhere: the SIM stays attached to another target and the station has no SIM attachment; unchanged: the station already held the SIM; none: no ICCID, the attachment was closed; sim_inactive: the SIM is inactive, nothing was attached and the station has no SIM attachment; attach_conflict: other changes to the SIM attachments ran at the same time, nothing was attached and a Refresh of the station attaches the ICCID later',
       ),
     dataPlan: z
       .enum(DATA_PLANS)
@@ -1277,6 +1355,7 @@ const sessionItem = z
       .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
     ...sessionListStateShape,
+    ...sessionVehicleShape,
     driverId: z
       .string()
       .nullable()
@@ -1708,6 +1787,8 @@ export function stationRoutes(app: FastifyInstance): void {
       const planState = (await readStationDataPlans([station.id])).get(station.id);
       return {
         ...station,
+        certificateSignIn: await certificateSignIn(client, station.id),
+        offeredPassword: await offeredPasswordOf(client, station.id),
         loadMinPowerKw: Number(station.loadMinPowerKw ?? 0) || null,
         stackLevelUnknown: await stationStackLevelUnknown(station),
         chargingKind: planState?.chargingKind ?? 'ac',
@@ -1887,6 +1968,7 @@ export function stationRoutes(app: FastifyInstance): void {
           400: errorWith('Station offline', [ERROR_CODES.STATION_OFFLINE]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
           502: errorWith('Ocpp command failed', [ERROR_CODES.OCPP_COMMAND_FAILED]),
+          504: stationTimeoutResponse,
         },
       },
     },
@@ -1934,7 +2016,7 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       if (result.error != null) {
-        await reply.status(502).send({ error: result.error, code: 'OCPP_COMMAND_FAILED' });
+        await sendCommandFailure(reply, result);
         return;
       }
 
@@ -1955,11 +2037,15 @@ export function stationRoutes(app: FastifyInstance): void {
         response: {
           400: errorWith('Invalid station', [ERROR_CODES.VALIDATION_ERROR]),
           201: itemResponse(stationCreated),
+          403: errorWith('A station without a site needs access to every site', [
+            ERROR_CODES.STATION_SITE_REQUIRED,
+          ]),
           404: errorWith('Resource not found', [
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.VENDOR_NOT_FOUND,
           ]),
-          409: errorWith('Station id exists or station units are off', [
+          409: errorWith('Station id exists, station units are off, or security profile 3', [
+            ERROR_CODES.STATION_CERTIFICATE_MISSING,
             ERROR_CODES.STATION_ID_EXISTS,
             ERROR_CODES.STATION_UNITS_FEATURE_OFF,
           ]),
@@ -1974,6 +2060,10 @@ export function stationRoutes(app: FastifyInstance): void {
       assertWholePosition(body);
       const { userId } = request.user as JwtPayload;
       if (!(await userCanAccessSite(userId, body.siteId))) {
+        if (body.siteId == null) {
+          await reply.status(403).send(STATION_SITE_REQUIRED);
+          return;
+        }
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
         return;
       }
@@ -2008,6 +2098,10 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       const { password, ...insertFields } = body;
+      if (body.securityProfile === 3) {
+        await reply.status(409).send(NEW_STATION_CERTIFICATE_MISSING);
+        return;
+      }
       // The schema allows 16-40 characters; an OCPP 1.6 AuthorizationKey is at most 20.
       if (password != null && validateStationPassword(password, body.ocppProtocol) != null) {
         await reply.status(400).send({
@@ -2128,9 +2222,10 @@ export function stationRoutes(app: FastifyInstance): void {
         body: zodSchema(updateStationBody),
         response: {
           200: itemResponse(stationUpdated),
-          403: errorWith('A security profile change needs settings.stationConfig:write', [
-            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
-          ]),
+          403: errorWith(
+            'A security profile change needs settings.stationConfig:write; a station without a site needs access to every site; an iccid that ends the confirmed SIM of the station, or comes with a password or security profile, needs sims:write',
+            [ERROR_CODES.INSUFFICIENT_PERMISSIONS, ERROR_CODES.STATION_SITE_REQUIRED],
+          ),
           400: errorWith('Invalid security change', [
             ERROR_CODES.VALIDATION_ERROR,
             ERROR_CODES.PASSWORD_REQUIRED,
@@ -2142,16 +2237,25 @@ export function stationRoutes(app: FastifyInstance): void {
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
-          409: errorWith('The station has units, station units are off, or the field is reported', [
-            ERROR_CODES.STATION_UNITS_IN_USE,
-            ERROR_CODES.STATION_UNITS_FEATURE_OFF,
-            ERROR_CODES.STATION_REPORTED_FIELD_LOCKED,
-            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_INVALID,
-          ]),
+          409: errorWith(
+            'The station has units, station units are off, the field is reported, a certificate is being installed, or the station may still switch to one (confirmMayStillSwitch)',
+            [
+              ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+              ERROR_CODES.CHARGER_MAY_STILL_SWITCH,
+              ERROR_CODES.STATION_CERTIFICATE_MISSING,
+              ERROR_CODES.STATION_CERTIFICATE_UNKNOWN,
+              ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+              ERROR_CODES.STATION_UNITS_IN_USE,
+              ERROR_CODES.STATION_UNITS_FEATURE_OFF,
+              ERROR_CODES.STATION_REPORTED_FIELD_LOCKED,
+              ERROR_CODES.LOCAL_CONTROLLER_SITE_FIXED,
+            ],
+          ),
           502: errorWith('The station did not accept the change', [
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
           ]),
+          504: stationChangeTimeoutResponse,
         },
       },
     },
@@ -2159,7 +2263,11 @@ export function stationRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof stationParams>;
       const { userId } = request.user as JwtPayload;
       // A security profile change is station configuration.
-      const requested = request.body as { securityProfile?: number | null };
+      const requested = request.body as {
+        securityProfile?: number | null;
+        password?: string | null;
+        iccid?: string | null;
+      };
       if (await refuseSecurityProfileChange(request, reply, requested.securityProfile)) return;
       const siteIds = await getUserSiteIds(userId);
       if (siteIds != null) {
@@ -2176,10 +2284,32 @@ export function stationRoutes(app: FastifyInstance): void {
           return;
         }
       }
+      // With the feature off the ICCID is only stored and no attachment ends.
+      if (requested.iccid !== undefined && isSimFeatureOn(await readSimSettings())) {
+        // The station takes a new password or profile before the ICCID is stored. A SIM confirmed
+        // meanwhile would refuse the ICCID and leave the change half done, so the two together
+        // need the right to SIMs from the start.
+        if (
+          (requested.password != null || requested.securityProfile != null) &&
+          !(await requestHasPermission(request, SIM_CHANGE_PERMISSION))
+        ) {
+          await reply.status(403).send({
+            error:
+              'An iccid together with a password or security profile needs sims:write; send them in two requests',
+            code: 'INSUFFICIENT_PERMISSIONS',
+            details: { permission: SIM_CHANGE_PERMISSION },
+          });
+          return;
+        }
+        if (await refuseConfirmedSimChange(request, reply, { stationId: id }, requested.iccid))
+          return;
+      }
       const {
         password,
         securityProfile,
         ocppInterface,
+        confirmMayStillSwitch,
+        confirmCertificateUnknown,
         availability,
         dataPlan,
         usesUnits,
@@ -2204,6 +2334,10 @@ export function stationRoutes(app: FastifyInstance): void {
         body.siteId !== undefined &&
         (!(await userCanAccessSite(userId, body.siteId)) || !(await siteExists(body.siteId)))
       ) {
+        if (body.siteId == null) {
+          await reply.status(403).send(STATION_SITE_REQUIRED);
+          return;
+        }
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
         return;
       }
@@ -2237,6 +2371,8 @@ export function stationRoutes(app: FastifyInstance): void {
         if (securityProfile != null) {
           await changeSecurityProfile(id, securityProfile, password, securityCtx, {
             ocppInterface,
+            confirmMayStillSwitch,
+            confirmCertificateUnknown,
           });
         } else if (password != null) {
           await changeStationPassword(id, password, securityCtx);
@@ -2278,7 +2414,7 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(409).send({
           error:
             'This station belongs to a local controller; remove it from its controller before moving it to another site',
-          code: 'LOCAL_CONTROLLER_MEMBER_INVALID',
+          code: 'LOCAL_CONTROLLER_SITE_FIXED',
         });
         return;
       }
@@ -2323,10 +2459,14 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       // An entered ICCID attaches its SIM, only while the SIM feature is on.
+      const canChangeSims =
+        body.iccid !== undefined && (await requestHasPermission(request, SIM_CHANGE_PERMISSION));
       const iccidEntry =
         body.iccid !== undefined
           ? {
-              withAllSites: await isAllSiteUser(userId),
+              // Confirming a SIM needs the right to SIMs, else the entry stays unconfirmed.
+              withAllSites: canChangeSims && (await isAllSiteUser(userId)),
+              canChangeSims,
               featureOn: isSimFeatureOn(await readSimSettings()),
             }
           : null;
@@ -2454,8 +2594,8 @@ export function stationRoutes(app: FastifyInstance): void {
           }
 
           // An entered ICCID is the operator's word for the SIM: it attaches the
-          // SIM, confirmed only when the person has access to every site. It never
-          // fails the update for a SIM conflict.
+          // SIM, confirmed only when the person has access to every site and the right to
+          // SIMs. It never fails the update for a SIM conflict.
           const simAttachment =
             iccidEntry == null
               ? 'off'
@@ -2807,7 +2947,7 @@ export function stationRoutes(app: FastifyInstance): void {
     connectorId: z.coerce.number().int().min(1).describe('OCPP connector ID (integer)'),
   });
 
-  const connectorTypes = CONNECTOR_TYPES;
+  const connectorTypes = OPERATOR_CONNECTOR_TYPES;
 
   // An EVSE or connector write can change the station's charging kind (AC or
   // DC): the kind is read before the write and, after a successful reply, the
@@ -3020,8 +3160,11 @@ export function stationRoutes(app: FastifyInstance): void {
           .optional()
           .describe('Maximum power output in kW, at least 0.1, at most 2 decimals (7.4)'),
         maxCurrentAmps: connectorCurrentAmpsSchema()
+          .nullable()
           .optional()
-          .describe('Maximum current output in amps, at least 0.1, at most 1 decimal (31.5)'),
+          .describe(
+            'Maximum current output in amps, at least 0.1, at most 1 decimal (31.5); null removes it (refused while the unit of the EVSE has a load budget that needs it)',
+          ),
       }),
     ),
   });
@@ -3036,13 +3179,19 @@ export function stationRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Stations'],
         summary: 'Update connectors on an EVSE',
+        description:
+          'Left out fields and connectors keep their values. A change that leaves a connector with neither maxPowerKw nor maxCurrentAmps answers 400 CONNECTOR_RATING_REQUIRED, whatever its type; a connector the request does not change is not checked. NACS, GB/T and Tesla connectors always need maxPowerKw.',
         operationId: 'updateStationEvse',
         security: [{ bearerAuth: [] }],
         params: zodSchema(evseParams),
         body: zodSchema(updateEvseBody),
         response: {
           200: itemResponse(evseResponse),
-          400: errorWith('Invalid connector rating', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid connector rating', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CONNECTOR_RATING_REQUIRED,
+            ERROR_CODES.UNIT_BUDGET_NEEDS_CONNECTOR_RATING,
+          ]),
           404: errorWith('Resource not found', [
             ERROR_CODES.CONNECTOR_NOT_FOUND,
             ERROR_CODES.EVSE_NOT_FOUND,
@@ -3122,12 +3271,14 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       // Single transaction so a mid-loop failure rolls back everything.
-      await db.transaction(async (tx) => {
+      const refusal = await db.transaction(async (tx) => {
+        const refused = await findRatingRefusal(tx, evse.id, body.connectors);
+        if (refused != null) return refused;
         for (const c of body.connectors) {
           const updates: Record<string, unknown> = { updatedAt: new Date() };
           if (c.connectorType != null) updates['connectorType'] = c.connectorType;
           if (c.maxPowerKw != null) updates['maxPowerKw'] = String(c.maxPowerKw);
-          if (c.maxCurrentAmps != null) updates['maxCurrentAmps'] = c.maxCurrentAmps;
+          if (c.maxCurrentAmps !== undefined) updates['maxCurrentAmps'] = c.maxCurrentAmps;
 
           await tx
             .update(connectors)
@@ -3139,7 +3290,13 @@ export function stationRoutes(app: FastifyInstance): void {
           evse.stationOcppId,
           body.connectors.map((c) => ({ evseId: evse.evseId, ...c })),
         );
+        return null;
       });
+      if (refusal != null) {
+        const { code, details } = refusal;
+        await reply.status(400).send({ error: ERROR_MESSAGES[code], code, details });
+        return;
+      }
 
       // Return updated EVSE with connectors
       const updatedConnectors = await db
@@ -3291,7 +3448,7 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Force-stop the active charging session on this EVSE',
         description:
-          'Sends RequestStopTransaction (OCPP 2.1) or RemoteStopTransaction (OCPP 1.6) and waits up to 35s for the station response. If the station rejects with reasonCode=TxNotFound (a "ghost session" where the CSMS thinks a transaction is active but the station has no record), the API asks the OCPP server to end the session the normal way (completed at its last metered energy, final cost, settlement, receipt) and returns ghostRecovered=true. Returns 404 if no active session exists on the EVSE, 409 STATION_OFFLINE when the station is not connected (the OCPP server queues the stop and sends it when the station reconnects; the session stays active until then, and POST /v1/sessions/{id}/end ends it without the station), 504 if the station does not respond within the timeout window.',
+          'Sends RequestStopTransaction (OCPP 2.1) or RemoteStopTransaction (OCPP 1.6) and waits up to 35s for the station response. If the station rejects with reasonCode=TxNotFound (a "ghost session" where the CSMS thinks a transaction is active but the station has no record), the API asks the OCPP server to end the session the normal way (completed at its last metered energy, final cost, settlement, receipt) and returns ghostRecovered=true. Returns 404 if no active session exists on the EVSE, 409 SESSION_STOP_REJECTED if the station refuses the stop (the session keeps charging), 409 SESSION_STOP_QUEUED when the station is not connected (the OCPP server queues the stop and sends it when the station reconnects; the session stays active until then, and POST /v1/sessions/{id}/end ends it without the station), 504 if the station does not respond within the timeout window.',
         operationId: 'stopActiveEvseSession',
         security: [{ bearerAuth: [] }],
         params: zodSchema(evseParams),
@@ -3317,8 +3474,9 @@ export function stationRoutes(app: FastifyInstance): void {
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
-          409: errorWith('Station offline, the stop is queued for the reconnect', [
-            ERROR_CODES.STATION_OFFLINE,
+          409: errorWith('Station refused the stop, or is offline and gets it when it reconnects', [
+            ERROR_CODES.SESSION_STOP_REJECTED,
+            ERROR_CODES.SESSION_STOP_QUEUED,
           ]),
           504: errorWith('Station timeout', [ERROR_CODES.STATION_TIMEOUT]),
         },
@@ -3428,7 +3586,7 @@ export function stationRoutes(app: FastifyInstance): void {
         // until then.
         await reply.status(409).send({
           error: 'Station is offline; the stop is sent when it reconnects',
-          code: 'STATION_OFFLINE',
+          code: 'SESSION_STOP_QUEUED',
         });
         return;
       }
@@ -3450,6 +3608,15 @@ export function stationRoutes(app: FastifyInstance): void {
           transactionId: activeSession.transactionId,
           ghostRecovered: true,
         };
+      }
+
+      if (status !== 'Accepted') {
+        // Refused: the car keeps charging, so nobody is told that it stops.
+        await reply.status(409).send({
+          error: `Station rejected the stop request: ${status ?? 'Unknown'}`,
+          code: 'SESSION_STOP_REJECTED',
+        });
+        return;
       }
 
       // Station accepted the stop. The natural TransactionEvent.Ended will close
@@ -4250,7 +4417,7 @@ export function stationRoutes(app: FastifyInstance): void {
           )::date AS day
         ),
         ports AS (
-          SELECT DISTINCT station_id, evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
+          SELECT id, station_id, evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
         ),
         ${portOutageCtes({ from: sql`${sinceIso}::timestamptz`, to: sql`now()` })},
         port_days AS (
@@ -4414,7 +4581,7 @@ export function stationRoutes(app: FastifyInstance): void {
 
       const uptimeRows = await db.execute(sql`
         WITH ports AS (
-          SELECT DISTINCT station_id, evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
+          SELECT id, station_id, evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
         ),
         ${portOutageCtes({ from: sql`${sinceIso}::timestamptz`, to: sql`now()` })}
         SELECT
@@ -4602,6 +4769,7 @@ export function stationRoutes(app: FastifyInstance): void {
             siteTimezone: sites.timezone,
             ...sessionChargingPointColumns,
             ...sessionListStateColumns,
+            ...sessionVehicleColumns,
             driverId: chargingSessions.driverId,
             driverName: sql<
               string | null
@@ -4621,6 +4789,7 @@ export function stationRoutes(app: FastifyInstance): void {
           .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
           .leftJoin(sites, eq(chargingStations.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+          .leftJoin(vehicles, eq(chargingSessions.vehicleId, vehicles.id))
           .leftJoin(guestSessions, eq(guestSessions.chargingSessionId, chargingSessions.id))
           .leftJoin(sessionEvse, sessionEvseJoin)
           .leftJoin(sessionUnit, sessionUnitJoin)
@@ -4636,7 +4805,7 @@ export function stationRoutes(app: FastifyInstance): void {
       ]);
 
       const data = rows.map(({ guestSessionToken, ...rest }) => ({
-        ...rest,
+        ...withVehicleCapture(rest),
         isGuestSession: guestSessionToken != null,
       }));
 
@@ -4698,7 +4867,7 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Set or update station Basic Auth password',
         description:
-          'Validates the password for the station protocol (16-20 characters for OCPP 1.6, 16-40 for OCPP 2.1, OCPP passwordString characters). When the station is online and uses security profile 1 or 2, sends it to the station (SetVariables BasicAuthPassword; ChangeConfiguration AuthorizationKey for OCPP 1.6) and stores it only after the station accepts. Otherwise stores it for provisioning. Logs a password_changed entry to the connection log.',
+          'Validates the password for the station protocol (16-20 characters for OCPP 1.6, 16-40 for OCPP 2.1, OCPP passwordString characters). When the station is online and uses security profile 1 or 2, sends it to the station (SetVariables BasicAuthPassword; ChangeConfiguration AuthorizationKey for OCPP 1.6), again after a lost connection, for at most 50 s. Refused or never sent, the old password stays. Without a clear answer (504 STATION_CHANGE_UNCONFIRMED) and with restartNeeded both are accepted until the station signs in with the new one; without an answer the new one ends 24 hours after a restart with the old one, or with DELETE /v1/stations/{id}/unconfirmed-passwords. Three unconfirmed ones refuse a fourth (409 STATION_PASSWORDS_UNCONFIRMED). Returns 409 CERTIFICATE_INSTALL_RUNNING while a certificate is being installed. Otherwise stores it for provisioning. Logs a password_changed entry to the connection log.',
         operationId: 'setStationCredentials',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -4707,10 +4876,16 @@ export function stationRoutes(app: FastifyInstance): void {
           200: itemResponse(passwordChangeResponse),
           400: errorWith('Invalid password', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith('Another change of this station runs', [
+            ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+            ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+            ERROR_CODES.STATION_PASSWORDS_UNCONFIRMED,
+          ]),
           502: errorWith('The station did not accept the password', [
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
           ]),
+          504: stationChangeTimeoutResponse,
         },
       },
     },
@@ -4738,20 +4913,63 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Rotate station Basic Auth password via OCPP',
         description:
-          'Generates a fresh 20-character Basic Auth password, sends it to the station (SetVariables BasicAuthPassword; ChangeConfiguration AuthorizationKey for OCPP 1.6), and stores it only after the station accepts. Times out after 35s; the previous credential stays active unless the station accepts the new one. Returns 502 if the station rejects or does not answer and 409 if the station is offline.',
+          'Generates a fresh 20-character Basic Auth password, sends it to the station (SetVariables BasicAuthPassword; ChangeConfiguration AuthorizationKey for OCPP 1.6), again after a lost connection, for at most 50 s. Refused or never sent, the old password stays (502 or 504 STATION_TIMEOUT). Without a clear answer (504 STATION_CHANGE_UNCONFIRMED) and with restartNeeded both are accepted until the station signs in with the new one; without an answer the new one ends 24 hours after a restart with the old one, or with DELETE /v1/stations/{id}/unconfirmed-passwords. Three unconfirmed ones refuse a fourth (409 STATION_PASSWORDS_UNCONFIRMED). Returns 409 if the station is offline or a certificate is being installed.',
         operationId: 'rotateStationCredentials',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
         response: {
-          200: successResponse,
+          200: itemResponse(passwordRotationResponse),
           400: errorWith('Rotation not applicable for this security profile', [
             ERROR_CODES.ROTATION_NOT_APPLICABLE,
           ]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
-          409: errorWith('Station offline', [ERROR_CODES.STATION_OFFLINE]),
+          409: errorWith('Station offline, or another change of it runs', [
+            ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+            ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+            ERROR_CODES.STATION_OFFLINE,
+            ERROR_CODES.STATION_PASSWORDS_UNCONFIRMED,
+          ]),
           502: errorWith('The station did not accept the password', [
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
+          ]),
+          504: stationChangeTimeoutResponse,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof stationParams>;
+      const { userId } = request.user as JwtPayload;
+      if (!(await checkStationSiteAccess(id, userId))) {
+        await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        return;
+      }
+      const { restartNeeded } = await rotateStationPassword(id, {
+        actor: getAuditActor(request),
+        log: request.log,
+      });
+      return { success: true as const, restartNeeded };
+    },
+  );
+
+  app.delete(
+    '/stations/:id/unconfirmed-passwords',
+    {
+      onRequest: [authorize('stations:write')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Accept only the old station password',
+        description:
+          'Ends every new password the station did not confirm (offeredPassword in GET /v1/stations/{id}); only the password the station last signed in with is accepted from then on. A station that already uses one of the new ones, or uses it after its next restart, cannot connect any more until the password is set at the station. Without an unconfirmed password it changes nothing.',
+        operationId: 'dropUnconfirmedStationPasswords',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(stationParams),
+        response: {
+          200: successResponse,
+          404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith('Another change of this station runs', [
+            ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+            ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
           ]),
         },
       },
@@ -4763,7 +4981,7 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      await rotateStationPassword(id, { actor: getAuditActor(request), log: request.log });
+      await acceptOnlyOldPassword(id, { actor: getAuditActor(request), log: request.log });
       return { success: true as const };
     },
   );
@@ -4809,6 +5027,8 @@ export function stationRoutes(app: FastifyInstance): void {
     'security_profile_upgraded',
     'simulator_self_healed',
     'simulator_conflict',
+    'certificate_request_refused',
+    'alternating_certificates',
     'connected',
     'disconnected',
   ] as const;
@@ -4978,7 +5198,10 @@ export function stationRoutes(app: FastifyInstance): void {
 
   const installCertBody = z.object({
     certificateType: z.string().min(1),
-    certificate: z.string().min(1),
+    certificate: z
+      .string()
+      .min(1)
+      .describe('PEM-encoded certificate; a text that also holds a private key is refused'),
   });
 
   const deleteCertBody = z.object({
@@ -5010,7 +5233,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.get(
     '/stations/:id/certificates',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorize('stations:read', 'certificates:read')],
       schema: {
         tags: ['Stations'],
         summary: 'List certificates for a station',
@@ -5073,7 +5296,11 @@ export function stationRoutes(app: FastifyInstance): void {
         body: zodSchema(installCertBody),
         response: {
           200: successResponse,
-          400: errorWith('Invalid certificate', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid certificate', [
+            ERROR_CODES.CERTIFICATE_UNREADABLE,
+            ERROR_CODES.CERTIFICATE_ONLY,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
@@ -5086,12 +5313,13 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       const body = request.body as z.infer<typeof installCertBody>;
+      const certificate = certificatesOnly(body.certificate);
 
       // Validate operator-supplied PEM before sending to station. Skipping
       // this guard lets a typo'd paste land in the OCPP command queue and
       // the station either silently rejects it or faults out.
       try {
-        const firstPemBlock = body.certificate.split('-----END CERTIFICATE-----')[0];
+        const firstPemBlock = certificate.split('-----END CERTIFICATE-----')[0];
         if (firstPemBlock == null || !firstPemBlock.includes('-----BEGIN CERTIFICATE-----')) {
           throw new Error('No PEM certificate block found');
         }
@@ -5100,7 +5328,7 @@ export function stationRoutes(app: FastifyInstance): void {
         request.log.debug({ err }, 'Certificate to install did not parse, refusing it');
         await reply.status(400).send({
           error: 'certificate is not a valid PEM-encoded certificate',
-          code: 'VALIDATION_ERROR',
+          code: 'CERTIFICATE_UNREADABLE',
         });
         return;
       }
@@ -5119,7 +5347,7 @@ export function stationRoutes(app: FastifyInstance): void {
         action: 'InstallCertificate',
         payload: {
           certificateType: body.certificateType,
-          certificate: body.certificate,
+          certificate,
         },
       });
 
@@ -5224,7 +5452,7 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Query installed certificate IDs from a station',
         description:
-          'Dispatches OCPP GetInstalledCertificateIds to the station to enumerate certificates of the requested types. The station response is handled asynchronously and updates the station_certificates mirror.',
+          'Dispatches OCPP GetInstalledCertificateIds to the station to enumerate certificates of the requested types. The answer is handled asynchronously: the certificate list of the station then holds the certificates it named (one the CSMS never had by its hash data only), and a certificate it no longer names is removed. Certificates the CSMS signed for the station, revoked ones and ones the station did not answer for yet stay.',
         operationId: 'queryStationCertificates',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -5416,6 +5644,19 @@ export function stationRoutes(app: FastifyInstance): void {
         db,
         request.log,
       );
+      await writeAudit(
+        { table: stationAuditLog, idColumn: 'station_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'pricing_assignment_changed',
+          ...getAuditActor(request),
+          before: previous == null ? null : { pricingGroupId: previous.pricingGroupId },
+          after: { pricingGroupId: body.pricingGroupId },
+        },
+        db,
+        request.log,
+      );
       await publishPricingChanged({
         pricingGroupId: body.pricingGroupId,
         action: 'assignment.changed',
@@ -5475,6 +5716,18 @@ export function stationRoutes(app: FastifyInstance): void {
           action: 'deleted',
           ...getAuditActor(request),
           before: { scope: 'station', stationId: id, pricingGroupId },
+        },
+        db,
+        request.log,
+      );
+      await writeAudit(
+        { table: stationAuditLog, idColumn: 'station_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'pricing_assignment_changed',
+          ...getAuditActor(request),
+          before: { pricingGroupId },
         },
         db,
         request.log,
@@ -6060,6 +6313,8 @@ export function stationRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Stations'],
         summary: 'List charging profiles for a station',
+        description:
+          'The page of profiles and loadManaged: true while load management sets the limit of the station, which then takes no session profile.',
         operationId: 'listStationChargingProfiles',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -6102,7 +6357,7 @@ export function stationRoutes(app: FastifyInstance): void {
       const profileIdExpr = sql<number>`CASE WHEN ${chargingProfiles.profileData} ->> 'id' ~ '^-?[0-9]+$' THEN (${chargingProfiles.profileData} ->> 'id')::int ELSE NULL END`;
       const templateSiteIds = await getUserSiteIds(userId);
 
-      const [rows, countResult] = await Promise.all([
+      const [rows, countResult, managed] = await Promise.all([
         db
           .select({
             profile: chargingProfiles,
@@ -6126,6 +6381,7 @@ export function stationRoutes(app: FastifyInstance): void {
           .limit(limit)
           .offset(offset),
         db.select({ total: count() }).from(chargingProfiles).where(where),
+        loadManagedStationIds([id]),
       ]);
 
       const data = rows.map((row) => ({
@@ -6134,9 +6390,11 @@ export function stationRoutes(app: FastifyInstance): void {
         templateName: row.profile.source === 'csms_set' ? row.templateName : null,
       }));
 
-      return { data, total: countResult[0]?.total ?? 0 } satisfies PaginatedResponse<
-        (typeof data)[number]
-      >;
+      return {
+        data,
+        total: countResult[0]?.total ?? 0,
+        loadManaged: managed.has(id),
+      } satisfies PaginatedResponse<(typeof data)[number]> & { loadManaged: boolean };
     },
   );
 
@@ -6158,6 +6416,7 @@ export function stationRoutes(app: FastifyInstance): void {
           400: errorWith('Station offline', [ERROR_CODES.STATION_OFFLINE]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
           502: errorWith('Ocpp command failed', [ERROR_CODES.OCPP_COMMAND_FAILED]),
+          504: stationTimeoutResponse,
         },
       },
       // Each refresh fires an OCPP GetChargingProfiles message at the
@@ -6222,7 +6481,7 @@ export function stationRoutes(app: FastifyInstance): void {
       );
 
       if (result.error != null) {
-        await reply.status(502).send({ error: result.error, code: 'OCPP_COMMAND_FAILED' });
+        await sendCommandFailure(reply, result);
         return;
       }
 
@@ -6277,6 +6536,7 @@ export function stationRoutes(app: FastifyInstance): void {
           400: errorWith('Station offline', [ERROR_CODES.STATION_OFFLINE]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
           502: errorWith('Ocpp command failed', [ERROR_CODES.OCPP_COMMAND_FAILED]),
+          504: stationTimeoutResponse,
         },
       },
       // Same spam vector as the sibling /refresh endpoint: a stuck UI or
@@ -6338,7 +6598,7 @@ export function stationRoutes(app: FastifyInstance): void {
       );
 
       if (result.error != null) {
-        await reply.status(502).send({ error: result.error, code: 'OCPP_COMMAND_FAILED' });
+        await sendCommandFailure(reply, result);
         return;
       }
 
@@ -6406,6 +6666,7 @@ export function stationRoutes(app: FastifyInstance): void {
           ),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
           502: errorWith('Ocpp command failed', [ERROR_CODES.OCPP_COMMAND_FAILED]),
+          504: stationTimeoutResponse,
         },
       },
     },
@@ -6482,7 +6743,7 @@ export function stationRoutes(app: FastifyInstance): void {
 
       let accepted = false;
       let lastResponse: Record<string, unknown> | undefined;
-      let firstError: string | undefined;
+      let firstFailure: { error: string; timedOut?: boolean | undefined } | undefined;
       let refusal: string | null = null;
       for (const payload of payloads) {
         const result = await sendOcppCommandAndWait(
@@ -6491,7 +6752,7 @@ export function stationRoutes(app: FastifyInstance): void {
           payload,
         );
         if (result.error != null) {
-          firstError ??= result.error;
+          firstFailure ??= { error: result.error, timedOut: result.timedOut };
           refusal ??= ocppVersionMismatchReason(result);
           continue;
         }
@@ -6508,7 +6769,12 @@ export function stationRoutes(app: FastifyInstance): void {
       // outcome whether the station accepted, refused or never answered.
       const clearOutcome = accepted
         ? 'Accepted'
-        : ((lastResponse?.['status'] as string | undefined) ?? firstError ?? 'unknown');
+        : ((lastResponse?.['status'] as string | undefined) ??
+          (firstFailure == null
+            ? 'unknown'
+            : firstFailure.timedOut === true
+              ? 'timeout'
+              : `error: ${firstFailure.error}`));
       await auditStationChange(request, id, 'command_dispatched', {
         after: { action: 'ClearChargingProfile', payload: payloads, outcome: clearOutcome },
         notes: `ClearChargingProfile (${clearOutcome})`,
@@ -6518,8 +6784,8 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(400).send({ error: refusal, code: 'OCPP_VERSION_MISMATCH' });
         return;
       }
-      if (lastResponse == null && firstError != null) {
-        await reply.status(502).send({ error: firstError, code: 'OCPP_COMMAND_FAILED' });
+      if (lastResponse == null && firstFailure != null) {
+        await sendCommandFailure(reply, firstFailure);
         return;
       }
 
@@ -6578,9 +6844,10 @@ export function stationRoutes(app: FastifyInstance): void {
               .loose(),
           ),
           400: errorWith(
-            'Station offline, profile id reserved by the station, the profile would override load management, or OCPP 2.0.1 cannot take the template',
+            'Station offline, the template breaks a rule, profile id reserved, the profile would override load management, or OCPP 2.0.1 cannot take the template',
             [
               ERROR_CODES.STATION_OFFLINE,
+              ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
               ERROR_CODES.CHARGING_PROFILE_LOAD_MANAGED,
               ERROR_CODES.OCPP_VERSION_MISMATCH,
@@ -6635,6 +6902,15 @@ export function stationRoutes(app: FastifyInstance): void {
 
       const version = station.ocppProtocol === 'ocpp1.6' ? '1.6' : '2.1';
 
+      // Checked before anything is sent: the push clears the old profile of the station first,
+      // which then would have no limit.
+      assertTemplateProfileIdAllowed(template.profileId);
+      const problem = templateStateProblem({ ...template, ocppVersion: version });
+      if (problem != null) {
+        await reply.status(400).send(templateProblemReply(problem));
+        return;
+      }
+
       const templateRefusal =
         station.ocppProtocol === 'ocpp2.0.1' ? chargingProfileOcpp201Refusal(template) : null;
       if (templateRefusal != null) {
@@ -6668,8 +6944,9 @@ export function stationRoutes(app: FastifyInstance): void {
 
       // Best-effort clear existing profile with same purpose/stackLevel/evseId.
       // OCPP 2.1 wants the criteria nested under `chargingProfileCriteria`.
+      let cleared: SlotClear = 'unknown';
       try {
-        await clearProfileSlotBeforePush(station.stationId, template);
+        cleared = await clearProfileSlotBeforePush(station.stationId, template);
       } catch (err) {
         request.log.warn(
           { err, stationId: station.stationId },
@@ -6708,7 +6985,11 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       if (result.error != null) {
-        return { success: false, status: 'Failed', errorInfo: result.error };
+        return {
+          success: false,
+          status: 'Failed',
+          errorInfo: pushFailureInfo(result.error, template, cleared, stationAnswered(result)),
+        };
       }
 
       const response = result.response as { status?: string } | undefined;
@@ -6735,7 +7016,7 @@ export function stationRoutes(app: FastifyInstance): void {
             entityIdSnapshot: id,
             action: 'configuration_pushed',
             ...actor,
-            notes: `Charging profile template ${body.templateId} pushed`,
+            notes: `Charging profile template "${template.name}" pushed`,
           },
           db,
           request.log,
@@ -6745,7 +7026,8 @@ export function stationRoutes(app: FastifyInstance): void {
       return {
         success: status === 'Accepted',
         status,
-        errorInfo: status !== 'Accepted' ? status : undefined,
+        errorInfo:
+          status !== 'Accepted' ? pushFailureInfo(status, template, cleared, true) : undefined,
       };
     },
   );
@@ -6763,7 +7045,7 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Push a configuration template to this station',
         description:
-          'Iterates the template variables and dispatches SetVariables (OCPP 2.1, batched) or one ChangeConfiguration per variable (OCPP 1.6). Per-variable results are returned with the per-variable status. After a successful push, a refresh (GetBaseReport on 2.1, GetConfiguration on 1.6) updates the CSMS mirror. Returns success=true only when every variable was Accepted. A template for an OCPP version other than the one the station uses is refused with 400 OCPP_VERSION_MISMATCH. A template that names a station credential (BasicAuthPassword, AuthorizationKey) is refused with 400 STATION_CREDENTIALS_ROUTE_REQUIRED: change station passwords with POST /v1/stations/{id}/credentials. A template that names a boot-owned variable (the heartbeat interval or a meter value setting, which the station data plan sets at every boot) is refused with 400 DATA_PLAN_SETTING_IN_TEMPLATE, details.variables naming them. A 2.x variable with a variable instance is sent with that instance.',
+          'Iterates the template variables and dispatches SetVariables (OCPP 2.1, batched) or one ChangeConfiguration per variable (OCPP 1.6). Per-variable results are returned with the per-variable status. After a successful push, a refresh (GetBaseReport on 2.1, GetConfiguration on 1.6) updates the CSMS mirror. Returns success=true when the station took every variable: Accepted, or RebootRequired for a value that holds after the next restart. The push never restarts the station. A template for an OCPP version other than the one the station uses is refused with 400 OCPP_VERSION_MISMATCH. A template that names a station credential (BasicAuthPassword, AuthorizationKey) is refused with 400 STATION_CREDENTIALS_ROUTE_REQUIRED: change station passwords with POST /v1/stations/{id}/credentials. A template that names a boot-owned variable (the heartbeat interval or a meter value setting, which the station data plan sets at every boot) is refused with 400 DATA_PLAN_SETTING_IN_TEMPLATE, details.variables naming them. A 2.x variable with a variable instance is sent with that instance.',
         operationId: 'pushStationConfiguration',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -6774,7 +7056,9 @@ export function stationRoutes(app: FastifyInstance): void {
               .object({
                 success: z
                   .boolean()
-                  .describe('Whether every variable in the template was accepted by the station'),
+                  .describe(
+                    'Whether the station took every variable in the template (Accepted, or RebootRequired: the value holds after the next restart)',
+                  ),
                 results: z
                   .array(
                     z
@@ -6915,7 +7199,7 @@ export function stationRoutes(app: FastifyInstance): void {
             const status =
               setResult.setVariableResult?.[0]?.attributeStatus ?? setResult.status ?? 'Unknown';
             results.push({ component: v.component, variable: v.variable, status });
-            if (status !== 'Accepted') hasFailure = true;
+            if (!isTaken(status)) hasFailure = true;
           }
         }
       } else {
@@ -6960,7 +7244,16 @@ export function stationRoutes(app: FastifyInstance): void {
               ...(r.variable?.instance != null ? { variableInstance: r.variable.instance } : {}),
               status,
             });
-            if (status !== 'Accepted') hasFailure = true;
+            if (!isTaken(status)) hasFailure = true;
+          }
+          for (const v of unansweredVariables(variables, setResults)) {
+            results.push({
+              component: v.component,
+              variable: v.variable,
+              ...(v.variableInstance != null ? { variableInstance: v.variableInstance } : {}),
+              status: 'Unknown',
+            });
+            hasFailure = true;
           }
         }
       }
@@ -6989,10 +7282,10 @@ export function stationRoutes(app: FastifyInstance): void {
 
       // Audited whatever the outcome: a partly accepted push still changed
       // the variables the station accepted.
-      const acceptedCount = results.filter((r) => r.status === 'Accepted').length;
+      const acceptedCount = results.filter((r) => isTaken(r.status)).length;
       await auditStationChange(request, id, 'configuration_pushed', {
         after: { templateId: body.templateId, results },
-        notes: `Config template ${body.templateId} pushed (${String(acceptedCount)} of ${String(variables.length)} accepted)`,
+        notes: `Config template "${template.name}" pushed (${String(acceptedCount)} of ${String(variables.length)} accepted)`,
       });
 
       return { success: !hasFailure, results };
@@ -7325,7 +7618,7 @@ export function stationRoutes(app: FastifyInstance): void {
           ]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
           502: errorWith('Station rejected the monitor or the command failed', [
-            ERROR_CODES.STATION_REJECTED,
+            ERROR_CODES.MONITOR_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
           ]),
           504: errorWith('Station did not respond within timeout', [ERROR_CODES.STATION_TIMEOUT]),
@@ -7447,12 +7740,13 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       if (result.error != null) {
-        await reply.status(502).send({ error: result.error, code: 'OCPP_COMMAND_FAILED' });
+        await sendCommandFailure(reply, result);
         return;
       }
       await reply.status(502).send({
         error: `Station did not accept the monitor: ${outcome.errorInfo ?? 'unknown'}`,
-        code: 'STATION_REJECTED',
+        code: 'MONITOR_REJECTED',
+        details: { stationAnswer: outcome.errorInfo ?? 'Unknown' },
       });
     },
   );
@@ -7487,7 +7781,7 @@ export function stationRoutes(app: FastifyInstance): void {
             ERROR_CODES.RULE_NOT_FOUND,
           ]),
           502: errorWith('Station kept the monitor or the command failed', [
-            ERROR_CODES.STATION_REJECTED,
+            ERROR_CODES.MONITOR_CLEAR_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
           ]),
           504: errorWith('Station did not respond within timeout', [ERROR_CODES.STATION_TIMEOUT]),
@@ -7552,7 +7846,8 @@ export function stationRoutes(app: FastifyInstance): void {
           if (outcome.kind === 'rejected') {
             await reply.status(502).send({
               error: `Station kept the monitor: ${outcome.errorInfo}`,
-              code: 'STATION_REJECTED',
+              code: 'MONITOR_CLEAR_REJECTED',
+              details: { stationAnswer: outcome.errorInfo },
             });
           } else if (outcome.timedOut) {
             await reply

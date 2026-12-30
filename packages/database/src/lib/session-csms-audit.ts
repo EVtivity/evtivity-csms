@@ -3,9 +3,7 @@
 
 import { sessionAuditLog } from '../schema/audit.js';
 import { db as defaultDb } from '../config.js';
-import { writeAudit } from './audit.js';
-
-type AuditDb = Pick<typeof defaultDb, 'insert'>;
+import { writeAudit, type AuditPool } from './audit.js';
 
 /**
  * A session the CSMS ended on its own, not the driver or the station:
@@ -29,7 +27,7 @@ export interface CsmsSessionAuditArgs {
 /** Writes the session audit row of a CSMS-forced fault or stop. Fail-open (writeAudit). */
 export async function writeCsmsSessionAudit(
   args: CsmsSessionAuditArgs,
-  db: AuditDb = defaultDb,
+  db: AuditPool = defaultDb,
   logger?: { warn: (obj: unknown, msg?: string) => void },
 ): Promise<void> {
   await writeAudit(

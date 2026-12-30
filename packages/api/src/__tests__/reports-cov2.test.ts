@@ -293,7 +293,7 @@ describe('report routes - filters, site guards, schedule updates', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ id: '5', name: 'Monthly', frequency: 'monthly' });
-      expect(computeNextRunAtInTz).toHaveBeenCalledWith('monthly', 2, 3);
+      expect(computeNextRunAtInTz).toHaveBeenCalledWith('monthly', 2, 3, {});
       const set = ops.find((o) => o.op === 'update.set');
       expect(set?.args[0]).toEqual({
         updatedAt: 'now()',

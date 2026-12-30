@@ -4,7 +4,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
+import { useTargetNames } from '@/hooks/use-target-names';
 import { Upload } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
 import { EditButton } from '@/components/edit-button';
@@ -29,6 +31,8 @@ import {
 import { isDataPlan } from '@evtivity/lib/station-data-plan';
 import { configTemplateManageable } from '@/lib/config-template-access';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
+import { TEMPLATE_NAME_MAX_LENGTH } from '@evtivity/lib/template-limits';
+import { usePushNotSentToast } from '@/hooks/use-push-not-sent-toast';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useHasAllSiteAccess } from '@/lib/auth';
@@ -37,6 +41,8 @@ import {
   duplicateVariableIndexes,
   isBootOwnedRefusal,
   templateVariablesForSave,
+  tooLongVariableFields,
+  unfinishedVariableIndexes,
 } from '@/components/config-template/TemplateVariableRows';
 import { useSavedToast } from '@/components/saved-message';
 import type { TemplateVariable } from '@/components/config-template/TemplateVariableRows';
@@ -58,13 +64,6 @@ export interface TemplateDetail {
   stationId: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-interface FilterOptions {
-  sites: { id: string; name: string }[];
-  vendors: { id: string; name: string }[];
-  models: string[];
-  stations: { id: string; stationId: string }[];
 }
 
 type OcppVersion = '2.1' | '1.6';
@@ -108,6 +107,7 @@ function templateBody(form: ReturnType<typeof templateForm>) {
 export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
+  const notSentToast = usePushNotSentToast();
   const hasAllSiteAccess = useHasAllSiteAccess();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
@@ -126,17 +126,19 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   const setEditVariables = setField('editVariables');
   const setEditFilter = setField('editFilter');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  // A template bound to a station targets that station only: its target
+  // filter is not editable (the API refuses it).
+  const isStationTemplate = template.stationId != null;
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [pushOpen, setPushOpen] = useState(false);
 
-  // Look up the filter options once (no cascading) so the read-only view can
-  // render display names for the saved targetFilter ids.
-  const { data: filterOptions } = useQuery({
-    queryKey: ['config-template-filter-options'],
-    queryFn: () => api.get<FilterOptions>('/v1/config-templates/filter-options'),
-  });
+  const names = useTargetNames(
+    '/v1/config-templates/filter-options',
+    ['config-template-filter-options'],
+    template.targetFilter?.stationId,
+  );
 
   // Count online matching stations to gate the Push Config button. Push only
   // succeeds against online stations, so an empty online set should disable
@@ -176,7 +178,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
     },
   });
 
-  const duplicateMutation = useMutation({
+  const duplicateMutation = useCreateMutation({
     meta: { errorToast: true },
     mutationFn: () => api.post<TemplateDetail>(`/v1/config-templates/${id}/duplicate`, {}),
     onSuccess: (data) => {
@@ -191,17 +193,41 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
     onSuccess: (data) => {
       setPushOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['config-templates', id, 'pushes'] });
-      if (data.pushId) {
-        void navigate(`/station-configuration-pushes/${data.pushId}`);
+      if (data.pushId === '') {
+        // The last station went offline since the page counted them: count again.
+        void queryClient.invalidateQueries({
+          queryKey: ['config-templates', id, 'matching-stations'],
+        });
+        notSentToast();
+        return;
       }
+      void navigate(`/station-configuration-pushes/${data.pushId}`);
     },
   });
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!editName.trim()) errors.editName = t('validation.required');
+    else if (editName.length > TEMPLATE_NAME_MAX_LENGTH) {
+      errors.editName = t('validation.maxLength', { max: TEMPLATE_NAME_MAX_LENGTH });
+    }
+    // A template without a site or station targets every site.
+    if (
+      !hasAllSiteAccess &&
+      !isStationTemplate &&
+      editFilter.siteId == null &&
+      editFilter.stationId == null
+    ) {
+      errors.targetFilter = t('validation.selectRequired');
+    }
     if (duplicateVariableIndexes(editVariables, editOcppVersion).size > 0) {
       errors.variables = t('configTemplates.duplicateVariable');
+    }
+    if (editVariables.some((v) => tooLongVariableFields(v).length > 0)) {
+      errors.variables = t('validation.invalidValue');
+    }
+    if (unfinishedVariableIndexes(editVariables, editOcppVersion).size > 0) {
+      errors.variables = t('configTemplates.unfinishedVariable');
     }
     return errors;
   }
@@ -224,18 +250,6 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
     setEditVariables([]);
   }
 
-  function resolveSiteName(siteId: string): string {
-    return filterOptions?.sites.find((s) => s.id === siteId)?.name ?? siteId;
-  }
-
-  function resolveVendorName(vendorId: string): string {
-    return filterOptions?.vendors.find((v) => v.id === vendorId)?.name ?? vendorId;
-  }
-
-  function resolveStationName(stationId: string): string {
-    return filterOptions?.stations.find((s) => s.id === stationId)?.stationId ?? stationId;
-  }
-
   const variables = template.variables;
   const templateVersion = template.ocppVersion;
   const hasFilter =
@@ -248,9 +262,6 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   const hasInstances = variables.some(
     (v) => v.variableInstance != null && v.variableInstance !== '',
   );
-  // A template bound to a station targets that station only: its target
-  // filter is not editable (the API refuses it).
-  const isStationTemplate = template.stationId != null;
   const canManageTemplate = configTemplateManageable(template, hasAllSiteAccess);
 
   return (
@@ -373,12 +384,13 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
                 variables={editVariables}
                 onChange={setEditVariables}
                 bootOwnedRefused={isBootOwnedRefusal(updateMutation.error)}
-                showDuplicates={hasSubmitted}
+                showErrors={hasSubmitted}
               />
             </div>
 
             {!isStationTemplate && (
               <TargetFilterFields
+                siteError={hasSubmitted && validationErrors.targetFilter}
                 endpoint="/v1/config-templates/filter-options"
                 queryKeyPrefix={['config-template-filter-options']}
                 value={editFilter}
@@ -419,12 +431,12 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
                 <>
                   {template.targetFilter?.siteId != null && (
                     <DescriptionItem label={t('configTemplates.site')}>
-                      {resolveSiteName(template.targetFilter.siteId)}
+                      {names.siteName(template.targetFilter.siteId)}
                     </DescriptionItem>
                   )}
                   {template.targetFilter?.vendorId != null && (
                     <DescriptionItem label={t('configTemplates.vendor')}>
-                      {resolveVendorName(template.targetFilter.vendorId)}
+                      {names.vendorName(template.targetFilter.vendorId)}
                     </DescriptionItem>
                   )}
                   {template.targetFilter?.model != null && (
@@ -434,7 +446,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
                   )}
                   {template.targetFilter?.stationId != null && (
                     <DescriptionItem label={t('configTemplates.station')}>
-                      {resolveStationName(template.targetFilter.stationId)}
+                      {names.stationName(template.targetFilter.stationId)}
                     </DescriptionItem>
                   )}
                   {isDataPlan(template.targetFilter?.dataPlan) && (

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/error-message';
@@ -88,7 +89,8 @@ export interface SaveErrorProps {
 
 /**
  * The form-level error of a save, submit or action: `text-sm text-destructive` with `role="alert"`. Renders nothing
- * without children and without an error.
+ * without children and without an error. The error of an earlier save goes when the next
+ * submit of its form starts, also when the form's own checks stop that submit.
  */
 export function SaveError({
   error,
@@ -99,12 +101,28 @@ export function SaveError({
   'data-testid': testId,
 }: SaveErrorProps): React.JSX.Element | null {
   const { t } = useTranslation();
-  const message = children ?? (error == null ? null : getErrorMessage(error, t));
+  const line = useRef<HTMLParagraphElement>(null);
+  const [answered, setAnswered] = useState<unknown>(null);
+  const shown = error === answered ? null : error;
+  useEffect(() => {
+    const form = shown == null ? null : line.current?.closest('form');
+    if (form == null) return;
+    const submitted = (): void => {
+      setAnswered(shown);
+    };
+    form.addEventListener('submit', submitted, true);
+    return () => {
+      form.removeEventListener('submit', submitted, true);
+    };
+  }, [shown]);
+  const message = children ?? (shown == null ? null : getErrorMessage(shown, t));
   if (message == null || message === false || message === '') return null;
   return (
     <p
+      ref={line}
       id={id}
       role="alert"
+      data-slot="save-error"
       data-testid={testId}
       className={cn('text-sm text-destructive', ALIGN[align], className)}
     >

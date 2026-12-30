@@ -5,14 +5,17 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
+const { putMock, access } = vi.hoisted(() => ({
+  putMock: vi.fn(),
+  access: { allSites: true },
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 // The preview dialog loads pdf.js and the app shell: this test covers the settings form only.
 vi.mock('@/components/invoice-template/InvoicePreviewButton', () => ({
-  InvoicePreviewButton: () => null,
+  InvoicePreviewButton: () => <button type="button">preview</button>,
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -29,7 +32,7 @@ vi.mock('@/lib/auth', async () => {
   const granted = new Set<string>(['settings.system:write']);
   const mocked = {
     useHasPermission: (perm: string) => granted.has(perm),
-    useHasAllSiteAccess: () => true,
+    useHasAllSiteAccess: () => access.allSites,
     useHasCompanyWidePermission: (perm: string) => granted.has(perm),
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
@@ -63,6 +66,7 @@ function save(): void {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  access.allSites = true;
 });
 
 describe('InvoiceSettings', () => {
@@ -143,11 +147,20 @@ describe('InvoiceSettings', () => {
   });
 
   it('shows the settings read-only without a save button for a site-restricted user', () => {
+    access.allSites = false;
     renderSettings({}, true);
     expect(daysInput().disabled).toBe(true);
     expect(runDayInput().disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
     expect(screen.getByText('settings.companyWideSettingsReadOnly')).toBeTruthy();
     expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('names the missing write permission to a user of every site and keeps Preview Invoice', () => {
+    renderSettings({}, true);
+    expect(screen.getByText('settings.systemSettingsReadOnly')).toBeTruthy();
+    expect(screen.queryByText('settings.companyWideSettingsReadOnly')).toBeNull();
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'preview' })).toBeTruthy();
   });
 });

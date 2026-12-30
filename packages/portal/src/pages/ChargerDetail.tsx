@@ -58,13 +58,14 @@ import {
   findStartedSession,
   startDriverSession,
 } from '@/lib/driver-start';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isMissingRecord } from '@/lib/error-message';
 import { useAuth } from '@/lib/auth';
 import { accountBillingAt, useDriverBilling } from '@/lib/fleet-billing';
 import { cn, formatDate } from '@/lib/utils';
 import { isEvseSelectable, isFreeNow } from '@/lib/connector-status';
 import { changedQuote, ReservationCosts, useReservationQuote } from '@/components/ReservationCosts';
 import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
+import { stoppedByUnreadableDate } from '@/lib/unreadable-date';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { StatusDot } from '@/components/ui/status-dot';
@@ -137,6 +138,7 @@ interface ChargerDetailProps {
 }
 
 export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): React.JSX.Element {
+  const searchPath = mode === 'reserve' ? '/reservations/new' : '/start';
   const { t } = useTranslation();
   const { stationId } = useParams<{ stationId: string }>();
   const navigate = useNavigate();
@@ -186,6 +188,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   const {
     data: station,
     isLoading,
+    isLoadingError,
     error: loadError,
     refetch: refetchStation,
   } = useQuery({
@@ -310,6 +313,9 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
       void queryClient.invalidateQueries({ queryKey: ['portal-favorites'] });
       toast({ variant: 'success', title: t('favorites.removed') });
     },
+    onError: (err: unknown) => {
+      toast({ variant: 'destructive', title: getErrorMessage(err, t, 'favorites.removeFailed') });
+    },
   });
 
   const [showRemoveFavorite, setShowRemoveFavorite] = useState(false);
@@ -344,6 +350,9 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
       void queryClient.invalidateQueries({ queryKey: ['station-watch-check', stationId] });
       void queryClient.invalidateQueries({ queryKey: ['portal-station-watches'] });
       toast({ variant: 'success', title: t('watch.removed') });
+    },
+    onError: (err: unknown) => {
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
 
@@ -514,7 +523,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
 
   // A failed refresh keeps the data already shown.
   if (station == null) {
-    if (loadError instanceof ApiError && loadError.status !== 404) {
+    if (isLoadingError && !isMissingRecord(loadError)) {
       return (
         <ErrorState
           message={getErrorMessage(loadError, t, 'common.loadError')}
@@ -522,7 +531,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         />
       );
     }
-    return <PageHeader title={t('charger.notFound')} />;
+    return <PageHeader title={t('charger.notFound')} fallbackTo={searchPath} />;
   }
 
   // Auto-select the connector when exactly one is selectable, so a single-
@@ -614,7 +623,8 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   // Reserve mode shows the time pickers + Reserve button as soon as the
   // user lands on the page so they can pick a connector OR leave it null.
   // Reserve allows null evseId (station-level "any connector" reservation).
-  const showReserveSection = mode === 'reserve' && station.isOnline;
+  const newReservationsOff = features?.reservationEnabled === false;
+  const showReserveSection = mode === 'reserve' && station.isOnline && !newReservationsOff;
 
   return (
     <div className="space-y-4">
@@ -633,6 +643,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
             siteName={station.siteName}
           />
         }
+        fallbackTo={searchPath}
       >
         <div className="flex items-center gap-1.5">
           <StatusDot tone={station.isOnline ? 'success' : 'muted'} />
@@ -836,13 +847,17 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         )
       )}
 
+      {mode === 'reserve' && newReservationsOff && (
+        <InfoNote>{t('reservations.newTurnedOff')}</InfoNote>
+      )}
+
       {/* Reservation time pickers + Reserve button (reserve mode) */}
       {showReserveSection && (
         <Card>
           <CardHeader className="p-4 pb-2">
             <CardTitle className="text-base">{t('reservations.reserveConnector')}</CardTitle>
           </CardHeader>
-          <CardContent className="p-4 pt-0 space-y-3">
+          <CardContent className="p-4 pt-0 space-y-3" data-date-fields>
             {!hasDefaultPaymentMethod && paymentMethods != null && (
               <Alert variant="warning">
                 <AlertTriangle className="h-4 w-4" />
@@ -894,7 +909,9 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
                 priceDisplay == null ||
                 !hasDefaultPaymentMethod
               }
-              onClick={() => void handleReserve()}
+              onClick={(e) => {
+                if (!stoppedByUnreadableDate(e.currentTarget)) void handleReserve();
+              }}
             >
               <CalendarClock className="h-5 w-5" />
               {isReserving ? t('reservations.creating') : t('reservations.reserveConnector')}

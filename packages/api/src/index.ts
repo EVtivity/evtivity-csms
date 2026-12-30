@@ -10,6 +10,7 @@ import {
   logFormatOptions,
 } from '@evtivity/lib';
 import { client, getSentryConfig, guardPgConnectionRejections } from '@evtivity/database';
+import { noticesSent } from './lib/notices-after-reply.js';
 import { closeSimKeyStore } from './lib/sim-keys.js';
 import { createShutdownHandler } from './lib/process-shutdown.js';
 import { closeJobQueues, initJobQueues } from '@evtivity/lib/job-queues';
@@ -44,6 +45,7 @@ async function start(): Promise<void> {
       level: config.LOG_LEVEL,
       ...logFormatOptions,
       serializers: {
+        ...logFormatOptions.serializers,
         req: serializeRequestForLog,
       },
     },
@@ -90,6 +92,8 @@ async function start(): Promise<void> {
   app.addHook('onClose', async () => {
     // Before pub/sub and the database close: running stations still need both.
     await stopSiteBatches();
+    // The notices of a large import: they need the database and pub/sub too.
+    await noticesSent();
     stopMetricsCollector();
     await stopMetricsServer();
     await cacheInvalidateSubscription.unsubscribe();

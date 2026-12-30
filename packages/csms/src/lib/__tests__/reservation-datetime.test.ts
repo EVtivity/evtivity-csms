@@ -131,9 +131,10 @@ describe('validateReservationDateRange', () => {
     expect(check('soon', at(60)).startsAtError).toBe('invalid');
   });
 
-  it('refuses a start more than a minute in the past and an end within a minute', () => {
-    expect(check(at(-2), at(60)).startsAtError).toBe('startsInPast');
-    // A start up to a minute ago passes.
+  it('refuses a start more than five minutes in the past and an end within a minute', () => {
+    expect(check(at(-6), at(60)).startsAtError).toBe('startsInPast');
+    // A start of the last minutes counts as now.
+    expect(check(at(-4), at(60))).toEqual(ok);
     expect(check(at(0), at(60))).toEqual(ok);
     expect(check('', at(0)).expiresAtError).toBe('expiresTooSoon');
   });

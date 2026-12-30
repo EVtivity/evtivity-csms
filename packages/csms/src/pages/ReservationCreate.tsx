@@ -1,9 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -11,14 +12,15 @@ import { CreateButton } from '@/components/create-button';
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
 import { endNotAfterStart } from '@/lib/date-time-range';
 import { Card, CardContent } from '@/components/ui/card';
-import { Select } from '@/components/ui/select';
 import { InfoNote } from '@/components/ui/info-note';
+import { ConnectorSelect } from '@/components/connector-select';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { SiteCombobox } from '@/components/site-combobox';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
+import { ReservationsOffNote } from '@/components/reservation/ReservationsOffNote';
+import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
-import { formatConnectorPowerKw } from '@/lib/connector-rating';
 import { useCreatedToast } from '@/components/saved-message';
 import {
   getDefaultStartsAt,
@@ -28,25 +30,12 @@ import {
 import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { SiteTimeZone } from '@/lib/site-timezone';
 import { useUserTimezone } from '@/lib/timezone';
-import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { evseIdOfChoice, useConnectorChoices } from '@/hooks/use-connector-choices';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface Reservation {
   id: string;
-}
-
-interface Connector {
-  connectorId: number;
-  connectorType: string | null;
-  maxPowerKw: number | null;
-  status: string;
-}
-
-interface Evse {
-  evseId: number;
-  status: string;
-  connectors: Connector[];
 }
 
 // Datetime helpers extracted to packages/csms/src/lib/reservation-datetime.ts so
@@ -55,10 +44,10 @@ interface Evse {
 export function ReservationCreate(): React.JSX.Element {
   const { t } = useTranslation();
   const userTimezone = useUserTimezone();
-  const typeLabel = useConnectorTypeLabel();
   const createdToast = useCreatedToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { reservationEnabled } = useFeatureFlags().flags;
 
   const [selectedSiteId, setSelectedSiteId] = useState('');
   const [selectedStation, setSelectedStation] = useState<StationSelection | null>(null);
@@ -84,33 +73,7 @@ export function ReservationCreate(): React.JSX.Element {
     setSelectedConnectorKey('');
   }, [selectedSiteId]);
 
-  // Fetch EVSEs/connectors when station is selected
-  const connectorsQuery = useQuery({
-    queryKey: ['stations', selectedStation?.id, 'connectors'],
-    queryFn: () => api.get<Evse[]>(`/v1/stations/${selectedStation?.id ?? ''}/connectors`),
-    enabled: selectedStation != null,
-  });
-
-  // Flatten connectors with their parent EVSE ID for the dropdown
-  const connectorOptions = useMemo(() => {
-    if (connectorsQuery.data == null) return [];
-    const options: Array<{ key: string; evseId: number; connectorId: number; label: string }> = [];
-    for (const evse of connectorsQuery.data) {
-      for (const conn of evse.connectors) {
-        const type = typeLabel(conn.connectorType);
-        const power =
-          conn.maxPowerKw != null ? `${formatConnectorPowerKw(conn.maxPowerKw)} kW` : '';
-        const label = `Port ${String(evse.evseId)}-${String(conn.connectorId)}: ${type}${power ? ` (${power})` : ''}`;
-        options.push({
-          key: `${String(evse.evseId)}-${String(conn.connectorId)}`,
-          evseId: evse.evseId,
-          connectorId: conn.connectorId,
-          label,
-        });
-      }
-    }
-    return options;
-  }, [connectorsQuery.data, typeLabel]);
+  const connectorChoices = useConnectorChoices(selectedStation?.id);
 
   // Reset connector selection when station changes
   useEffect(() => {
@@ -143,7 +106,7 @@ export function ReservationCreate(): React.JSX.Element {
   const driverPaymentMissing =
     selectedDriver != null && driverPaymentMethodsQuery.data != null && !driverHasDefaultPm;
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: {
       stationId: string;
       evseId?: number;
@@ -163,6 +126,8 @@ export function ReservationCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (selectedStation == null) errors.stationId = t('validation.required');
+    // Never the whole station because its connectors are not known yet.
+    else if (!connectorChoices.isLoaded) errors.evseId = t('reservations.connectorsNotLoaded');
     if (startsAt.trim() === '') errors.startsAt = t('validation.required');
     if (expiresAt.trim() === '') errors.expiresAt = t('validation.required');
     else if (endNotAfterStart(startsAt, expiresAt, timezone))
@@ -179,6 +144,14 @@ export function ReservationCreate(): React.JSX.Element {
     expiresAt,
     driverId: selectedDriver?.id,
   });
+
+  /** A refusal belongs to the values it was given for: any change takes it away. */
+  function clearing<T>(set: (value: T) => void): (value: T) => void {
+    return (value) => {
+      if (createMutation.isError) createMutation.reset();
+      set(value);
+    };
+  }
 
   const isStartInFuture = isStartsAtInFuture(startsAt, timezone);
 
@@ -203,16 +176,25 @@ export function ReservationCreate(): React.JSX.Element {
       body.startsAt = zonedInputToIso(startsAt, timezone);
     }
 
-    // Map selected connector back to EVSE ID
-    const selectedOption = connectorOptions.find((o) => o.key === selectedConnectorKey);
-    if (selectedOption != null) {
-      body.evseId = selectedOption.evseId;
-    }
+    const evseId = evseIdOfChoice(selectedConnectorKey);
+    if (evseId != null) body.evseId = evseId;
 
     if (selectedDriver != null) {
       body.driverId = selectedDriver.id;
     }
     createMutation.mutate(body);
+  }
+
+  if (!reservationEnabled) {
+    return (
+      <DetailPage backTo="/reservations" title={t('reservations.createReservation')}>
+        <Card>
+          <CardContent className="pt-6">
+            <ReservationsOffNote />
+          </CardContent>
+        </Card>
+      </DetailPage>
+    );
   }
 
   return (
@@ -238,48 +220,30 @@ export function ReservationCreate(): React.JSX.Element {
               <StationCombobox
                 id="reservations-station-id"
                 value={selectedStation}
-                onSelect={setSelectedStation}
+                onSelect={clearing(setSelectedStation)}
                 siteId={selectedSiteId || undefined}
               />
             </FormField>
             <FormField
               id="reservation-connector-select"
               label={t('reservations.connector')}
-              as="custom"
               error={hasSubmitted && errors.evseId}
             >
-              {selectedStation != null && connectorOptions.length > 0 ? (
-                <Select
-                  id="reservation-connector-select"
-                  value={selectedConnectorKey}
-                  onChange={(e) => {
-                    setSelectedConnectorKey(e.target.value);
-                  }}
-                >
-                  <option value="">{t('reservations.selectConnector')}</option>
-                  {connectorOptions.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <Select id="reservation-connector-select" disabled>
-                  <option value="">
-                    {selectedStation == null
-                      ? t('reservations.selectStationFirst')
-                      : t('common.loading')}
-                  </option>
-                </Select>
-              )}
+              <ConnectorSelect
+                id="reservation-connector-select"
+                hasStation={selectedStation != null}
+                choices={connectorChoices}
+                value={selectedConnectorKey}
+                onChange={clearing(setSelectedConnectorKey)}
+              />
             </FormField>
             <SiteTimeZone timezone={selectedStation?.siteTimezone ?? null}>
               <DateTimeRangeControl
                 id="reservation"
                 from={startsAt}
                 to={expiresAt}
-                onFromChange={setStartsAt}
-                onToChange={setExpiresAt}
+                onFromChange={clearing(setStartsAt)}
+                onToChange={clearing(setExpiresAt)}
                 labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAt') }}
                 errors={{
                   from: hasSubmitted ? errors.startsAt : undefined,
@@ -305,7 +269,7 @@ export function ReservationCreate(): React.JSX.Element {
               <DriverCombobox
                 id="reservations-driver"
                 value={selectedDriver}
-                onSelect={setSelectedDriver}
+                onSelect={clearing(setSelectedDriver)}
               />
             </FormField>
             {createMutation.isError && <SaveError error={saveError} />}

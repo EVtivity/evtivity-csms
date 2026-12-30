@@ -153,6 +153,30 @@ describe('AiPanel', () => {
     expect(screen.queryByTestId('ai-stop')).toBeNull();
   });
 
+  it('sends the first message once however fast Send is pressed', async () => {
+    let opened: (value: unknown) => void = () => undefined;
+    apiMock.post.mockReturnValue(
+      new Promise((resolve) => {
+        opened = resolve;
+      }),
+    );
+    postStreamMock.mockImplementation((_p: string, _b: unknown, signal: AbortSignal) =>
+      Promise.resolve(sseBody([start('m1')], signal, true)),
+    );
+    renderPanel();
+    type('hello');
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: 'ai.send' });
+    fireEvent.click(send);
+    expect(send.disabled).toBe(true);
+    fireEvent.click(send);
+    fireEvent.keyDown(screen.getByLabelText('ai.inputLabel'), { key: 'Enter' });
+    opened({ id: 'conv1', title: '' });
+    fireEvent.click(await screen.findByTestId('ai-stop'));
+    await screen.findByText('ai.stopped');
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+    expect(postStreamMock).toHaveBeenCalledTimes(1);
+  });
+
   it('Esc stops a running stream first, then closes the panel (TC-AI-UI-07)', async () => {
     postStreamMock.mockImplementation((_p: string, _b: unknown, signal: AbortSignal) =>
       Promise.resolve(sseBody([start('m1')], signal, true)),

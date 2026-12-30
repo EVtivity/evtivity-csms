@@ -756,6 +756,8 @@ export interface StoredSitePlan {
   plan: unknown;
   /** The site capacity per slot the plan was made with (absent on an older row). */
   capacityKw?: unknown;
+  /** Of a provisional plan: since when each departure has had only such plans. Else null. */
+  provisionalSince?: Record<string, string> | null;
 }
 
 export async function getSitePlan(
@@ -770,6 +772,7 @@ export async function getSitePlan(
       slotStarts: siteChargingPlans.slotStarts,
       plan: siteChargingPlans.plan,
       capacityKw: siteChargingPlans.capacityKw,
+      provisionalSince: siteChargingPlans.provisionalSince,
     })
     .from(siteChargingPlans)
     .where(eq(siteChargingPlans.siteId, siteId));
@@ -1153,6 +1156,11 @@ export interface SitePlanWrite {
   capacityKw: unknown;
   pricePerKwh: unknown;
   runtimeMs: number | null;
+  /**
+   * Of a provisional plan (limits not confirmed yet): since when each departure has had only such
+   * plans (ISO, database clock of the cycle). Null for any other plan.
+   */
+  provisionalSince?: Record<string, string> | null;
 }
 
 /** The planner's view of one departure. A null readiness (departed) leaves the stored row alone. */
@@ -1166,6 +1174,11 @@ export interface DepartureReadinessWrite {
   predictedReadyAt: Date | null;
   /** When the plan reaches the maximum target SoC; null without one or when out of reach. */
   predictedMaxReadyAt?: Date | null;
+  /**
+   * A warning a provisional plan does not write yet (`readiness` is null): the departure keeps what
+   * it has, except a stored `ready`, which is not true any more and would complete it as met.
+   */
+  warningHeldBack?: true;
 }
 
 export interface SitePlanWriteResult {
@@ -1223,7 +1236,8 @@ export function readinessUpdateSql(siteId: string, entries: DepartureReadinessWr
  * values did not change is not written. The plan row clears its stale mark
  * unless a trigger marked it again after the planner read its inputs.
  * Scheduled departures of the site that the run did not list get their
- * readiness and reason cleared.
+ * readiness and reason cleared, and so does a stored `ready` of a departure
+ * whose warning is held back.
  */
 export async function writeSitePlan(
   siteId: string,
@@ -1246,6 +1260,7 @@ export async function writeSitePlan(
       capacityKw: plan.capacityKw,
       pricePerKwh: plan.pricePerKwh,
       runtimeMs: plan.runtimeMs,
+      provisionalSince: plan.provisionalSince ?? null,
     };
     await t
       .insert(siteChargingPlans)
@@ -1278,8 +1293,10 @@ export async function writeSitePlan(
     }
 
     // Scheduled departures of the site this run did not list (moved here or
-    // left out by the planner) lose a readiness that no longer applies.
+    // left out by the planner) lose a readiness that no longer applies, and so
+    // does a `ready` whose warning is held back.
     const listed = readiness.map((entry) => entry.departureId);
+    const heldBack = readiness.filter((e) => e.warningHeldBack === true).map((e) => e.departureId);
     const cleared = await t
       .update(vehicleDepartures)
       .set({ readiness: null, readinessReason: null, plannedAt: sql`now()`, updatedAt: sql`now()` })
@@ -1288,7 +1305,17 @@ export async function writeSitePlan(
           eq(vehicleDepartures.siteId, siteId),
           eq(vehicleDepartures.status, 'scheduled'),
           or(isNotNull(vehicleDepartures.readiness), isNotNull(vehicleDepartures.readinessReason)),
-          listed.length > 0 ? notInArray(vehicleDepartures.id, listed) : undefined,
+          listed.length > 0
+            ? or(
+                notInArray(vehicleDepartures.id, listed),
+                heldBack.length > 0
+                  ? and(
+                      inArray(vehicleDepartures.id, heldBack),
+                      eq(vehicleDepartures.readiness, 'ready'),
+                    )
+                  : undefined,
+              )
+            : undefined,
         ),
       )
       .returning({ id: vehicleDepartures.id });

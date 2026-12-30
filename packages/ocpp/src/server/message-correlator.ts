@@ -56,10 +56,18 @@ export class CommandQueueTimeoutError extends Error {
   }
 }
 
+/** The session closed while the CALL was still waiting: the station never saw it. */
+export class CommandNotSentError extends Error {
+  constructor() {
+    super('Connection closed');
+    this.name = 'CommandNotSentError';
+  }
+}
+
 /**
  * A CALL went out to the station and its reply was lost: the session closed
  * before the reply came, or the reply failed the response schema. Unlike a
- * queued CALL that never left (plain "Connection closed"), the station may
+ * queued CALL that never left (CommandNotSentError), the station may
  * have received and acted on it, so callers treat it like a timeout where the
  * outcome matters (firmware updates).
  */
@@ -91,10 +99,11 @@ export interface SendCallOptions {
    * Runs when the CALL goes out to the station: right before the frame is
    * written, after any wait behind the station's outstanding CALL. A CALL
    * that is never sent (queue timeout, closed connection) never runs it.
-   * `messageId` is the one on the wire, which the reply of the station carries.
+   * `messageId` is the one on the wire, which the reply of the station carries;
+   * `action` and `payload` are what the station gets, in its OCPP version.
    * A throw is logged and the CALL is still sent.
    */
-  onSend?: (messageId: string) => void;
+  onSend?: (messageId: string, action: string, payload: Record<string, unknown>) => void;
   /**
    * Marks the CALL as replaceable while it waits (load management limits only):
    * a newer CALL with the same key takes its place (or queues at the end when
@@ -159,7 +168,7 @@ export class MessageCorrelator {
    * waiting after the timeout is rejected with CommandQueueTimeoutError and
    * never sent, so a station that stopped answering cannot receive a stale
    * command long after its caller gave up. Closing the session rejects every
-   * waiting CALL with "Connection closed". `options.onSend` runs when the
+   * waiting CALL with CommandNotSentError. `options.onSend` runs when the
    * CALL is actually sent, so a caller records CALLs in wire order.
    */
   async sendCall(
@@ -171,7 +180,7 @@ export class MessageCorrelator {
   ): Promise<Record<string, unknown>> {
     const lane = this.laneFor(session);
     if (lane.closed) {
-      throw new Error('Connection closed');
+      throw new CommandNotSentError();
     }
     if (!lane.busy) {
       lane.busy = true;
@@ -338,7 +347,7 @@ export class MessageCorrelator {
 
       if (options?.onSend != null) {
         try {
-          options.onSend(messageId);
+          options.onSend(messageId, action, payload);
         } catch (err) {
           // fail-open: the record of the CALL must not stop the CALL itself.
           this.logger.warn(
@@ -430,7 +439,7 @@ export class MessageCorrelator {
     }
     for (const queued of waiting) {
       if (queued.timer != null) clearTimeout(queued.timer);
-      queued.reject(new Error('Connection closed'));
+      queued.reject(new CommandNotSentError());
     }
 
     if (session.pendingMessages.size > 0) {

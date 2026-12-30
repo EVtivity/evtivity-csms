@@ -27,11 +27,20 @@ import { getErrorMessage } from '@/lib/error-message';
 import { SiteCombobox } from '@/components/site-combobox';
 import { useAuth } from '@/lib/auth';
 import { presetRange } from '@/lib/date-range';
-import { useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { formatCo2, formatEnergy, formatNumber, uiLocale } from '@/lib/formatting';
-import { CHART_COLORS, getGridColor, phoneAxisResponsive } from '@/lib/chart-theme';
+import {
+  axisTitle,
+  CHART_COLORS,
+  getGridColor,
+  lineMarkers,
+  phoneAxisResponsive,
+  valueAxis,
+  valueLabel,
+} from '@/lib/chart-theme';
 import { LoadingLogo } from '@/components/loading-logo';
-import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
+import { FieldError } from '@/components/ui/field-error';
 import { InfoNote } from '@/components/ui/info-note';
 import { useCanPickSites } from '@/components/picker-lookups';
 
@@ -65,7 +74,7 @@ export function SustainabilityTab(): React.JSX.Element {
   const isDark = useAuth((s) => s.theme) === 'dark';
   const canPickSites = useCanPickSites();
 
-  const lastMonth = presetRange(30, useUserTimezone());
+  const lastMonth = presetRange(30, useCompanyTimezone());
   const [fromDate, setFromDate] = useState(lastMonth.from);
   const [toDate, setToDate] = useState(lastMonth.to);
   const [siteId, setSiteId] = useState('');
@@ -75,10 +84,16 @@ export function SustainabilityTab(): React.JSX.Element {
   if (toDate !== '') queryParams.set('to', toDate);
   if (siteId !== '') queryParams.set('siteId', siteId);
 
-  const { data: report, isLoading } = useQuery({
+  const reversed = fromDate !== '' && toDate !== '' && fromDate > toDate;
+  const {
+    data: report,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['carbon-report', fromDate, toDate, siteId],
     queryFn: () => api.get<SustainabilityReportData>(`/v1/carbon/report?${queryParams.toString()}`),
-    enabled: fromDate !== '' && toDate !== '',
+    enabled: fromDate !== '' && toDate !== '' && !reversed,
   });
 
   const notCounted = report?.cumulativeTotal.notCountedSessionCount ?? 0;
@@ -95,6 +110,7 @@ export function SustainabilityTab(): React.JSX.Element {
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
       stroke: { curve: 'smooth', width: 2 },
+      markers: lineMarkers(report?.monthlySummary.length ?? 0),
       fill: {
         type: 'gradient',
         gradient: { shadeIntensity: 1, opacityFrom: 0.4, opacityTo: 0.05 },
@@ -113,10 +129,8 @@ export function SustainabilityTab(): React.JSX.Element {
         },
       },
       yaxis: {
-        title: { text: 'kg CO₂' },
-        labels: {
-          formatter: (val: number) => formatNumber(val, 0),
-        },
+        ...valueAxis((report?.monthlySummary ?? []).map((m) => m.co2AvoidedKg)),
+        ...axisTitle('kg CO₂', (val) => formatNumber(val, 0)),
       },
       tooltip: {
         y: {
@@ -124,7 +138,7 @@ export function SustainabilityTab(): React.JSX.Element {
         },
       },
       dataLabels: {
-        formatter: (val: number) => formatNumber(val, 1),
+        formatter: valueLabel((val) => formatNumber(val, 1)),
       },
       colors: [CHART_COLORS.success],
       // The point labels run past the plot edges at phone width; the tooltip keeps the values.
@@ -206,7 +220,17 @@ export function SustainabilityTab(): React.JSX.Element {
         </CardContent>
       </Card>
 
+      {reversed && <FieldError>{t('reports.dateRangeReversed')}</FieldError>}
+
       {isLoading && <LoadingLogo size="inline" />}
+
+      {isError && (
+        <ErrorState
+          onRetry={() => {
+            void refetch();
+          }}
+        />
+      )}
 
       {report?.cumulativeTotal != null && (
         <>

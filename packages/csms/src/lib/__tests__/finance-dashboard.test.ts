@@ -58,35 +58,48 @@ describe('periodChange', () => {
 
 describe('overdueDays', () => {
   const due = '2026-12-01T00:00:00.000Z';
-  it('counts whole days as the Outstanding Invoices report does (E7)', () => {
+  it('counts a started day, so the days and the age bucket agree', () => {
     expect(overdueDays(due, new Date('2026-11-30T00:00:00.000Z'))).toBe(0);
-    expect(overdueDays(due, new Date('2026-12-01T00:00:00.001Z'))).toBe(0);
+    expect(overdueDays(due, new Date('2026-12-01T00:00:00.001Z'))).toBe(1);
     expect(overdueDays(due, new Date('2026-12-02T00:00:00.000Z'))).toBe(1);
-    expect(overdueDays(due, new Date('2026-12-31T00:00:00.001Z'))).toBe(30);
+    expect(overdueDays(due, new Date('2026-12-31T00:00:00.000Z'))).toBe(30);
+    // A moment after 60 days the invoice moves to "61 to 90 Days" (`ageBucketOf`).
+    expect(overdueDays(due, new Date('2027-01-30T00:00:00.000Z'))).toBe(60);
+    expect(overdueDays(due, new Date('2027-01-30T00:00:00.001Z'))).toBe(61);
   });
 });
 
 describe('financeLinks', () => {
-  const links = financeLinks({ from: '2026-11-01', to: '2026-11-30' });
+  const links = financeLinks({ from: '2026-11-01', to: '2026-11-30' }, 'EUR');
   const invoiceFilters = (url: string) => readInvoiceFilters(new URL(url, 'http://x').searchParams);
   const paymentFilters = (url: string) => readPaymentFilters(new URL(url, 'http://x').searchParams);
 
   it('opens the Invoices list with the filters each card counts', () => {
-    expect(links.overdue).toBe('/invoices?paymentState=overdue');
-    expect(invoiceFilters(links.overdue)).toEqual({ paymentState: 'overdue' });
-    expect(invoiceFilters(links.partiallyPaid)).toEqual({ paymentState: 'partially_paid' });
-    expect(invoiceFilters(links.outstanding)).toEqual({ status: 'issued' });
+    expect(links.overdue).toBe('/invoices?paymentState=overdue&currency=EUR');
+    expect(invoiceFilters(links.overdue)).toEqual({ paymentState: 'overdue', currency: 'EUR' });
+    expect(invoiceFilters(links.partiallyPaid)).toEqual({
+      paymentState: 'partially_paid',
+      currency: 'EUR',
+    });
+    // Not the status Issued: credit notes are issued too, and owe nothing.
+    expect(invoiceFilters(links.outstanding)).toEqual({ paymentState: 'open', currency: 'EUR' });
     expect(invoiceFilters(links.invoiced)).toEqual({
+      status: 'finalized',
+      currency: 'EUR',
       issuedFrom: '2026-11-01',
       issuedTo: '2026-11-30',
     });
     expect(invoiceFilters(links.issued)).toEqual({
       kind: 'invoice',
+      status: 'finalized',
+      currency: 'EUR',
       issuedFrom: '2026-11-01',
       issuedTo: '2026-11-30',
     });
     expect(invoiceFilters(links.creditNotes)).toEqual({
       kind: 'credit_note',
+      status: 'finalized',
+      currency: 'EUR',
       issuedFrom: '2026-11-01',
       issuedTo: '2026-11-30',
     });
@@ -96,15 +109,20 @@ describe('financeLinks', () => {
   });
 
   it('opens the Payments list with the filters each card counts', () => {
-    expect(links.paymentsToAssign).toBe('/payments?unassigned=true');
-    expect(paymentFilters(links.paymentsToAssign)).toEqual({ unassigned: true });
+    expect(links.paymentsToAssign).toBe('/payments?unassigned=true&currency=EUR');
+    expect(paymentFilters(links.paymentsToAssign)).toEqual({ unassigned: true, currency: 'EUR' });
     expect(paymentFilters(links.refunds)).toEqual({
       source: 'refund',
+      status: 'succeeded',
+      currency: 'EUR',
       from: '2026-11-01',
       to: '2026-11-30',
     });
     expect(paymentFilters(links.received)).toEqual({
       source: 'ledger',
+      status: 'not_reversed',
+      assignments: true,
+      currency: 'EUR',
       from: '2026-11-01',
       to: '2026-11-30',
     });

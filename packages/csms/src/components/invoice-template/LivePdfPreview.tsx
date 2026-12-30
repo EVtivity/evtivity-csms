@@ -11,7 +11,7 @@ import { describeTemplateCode, templateProblems } from '@/lib/invoice-templates'
 import { PreviewError, useLivePdf } from './use-live-pdf';
 import type { LivePdfRequest } from './use-live-pdf';
 import { MAX_PREVIEW_PAGES, loadPdfjs, previewDocumentParams } from './pdfjs-loader';
-import { FieldError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 
 interface Props {
   /** What to render; null renders nothing. */
@@ -70,7 +70,7 @@ function PdfPages({ pdf }: { pdf: Uint8Array }): React.JSX.Element {
   return (
     <div className="space-y-3">
       <div ref={container} className="space-y-3" data-testid="live-pdf-pages" />
-      {failed && <FieldError>{t('invoiceTemplates.preview.drawFailed')}</FieldError>}
+      {failed && <SaveError>{t('invoiceTemplates.preview.drawFailed')}</SaveError>}
       {pageCount > MAX_PREVIEW_PAGES && (
         <p className="text-sm text-muted-foreground">
           {t('invoiceTemplates.preview.morePages', { count: pageCount - MAX_PREVIEW_PAGES })}
@@ -83,7 +83,7 @@ function PdfPages({ pdf }: { pdf: Uint8Array }): React.JSX.Element {
 /**
  * The live PDF preview: the exact server PDF of the draft, re-rendered 800 ms
  * after the last change. The last good PDF stays while the next one renders
- * or fails. Read-only.
+ * or fails, and goes when no invoice is picked. Read-only.
  */
 export function LivePdfPreview({ request, onProblems }: Props): React.JSX.Element {
   const { t } = useTranslation();

@@ -5,6 +5,7 @@ import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
@@ -34,7 +35,6 @@ import { FleetManagersTab } from '@/components/fleet/FleetManagersTab';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
 
 interface Fleet extends Partial<FleetBillingProfile> {
   id: string;
@@ -74,7 +74,12 @@ export function FleetDetail(): React.JSX.Element {
   // Billing groups its cards by function in sub-tabs (`?tab=billing&sub=<id>`).
   const [billingSubTab, setBillingSubTab] = useTab('settings', 'sub');
 
-  const { data: fleet, isLoading } = useQuery({
+  const {
+    data: fleet,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['fleets', id],
     queryFn: () => api.get<Fleet>(`/v1/fleets/${id ?? ''}`),
     enabled: id != null,
@@ -85,7 +90,9 @@ export function FleetDetail(): React.JSX.Element {
   }
 
   if (fleet == null) {
-    return <FieldError>{t('fleets.fleetNotFound')}</FieldError>;
+    return (
+      <DetailLoadError backTo="/fleets" title={t('fleets.title')} error={error} onRetry={refetch} />
+    );
   }
 
   const fleetId = id ?? '';
@@ -230,7 +237,7 @@ export function FleetDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        {showOperatorTabs && (
+        {showOperatorTabs && canReadAudit && (
           <TabsContent value="history">
             <EntityHistoryTab entityType="fleet" entityId={fleetId} />
           </TabsContent>

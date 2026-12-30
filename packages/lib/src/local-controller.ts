@@ -23,6 +23,9 @@ import {
  */
 export const LOCAL_CONTROLLER_SETTING_KEY = 'localController.enabled';
 
+/** A controller set up with a code gets its client certificate by itself. On without a row. */
+export const INSTALL_CONTROLLER_CERTIFICATES_SETTING = 'localController.installCertificates';
+
 /** Codes the database layer raises for Local Controller rules (409). */
 export const LOCAL_CONTROLLER_ERROR_CODES = {
   circuitInvalid: 'LOCAL_CONTROLLER_CIRCUIT_INVALID',
@@ -37,6 +40,9 @@ export const CSMS_SERVED_HOST_ENV = [
   'CSMS_URL',
   'PORTAL_URL',
   'OCPP_STATION_TLS_URL',
+  // The web address of the gateway or load balancer in front of the OCPP server, when
+  // OCPP_STATION_TLS_URL names another one that passes client certificates on.
+  'OCPP_PUBLIC_URL',
   'OCPP_SERVER_URL',
   'OCPP_TLS_SERVER_URL',
   'OCPI_BASE_URL',
@@ -57,9 +63,35 @@ export function servedHostsOf(urls: readonly (string | null | undefined)[]): str
   return [...hosts];
 }
 
+/**
+ * Whether `name` is a host the CSMS serves. A name of its TLS certificate can be a wildcard
+ * (`*.example.com`), which stands for exactly one label.
+ */
+export function isServedHost(name: string, servedHosts: readonly string[]): boolean {
+  const host = name.toLowerCase();
+  const wildcard = `*${host.slice(host.indexOf('.'))}`;
+  return servedHosts.some((served) => {
+    const own = served.toLowerCase();
+    return own === host || (host.includes('.') && own === wildcard);
+  });
+}
+
 /** The served hosts this process's environment names (the OCPP server and worker). */
 export function servedHostsFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
   return servedHostsOf(CSMS_SERVED_HOST_ENV.map((name) => env[name]));
+}
+
+/** The name an EVtivity Local Controller gives itself in the Via header of its members' connections. */
+const VIA_PSEUDONYM = 'evtivity-local-controller';
+
+/**
+ * Whether a connection came through an EVtivity Local Controller, by its Via header (RFC 9110
+ * 7.6.3). In Universal mode the CSMS does not know the controller, so nothing else tells. Any
+ * other intermediary in the header says nothing about the station.
+ */
+export function throughLocalController(via: string | undefined): boolean {
+  if (via == null) return false;
+  return via.split(',').some((hop) => hop.trim().split(/\s+/)[1]?.toLowerCase() === VIA_PSEUDONYM);
 }
 
 /** DataTransfer vendor of the CSMS to controller channel (plan 7.6, F7). */
@@ -67,6 +99,24 @@ export const LOCAL_CONTROLLER_VENDOR_ID = 'com.evtivity.lc';
 
 /** DataTransfer messageId of the member list (controller decision LCD-12). */
 export const MEMBER_LIST_MESSAGE_ID = 'MemberList';
+
+/**
+ * DataTransfer messageId that makes the controller sign in with the client certificate the CSMS
+ * signed. It opens its own connection anew; its chargers stay connected.
+ */
+export const USE_CERTIFICATE_MESSAGE_ID = 'UseCertificate';
+
+/**
+ * DataTransfer messageId of the list of authorities, names and revoked certificates by which the
+ * controller checks the certificates of its chargers.
+ */
+export const STATION_TRUST_MESSAGE_ID = 'StationTrust';
+
+/**
+ * The header in which a controller names the certificate its charger signed in with (SHA-256), on the
+ * connection it opens for that charger with its own certificate.
+ */
+export const MEMBER_CERTIFICATE_HEADER = 'x-evtivity-member-certificate';
 
 /** DataTransfer messageId of the controller's held TransactionEvents (controller E13). */
 export const HELD_MESSAGES_MESSAGE_ID = 'HeldMessages';

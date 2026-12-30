@@ -76,7 +76,7 @@ describe('OcpiRegisterListener', () => {
           partnerId: 'opr_1',
           action: 'register',
           status: 'failed',
-          errorMessage: 'partner unreachable',
+          errorMessage: 'PARTNER_REGISTRATION_FAILED',
         }),
         expect.objectContaining({ partnerId: 'opr_2', action: 'register', status: 'completed' }),
       ]),

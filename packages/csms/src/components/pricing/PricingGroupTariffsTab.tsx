@@ -143,6 +143,7 @@ export function PricingGroupTariffsTab({
                       {tariff.isDefault && (
                         <Badge variant="secondary">{t('pricing.defaultTariff')}</Badge>
                       )}
+                      {!tariff.isActive && <Badge variant="outline">{t('pricing.inactive')}</Badge>}
                     </div>
                   </TableCell>
                   <TableCell>{chargingTypeLabel(tariff.chargingType)}</TableCell>

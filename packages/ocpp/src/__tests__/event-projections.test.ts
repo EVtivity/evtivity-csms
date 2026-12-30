@@ -20,6 +20,8 @@ function createSqlMock() {
   sqlCallIndex = 0;
 
   const sqlFn = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
+    // The time limit of a transaction takes none of the queued results.
+    if (strings.join('?').includes("set_config('lock_timeout'")) return Promise.resolve([]);
     sqlCalls.push({ strings: [...strings], values });
     const routed = sqlRoute?.(strings.join('?'));
     if (routed !== undefined) return Promise.resolve(routed);
@@ -47,7 +49,7 @@ function createSqlMock() {
   (sqlFn as unknown as { begin: (fn: (tx: unknown) => unknown) => unknown }).begin = (fn) =>
     fn(sqlFn);
 
-  return sqlFn as unknown;
+  return Object.assign(sqlFn, { options: { max: 20 } }) as unknown;
 }
 
 class MockPostgresError extends Error {
@@ -153,6 +155,9 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/firmware-updates.js',
   )),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/firmware-campaign-endings.js',
+  )),
   // The real load management state writes (a station's reply to its load
   // management limit, a resend after a clear or boot), on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>(
@@ -204,6 +209,9 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/raw-timestamp.js')),
   // The real Postgres error readers.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/pg-lock-timeout.js',
+  )),
 }));
 
 const mockDispatchOcpp = vi.fn().mockResolvedValue(undefined);
@@ -270,6 +278,8 @@ vi.mock('../lib/payments.js', () => ({
 
 function createMockEventBus() {
   const subscribers = new Map<string, Array<(event: DomainEvent) => Promise<void>>>();
+  // Work no projection waits for (a recompute request); `emit` waits for it too.
+  const tracked = new Set<Promise<unknown>>();
   return {
     subscribe(eventType: string, handler: (event: DomainEvent) => Promise<void>) {
       const handlers = subscribers.get(eventType) ?? [];
@@ -281,8 +291,14 @@ function createMockEventBus() {
       for (const handler of handlers) {
         await handler(event);
       }
+      while (tracked.size > 0) await Promise.all(tracked);
     },
-    track: <T>(work: Promise<T>) => work,
+    track: <T>(work: Promise<T>) => {
+      tracked.add(work);
+      const end = () => tracked.delete(work);
+      work.then(end, end);
+      return work;
+    },
     publish: vi.fn(),
     subscribers,
   } as unknown as EventBus & {
@@ -430,11 +446,14 @@ describe('Event projections', () => {
 
       await eventBus.emit('station.Connected', makeDomainEvent('station.Connected', 'UNKNOWN', {}));
 
-      // Only the lookup call (the load management resend and recompute are
-      // their own subscription, keyed by the OCPP identity).
-      expect(
-        sqlCalls.filter((c) => !c.strings.join('').includes('site_load_management')).length,
-      ).toBe(1);
+      // Only lookups of the station: this handler's, and the one of the load
+      // management resend (its own subscription, keyed by the OCPP identity).
+      const other = sqlCalls
+        .map((c) => c.strings.join(''))
+        .filter((text) => !text.includes('site_load_management'));
+      expect(new Set(other)).toEqual(
+        new Set(['SELECT id FROM charging_stations WHERE station_id = ']),
+      );
     });
 
     it('sends queued commands and refreshes the screen when the station is ready', async () => {
@@ -442,6 +461,10 @@ describe('Event projections', () => {
 
       setupSqlResults(
         [], // expire superseded screen and cost commands
+        [], // expire cancels of reservations held again
+        [], // condition of an update of a cancelled campaign
+        [], // updates of cancelled campaigns
+        [], // the same condition in the claim
         [
           {
             id: 7,
@@ -486,7 +509,7 @@ describe('Event projections', () => {
       // Superseded screen and cost commands are expired before the queue is read.
       const collapse = sqlCalls.findIndex((c) => c.strings.join('?').includes('rn > 1'));
       const drain = sqlCalls.findIndex((c) =>
-        c.strings.join('?').includes("status = 'pending' AND expires_at"),
+        c.strings.join('?').includes("o.status = 'pending' AND o.expires_at"),
       );
       expect(collapse).toBeGreaterThanOrEqual(0);
       expect(collapse).toBeLessThan(drain);
@@ -523,6 +546,10 @@ describe('Event projections', () => {
 
       setupSqlResults(
         [], // expire superseded screen and cost commands
+        [], // expire cancels of reservations held again
+        [], // condition of an update of a cancelled campaign
+        [], // updates of cancelled campaigns
+        [], // the same condition in the claim
         [], // offline command queue drain
         [{ id: 'mne_maint1' }], // active maintenance event covering this station
       );
@@ -549,6 +576,10 @@ describe('Event projections', () => {
 
       setupSqlResults(
         [], // expire superseded screen and cost commands
+        [], // expire cancels of reservations held again
+        [], // condition of an update of a cancelled campaign
+        [], // updates of cancelled campaigns
+        [], // the same condition in the claim
         [], // offline command queue drain
         [], // no active maintenance event
       );
@@ -623,7 +654,8 @@ describe('Event projections', () => {
         makeDomainEvent('station.Disconnected', 'UNKNOWN', {}),
       );
 
-      expect(sqlCalls.length).toBe(1);
+      // The last one is the site lookup of the recompute request.
+      expect(sqlCalls.length).toBe(2);
     });
 
     it('tells the driver of an in_use hold and cancels the active holds of a station that went offline', async () => {
@@ -1490,7 +1522,8 @@ describe('Event projections', () => {
       const write = sqlCalls[1];
       expect(write?.strings.join('')).toContain('reported_status_at');
       expect(write?.values).toContainEqual(new Date('2024-01-01T00:00:00Z'));
-      expect(sqlCalls).toHaveLength(2);
+      // The last one is the site lookup of the recompute request.
+      expect(sqlCalls).toHaveLength(3);
       expect(mockPubSub.publish).not.toHaveBeenCalled();
     });
 
@@ -4864,7 +4897,8 @@ describe('Event projections', () => {
 
       // No holder lookup and no further statement after the failed insert.
       const texts = sqlCalls.map((c) => c.strings.join(''));
-      expect(texts).toHaveLength(2);
+      // The third one is the site lookup of the recompute request.
+      expect(texts).toHaveLength(3);
     });
   });
 

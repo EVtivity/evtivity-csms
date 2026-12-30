@@ -21,6 +21,7 @@ import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { dismissSiteInsights } from '@evtivity/services/ai-insight.service';
 import { expireSiteAiProposals } from '@evtivity/services/ai-proposal.service';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
+import { announceSiteChanged } from '../lib/site-events.js';
 import type { AiInsightSuppression, SuppressResult } from './station-ai-insights.service.js';
 
 async function current(siteId: string): Promise<AiInsightSuppression | null> {
@@ -71,6 +72,7 @@ async function auditChange(
     db,
     log,
   );
+  announceSiteChanged(siteId);
 }
 
 /**

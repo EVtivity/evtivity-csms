@@ -21,14 +21,16 @@ export async function handleNotifyEVChargingSchedule(
   // The CSMS checks the EV schedule against the TxProfile it sent for the
   // EVSE's charging needs: Accepted within its limits (K15.FR.11), else
   // Rejected and the projection starts a renegotiation (K15.FR.12/13). With no
-  // CSMS profile there is nothing to exceed.
+  // CSMS profile there is nothing to exceed. A schedule that was not compared
+  // (null) is accepted as well and stored as not checked.
   const csms =
     ctx.stationDbId != null
       ? await loadChargingNeedsProfile(ctx.stationDbId, request.evseId)
       : null;
   const withinLimits =
-    csms == null ||
-    evScheduleWithinLimits(request.timeBase, request.chargingSchedule, csms.payload);
+    csms == null
+      ? null
+      : evScheduleWithinLimits(request.timeBase, request.chargingSchedule, csms.payload);
 
   await ctx.eventBus.publish({
     eventType: 'ocpp.NotifyEVChargingSchedule',
@@ -44,7 +46,7 @@ export async function handleNotifyEVChargingSchedule(
     },
   });
 
-  if (withinLimits) return { status: 'Accepted' };
+  if (withinLimits !== false) return { status: 'Accepted' };
   return {
     status: 'Rejected',
     statusInfo: {

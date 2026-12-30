@@ -65,6 +65,14 @@ afterEach(() => {
 });
 
 describe('DriverBillingAddressCard', () => {
+  it('says that the address could not be read and reads it again on Retry', async () => {
+    getMock.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(ADDRESS);
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByText('Hauptstrasse 1')).toBeTruthy();
+    expect(screen.queryByText('drivers.billingAddress.empty')).toBeNull();
+  });
+
   it('shows the driver name and the address lines', async () => {
     getMock.mockResolvedValue(ADDRESS);
     renderCard();

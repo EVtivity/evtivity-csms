@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   planPushes: [] as Array<Array<string | null | undefined>>,
   deleteSim: vi.fn(),
   setSimStatus: vi.fn(),
-  writeAudit: vi.fn(),
+  insertAudits: vi.fn(),
+  reportLostAuditNotes: vi.fn(),
   stationIccid: {
     value: null as string | null,
     source: 'reported',
@@ -27,7 +28,13 @@ const mocks = vi.hoisted(() => ({
     enteredWithAllSites: false,
   },
   /** The entering person as the users table holds them now. */
-  enteringUser: { hasAllSiteAccess: true, isActive: true },
+  enteringUser: {
+    hasAllSiteAccess: true,
+    isActive: true,
+    accessScope: 'sites',
+    roleName: 'Operator',
+    permissions: ['sims:write'],
+  },
   /** Station updates: the values set and the station they were for. */
   stationUpdates: [] as Array<Record<string, unknown>>,
   /** The transaction depth of each station update (0 is the default executor). */
@@ -38,6 +45,7 @@ vi.mock('@evtivity/database', async () => {
   const actual = await vi.importActual<typeof import('@evtivity/database')>('@evtivity/database');
   const chain = {
     from: () => chain,
+    leftJoin: () => chain,
     where: () =>
       Promise.resolve([
         {
@@ -47,6 +55,9 @@ vi.mock('@evtivity/database', async () => {
           enteredWithAllSites: mocks.stationIccid.enteredWithAllSites,
           hasAllSiteAccess: mocks.enteringUser.hasAllSiteAccess,
           isActive: mocks.enteringUser.isActive,
+          accessScope: mocks.enteringUser.accessScope,
+          roleName: mocks.enteringUser.roleName,
+          permissions: mocks.enteringUser.permissions,
         },
       ]),
   };
@@ -76,9 +87,12 @@ vi.mock('@evtivity/database', async () => {
       iccidEnteredWithAllSites: 'iccid_entered_with_all_sites',
     },
     simAuditLog: { name: 'sim_audit_log' },
+    userPermissions: { name: 'user_permissions' },
+    roles: { id: 'id', name: 'name' },
     users: { id: 'id', hasAllSiteAccess: 'has_all_site_access', isActive: 'is_active' },
     stationAuditLog: { name: 'station_audit_log' },
     attachmentOutcome: actual.attachmentOutcome,
+    assertMayEndAttachment: actual.assertMayEndAttachment,
     openStationAttachment: mocks.openStationAttachment,
     openSimAttachment: mocks.openSimAttachment,
     closeAttachment: mocks.closeAttachment,
@@ -92,7 +106,8 @@ vi.mock('@evtivity/database', async () => {
     updateSimFields: mocks.updateSimFields,
     deleteSim: mocks.deleteSim,
     setSimStatus: mocks.setSimStatus,
-    writeAudit: mocks.writeAudit,
+    insertAudits: mocks.insertAudits,
+    reportLostAuditNotes: mocks.reportLostAuditNotes,
   };
 });
 
@@ -167,9 +182,9 @@ function sim(fields: Record<string, unknown> = {}) {
 }
 
 function auditCalls(): Array<{ table: string; args: Record<string, unknown> }> {
-  return mocks.writeAudit.mock.calls.map((call) => ({
-    table: (call[0] as { idColumn: string }).idColumn,
-    args: call[1] as Record<string, unknown>,
+  return mocks.insertAudits.mock.calls.map((call) => ({
+    table: (call[1] as { idColumn: string }).idColumn,
+    args: (call[2] as [Record<string, unknown>])[0],
   }));
 }
 
@@ -180,13 +195,19 @@ function closedAs(reason: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.writeAudit.mockReset();
+  mocks.insertAudits.mockReset();
+  mocks.reportLostAuditNotes.mockReset();
   mocks.stationIccid.value = ICCID;
   mocks.stationIccid.source = 'reported';
   mocks.stationIccid.enteredBy = null;
   mocks.stationIccid.enteredWithAllSites = false;
-  mocks.enteringUser.hasAllSiteAccess = true;
-  mocks.enteringUser.isActive = true;
+  Object.assign(mocks.enteringUser, {
+    hasAllSiteAccess: true,
+    isActive: true,
+    accessScope: 'sites',
+    roleName: 'Operator',
+    permissions: ['sims:write'],
+  });
   mocks.stationUpdates.length = 0;
   mocks.stationUpdateDepths.length = 0;
   mocks.planPushes.length = 0;
@@ -201,7 +222,7 @@ describe('closeStationAttachmentOnIccidChange', () => {
   it('changes nothing for a station without an open attachment', async () => {
     expect(await closeStationAttachmentOnIccidChange('sta_1', OTHER_ICCID)).toBe(false);
     expect(mocks.closeAttachment).not.toHaveBeenCalled();
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it('closes the open attachment iccid_changed and writes the SIM and station audit rows', async () => {
@@ -225,7 +246,7 @@ describe('closeStationAttachmentOnIccidChange', () => {
         args: expect.objectContaining({
           entityId: 'sta_1',
           action: 'updated',
-          notes: 'sim_detached',
+          notes: 'sim_detached (none)',
           after: { simAttachment: null },
         }),
       },
@@ -237,7 +258,7 @@ describe('closeStationAttachmentOnIccidChange', () => {
     mocks.getSim.mockResolvedValue(sim());
     mocks.closeAttachment.mockResolvedValue(null);
     expect(await closeStationAttachmentOnIccidChange('sta_1', OTHER_ICCID)).toBe(false);
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it('keeps the attachment when the reported ICCID is the attached SIM (final review I1)', async () => {
@@ -247,7 +268,7 @@ describe('closeStationAttachmentOnIccidChange', () => {
     mocks.getSim.mockResolvedValue(sim());
     expect(await closeStationAttachmentOnIccidChange('sta_1', `${ICCID}F`)).toBe(false);
     expect(mocks.closeAttachment).not.toHaveBeenCalled();
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -277,14 +298,14 @@ describe('ensureSim', () => {
   it('returns an existing SIM unchanged, with no audit row, for the loser of a race', async () => {
     const result = await service.ensureSim(ICCID, { actor: ACTOR, fields: { label: 'Other' } });
     expect(result).toEqual({ sim: sim(), created: false });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
     expect(mocks.updateSimFields).not.toHaveBeenCalled();
   });
 });
 
 describe('enterStationIccid', () => {
-  const allSites = { actor: ACTOR, withAllSites: true, featureOn: true };
-  const siteOnly = { actor: ACTOR, withAllSites: false, featureOn: true };
+  const allSites = { actor: ACTOR, withAllSites: true, canChangeSims: true, featureOn: true };
+  const siteOnly = { actor: ACTOR, withAllSites: false, canChangeSims: true, featureOn: true };
 
   it('writes no SIM row and no attachment while both switches are off', async () => {
     expect(await enterStationIccid('sta_1', ICCID, { ...allSites, featureOn: false })).toBe('off');
@@ -316,7 +337,51 @@ describe('enterStationIccid', () => {
     const actions = auditCalls().map((c) => `${c.table}:${String(c.args['action'])}`);
     expect(actions).toEqual(['sim_id:created', 'sim_id:attached', 'station_id:updated']);
     expect(auditCalls()[2]?.args['notes']).toBe('sim_attached (none)');
-    expect(JSON.stringify(mocks.writeAudit.mock.calls)).not.toContain(ICCID);
+    expect(JSON.stringify(mocks.insertAudits.mock.calls)).not.toContain(ICCID);
+  });
+
+  it.each([null, ICCID])(
+    'never ends a confirmed SIM for a person without the right to SIMs (%s)',
+    async (iccid) => {
+      const held = attachment({ id: 3, simId: 'sim_old', confirmedAt: new Date() });
+      mocks.openStationAttachment.mockResolvedValue(held);
+      mocks.closeAttachment.mockResolvedValue({ ...held, detachedAt: new Date() });
+      await expect(
+        enterStationIccid('sta_1', iccid, { ...siteOnly, canChangeSims: false }),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'INSUFFICIENT_PERMISSIONS' });
+      expect(mocks.attachSimToStation).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ends an unconfirmed SIM for a person without the right to SIMs', async () => {
+    const held = attachment({ id: 3, simId: 'sim_old' });
+    mocks.openStationAttachment.mockResolvedValue(held);
+    mocks.closeAttachment.mockResolvedValue({ ...held, detachedAt: new Date() });
+    expect(await enterStationIccid('sta_1', null, { ...siteOnly, canChangeSims: false })).toBe(
+      'none',
+    );
+  });
+
+  it('says which ICCID ends the confirmed SIM of a station', async () => {
+    mocks.getSim.mockResolvedValue(sim());
+    mocks.openStationAttachment.mockResolvedValue(attachment({ confirmedAt: new Date() }));
+    expect(await service.endsConfirmedSim({ stationId: 'sta_1' }, null)).toBe(true);
+    expect(await service.endsConfirmedSim({ stationId: 'sta_1' }, OTHER_ICCID)).toBe(true);
+    expect(await service.endsConfirmedSim({ stationId: 'sta_1' }, `${ICCID}F`)).toBe(false);
+    mocks.openStationAttachment.mockResolvedValue(attachment());
+    expect(await service.endsConfirmedSim({ stationId: 'sta_1' }, null)).toBe(false);
+    mocks.openStationAttachment.mockResolvedValue(null);
+    expect(await service.endsConfirmedSim({ stationId: 'sta_1' }, null)).toBe(false);
+  });
+
+  it('says whether a payment terminal holds a confirmed SIM', async () => {
+    const terminal = { paymentTerminalId: 'ptm_1' };
+    mocks.openTerminalAttachment.mockResolvedValue(attachment({ confirmedAt: new Date() }));
+    expect(await service.endsConfirmedSim(terminal, null)).toBe(true);
+    mocks.openTerminalAttachment.mockResolvedValue(attachment());
+    expect(await service.endsConfirmedSim(terminal, null)).toBe(false);
+    mocks.openTerminalAttachment.mockResolvedValue(null);
+    expect(await service.endsConfirmedSim(terminal, null)).toBe(false);
   });
 
   it('leaves an entry by a site-restricted user unconfirmed', async () => {
@@ -337,7 +402,7 @@ describe('enterStationIccid', () => {
     expect(await enterStationIccid('sta_1', ICCID, allSites)).toBe('unchanged');
     expect(mocks.attachSimToStation).not.toHaveBeenCalled();
     expect(mocks.closeAttachment).not.toHaveBeenCalled();
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it("replaces the station's attachment of another SIM", async () => {
@@ -409,25 +474,24 @@ describe('enterStationIccid', () => {
       attachment: attachment({ source: 'entered' }),
       created: true,
     });
-    // writeAudit catches a failed insert and reports it through the logger only.
-    mocks.writeAudit.mockImplementation(
-      (_config: unknown, _args: unknown, _db: unknown, logger: { warn: (o: unknown) => void }) => {
-        logger.warn({ code: '25P02' });
-        return Promise.resolve();
-      },
-    );
+    mocks.insertAudits.mockRejectedValue({ code: '25P02' });
     const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };
     expect(await enterStationIccid('sta_1', ICCID, { ...allSites, log }, dbExecutor as never)).toBe(
       'attached',
     );
     // The PATCH transaction (depth 0), the service transaction (1), one savepoint (2) per row;
     // the `created` row is in the SIM creation's own savepoint (2), so its audit savepoint is 3.
-    const writers = mocks.writeAudit.mock.calls.map((call) => (call[2] as { depth: number }).depth);
+    const writers = mocks.insertAudits.mock.calls.map(
+      (call) => (call[0] as { depth: number }).depth,
+    );
     expect(writers).toEqual([3, 2, 2]);
-    expect(log.warn).toHaveBeenCalledTimes(3);
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ err: { code: '25P02' } }),
-      'SIM audit row not written; the change is kept',
+    // Each lost row is logged and counted by the shared function.
+    expect(mocks.reportLostAuditNotes).toHaveBeenCalledTimes(3);
+    expect(mocks.reportLostAuditNotes).toHaveBeenCalledWith(
+      { code: '25P02' },
+      expect.objectContaining({ idColumn: 'sim_id' }),
+      [expect.objectContaining({ action: 'created' })],
+      log,
     );
   });
 
@@ -475,7 +539,7 @@ describe('enterStationIccid', () => {
       created: false,
     });
     expect(await enterStationIccid('sta_1', ICCID, allSites)).toBe('unchanged');
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it("closes the station's attachment detached for a removed ICCID", async () => {
@@ -644,6 +708,10 @@ describe('attachReportedStationSim', () => {
   it.each([
     ['has lost access to every site', { hasAllSiteAccess: false, isActive: true }],
     ['was deactivated', { hasAllSiteAccess: true, isActive: false }],
+    ['lost the right to SIMs', { permissions: ['sims:read', 'stations:write'] }],
+    // A stored row outside the role ceiling counts for nothing, as for a request.
+    ['is a Finance Manager now', { roleName: 'finance_manager' }],
+    ['is a fleet user now', { accessScope: 'fleets' }],
   ])('attaches unconfirmed when the all-site person who entered it %s', async (_, now) => {
     mocks.stationIccid.source = 'entered';
     mocks.stationIccid.enteredBy = 'usr_9';
@@ -779,7 +847,7 @@ describe('attachSim (SIM page, import)', () => {
     mocks.getSim.mockResolvedValue(sim());
     mocks.attachSimToStation.mockResolvedValue(result);
     expect(await attachSim('sim_abc', 'sta_1', { actor: ACTOR })).toEqual({ kind });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it('answers unchanged for a SIM already open at the station, with no audit row', async () => {
@@ -792,7 +860,7 @@ describe('attachSim (SIM page, import)', () => {
     expect(await attachSim('sim_abc', 'sta_1', { actor: ACTOR })).toMatchObject({
       kind: 'unchanged',
     });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -811,7 +879,7 @@ describe('confirmStationAttachment', () => {
       'sim_id:attachment_confirmed',
       'station_id:updated',
     ]);
-    expect(auditCalls()[1]?.args['notes']).toBe('sim_attachment_confirmed');
+    expect(auditCalls()[1]?.args['notes']).toBe('sim_attachment_confirmed (none)');
     expect(auditCalls()[0]?.args['after']).toMatchObject({
       attachment: { attachmentId: 7, confirmed: true },
     });
@@ -827,7 +895,7 @@ describe('confirmStationAttachment', () => {
       mocks.confirmAttachment.mockResolvedValue({ result });
       expect(await confirmStationAttachment('sta_1', 7, { actor: ACTOR })).toBe(result);
     }
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -842,12 +910,35 @@ describe('detachStationSim', () => {
     const closeExecutor = mocks.closeAttachment.mock.calls[0]?.[3] as { depth: number };
     expect(closeExecutor.depth).toBe(1);
     expect(mocks.stationUpdateDepths).toEqual([1]);
-    expect(auditCalls().map((c) => c.args['notes'])).toEqual(['detached', 'sim_detached']);
+    expect(auditCalls().map((c) => c.args['notes'])).toEqual(['detached', 'sim_detached (none)']);
+  });
+
+  it('takes out only the attachment the person saw', async () => {
+    mocks.openStationAttachment.mockResolvedValue(attachment());
+    expect(await detachStationSim('sta_1', { actor: ACTOR, attachmentId: 6 })).toBe(
+      'attachment_changed',
+    );
+    expect(mocks.closeAttachment).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
+    expect(await detachStationSim('sta_1', { actor: ACTOR, attachmentId: 7 })).toMatchObject({
+      id: 7,
+    });
+  });
+
+  it('reads the provider for the note in a savepoint, and keeps the detach when that fails', async () => {
+    mocks.openStationAttachment.mockResolvedValue(attachment());
+    mocks.getSim.mockRejectedValue(new Error('read failed'));
+    expect(await detachStationSim('sta_1', { actor: ACTOR })).toMatchObject({ id: 7 });
+    const close = mocks.closeAttachment.mock.calls[0]?.[3] as { depth: number };
+    const read = mocks.getSim.mock.calls[0]?.[1] as { depth: number };
+    expect(read.depth).toBeGreaterThan(0);
+    expect(read).not.toBe(close);
+    expect(auditCalls().map((c) => c.args['notes'])).toEqual(['detached', 'sim_detached (none)']);
   });
 
   it('answers null without an open attachment', async () => {
     expect(await detachStationSim('sta_1', { actor: ACTOR })).toBeNull();
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -897,7 +988,7 @@ describe('deactivateSim and reactivateSim', () => {
   it('writes no audit row for the same status again', async () => {
     mocks.setSimStatus.mockResolvedValue({ kind: 'unchanged', sim: sim() });
     expect(await reactivateSim('sim_abc', { actor: ACTOR })).toMatchObject({ kind: 'unchanged' });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -906,7 +997,7 @@ describe('updateSim and deleteSim', () => {
     mocks.updateSimFields.mockResolvedValue({ before: sim(), after: sim({ label: 'Roof' }) });
     await updateSim('sim_abc', { label: 'Roof' }, { actor: ACTOR });
     expect(auditCalls().map((c) => c.args['action'])).toEqual(['updated']);
-    expect(JSON.stringify(mocks.writeAudit.mock.calls)).not.toContain(ICCID);
+    expect(JSON.stringify(mocks.insertAudits.mock.calls)).not.toContain(ICCID);
   });
 
   it('never stores the IMSI, only whether it changed', async () => {
@@ -938,17 +1029,22 @@ describe('updateSim and deleteSim', () => {
       created: true,
     });
     mocks.attachSimToStation.mockResolvedValue({ kind: 'sim_inactive' });
-    await enterStationIccid('sta_1', ICCID, { actor: ACTOR, withAllSites: true, featureOn: true });
+    await enterStationIccid('sta_1', ICCID, {
+      actor: ACTOR,
+      withAllSites: true,
+      canChangeSims: true,
+      featureOn: true,
+    });
     expect(auditCalls().map((c) => c.args['action'])).toEqual(['deleted', 'created']);
     for (const imsi of [IMSI_BEFORE, IMSI_AFTER]) {
-      expect(JSON.stringify(mocks.writeAudit.mock.calls)).not.toContain(imsi);
+      expect(JSON.stringify(mocks.insertAudits.mock.calls)).not.toContain(imsi);
     }
   });
 
   it('writes no audit row when nothing changed', async () => {
     mocks.updateSimFields.mockResolvedValue({ before: sim(), after: sim() });
     await updateSim('sim_abc', { label: null }, { actor: ACTOR });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it('audits a delete only when it happened', async () => {
@@ -963,7 +1059,7 @@ describe('updateSim and deleteSim', () => {
     vi.clearAllMocks();
     mocks.deleteSim.mockResolvedValue({ kind: 'attached' });
     expect(await deleteSim('sim_abc', { actor: ACTOR })).toEqual({ kind: 'attached' });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -985,6 +1081,7 @@ describe('data plan push after a SIM change', () => {
     await enterStationIccid('sta_1', ICCID, {
       actor: ACTOR,
       withAllSites: true,
+      canChangeSims: true,
       featureOn: true,
     }).catch(() => undefined);
     expect(mocks.planPushes[0]).toEqual(['sta_1', 'sta_other']);
@@ -995,7 +1092,7 @@ describe('data plan push after a SIM change', () => {
       await enterStationIccid(
         'sta_1',
         ICCID,
-        { actor: ACTOR, withAllSites: false, featureOn: true },
+        { actor: ACTOR, withAllSites: false, canChangeSims: true, featureOn: true },
         tx as never,
       ).catch(() => undefined);
     });
@@ -1022,7 +1119,7 @@ describe('attachReportedStationSim races', () => {
       attachment: { id: 9 },
     });
     expect(mocks.attachSimToStation).not.toHaveBeenCalled();
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it('answers attach_conflict when the attachment it found keeps losing its SIM row', async () => {
@@ -1082,7 +1179,7 @@ describe('payment terminal SIMs', () => {
     });
     expect(out).toMatchObject({ kind: 'unchanged' });
     expect(mocks.attachSimToPaymentTerminal.mock.calls[0]?.[0]).toMatchObject({ confirm: false });
-    expect(mocks.writeAudit).not.toHaveBeenCalled();
+    expect(mocks.insertAudits).not.toHaveBeenCalled();
   });
 
   it('passes a refusal of the writer through', async () => {

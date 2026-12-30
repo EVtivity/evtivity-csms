@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useEffect, useRef, useState } from 'react';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState, ErrorState } from '@/components/ui/content-state';
 
@@ -73,6 +74,42 @@ export function ChartBody({
     );
   }
   return <>{children}</>;
+}
+
+/**
+ * The place of a chart that takes the spare height of its card (a `flex flex-col` card body),
+ * beside a taller card of the same row. The chart gets the measured height and lies in the place
+ * without a say in it, so the card never grows with the chart. (ApexCharts' own `height: '100%'`
+ * misses a card that grows right after the first drawing.)
+ */
+export function ChartFill({
+  children,
+}: {
+  children: (height: number) => React.ReactNode;
+}): React.JSX.Element {
+  const place = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(CHART_HEIGHT);
+  useEffect(() => {
+    if (place.current == null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const measured = entries[0]?.contentRect.height ?? 0;
+      setHeight(Math.max(CHART_HEIGHT, Math.floor(measured)));
+    });
+    observer.observe(place.current);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  return (
+    <div
+      ref={place}
+      data-testid="chart-fill"
+      className="relative flex-1"
+      style={{ minHeight: CHART_HEIGHT }}
+    >
+      <div className="absolute inset-0">{children(height)}</div>
+    </div>
+  );
 }
 
 /** A centered area as tall as the chart it stands in for. */

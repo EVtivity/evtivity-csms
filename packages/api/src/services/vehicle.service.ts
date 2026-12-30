@@ -40,6 +40,7 @@ import {
 } from '@evtivity/database';
 import {
   isVehicleIdType,
+  isTypedEvccid,
   normalizeEvccid,
   normalizeVin,
   vehicleIdColumn,
@@ -188,6 +189,17 @@ export function batteryColumn(
     });
   }
   return value.toFixed(2);
+}
+
+/**
+ * An EVCCID a person typed must be one a station can read: a MAC address with a
+ * wrong letter would never match the vehicle. The stored value, which a station
+ * may have sent, can always be saved again.
+ */
+function assertTypedEvccid(evccid: string | null | undefined, stored: string | null): void {
+  if (evccid != null && evccid !== stored && !isTypedEvccid(evccid)) {
+    throw new VehicleIdInvalidError('evccid');
+  }
 }
 
 /** The normalized form of the id fields; throws VehicleIdInvalidError on a bad value. */
@@ -366,6 +378,7 @@ export async function createVehicle(
   log: AuditLog,
 ): Promise<Vehicle> {
   const values = normalizeFields(fields);
+  assertTypedEvccid(values.evccid, null);
   if (values.autochargeEnabled === true && values.vin == null && values.evccid == null) {
     throw new VehicleIdRequiredError();
   }
@@ -445,6 +458,7 @@ export async function updateVehicle(
         .where(and(eq(vehicles.id, vehicleId), eq(vehicles.driverId, driverId)))
         .for('update');
       if (before == null) throw new VehicleNotFoundError();
+      assertTypedEvccid(values.evccid, before.evccid);
       if (
         values.autochargeEnabled === true &&
         !before.autochargeEnabled &&

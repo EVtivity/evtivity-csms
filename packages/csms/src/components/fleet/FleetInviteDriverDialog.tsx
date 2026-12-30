@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { isEmailAddress } from '@evtivity/lib/email-address';
+import { EMAIL_ADDRESS_MAX, isEmailAddress } from '@evtivity/lib/email-address';
+import { maxLengthError } from '@/lib/field-checks';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -78,7 +79,9 @@ export function FleetInviteDriverDialog({
   function submit(): void {
     const address = email.trim();
     if (!isEmailAddress(address)) {
-      setError(t('fleets.invitations.invalidEmail'));
+      setError(
+        maxLengthError(t, address, EMAIL_ADDRESS_MAX) ?? t('fleets.invitations.invalidEmail'),
+      );
       return;
     }
     setError(null);
@@ -116,7 +119,6 @@ export function FleetInviteDriverDialog({
               type="email"
               autoComplete="off"
               value={email}
-              maxLength={255}
               onChange={(e) => {
                 setEmail(e.target.value);
               }}

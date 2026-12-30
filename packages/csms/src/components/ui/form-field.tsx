@@ -5,7 +5,7 @@ import { Children, cloneElement, isValidElement, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { FieldError } from '@/components/ui/field-error';
-import { FieldMessageContext } from '@/components/ui/field-message';
+import { FieldLabelContext, FieldMessageContext } from '@/components/ui/field-message';
 import { HelpTip } from '@/components/ui/help-tip';
 
 /** The props `FormField` sets on its control. */
@@ -24,6 +24,8 @@ export interface FormFieldProps {
   label: React.ReactNode;
   /** The help tip beside the label (the info icon of `HelpTip`). */
   tip?: React.ReactNode;
+  /** A small control at the right end of the label row, such as a clear button. */
+  labelAction?: React.ReactNode;
   /** The help sentence under the control (`text-xs text-muted-foreground`). */
   help?: React.ReactNode;
   /** The field error; any falsy value shows none. */
@@ -70,6 +72,7 @@ export function FormField({
   id,
   label,
   tip,
+  labelAction,
   help,
   error,
   required,
@@ -119,17 +122,28 @@ export function FormField({
       )}
     </Label>
   );
+  const labelRow =
+    tip != null ? (
+      <div className="flex items-center gap-1">
+        {labelEl}
+        <HelpTip content={tip} />
+      </div>
+    ) : (
+      labelEl
+    );
   return (
     <div className={cn(compact === true ? 'space-y-1' : 'space-y-2', className)} {...groupProps}>
-      {tip != null ? (
-        <div className="flex items-center gap-1">
-          {labelEl}
-          <HelpTip content={tip} />
+      {hasValue(labelAction) ? (
+        <div className="flex items-center justify-between gap-2">
+          {labelRow}
+          {labelAction}
         </div>
       ) : (
-        labelEl
+        labelRow
       )}
-      <FieldMessageContext value={group ? null : setControlMessage}>{field}</FieldMessageContext>
+      <FieldLabelContext value={!group && typeof label === 'string' ? label : null}>
+        <FieldMessageContext value={group ? null : setControlMessage}>{field}</FieldMessageContext>
+      </FieldLabelContext>
       {errorId != null && <FieldError id={errorId}>{shownError}</FieldError>}
       {helpId != null && (
         <p id={helpId} className="text-xs text-muted-foreground">

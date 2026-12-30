@@ -135,6 +135,27 @@ describe('the guest charger page', () => {
     expect(screen.queryByTestId('guest-config-error')).toBeNull();
   });
 
+  it('names a reservation that begins soon before anything else is asked', async () => {
+    const ask = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        Response.json(
+          { code: 'RESERVATION_BUFFER_ACTIVE', error: 'Reserved soon' },
+          { status: 409 },
+        ),
+      );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'charger.payWithCard' }));
+    expect(await screen.findByText('Reserved soon')).toBeTruthy();
+    expect(
+      ask.mock.calls.map(([url]) => (url instanceof Request ? url.url : url.toString())),
+    ).toEqual([expect.stringMatching(/\/v1\/portal\/guest\/check-status\/CS-1\/1$/)]);
+    // Neither the form for the credit card nor the question for the cable.
+    expect(screen.getByRole('button', { name: 'charger.payWithCard' })).toBeTruthy();
+    expect(screen.queryByText('charger.evNotDetectedTitle')).toBeNull();
+    ask.mockRestore();
+  });
+
   it('goes back to the running session when the code is scanned again', async () => {
     localStorage.setItem('evtivity.guestStart:CS-1:1', 'a'.repeat(64));
     postMock.mockResolvedValue({

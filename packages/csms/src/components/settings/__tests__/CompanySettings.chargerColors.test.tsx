@@ -121,3 +121,37 @@ describe('Company settings charger plate colors', () => {
     expect(put).not.toHaveBeenCalled();
   });
 });
+
+describe('Company settings brand color', () => {
+  it('refuses a value that is no #rrggbb color, and saves it once it is one', async () => {
+    mount({ 'company.themeColor': '#112233' });
+    fireEvent.change(field('settings.themeColor'), { target: { value: 'blue' } });
+    expect(screen.queryByText('validation.hexColor')).toBeNull();
+    clickSave();
+    expect(screen.getAllByText('validation.hexColor')).toHaveLength(1);
+    expect(field('settings.themeColor').getAttribute('aria-invalid')).toBe('true');
+    expect(field('settings.themeColor').getAttribute('aria-describedby')).toContain(
+      'company-theme-color-error',
+    );
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.change(field('settings.themeColor'), { target: { value: ' #445566 ' } });
+    expect(screen.queryByText('validation.hexColor')).toBeNull();
+    clickSave();
+    await waitFor(() => {
+      expect(savedValue('company.themeColor')).toBe('#445566');
+    });
+  });
+
+  it('saves the other fields beside a color stored in another form', async () => {
+    mount({ 'company.themeColor': 'blue' });
+    expect(field('settings.themeColor').value).toBe('blue');
+    expect(field('settings.themeColorPicker').value).toBe('#2563eb');
+    fireEvent.change(field('settings.companyCity'), { target: { value: 'Hamburg' } });
+    clickSave();
+    await waitFor(() => {
+      expect(savedValue('company.city')).toBe('Hamburg');
+    });
+    expect(savedValue('company.themeColor')).toBeUndefined();
+    expect(screen.queryByText('validation.hexColor')).toBeNull();
+  });
+});

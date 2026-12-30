@@ -72,24 +72,23 @@ function limitAt(periods: SchedulePeriod[], startMs: number, t: number): number 
  * Whether the EV's charging schedule (NotifyEVChargingSchedule, periods
  * relative to `timeBase`) stays within the CSMS schedule it was given, at
  * every point where either schedule changes (K15.FR.11/12, K16.FR.06/07).
- * Schedules in different rate units cannot be compared without the EV's
- * voltage and phases: the station already checked them (K15.FR.09), so they
- * count as within limits.
+ * Null when nothing was compared: no CSMS schedule, unreadable times, or different rate
+ * units, which need the EV's voltage and phases (the station checked them, K15.FR.09).
  */
 export function evScheduleWithinLimits(
   timeBase: string,
   evSchedule: unknown,
   csms: ChargingNeedsProfilePayload,
-): boolean {
+): boolean | null {
   const ev = evSchedule as Schedule | undefined;
   const csmsSchedule = csms.chargingProfile.chargingSchedule[0];
-  if (csmsSchedule == null) return true;
+  if (csmsSchedule == null) return null;
   if (ev?.chargingRateUnit != null && ev.chargingRateUnit !== csmsSchedule.chargingRateUnit) {
-    return true;
+    return null;
   }
   const evStart = new Date(timeBase).getTime();
   const csmsStart = new Date(csmsSchedule.startSchedule ?? timeBase).getTime();
-  if (!Number.isFinite(evStart) || !Number.isFinite(csmsStart)) return true;
+  if (!Number.isFinite(evStart) || !Number.isFinite(csmsStart)) return null;
   const evPeriods = periodsOf(ev);
   const csmsPeriods = periodsOf(csmsSchedule);
   const points = [

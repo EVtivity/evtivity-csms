@@ -17,11 +17,13 @@ export const displayMessageListSort = defineListSort(
     content: displayMessages.content,
     format: displayMessages.format,
     state: displayMessages.state,
+    evseId: displayMessages.evseId,
     status: displayMessages.status,
     createdAt: displayMessages.createdAt,
   },
   {
     tieBreaker: displayMessages.id,
     defaultOrder: [desc(displayMessages.createdAt), desc(displayMessages.id)],
+    worded: ['status'],
   },
 );

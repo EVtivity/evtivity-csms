@@ -18,6 +18,8 @@ interface UsePaginatedQueryResult<T> {
   data: T[] | undefined;
   otherCurrencies: { currency: string; sessionCount: number }[] | undefined;
   total: number;
+  /** The total for `SearchInput`: null while the page loads or did not load, which is not "0 results". */
+  resultCount: number | null;
   page: number;
   totalPages: number;
   /** Rows per page, from Settings > System > List Page Size for this viewport. */
@@ -111,6 +113,7 @@ export function usePaginatedQuery<T>(
     data: response?.data,
     otherCurrencies: response?.otherCurrencies,
     total,
+    resultCount: response?.total ?? null,
     page,
     totalPages,
     pageSize,

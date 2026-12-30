@@ -26,6 +26,7 @@ import {
 import { AiDataNotice } from '@/components/ai/AiDataNotice';
 import { AI_STATUS_KEY } from '@/components/ai/use-ai-status';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingSwitch } from '@/hooks/use-setting-switch';
 import { providerKeyConfigured, useSaveKeys } from './ai-settings-save';
 import { StoredSecretInput } from './StoredSecretInput';
 import { useMfaStatus } from '@/components/profile/mfa-status';
@@ -64,6 +65,7 @@ import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { CardSection } from '@/components/ui/card-section';
 import { InfoNote } from '@/components/ui/info-note';
 import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { FieldLock } from '@/components/ui/field-lock';
 import { FormField } from '@/components/ui/form-field';
 
 // The conversation retention is edited in Settings > Data Retention.
@@ -220,7 +222,10 @@ export function AiSettings({ settings }: AiSettingsProps): React.JSX.Element {
       </AiTab>
       <AiTab id="usage" visited={visited}>
         <AiLimitsCard {...cardProps} />
-        {showUsage && <AiUsageTab warnPercent={warnPercent} />}
+        {/* Shows figures: its month is no setting. */}
+        <FieldLock locked={false}>
+          {showUsage && <AiUsageTab warnPercent={warnPercent} />}
+        </FieldLock>
       </AiTab>
     </Tabs>
   );
@@ -449,11 +454,11 @@ function AiSurfaceCard({
   const queryClient = useQueryClient();
   const prefix = surface === 'chatbot' ? 'chatbotAi' : 'supportAi';
   const { loaded, taken, values, set } = useFormValues(settings);
-  const enabledStored = settings?.[`${prefix}.enabled`] === true;
-  const [enabled, setEnabled] = useState(enabledStored);
-  useEffect(() => {
-    setEnabled(enabledStored);
-  }, [enabledStored]);
+  const enabled = useSettingSwitch({
+    stored: settings?.[`${prefix}.enabled`] === true,
+    save: `${prefix}.enabled`,
+    refresh: [['security-public'], AI_STATUS_KEY],
+  });
 
   // An unchanged built-in prompt is saved empty, so later defaults still apply.
   const surfaceValue = (key: string, v: string): unknown =>
@@ -469,15 +474,6 @@ function AiSurfaceCard({
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
-  const toggle = useMutation({
-    mutationFn: (on: boolean) => api.put(`/v1/settings/${prefix}.enabled`, { value: on }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-      void queryClient.invalidateQueries({ queryKey: ['security-public'] });
-      void queryClient.invalidateQueries({ queryKey: AI_STATUS_KEY });
-    },
-  });
-
   const providerValue = values[`${prefix}.provider`] ?? '';
   const providerHasKey = providerValue === '' || providerKeyConfigured(settings, providerValue);
   const prompt = values[`${prefix}.systemPrompt`] ?? '';
@@ -493,20 +489,10 @@ function AiSurfaceCard({
         <SettingToggleRow
           id={`${prefix}-enabled`}
           label={t(`settings.aiSurface.${surface}.enabled`)}
-          checked={enabled}
-          disabled={!canWrite || toggle.isPending}
-          onCheckedChange={
-            canWrite
-              ? (checked) => {
-                  setEnabled(checked);
-                  toggle.mutate(checked);
-                }
-              : undefined
-          }
+          checked={enabled.checked}
+          disabled={!canWrite || enabled.isPending}
+          onCheckedChange={canWrite ? enabled.change : undefined}
         />
-        {toggle.isError && (
-          <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
-        )}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
           <FormField id={`${prefix}-provider`} label={t('settings.aiProvider')} as="custom">
             <AiProviderSelect
@@ -530,6 +516,7 @@ function AiSurfaceCard({
               key={providerValue}
               id={`${prefix}-model`}
               provider={providerValue}
+              surface={surface}
               defaults={aiDefaults}
               disabled={!canWrite}
               value={values[`${prefix}.model`] ?? ''}

@@ -8,6 +8,7 @@ import { MapPin } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
+import { getErrorMessage } from '@/lib/error-message';
 import { api } from '@/lib/api';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { chargerUnitQuery } from '@/lib/station-units';
@@ -53,11 +54,14 @@ export function Watching(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['station-watch-check'] });
       toast({ variant: 'success', title: t('watch.removed') });
     },
+    onError: (err: unknown) => {
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+    },
   });
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('watch.title')} />
+      <PageHeader title={t('watch.title')} fallbackTo="/account" />
 
       {isLoading && <LoadingState />}
 

@@ -467,4 +467,20 @@ describe('CommandDispatcher', () => {
       expect(response).toEqual({ status: 'Accepted' });
     });
   });
+
+  it('sends a station with an expired, allowed certificate only what its renewal needs', async () => {
+    const conn = makeConnection();
+    const session = { ...conn.session, clientCertificate: { id: 1, managed: true, expired: true } };
+    connectionManager.get.mockReturnValue({ ...conn, session });
+    await expect(
+      dispatcher.sendVersionAwareCommand('CS-001', 'RequestStartTransaction', {}),
+    ).rejects.toThrow('has expired');
+    await expect(dispatcher.sendCommand('CS-001', 'UpdateFirmware', {})).rejects.toThrow(
+      'has expired',
+    );
+    expect(correlator.sendCall).not.toHaveBeenCalled();
+    await dispatcher.sendVersionAwareCommand('CS-001', 'TriggerMessage', {});
+    await dispatcher.sendCommand('CS-001', 'CertificateSigned', {});
+    expect(correlator.sendCall).toHaveBeenCalledTimes(2);
+  });
 });

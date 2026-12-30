@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { listSearchText } from '@evtivity/lib/list-search';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -35,7 +36,7 @@ export interface PreviewSourceState {
 export function usePreviewSource(): PreviewSourceState {
   const [kind, setKind] = useState<PreviewSample | 'invoice'>('driver');
   const [number, setNumber] = useState('');
-  const debounced = useDebouncedValue(number.trim(), 500);
+  const debounced = useDebouncedValue(listSearchText(number.trim()), 500);
   const lookup = useQuery({
     queryKey: ['invoices', 'by-number', debounced],
     queryFn: () =>

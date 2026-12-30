@@ -26,6 +26,13 @@ export interface FloorPoint {
   z: number;
 }
 
+/** Items to look at: their ids, and the middle and size of the ground they take. */
+export interface ItemFrame {
+  ids: readonly string[];
+  at: FloorPoint;
+  sizeM: number;
+}
+
 /** A pointer position on the page (a pointer or drag event). */
 export interface ClientPoint {
   clientX: number;
@@ -64,8 +71,12 @@ export interface DesignerSceneApi {
   thumbnail: (element: DesignElement, key: string) => string | null;
   /** Lays the imported floor plan on the ground, or takes it away (null). */
   setPlan: (plan: PlanPicture | null) => void;
-  /** Eases the camera onto a floor point, framing about `sizeM` meters round it. */
-  focusOn: (p: FloorPoint, sizeM: number) => void;
+  /**
+   * Eases the camera onto items: `at`, the middle of their ground, at the middle
+   * height of what they draw (the plate of a sign on a post), framing about
+   * `sizeM` meters round it and never less than all of them.
+   */
+  focusOn: (frame: ItemFrame) => void;
   /** Draws standing equipment and elements as outlined footprints (the 2D plan view), or stops. */
   setPlanSymbols: (on: boolean) => void;
 }
@@ -96,12 +107,66 @@ function userDataKeyOf(itemId: string): string | null {
   return field == null ? null : `${field}:${id}`;
 }
 
+/** The signs that stand on a post: what one looks at is the plate at its top. */
+const POST_SIGNS: ReadonlySet<ElementKind> = new Set(['road_sign', 'ev_sign']);
+/** The part of such a sign its plate takes at most, from the top. */
+const SIGN_PLATE_SHARE = 0.3;
+
+/** What one looks at of an item drawn in `box`: the plate of a sign on a post, else all of it. */
+export function lookBox(box: THREE.Box3, kind: ElementKind | undefined): THREE.Box3 {
+  if (kind == null || !POST_SIGNS.has(kind) || box.isEmpty()) return box;
+  const plate = box.clone();
+  plate.min.y = box.max.y - (box.max.y - box.min.y) * SIGN_PLATE_SHARE;
+  return plate;
+}
+
+const cornersOf = (box: THREE.Box3): THREE.Vector3[] =>
+  box.isEmpty()
+    ? []
+    : [0, 1, 2, 3, 4, 5, 6, 7].map(
+        (i) =>
+          new THREE.Vector3(
+            i & 1 ? box.max.x : box.min.x,
+            i & 2 ? box.max.y : box.min.y,
+            i & 4 ? box.max.z : box.min.z,
+          ),
+      );
+
+/**
+ * The points an object draws, in the world: the box round a turned or round
+ * model is far larger than the model. Of many copies of one part, the corners of each.
+ */
+export function drawnPoints(object: THREE.Object3D): THREE.Vector3[] {
+  object.updateWorldMatrix(true, true);
+  const points: THREE.Vector3[] = [];
+  const copy = new THREE.Matrix4();
+  object.traverse((o) => {
+    const { geometry } = o as Partial<THREE.Mesh>;
+    const position = geometry?.attributes['position'];
+    if (geometry == null || position == null) return;
+    if (o instanceof THREE.InstancedMesh) {
+      if (geometry.boundingBox == null) geometry.computeBoundingBox();
+      const corners = cornersOf(geometry.boundingBox ?? new THREE.Box3());
+      for (let i = 0; i < o.count; i += 1) {
+        o.getMatrixAt(i, copy);
+        copy.premultiply(o.matrixWorld);
+        for (const c of corners) points.push(c.clone().applyMatrix4(copy));
+      }
+      return;
+    }
+    for (let i = 0; i < position.count; i += 1) {
+      points.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld));
+    }
+  });
+  return points;
+}
+
 export function designerSceneApi(parts: {
   site: THREE.Object3D;
   /** The camera the frame draws with (the plan camera in the 2D plan view). */
   viewCamera: () => THREE.Camera;
-  /** Makes a world point the orbit center, easing in to frame `heightM` meters. */
-  focusAt: (point: THREE.Vector3, heightM: number | null) => void;
+  /** Makes a world point the orbit center, easing in to frame `heightM` meters and every point of `whole`. */
+  focusAt: (point: THREE.Vector3, heightM: number | null, whole?: readonly THREE.Vector3[]) => void;
   controls: OrbitControls;
   canvas: HTMLCanvasElement;
   container: HTMLElement;
@@ -121,6 +186,31 @@ export function designerSceneApi(parts: {
     while (p != null && p !== parts.site) p = p.parent;
     return p === parts.site;
   };
+  /** The objects that draw the items. */
+  function objectsOf(itemIds: readonly string[]): THREE.Object3D[] {
+    const key = itemIds.join('|');
+    // The objects of a selection are found once; a rebuild detaches them, which finds them again.
+    // An item asked for before it was built (just placed) is looked for again.
+    if (
+      boxCache?.key !== key ||
+      boxCache.objects.length === 0 ||
+      boxCache.objects.some((o) => !attached(o))
+    ) {
+      const wanted = new Set(itemIds.map(userDataKeyOf).filter((k): k is string => k != null));
+      const objects: THREE.Object3D[] = [];
+      parts.site.traverse((o) => {
+        for (const field of ID_FIELDS) {
+          const v: unknown = o.userData[field];
+          if (typeof v === 'string' && wanted.has(`${field}:${v}`)) {
+            objects.push(o);
+            return;
+          }
+        }
+      });
+      boxCache = { key, objects };
+    }
+    return boxCache.objects;
+  }
   function setRay(at: ClientPoint): void {
     const rect = parts.canvas.getBoundingClientRect();
     ndc.set(
@@ -159,30 +249,8 @@ export function designerSceneApi(parts: {
       return null;
     },
     screenBoxOf(itemIds) {
-      const key = itemIds.join('|');
-      // The objects of a selection are found once; a rebuild detaches them, which finds them again.
-      // An item asked for before it was built (just placed) is looked for again.
-      if (
-        boxCache?.key !== key ||
-        boxCache.objects.length === 0 ||
-        boxCache.objects.some((o) => !attached(o))
-      ) {
-        const wanted = new Set(itemIds.map(userDataKeyOf).filter((k): k is string => k != null));
-        const objects: THREE.Object3D[] = [];
-        parts.site.traverse((o) => {
-          for (const field of ID_FIELDS) {
-            const v: unknown = o.userData[field];
-            if (typeof v === 'string' && wanted.has(`${field}:${v}`)) {
-              objects.push(o);
-              return;
-            }
-          }
-        });
-        boxCache = { key, objects };
-      }
-      if (boxCache.objects.length === 0) return null;
       const box = new THREE.Box3();
-      for (const o of boxCache.objects) box.expandByObject(o);
+      for (const o of objectsOf(itemIds)) box.expandByObject(o);
       if (box.isEmpty()) return null;
       const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
       const camera = parts.viewCamera();
@@ -232,8 +300,22 @@ export function designerSceneApi(parts: {
       planLayer ??= createPlanLayer(parts.builder.scene, parts.site);
       planLayer.set(plan);
     },
-    focusOn(p, sizeM) {
-      parts.focusAt(parts.site.localToWorld(new THREE.Vector3(p.x, 0, p.z)), Math.max(1, sizeM));
+    focusOn({ ids, at, sizeM }) {
+      const elements = parts.builder.layout.designed?.elements ?? [];
+      const box = new THREE.Box3();
+      const whole: THREE.Vector3[] = [];
+      for (const o of objectsOf(ids)) {
+        const id: unknown = o.userData['designElementId'];
+        const kind = elements.find((e) => e.id === id)?.kind;
+        const points = drawnPoints(o);
+        const all = new THREE.Box3().setFromPoints(points);
+        const looked = lookBox(all, kind);
+        box.union(looked);
+        for (const p of looked === all ? points : cornersOf(looked)) whole.push(p);
+      }
+      const point = parts.site.localToWorld(new THREE.Vector3(at.x, 0, at.z));
+      if (!box.isEmpty()) point.y = (box.min.y + box.max.y) / 2;
+      parts.focusAt(point, Math.max(1, sizeM), whole);
     },
     setPlanSymbols(on) {
       if (!on && planSymbols == null) return;

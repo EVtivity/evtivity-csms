@@ -11,11 +11,13 @@ import ExcelJS from 'exceljs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbCall, FakeDb } from './helpers/fake-db.js';
 import { opArgs, sqlParams, sqlString } from './helpers/fake-db.js';
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 
 interface PdfCall {
   language: string;
   title?: string;
   subtitles: string[];
+  notes: string[];
   summary: [string, string][];
   tables: { headers: string[]; rows: unknown[][] }[];
 }
@@ -38,6 +40,9 @@ vi.mock('@evtivity/database', async () => {
     isOperatorStation: () => sql`is_operator`,
     inOperatorStation: (col: unknown) => sql`in_operator(${col})`,
     operatorStationSql: (alias: string) => `${alias}.is_operator`,
+    isCountedStation: () => sql`is_counted`,
+    inCountedStation: (col: unknown) => sql`in_counted(${col})`,
+    countedStationSql: (alias: string) => `${alias}.is_counted`,
   });
 });
 
@@ -45,7 +50,7 @@ vi.mock('../report-generators/pdf-builder.js', () => ({
   PdfReportBuilder: class {
     private readonly call: PdfCall;
     constructor(language: string) {
-      this.call = { language, subtitles: [], summary: [], tables: [] };
+      this.call = { language, subtitles: [], notes: [], summary: [], tables: [] };
       h.pdfs.push(this.call);
     }
     addTitle(text: string) {
@@ -54,6 +59,10 @@ vi.mock('../report-generators/pdf-builder.js', () => ({
     }
     addSubtitle(text: string) {
       this.call.subtitles.push(text);
+      return this;
+    }
+    addNote(text: string) {
+      this.call.notes.push(text);
       return this;
     }
     addSummaryRow(label: string, value: string) {
@@ -307,6 +316,23 @@ describe('sessions report', () => {
     ]);
   });
 
+  it.each(UI_LANGUAGES)('names every status and stop reason in the PDF in %s', async (language) => {
+    const { labels } = reportLocale(language, 'pdf');
+    h.fake.queue(selects('transactionId'), [sessionRow({ status: 'faulted' })]);
+    h.fake.queue(selects('reason'), [
+      { reason: 'EVDisconnected', count: 2 },
+      { reason: 'MakerSpecific_code', count: 1 },
+    ]);
+    await generateSessionsReport({}, 'pdf', language, null, FULL);
+    const [log, failed] = h.pdfs[0]!.tables;
+    const status = log!.headers.indexOf(labels.columns.status);
+    expect(log!.rows[0]![status]).toBe(labels.values.sessionStatuses.faulted);
+    expect(failed!.rows.map((r) => r[0])).toEqual([
+      labels.values.stopReasons.EVDisconnected,
+      'Maker Specific code',
+    ]);
+  });
+
   it('adds the truncation subtitle to the PDF', async () => {
     h.fake.queue(
       selects('transactionId'),
@@ -358,6 +384,8 @@ describe('utilization report', () => {
     // The station utilization is capped at 100%.
     expect(rows.find((r) => r[0] === 'CS-1')).toEqual(['CS-1', 'Depot', '5000', '4', '100']);
     expect(rows.find((r) => r[1] === '07:00')).toEqual([rl.weekday(1), '07:00', '9']);
+    // The hours count the sessions of the stations the other two tables count.
+    expect((await whereOf(selects('dayOfWeek'))).text).toContain('in_counted(');
     // The timezone is read for the peak hours, the site filter on every query.
     expect((await whereOf(selects('dayOfWeek'))).params).toEqual(expect.arrayContaining(['sit_1']));
     const peak = h.fake.calls.find(selects('dayOfWeek'));
@@ -839,6 +867,7 @@ describe('station health report', () => {
     const pl = reportLocale('en', 'pdf');
     await generateStationHealthReport({}, 'pdf', 'en', null);
     expect(h.pdfs[0]!.summary[0]![1]).toBe('n/a');
+    expect(h.pdfs[0]!.notes).toHaveLength(1);
     expect(h.pdfs[0]!.tables).toHaveLength(2);
 
     h.fake.queue('execute:uptime_pct', uptime);

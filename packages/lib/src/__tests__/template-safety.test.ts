@@ -8,8 +8,62 @@ import {
   compileAllowedTemplate,
   EMAIL_BODY_TEMPLATE,
   EMAIL_LAYOUT_TEMPLATE,
+  EmailLayoutContentMissingError,
   TemplateNotAllowedError,
 } from '../template-safety.js';
+
+describe('email layout carries the text of the email', () => {
+  it.each([
+    '{{{content}}}',
+    '<h1>{{companyName}}</h1>{{{ content }}}',
+    '{{#if companyName}}<h1>{{companyName}}</h1>{{/if}}{{{content}}}',
+    '{{#if companyName}}{{{content}}}{{/if}}{{{content}}}',
+    '<!-- head -->{{{content}}}',
+    '<!--[if !mso]><!--><p>x</p><!--<![endif]-->{{{content}}}',
+    '<html><head><title>{{companyName}}</title><style>a > b {}</style></head><body>{{{content}}}</body></html>',
+    '<a title="a > b" href="{{companyUrl}}">x</a><td>{{{content}}}</td>',
+    '1 < 2 {{{content}}}',
+    '{{#if companyLogo}}<img src="{{companyLogo}}">{{else}}<!-- none -->{{/if}}{{{content}}}',
+  ])('takes %s', (source) => {
+    expect(() => {
+      assertTemplateAllowed(source, EMAIL_LAYOUT_TEMPLATE);
+    }).not.toThrow();
+  });
+
+  it.each([
+    '',
+    '<p>No text</p>',
+    '{{content}}',
+    '{{!-- {{{content}}} --}}',
+    '<!-- {{{content}}} -->',
+    '{{{companyName}}}',
+    '{{#if companyName}}{{{content}}}{{/if}}',
+    '{{#if companyName}}x{{else}}{{{content}}}{{/if}}',
+    '{{#unless companyName}}{{{content}}}{{/unless}}',
+    '{{#if companyName}}<!--{{/if}}{{{content}}}',
+    '{{#unless companyName}}<!--{{/unless}}{{{content}}}',
+    '<!-- {{#if companyName}}-->{{/if}}{{{content}}}',
+    '<style>{{{content}}}</style>',
+    '<head><title>{{{content}}}</title></head>',
+    '<TITLE >{{{content}}}</TITLE >',
+    '<script>{{{content}}}',
+    '<div title="{{{content}}}">x</div>',
+    '{{#if companyName}}<style>{{/if}}{{{content}}}',
+  ])('refuses %s, at the save and at the send', (source) => {
+    expect(() => {
+      assertTemplateAllowed(source, EMAIL_LAYOUT_TEMPLATE);
+    }).toThrow(TemplateNotAllowedError);
+    expect(() => compileAllowedTemplate(source, EMAIL_LAYOUT_TEMPLATE)).toThrow(
+      EmailLayoutContentMissingError,
+    );
+  });
+
+  it('asks no other template for it', () => {
+    expect(() => {
+      assertTemplateAllowed('Hello', EMAIL_BODY_TEMPLATE);
+    }).not.toThrow();
+  });
+});
 
 describe('assertTemplateAllowed', () => {
   it.each([

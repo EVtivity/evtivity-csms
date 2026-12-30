@@ -21,6 +21,7 @@ import {
 } from '@evtivity/lib';
 import type { CssConnectorType } from '@evtivity/lib';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
+import { defaultSerialNumber } from '@evtivity/lib/station-serial-number';
 import { config } from './config.js';
 
 interface PairOptions {
@@ -174,7 +175,7 @@ export async function enableCssPair(opts: PairOptions, tx?: Executor): Promise<v
       stationId: opts.stationId,
       vendorName,
       model: parent?.model ?? 'CSS-1000',
-      serialNumber: parent?.serialNumber ?? `SN-${opts.stationId}`,
+      serialNumber: parent?.serialNumber ?? defaultSerialNumber(opts.stationId),
       firmwareVersion: parent?.firmwareVersion ?? '1.0.0',
       securityProfile: opts.securityProfile,
       targetUrl,

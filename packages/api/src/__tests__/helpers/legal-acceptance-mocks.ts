@@ -27,7 +27,9 @@ export function legalAcceptanceMocks() {
   return {
     owedLegalDocumentsForDriver: vi.fn(() => Promise.resolve([])),
     owedLegalDocumentsForNewcomer: vi.fn(() => Promise.resolve([])),
-    recordRegistrationLegalAcceptances: vi.fn(() => Promise.resolve([])),
+    recordRegistrationLegalAcceptances: vi.fn(() =>
+      Promise.resolve({ owed: [], audit: () => Promise.resolve() }),
+    ),
     guestLegalAcceptanceRecord: vi.fn(() => Promise.resolve([])),
     LegalAcceptanceRequiredError,
     LegalDocumentVersionStaleError,

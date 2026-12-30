@@ -12,7 +12,13 @@
  */
 
 import { getTableName, type Column, type SQL, and, eq, inArray, sql } from 'drizzle-orm';
-import { AppError, chargingProfileClearCriteria, evseChargingKind } from '@evtivity/lib';
+import {
+  AppError,
+  RefusedError,
+  chargingProfileClearCriteria,
+  evseChargingKind,
+} from '@evtivity/lib';
+import { TEMPLATE_PROFILE_ID_MAX } from '@evtivity/lib/template-limits';
 import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import {
   LIMIT_CHECK_PROFILE_ID_MAX,
@@ -126,6 +132,21 @@ export function assertNotLimitCheckProfileId(profileId: number): void {
       limitCheckProfileIdMessage(profileId),
       400,
       ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
+    );
+  }
+}
+
+/**
+ * Throws 400 CHARGING_PROFILE_ID_RESERVED for a template profile id the CSMS uses itself
+ * (load management, the Charging Limit Check, the profile of each transaction).
+ */
+export function assertTemplateProfileIdAllowed(profileId: number): void {
+  if (profileId > TEMPLATE_PROFILE_ID_MAX) {
+    throw new RefusedError(
+      `Charging profile id ${String(profileId)} is reserved for the CSMS. A template takes an id from 1 to ${String(TEMPLATE_PROFILE_ID_MAX)}`,
+      400,
+      ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
+      { field: 'profileId' },
     );
   }
 }

@@ -107,6 +107,17 @@ describe('resolveSimProvider', () => {
     ).toEqual({ kind: 'provider_off' });
   });
 
+  it('names the provider of the SIM when only that one is off', async () => {
+    const other = { ...fakeProvider(null), id: '1nce' as const };
+    expect(
+      await resolveSimProvider(
+        registry([other]),
+        sim({ provider: 'hologram', providerRef: '4001' }),
+      ),
+    ).toEqual({ kind: 'sim_provider_off', provider: 'hologram' });
+    expect(other.findByIccid).not.toHaveBeenCalled();
+  });
+
   it('looks the ICCID up and stores the hit on the SIM', async () => {
     const provider = fakeProvider({ providerSimId: '4001', linkId: '5001' });
     const result = await resolveSimProvider(registry([provider]), sim());

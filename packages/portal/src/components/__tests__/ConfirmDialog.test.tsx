@@ -1,8 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { cloneElement } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react';
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -13,6 +14,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe('ConfirmDialog', () => {
@@ -85,5 +87,66 @@ describe('ConfirmDialog', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Regenerate' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('confirmed without a connection', () => {
+  const open = (result: unknown, isPending = false): React.JSX.Element => (
+    <ConfirmDialog
+      open
+      onOpenChange={() => undefined}
+      title="Remove vehicle?"
+      description="It leaves your account."
+      confirmLabel="Remove"
+      isPending={isPending}
+      onConfirm={() => result}
+    />
+  );
+  const note = (): HTMLElement | null => screen.queryByTestId('confirm-not-sent');
+  const press = async (): Promise<void> => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      await Promise.resolve();
+    });
+  };
+  const online = (value: boolean): void => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(value);
+  };
+
+  it.each([
+    ['at once', false],
+    ['later', Promise.resolve(false)],
+  ])('says in the window that nothing was sent, when it was refused %s', async (_when, result) => {
+    online(false);
+    render(open(result));
+    expect(note()).toBeNull();
+    await press();
+    expect(note()?.textContent).toBe('common.notSent');
+    // It goes when the next confirm has a connection, not before.
+    online(true);
+    expect(note()).not.toBeNull();
+    await press();
+    expect(note()).toBeNull();
+  });
+
+  it('says nothing with a connection, or while the request runs', async () => {
+    online(true);
+    const { rerender } = render(open(false));
+    await press();
+    expect(note()).toBeNull();
+    online(false);
+    await press();
+    rerender(open(false, true));
+    expect(note()).toBeNull();
+  });
+
+  it('forgets it when the window closes', async () => {
+    online(false);
+    const { rerender } = render(open(false));
+    await press();
+    expect(note()).not.toBeNull();
+    rerender(cloneElement(open(false), { open: false }));
+    rerender(open(false));
+    expect(note()).toBeNull();
   });
 });

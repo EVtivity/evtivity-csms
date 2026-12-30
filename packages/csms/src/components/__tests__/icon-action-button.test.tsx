@@ -95,3 +95,16 @@ describe('IconActionButton', () => {
     expect(stop.className).toContain('text-destructive');
   });
 });
+
+describe('IconActionButton in a list', () => {
+  it('names what it acts on, and keeps the short tooltip', () => {
+    render(
+      <>
+        <RemoveIconButton access="local" title="Clear" subject="7" onClick={() => undefined} />
+        <RemoveIconButton access="local" title="Clear" subject="8" onClick={() => undefined} />
+      </>,
+    );
+    fireEvent.focus(screen.getByRole('button', { name: 'Clear: 8' }));
+    expect(screen.getByRole('tooltip').textContent).toBe('Clear');
+  });
+});

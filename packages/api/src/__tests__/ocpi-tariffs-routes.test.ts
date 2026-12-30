@@ -430,7 +430,7 @@ describe('OCPI tariff mapping routes', () => {
       setupDbResults([{ id: 'trf_000000000001' }], [{ id: 2 }]);
       const res = await post({ ocpiTariffId: 'T-1', tariffId: 'trf_000000000001' });
       expect(res.statusCode).toBe(400);
-      expect(res.json().details).toHaveProperty('ocpiTariffId');
+      expect(res.json()).toMatchObject({ code: 'OCPI_TARIFF_ID_TAKEN', field: 'ocpiTariffId' });
     });
 
     it('ignores the removed free-form ocpiTariffData field', async () => {

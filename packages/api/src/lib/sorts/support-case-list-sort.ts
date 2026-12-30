@@ -21,5 +21,6 @@ export const supportCaseListSort = defineListSort(
   {
     tieBreaker: supportCases.id,
     defaultOrder: [desc(supportCases.createdAt), desc(supportCases.id)],
+    worded: ['category', 'status'],
   },
 );

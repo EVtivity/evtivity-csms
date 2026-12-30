@@ -11,6 +11,8 @@ import {
   claimAndLogAllocations,
   client,
   loadManagementFenceHolds,
+  loseUnsentCommands,
+  markAllocationEntriesNotSent,
   recordAllocationEntryReply,
   writeLoadManagementRecords,
 } from '@evtivity/database';
@@ -209,6 +211,59 @@ function sendFailure(command: PreparedLimitCommand): LimitSendFailure {
     ...(c.transactionId != null ? { transactionId: c.transactionId } : {}),
     ...(c.evseNumber != null ? { evseNumber: c.evseNumber } : {}),
   };
+}
+
+/** The id of every command of a send that a claim may have recorded. */
+function recordedCommandIds(send: AllocationSend): Set<string> {
+  return new Set(
+    [
+      ...send.stationCuts,
+      ...send.evseCuts,
+      ...send.evseRaises,
+      ...send.stationRaises,
+      ...send.creditClears,
+      ...(send.txProfileClears ?? []),
+      ...send.releases,
+      ...send.defaultReleases,
+      ...send.limitClears,
+    ]
+      .map((c) => c.commandId)
+      .filter((id) => id != null),
+  );
+}
+
+/**
+ * The records of a send whose limits did not go out move to lost, so the next
+ * cycle sends them again (a record waits only for a limit that went out), also when another worker took
+ * the site. Never throws: without it the records wait as after a crash.
+ */
+async function recordNothingSent(
+  siteId: string,
+  send: AllocationSend,
+  log: ServiceLogger,
+): Promise<void> {
+  try {
+    if (!(await loseUnsentCommands(client, siteId, recordedCommandIds(send)))) {
+      log.info({ siteId }, 'Load management was turned off, its unsent limits stay as recorded');
+    }
+  } catch (err: unknown) {
+    // fail-open: a station limit is lost after its wait, an EVSE limit after its reply bound.
+    log.warn({ err, siteId }, 'Load management limits not sent, their records not corrected');
+  }
+}
+
+/** The log entries of a send that did not go out (`not_sent`). Never throws. */
+async function recordEntriesNotSent(
+  siteId: string,
+  entries: readonly LoadAllocationEntryInput[],
+  log: ServiceLogger,
+): Promise<void> {
+  try {
+    await markAllocationEntriesNotSent(entries.map((e) => e.commandId));
+  } catch (err: unknown) {
+    // fail-open: the entries then show no reply.
+    log.warn({ err, siteId }, 'Recording unsent limits on the load allocation log failed');
+  }
 }
 
 /**
@@ -1003,11 +1058,12 @@ export function heldRaiseNotSentCauses(
 }
 
 /**
- * The send pipeline of the safety spec: the first claim (fenced, row lock)
- * records the cuts as sends and logs every limit, after checking each cut
+ * The send pipeline of the safety spec: the log of every limit; the first claim
+ * (fenced, row lock), which records the cuts as sends after checking each cut
  * against the locked state; the cuts go out and the ones that lower a limit
  * are awaited; the second claim records the raises right before they go out;
- * the failures move their records to lost. Returns whether the first claim
+ * the failures move their records to lost, and so does everything claimed when
+ * nothing goes out (`recordNothingSent`). Returns whether the first claim
  * wrote and what the send did.
  */
 export async function runLimitSend(input: {
@@ -1114,7 +1170,11 @@ export async function runLimitSend(input: {
       entries: input.logEntries,
     });
   } catch (err: unknown) {
-    if (!(err instanceof SendClassificationChanged)) throw err;
+    if (!(err instanceof SendClassificationChanged)) {
+      // A failed commit may have stored the claim.
+      await recordNothingSent(siteId, send, log);
+      throw err;
+    }
     log.info(
       { siteId, stationDbId: err.stationDbId },
       'Load management send ordered again next cycle: a station reply changed a cut into a raise',
@@ -1122,8 +1182,18 @@ export async function runLimitSend(input: {
     return { claimed: false, outcome: null };
   }
   if (!claimed) return { claimed: false, outcome: null };
-  // A cycle that lost its site lock after the claim sends nothing.
-  if (!(await loadManagementFenceHolds(client, siteId))) return { claimed: true, outcome: null };
+  // A cycle that lost its site lock after the claim, or whose site was turned
+  // off, sends nothing.
+  let holds = false;
+  try {
+    holds = await loadManagementFenceHolds(client, siteId);
+  } finally {
+    if (!holds) {
+      await recordNothingSent(siteId, send, log);
+      await recordEntriesNotSent(siteId, input.logEntries, log);
+    }
+  }
+  if (!holds) return { claimed: true, outcome: null };
   const dispatched = await dispatchAllocationSend(
     siteId,
     {
@@ -1174,7 +1244,11 @@ export async function runLimitSend(input: {
         }
       },
     },
-  );
+  ).catch(async (err: unknown) => {
+    // Some limits may have gone out: lost still takes an answer that comes later.
+    await recordNothingSent(siteId, send, log);
+    throw err;
+  });
   const outcome: AllocationSendOutcome =
     heldRaises.length === 0
       ? dispatched

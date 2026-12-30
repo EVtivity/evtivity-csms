@@ -175,6 +175,7 @@ vi.mock('@evtivity/database', () => ({
   sites: { id: 'sites.id', timezone: 'sites.timezone' },
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   operatorStationSql: (alias: string) => `OPERATOR_STATION(${alias})`,
+  countedStationSql: (alias: string) => `COUNTED_STATION(${alias})`,
   operatorStationIdSql: (column: string) => `OPERATOR_STATION_ID(${column})`,
 }));
 
@@ -257,7 +258,7 @@ describe('dashboardSnapshotHandler', () => {
         .map(([arg]) => arg as { strings: readonly string[]; values: unknown[] })
         .filter((q) => classify(q.strings) === kind);
     const [stations] = callsOf('stations');
-    expect(stations?.strings.join('?')).toContain("onboarding_status = 'accepted'");
+    expect(stations?.values).toContainEqual({ raw: 'COUNTED_STATION(cs)' });
     // Sessions started before the end of the day (not the run time).
     const [sessions] = callsOf('sessions');
     expect(sessions?.strings.join('?')).toContain('cs2.started_at < ?::timestamptz');
@@ -277,9 +278,10 @@ describe('dashboardSnapshotHandler', () => {
         .map(([arg]) => arg as { strings: readonly string[]; values: unknown[] })
         .filter((q) => classify(q.strings) === kind)
         .flatMap((q) => q.values);
-    expect(valuesOf('stations')).toContainEqual({ raw: 'OPERATOR_STATION(cs)' });
+    expect(valuesOf('stations')).toContainEqual({ raw: 'COUNTED_STATION(cs)' });
     expect(valuesOf('windows')).toContainEqual({ raw: 'OPERATOR_STATION(charging_stations)' });
-    expect(valuesOf('uptime')).toContainEqual({ raw: 'OPERATOR_STATION(cs)' });
+    // Ports and uptime of accepted stations only, as the live cards count them.
+    expect(valuesOf('uptime')).toContainEqual({ raw: 'COUNTED_STATION(cs)' });
     expect(valuesOf('sessions')).toContainEqual({ raw: 'OPERATOR_STATION_ID(cs2.station_id)' });
   });
 

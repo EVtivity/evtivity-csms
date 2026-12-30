@@ -27,6 +27,8 @@ export interface FleetEInvoiceFieldsProps {
   showReverseCharge: boolean;
   /** The refusal of reverse charge without a VAT ID, shown after a save attempt. */
   reverseChargeError?: string | undefined;
+  /** Shown after a save attempt. */
+  endpointErrors?: { scheme?: string | undefined; id?: string | undefined } | undefined;
 }
 
 /** The e-invoice buyer reference, endpoint and reverse charge of the fleet billing profile form. */
@@ -35,6 +37,7 @@ export function FleetEInvoiceFields({
   onChange,
   showReverseCharge,
   reverseChargeError,
+  endpointErrors,
 }: FleetEInvoiceFieldsProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
@@ -58,6 +61,7 @@ export function FleetEInvoiceFields({
         <FormField
           id="billing-einvoice-endpoint-scheme"
           label={t('fleets.billingProfile.einvoice.endpointScheme')}
+          error={endpointErrors?.scheme}
         >
           <Input
             id="billing-einvoice-endpoint-scheme"
@@ -73,6 +77,7 @@ export function FleetEInvoiceFields({
         <FormField
           id="billing-einvoice-endpoint-id"
           label={t('fleets.billingProfile.einvoice.endpointId')}
+          error={endpointErrors?.id}
         >
           <Input
             id="billing-einvoice-endpoint-id"

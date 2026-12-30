@@ -6,7 +6,8 @@
  * transitions,
  * connection events, the last boot, firmware and availability state with its
  * reason, recent alerts, StatusNotification error codes, vendor and model,
- * OCPP version and heartbeat freshness. Every column is listed by name.
+ * OCPP version, heartbeat freshness and how many other stations of the site
+ * are online (counts only). Every column is listed by name.
  * Station-supplied free text (model and firmware version from
  * BootNotification, the vendor error code and info, the alert component,
  * variable, actual value and tech info) goes into the pack's untrusted list
@@ -22,6 +23,8 @@ import {
 import type { RawTimestamp } from '@evtivity/database';
 import type { EvidenceItem, EvidencePack, UntrustedEvidence } from './pack.js';
 import { untrustedString } from './pack.js';
+import { countOtherStationsAtSite } from './site.js';
+import type { OtherStationsAtSite } from './site.js';
 
 export const STATION_STATUS_LIMIT = 20;
 export const STATION_CONNECTION_LIMIT = 20;
@@ -93,8 +96,15 @@ export interface StationEvidenceRows {
   errors: StatusErrorRow[];
 }
 
-/** Builds the pack from the rows (pure, unit tested). */
-export function buildStationEvidence(rows: StationEvidenceRows, now: Date): EvidencePack {
+/**
+ * Builds the pack from the rows (pure, unit tested). `otherStations` belongs to the pack of a station
+ * insight only; the reservation pack leaves it out.
+ */
+export function buildStationEvidence(
+  rows: StationEvidenceRows,
+  now: Date,
+  otherStations?: OtherStationsAtSite,
+): EvidencePack {
   const s = rows.station;
   const heartbeat = toIsoOrNull(s.last_heartbeat);
   const items: EvidenceItem[] = [];
@@ -185,6 +195,8 @@ export function buildStationEvidence(rows: StationEvidenceRows, now: Date): Evid
       disabledReason: s.disabled_reason,
       lastBootAt: toIsoOrNull(s.last_boot_at),
       lastBootReason: s.last_boot_reason,
+      ...(otherStations != null &&
+        s.site_id != null && { otherStationsAtSite: { ...otherStations } }),
     },
     items,
     untrusted,
@@ -254,7 +266,10 @@ export async function collectStationEvidence(
   stationId: string,
   now: Date = new Date(),
 ): Promise<{ pack: EvidencePack; errorCode: string | null } | null> {
-  const rows = await loadStationEvidenceRows(stationId);
+  const [rows, otherStations] = await Promise.all([
+    loadStationEvidenceRows(stationId),
+    countOtherStationsAtSite(stationId),
+  ]);
   if (rows == null) return null;
-  return { pack: buildStationEvidence(rows, now), errorCode: latestErrorCode(rows) };
+  return { pack: buildStationEvidence(rows, now, otherStations), errorCode: latestErrorCode(rows) };
 }

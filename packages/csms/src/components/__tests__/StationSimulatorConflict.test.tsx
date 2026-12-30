@@ -55,6 +55,13 @@ describe('StationSimulatorConflict', () => {
     expect(screen.getByText(/stations\.simulatorConflict:time=Oct 4, 2026/)).toBeTruthy();
   });
 
+  it('asks nobody to confirm who may not', () => {
+    permission.canWrite = false;
+    renderBanner();
+    expect(screen.getByText(/stations\.simulatorConflictReadOnly:time=Oct 4, 2026/)).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('confirms a real station after the dialog and shows a success toast', async () => {
     postMock.mockResolvedValueOnce({ changed: true });
     renderBanner();

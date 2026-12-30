@@ -5,13 +5,16 @@ import { eq, and } from 'drizzle-orm';
 import { db, chargingProfilePushes, chargingProfilePushStations } from '@evtivity/database';
 import { createLogger, UNCLEARABLE_PROFILE_PURPOSES } from '@evtivity/lib';
 import { isLimitCheckProfileId } from '@evtivity/lib/charging-limit-check';
-import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import {
-  isReservedProfileId,
-  limitCheckProfileIdMessage,
-  maxExternalConstraintsIds,
-  reservedProfileIdMessage,
-} from './charging-profile-id.js';
+  profileConflictReason,
+  PUSH_NO_MATCHING_PROFILE,
+  PUSH_NO_STATUS,
+  PUSH_PROFILE_ID_RESERVED,
+  PUSH_PURPOSE_NOT_CLEARABLE,
+} from '@evtivity/lib/push-reasons';
+import { removedLimitPart, type ProfileSlot } from '@evtivity/lib/removed-limit';
+import { sendOcppCommandAndWait, type CommandResult } from '@evtivity/services/ocpp-command';
+import { isReservedProfileId, maxExternalConstraintsIds } from './charging-profile-id.js';
 import {
   loadManagementProfileConflict,
   templateClearPayload,
@@ -47,25 +50,51 @@ interface ChargingProfileTemplate {
   validTo: Date | null;
 }
 
+/** False when the station may still act, or may have acted, on a command without an answer. */
+export function stationAnswered(result: CommandResult): boolean {
+  return result.timedOut !== true && result.replyLost !== true && result.queued !== true;
+}
+
+/** What the clear before a push did: `removed` when the station confirmed it, `unknown` without an answer. */
+export type SlotClear = 'kept' | 'removed' | 'unknown';
+
 /**
  * Clears the profile slot (purpose, stack level, EVSE) a template push writes
- * to (2.1 K01.FR.06). The OCPP server's ClearChargingProfile projection removes
+ * to (2.1 K01.FR.06): a station may refuse a second profile in the same slot.
+ * The OCPP server's ClearChargingProfile projection removes
  * the stored copies when the station accepts.
  */
 export async function clearProfileSlotBeforePush(
   stationOcppId: string,
-  slot: { profilePurpose: string; stackLevel: number; evseId: number },
-): Promise<void> {
+  slot: ProfileSlot,
+): Promise<SlotClear> {
   // A LocalGeneration profile cannot be cleared; the Set with the template's
   // profile id replaces it (K01.FR.05).
-  if (isUnclearablePurpose(slot.profilePurpose)) return;
-  await sendOcppCommandAndWait(stationOcppId, 'ClearChargingProfile', {
+  if (isUnclearablePurpose(slot.profilePurpose)) return 'kept';
+  const result = await sendOcppCommandAndWait(stationOcppId, 'ClearChargingProfile', {
     chargingProfileCriteria: {
       chargingProfilePurpose: slot.profilePurpose,
       stackLevel: slot.stackLevel,
       evseId: slot.evseId,
     },
   });
+  if (!stationAnswered(result)) return 'unknown';
+  return result.response?.['status'] === 'Accepted' ? 'removed' : 'kept';
+}
+
+/**
+ * Why a push failed, with the limit the station lost by it: the clear before it removed the old
+ * profile and the new one did not take its place.
+ */
+export function pushFailureInfo(
+  reason: string,
+  slot: ProfileSlot,
+  cleared: SlotClear,
+  setAnswered: boolean,
+): string {
+  if (cleared === 'kept') return reason;
+  const removed = { ...slot, certain: cleared === 'removed' && setAnswered };
+  return `${reason}; ${removedLimitPart(removed)}`;
 }
 
 export async function processChargingProfilePush(
@@ -89,19 +118,18 @@ export async function processChargingProfilePush(
       const batch = stations.slice(i, i + CONCURRENCY_LIMIT);
       await Promise.all(
         batch.map(async (station) => {
+          let cleared: SlotClear = 'kept';
           try {
             const maxExternalId = maxExternalIds.get(station.id);
-            const reservedReason = isLimitCheckProfileId(template.profileId)
-              ? limitCheckProfileIdMessage(template.profileId)
-              : maxExternalId != null && isReservedProfileId(template.profileId, maxExternalId)
-                ? reservedProfileIdMessage(template.profileId, maxExternalId)
-                : null;
-            if (reservedReason != null) {
+            if (
+              isLimitCheckProfileId(template.profileId) ||
+              isReservedProfileId(template.profileId, maxExternalId)
+            ) {
               await db
                 .update(chargingProfilePushStations)
                 .set({
                   status: 'failed',
-                  errorInfo: reservedReason,
+                  errorInfo: PUSH_PROFILE_ID_RESERVED,
                   updatedAt: new Date(),
                 })
                 .where(
@@ -122,7 +150,11 @@ export async function processChargingProfilePush(
             if (conflict != null) {
               await db
                 .update(chargingProfilePushStations)
-                .set({ status: 'failed', errorInfo: conflict, updatedAt: new Date() })
+                .set({
+                  status: 'failed',
+                  errorInfo: profileConflictReason(conflict),
+                  updatedAt: new Date(),
+                })
                 .where(
                   and(
                     eq(chargingProfilePushStations.pushId, pushId),
@@ -136,8 +168,9 @@ export async function processChargingProfilePush(
             // OCPP 2.1 requires the criteria nested under `chargingProfileCriteria`;
             // the 1.6 translator unwraps it and maps evseId -> connectorId.
             try {
-              await clearProfileSlotBeforePush(station.stationId, template);
+              cleared = await clearProfileSlotBeforePush(station.stationId, template);
             } catch (err) {
+              cleared = 'unknown';
               logger.warn(
                 { err, pushId, stationId: station.stationId },
                 'ClearChargingProfile before the push failed, sending SetChargingProfile anyway',
@@ -178,7 +211,12 @@ export async function processChargingProfilePush(
                 .update(chargingProfilePushStations)
                 .set({
                   status: 'failed',
-                  errorInfo: result.error,
+                  errorInfo: pushFailureInfo(
+                    result.error,
+                    template,
+                    cleared,
+                    stationAnswered(result),
+                  ),
                   updatedAt: new Date(),
                 })
                 .where(
@@ -238,7 +276,7 @@ export async function processChargingProfilePush(
                   .update(chargingProfilePushStations)
                   .set({
                     status: 'rejected',
-                    errorInfo,
+                    errorInfo: pushFailureInfo(errorInfo, template, cleared, true),
                     updatedAt: new Date(),
                   })
                   .where(
@@ -259,7 +297,7 @@ export async function processChargingProfilePush(
               .update(chargingProfilePushStations)
               .set({
                 status: 'failed',
-                errorInfo: 'Internal error',
+                errorInfo: pushFailureInfo('Internal error', template, cleared, false),
                 updatedAt: new Date(),
               })
               .where(
@@ -321,7 +359,7 @@ export async function processChargingProfileClear(
                 .update(chargingProfilePushStations)
                 .set({
                   status: 'rejected',
-                  errorInfo: `${target.profilePurpose} profiles cannot be cleared by the CSMS`,
+                  errorInfo: PUSH_PURPOSE_NOT_CLEARABLE,
                   updatedAt: new Date(),
                 })
                 .where(
@@ -344,7 +382,11 @@ export async function processChargingProfileClear(
             if (conflict != null) {
               await db
                 .update(chargingProfilePushStations)
-                .set({ status: 'failed', errorInfo: conflict, updatedAt: new Date() })
+                .set({
+                  status: 'failed',
+                  errorInfo: profileConflictReason(conflict),
+                  updatedAt: new Date(),
+                })
                 .where(
                   and(
                     eq(chargingProfilePushStations.pushId, pushId),
@@ -413,7 +455,7 @@ export async function processChargingProfileClear(
                 .update(chargingProfilePushStations)
                 .set({
                   status: 'accepted',
-                  errorInfo: 'no_matching_profile',
+                  errorInfo: PUSH_NO_MATCHING_PROFILE,
                   updatedAt: new Date(),
                 })
                 .where(
@@ -439,7 +481,7 @@ export async function processChargingProfileClear(
                 .update(chargingProfilePushStations)
                 .set({
                   status: 'failed',
-                  errorInfo: 'No status in response',
+                  errorInfo: PUSH_NO_STATUS,
                   updatedAt: new Date(),
                 })
                 .where(

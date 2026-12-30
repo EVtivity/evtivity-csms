@@ -199,7 +199,8 @@ describe('SIM plan', () => {
   it('stores the allow-listed status, the second SIM above the usage warning', () => {
     const status = simStatusOf(now, 2, now);
     expect(status).toMatchObject({ state: 'active', providerState: 'LIVE', apn: 'hologram' });
-    expect(status.usage?.limitBytes).not.toBeNull();
+    // Hologram counts 1 MB as 1,000,000 bytes, so the page shows a plan of 500 MB.
+    expect(status.usage?.limitBytes).toBe(500_000_000);
     expect((status.usage?.bytes ?? 0) / (status.usage?.limitBytes ?? 1)).toBeGreaterThanOrEqual(
       0.8,
     );

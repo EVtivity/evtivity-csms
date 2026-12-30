@@ -4,6 +4,7 @@
 import * as React from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { isMissingRecord, missingRecordMessage } from '@/lib/error-message';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -18,6 +19,8 @@ interface ErrorStateProps {
   onRetry?: (() => void) | undefined;
   /** Replaces the standard "Failed to load data" text. */
   message?: React.ReactNode;
+  /** What the request failed with: a record that does not exist is named, with no Retry. */
+  error?: unknown;
   /** Replaces the standard Retry label. */
   retryLabel?: React.ReactNode;
   className?: string | undefined;
@@ -29,20 +32,24 @@ interface ErrorStateProps {
 export function ErrorState({
   onRetry,
   message,
+  error,
   retryLabel,
   className,
   testId = 'error-state',
 }: ErrorStateProps): React.JSX.Element {
   const { t } = useTranslation();
+  const missing = isMissingRecord(error);
   return (
     <div
       role="alert"
       data-testid={testId}
       className={cn('flex flex-col items-center gap-3 py-6 text-center', className)}
     >
-      <p className="text-sm text-destructive">{message ?? t('common.loadError')}</p>
-      {onRetry != null && (
-        <Button variant="outline" onClick={onRetry}>
+      <p className={cn('text-sm', missing ? 'text-muted-foreground' : 'text-destructive')}>
+        {missing ? missingRecordMessage(error, t) : (message ?? t('common.loadError'))}
+      </p>
+      {onRetry != null && !missing && (
+        <Button type="button" variant="outline" onClick={onRetry}>
           {retryLabel ?? t('common.retry')}
         </Button>
       )}

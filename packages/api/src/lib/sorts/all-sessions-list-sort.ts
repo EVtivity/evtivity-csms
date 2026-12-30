@@ -9,6 +9,7 @@ import {
   sessionDurationSort,
   sessionSortOptions,
   sessionStationSort,
+  sessionStatusWords,
 } from './session-list-sort.js';
 
 /**
@@ -37,5 +38,5 @@ export const allSessionsListSort = defineListSort(
     co2Avoided: chargingSessions.co2AvoidedKg,
     cost: sessionCostSort,
   },
-  sessionSortOptions,
+  { ...sessionSortOptions, ...sessionStatusWords },
 );

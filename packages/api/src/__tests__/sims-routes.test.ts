@@ -67,6 +67,7 @@ const m = vi.hoisted(() => ({
     created: 0,
     updated: 0,
     attached: 0,
+    unchanged: 0,
     errors: [] as string[],
   })),
 }));
@@ -874,7 +875,7 @@ describe('SIM inventory routes', () => {
     it.each([
       [{ kind: 'sim_inactive' }, 409, 'SIM_INACTIVE'],
       [{ kind: 'not_looked_up' }, 404, 'SIM_NOT_FOUND'],
-      [{ kind: 'provider_off' }, 400, 'SIM_PROVIDER_NOT_CONFIGURED'],
+      [{ kind: 'provider_off' }, 400, 'SIM_PROVIDER_OFF'],
       [{ kind: 'unsupported' }, 409, 'SIM_ACTION_UNSUPPORTED'],
       [{ kind: 'cooldown', retryAfter: 30 }, 429, 'SIM_PROVIDER_RATE_LIMITED'],
       [{ kind: 'unavailable' }, 503, 'SIM_RESET_UNAVAILABLE'],
@@ -1023,6 +1024,24 @@ describe('SIM inventory routes', () => {
       );
     });
 
+    it('hands a row without an ICCID and over-long cells to the import, which refuses the row', async () => {
+      const rows = [
+        { label: 'no number' },
+        { iccid: null },
+        { iccid: '8'.repeat(65), label: 'x'.repeat(1001), notes: 'x'.repeat(10_001) },
+        { iccid: '8900000000000000001', stationId: 'x'.repeat(256) },
+      ];
+      m.hasPermission.mockResolvedValue(true);
+      const res = await call('POST', '/sims/import', { rows, updateExisting: false });
+      expect(res.statusCode).toBe(200);
+      expect(m.importSimsCsv).toHaveBeenCalledWith(
+        rows,
+        false,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
     it('refuses more than 10000 rows with 400', async () => {
       const rows = Array.from({ length: 10_001 }, () => ({ iccid: '8900000000000000001' }));
       const res = await call('POST', '/sims/import', { rows, updateExisting: false });
@@ -1035,6 +1054,7 @@ describe('SIM inventory routes', () => {
         created: 1,
         updated: 0,
         attached: 1,
+        unchanged: 2,
         errors: ['Row 2: invalid ICCID'],
       });
       const res = await call('POST', '/sims/import', {
@@ -1046,6 +1066,7 @@ describe('SIM inventory routes', () => {
         created: 1,
         updated: 0,
         attached: 1,
+        unchanged: 2,
         errors: ['Row 2: invalid ICCID'],
       });
     });

@@ -78,7 +78,53 @@ describe('CaseInfoSidebar status change refused', () => {
     await waitFor(() => {
       expect(screen.getByText(CHANGED_TEXT)).toBeTruthy();
     });
-    expect(patchMock).toHaveBeenCalledWith('/v1/support-cases/cas_1', { status: 'in_progress' });
+    expect(patchMock).toHaveBeenCalledWith('/v1/support-cases/cas_1', {
+      status: 'in_progress',
+      expectedStatus: 'open',
+    });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['support-cases', 'cas_1'] });
+  });
+
+  it('names the status the agent saw, not the one a reload brought in meanwhile', async () => {
+    patchMock.mockRejectedValueOnce(
+      new ApiError(409, { error: 'changed', code: 'SUPPORT_CASE_CHANGED' }),
+    );
+    patchMock.mockResolvedValue({});
+    const client = new QueryClient();
+    const page = (status: string): React.JSX.Element => (
+      <QueryClientProvider client={client}>
+        <CaseInfoSidebar caseDetail={{ ...CASE, status }} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(page('open'));
+    const choose = (): void => {
+      fireEvent.change(screen.getByLabelText('common.status'), {
+        target: { value: 'in_progress' },
+      });
+    };
+    choose();
+    // The driver closes the case, and the live refresh loads it under the choice.
+    rerender(page('resolved'));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await screen.findByText(CHANGED_TEXT);
+    expect(patchMock).toHaveBeenLastCalledWith('/v1/support-cases/cas_1', {
+      status: 'in_progress',
+      expectedStatus: 'open',
+    });
+    // Now the agent sees the closed case and reopens it knowingly.
+    expect(screen.getByLabelText('common.status')).toHaveProperty('value', 'resolved');
+    choose();
+    // Save stays off for half a second after an answer.
+    const save = screen.getByRole('button', { name: /save/i });
+    await waitFor(() => {
+      expect(save).toHaveProperty('disabled', false);
+    });
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenLastCalledWith('/v1/support-cases/cas_1', {
+        status: 'in_progress',
+        expectedStatus: 'resolved',
+      });
+    });
   });
 });

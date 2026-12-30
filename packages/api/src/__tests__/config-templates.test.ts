@@ -118,9 +118,24 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   setPubSub: vi.fn(),
 }));
 
-const mockSendOcppCommand = vi
-  .fn()
-  .mockResolvedValue({ commandId: 'cmd-1', response: { status: 'Accepted' } });
+/** A station that accepts every command, and names every variable it took. */
+const acceptAll = (
+  _stationId: string,
+  _action: string,
+  payload: { setVariableData?: Array<Record<string, unknown>> },
+): Promise<unknown> =>
+  Promise.resolve({
+    commandId: 'cmd-1',
+    response: {
+      status: 'Accepted',
+      setVariableResult: payload.setVariableData?.map(({ component, variable }) => ({
+        attributeStatus: 'Accepted',
+        component,
+        variable,
+      })),
+    },
+  });
+const mockSendOcppCommand = vi.fn();
 
 vi.mock('@evtivity/services/ocpp-command', () => ({
   sendOcppCommandAndWait: (...args: unknown[]) => mockSendOcppCommand(...args),
@@ -191,7 +206,7 @@ describe('Config template routes', () => {
     dbCallIndex = 0;
     vi.clearAllMocks();
     mockPublish.mockResolvedValue(undefined);
-    mockSendOcppCommand.mockResolvedValue({ commandId: 'cmd-1', response: { status: 'Accepted' } });
+    mockSendOcppCommand.mockImplementation(acceptAll);
   });
 
   // ===================================================================

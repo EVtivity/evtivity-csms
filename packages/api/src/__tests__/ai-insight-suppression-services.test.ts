@@ -30,6 +30,8 @@ vi.mock('@evtivity/database', async () => ({
   stationAuditLog: { name: 'station_audit_log' },
   users: { id: 'users.id' },
 }));
+const announceSiteChanged = vi.hoisted(() => vi.fn());
+vi.mock('../lib/site-events.js', () => ({ announceSiteChanged }));
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: vi.fn(() => ({})) }));
 vi.mock('@evtivity/services/ai-insight.service', () => ({
   dismissSiteInsights: vi.fn().mockResolvedValue(['ain_1', 'ain_2']),
@@ -92,6 +94,7 @@ describe('site AI insight suppression service', () => {
       action: 'updated',
       notes: 'AI insights suppressed',
     });
+    expect(announceSiteChanged.mock.calls).toEqual([['sit_1']]);
     expect(expireSiteAiProposals).toHaveBeenCalledWith('sit_1', 'Rebuild', expect.any(Object), log);
     expect(dismissSiteInsights).toHaveBeenCalledWith('sit_1', 'Rebuild', expect.any(Object), {});
     expect(result).toMatchObject({
@@ -107,12 +110,14 @@ describe('site AI insight suppression service', () => {
       await suppressSiteAiInsights('sit_x', { reason: 'R', until: null }, actor, log),
     ).toBeNull();
     expect(sets).toEqual([]);
+    expect(announceSiteChanged).not.toHaveBeenCalled();
     expect(dismissSiteInsights).not.toHaveBeenCalled();
   });
 
   it('resumes a suppressed site and leaves a site in scope untouched', async () => {
     results = [[held], [{ firstName: 'Ada', lastName: 'Lovelace' }], [], [inScope]];
     const resumed = await resumeSiteAiInsights('sit_1', actor, log);
+    expect(announceSiteChanged.mock.calls).toEqual([['sit_1']]);
     expect(sets[0]).toEqual({
       aiInsightsSuppressedAt: null,
       aiInsightsSuppressedUntil: null,

@@ -16,6 +16,7 @@ import {
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { SaveError } from '@/components/ui/field-error';
+import { importErrorMessage } from '@/lib/answer-lost';
 
 interface CsvImportDialogProps {
   open: boolean;
@@ -73,7 +74,8 @@ export function CsvImportDialog({
             }}
           />
           <p className="text-xs text-muted-foreground">{t('sites.updateExistingDescription')}</p>
-          {error != null && <SaveError error={error} />}
+          <p className="text-xs text-muted-foreground">{t('sites.importQuoteNote')}</p>
+          {error != null && <SaveError>{importErrorMessage(error, t)}</SaveError>}
         </div>
         <DialogFooter>
           <CancelButton

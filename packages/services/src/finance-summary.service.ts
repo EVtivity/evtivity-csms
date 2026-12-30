@@ -73,6 +73,8 @@ export interface FinanceSummary {
   overdue: { cents: number; count: number };
   /** Position now: invoices with money outstanding (unpaid, partially paid or overdue). */
   unpaidCount: number;
+  /** Position now: the open invoices in another currency, by currency: in no amount here. */
+  otherCurrencies: Array<{ currency: string; openCount: number; overdueCount: number }>;
   /**
    * Position now: invoices in the payment state partially_paid (part paid, not past due)
    * and what they still owe. A partly paid invoice past its due date counts as overdue.
@@ -167,8 +169,10 @@ async function invoicedIn(range: FinanceRange, currency: string) {
 async function positionNow(now: Date, currency: string) {
   const outstanding = invoiceOutstandingCentsSql();
   const state = invoicePaymentStateSql(now);
-  const [row] = await db
+  const rowCurrency = sql<string>`upper(${invoices.currency})`;
+  const rows = await db
     .select({
+      currency: rowCurrency,
       outstandingCents: sumOf(outstanding),
       overdueCents: sumOf(sql`CASE WHEN ${state} = 'overdue' THEN ${outstanding} ELSE 0 END`),
       overdueCount: sql<number>`COUNT(*) FILTER (WHERE ${state} = 'overdue')`.mapWith(toCents),
@@ -181,11 +185,21 @@ async function positionNow(now: Date, currency: string) {
       ),
     })
     .from(invoices)
-    .where(and(eq(invoices.status, 'issued'), inCompanyCurrency(invoices.currency, currency)));
+    .where(eq(invoices.status, 'issued'))
+    .groupBy(rowCurrency)
+    .orderBy(rowCurrency);
+  const row = rows.find((r) => r.currency === currency);
   return {
     outstandingCents: row?.outstandingCents ?? 0,
     overdue: { cents: row?.overdueCents ?? 0, count: row?.overdueCount ?? 0 },
     unpaidCount: row?.unpaidCount ?? 0,
+    otherCurrencies: rows
+      .filter((r) => r.currency !== currency && r.unpaidCount > 0)
+      .map((r) => ({
+        currency: r.currency,
+        openCount: r.unpaidCount,
+        overdueCount: r.overdueCount,
+      })),
     partiallyPaid: {
       count: row?.partiallyPaidCount ?? 0,
       cents: row?.partiallyPaidCents ?? 0,
@@ -741,7 +755,7 @@ export function refundRowsSql(input: {
           JOIN invoices iv ON iv.id = ili.invoice_id
           WHERE ili.session_id = pr.session_id AND iv.kind = 'invoice'
           ORDER BY iv.issued_at DESC NULLS LAST, iv.id DESC LIMIT 1)) AS invoice_id,
-      pr.driver_id
+      pr.driver_id, NULL::text AS payer_fleet_id, NULL::text AS payment_reference
     FROM payment_records pr
     CROSS JOIN LATERAL jsonb_array_elements(pr.provider_refunds) AS r(entry)
     WHERE ${HAS_PROVIDER_REFUNDS} AND ${instantRangeSql(PROVIDER_REFUND_AT, input.range)} ${ofInvoice}`;
@@ -751,7 +765,8 @@ export function refundRowsSql(input: {
       'succeeded' AS state, NULL::text AS provider, rp.method::text AS method,
       rpr.reference::text AS reference, NULL::int AS payment_record_id,
       NULL::text AS session_id, NULL::text AS reservation_id, rp.id AS received_payment_id,
-      NULL::text AS invoice_id, rp.payer_driver_id AS driver_id
+      NULL::text AS invoice_id, rp.payer_driver_id AS driver_id,
+      rp.payer_fleet_id AS payer_fleet_id, rp.reference::text AS payment_reference
     FROM ${RECORDED_REFUNDS}
     WHERE ${instantRangeSql(sql`rpr.refunded_at`, input.range)}`;
   const parts: SQL[] = [];

@@ -13,31 +13,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { formatDecimal } from '@/lib/formatting';
+import { tariffCostFormula, type TariffScheduleItem } from '@/lib/tariff-schedule';
 import { api } from '@/lib/api';
 import { scheduleCurrentLabel } from '@/lib/schedule-current';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
-import {
-  formatRestrictionSummary,
-  useRestrictionLabels,
-  type TariffRestrictions,
-} from '@/lib/tariff-restrictions';
-
-interface ScheduleItem {
-  id: string;
-  name: string;
-  pricePerKwh: string | null;
-  pricePerMinute: string | null;
-  pricePerSession: string | null;
-  idleFeePricePerMinute: string | null;
-  taxRate: string | null;
-  restrictions: TariffRestrictions | null;
-  priority: number;
-  isDefault: boolean;
-  isCurrent: boolean;
-  currentFor?: Array<'ac' | 'dc'>;
-  currentAtSomeSites?: boolean;
-}
+import { formatRestrictionSummary, useRestrictionLabels } from '@/lib/tariff-restrictions';
 
 interface PricingGroupScheduleTabProps {
   groupId: string;
@@ -58,21 +38,8 @@ export function PricingGroupScheduleTab({
     refetch: refetchSchedule,
   } = useQuery({
     queryKey: ['tariff-schedule', groupId],
-    queryFn: () => api.get<ScheduleItem[]>(`/v1/pricing-groups/${groupId}/schedule`),
+    queryFn: () => api.get<TariffScheduleItem[]>(`/v1/pricing-groups/${groupId}/schedule`),
   });
-
-  function formatCompactRates(item: ScheduleItem): string {
-    const parts: string[] = [];
-    if (item.pricePerKwh != null) {
-      const prefix = currency != null ? `${currency} ` : '';
-      parts.push(`${prefix}${formatDecimal(item.pricePerKwh)}/kWh`);
-    }
-    if (item.pricePerMinute != null) parts.push(`${formatDecimal(item.pricePerMinute)}/min`);
-    if (item.pricePerSession != null) {
-      parts.push(`${formatDecimal(item.pricePerSession)}/${t('pricing.sessionUnit')}`);
-    }
-    return parts.length > 0 ? parts.join(' + ') : t('pricing.free');
-  }
 
   return (
     <TabPanel
@@ -106,7 +73,7 @@ export function PricingGroupScheduleTab({
                     {formatRestrictionSummary(item.restrictions, restrictionLabels)}
                   </TableCell>
                   <TableCell>{item.priority}</TableCell>
-                  <TableCell className="text-sm">{formatCompactRates(item)}</TableCell>
+                  <TableCell className="text-sm">{tariffCostFormula(item, t, currency)}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1.5">
                       {item.isDefault && (

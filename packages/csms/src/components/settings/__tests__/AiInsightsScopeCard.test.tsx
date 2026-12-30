@@ -9,8 +9,10 @@ const { apiMock } = vi.hoisted(() => ({ apiMock: { get: vi.fn(), put: vi.fn() } 
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { name?: string }) =>
-      opts?.name != null ? `${key}(${opts.name})` : key,
+    t: (key: string, opts?: { name?: string; mode?: string }) => {
+      const value = opts?.name ?? opts?.mode;
+      return value != null ? `${key}(${value})` : key;
+    },
     i18n: { language: 'en' },
   }),
 }));
@@ -99,6 +101,65 @@ describe('AI Insights Scope card', () => {
         stations: [{ stationId: 'sta_2', enabled: false }],
       });
     });
+  });
+
+  /** Turns Beta off on a stored Selected Sites scope and saves; the save is refused. */
+  async function refusedSave(storedAfter: 'all' | 'selected'): Promise<void> {
+    let mode = 'selected';
+    apiMock.get.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/stations') ? STATIONS : { ...SCOPE, mode }),
+    );
+    apiMock.put.mockImplementationOnce(() => {
+      mode = storedAfter;
+      return Promise.reject(new Error('refused by the server'));
+    });
+    wrap(<AiInsightsScopeCard canWrite opsOff={false} />);
+    fireEvent.click(
+      await screen.findByRole('switch', { name: 'settings.aiInsightsScope.siteToggle(Beta)' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'common.toggleOff.confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+  }
+
+  it('says after a refused save that another person stored All Sites, and saves over it on request', async () => {
+    await refusedSave('all');
+    expect(
+      await screen.findByText(
+        'settings.aiInsightsScope.changedByOther(settings.aiInsightsScope.mode.all)',
+      ),
+    ).toBeTruthy();
+    // The own choice stays on the page, not saved yet.
+    const selected = screen.getByRole<HTMLInputElement>('radio', {
+      name: /settings.aiInsightsScope.mode.selected/,
+    });
+    expect(selected.checked).toBe(true);
+    const beta = screen.getByRole('switch', {
+      name: 'settings.aiInsightsScope.siteToggle(Beta)',
+    });
+    expect(beta.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('settings.unsavedChanges')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenLastCalledWith('/v1/settings/ai/insights-scope', {
+        mode: 'selected',
+        sites: [{ siteId: 'sit_b', selected: false }],
+        stations: [],
+      });
+    });
+  });
+
+  it('takes the stored All Sites after a refused save when the user picks it', async () => {
+    await refusedSave('all');
+    await screen.findByText(/changedByOther/);
+    fireEvent.click(screen.getByRole('radio', { name: /settings.aiInsightsScope.mode.all/ }));
+    expect(screen.queryByText(/changedByOther/)).toBeNull();
+    expect(screen.queryByText('settings.unsavedChanges')).toBeNull();
+  });
+
+  it('gives the reason of the server when nobody changed the scope', async () => {
+    await refusedSave('selected');
+    expect(await screen.findByText('refused by the server')).toBeTruthy();
+    expect(screen.queryByText(/changedByOther/)).toBeNull();
   });
 
   it('keeps the site list in a fixed height box that scrolls, with expanded stations inside it', async () => {

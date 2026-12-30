@@ -30,10 +30,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useToast } from '@/components/ui/toast';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SaveError } from '@/components/ui/field-error';
 import { api } from '@/lib/api';
+import { certificateOnlyError } from '@/lib/field-checks';
+import { certificateSortTexts, certificateSourceText } from '@/lib/certificate-source';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
 import { certificateStatusVariant } from '@/lib/status-variants';
@@ -53,6 +56,8 @@ const CA_CERTIFICATE_SORT_KEYS = [
   'status',
   'source',
 ] as const;
+
+const CA_STATUSES = ['active', 'expired', 'revoked'];
 
 interface CaCertificate {
   id: number;
@@ -75,6 +80,7 @@ function isExpiringSoon(validTo: string | null): boolean {
 
 export function CaCertificatesTab(): React.JSX.Element {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const timezone = useUserTimezone();
   const queryClient = useQueryClient();
   // The trust store serves every station: its writes need access to every site.
@@ -89,7 +95,7 @@ export function CaCertificatesTab(): React.JSX.Element {
 
   const [deleting, setDeleting] = useState<CaCertificate | null>(null);
 
-  const caSort = useListSort(CA_CERTIFICATE_SORT_KEYS);
+  const caSort = useListSort(CA_CERTIFICATE_SORT_KEYS, certificateSortTexts(t, CA_STATUSES));
   const caParams = { ...(caStatusFilter ? { status: caStatusFilter } : {}), ...caSort.params };
 
   const {
@@ -122,8 +128,16 @@ export function CaCertificatesTab(): React.JSX.Element {
 
   const refreshRootsMutation = useMutation({
     meta: { errorToast: true },
-    mutationFn: () => api.post('/v1/pnc/refresh-root-certificates', {}),
-    onSuccess: () => {
+    mutationFn: () =>
+      api.post<{ fetched: number; added: number }>('/v1/pnc/refresh-root-certificates', {}),
+    onSuccess: ({ fetched, added }) => {
+      toast({
+        title:
+          added > 0
+            ? t('pnc.rootsAdded', { count: added })
+            : t(fetched > 0 ? 'pnc.noNewRoots' : 'pnc.noRootsToFetch'),
+        variant: added > 0 ? 'success' : 'info',
+      });
       void queryClient.invalidateQueries({ queryKey: ['pnc-ca-certificates'] });
     },
   });
@@ -153,6 +167,8 @@ export function CaCertificatesTab(): React.JSX.Element {
                     label={t('pnc.uploadCaCert')}
                     onClick={() => {
                       uploadMutation.reset();
+                      setUploadCertType('V2GRootCertificate');
+                      setUploadPem('');
                       setUploadOpen(true);
                     }}
                   />
@@ -201,10 +217,13 @@ export function CaCertificatesTab(): React.JSX.Element {
             }
           />
           <CardContent className="space-y-4">
-            <Alert variant="info">
-              <Info className="h-4 w-4" />
-              <AlertDescription>{t('pnc.caCertificatesHelp')}</AlertDescription>
-            </Alert>
+            {/* It explains the two buttons above. */}
+            {canManageTrustStore && (
+              <Alert variant="info">
+                <Info className="h-4 w-4" />
+                <AlertDescription>{t('pnc.caCertificatesHelp')}</AlertDescription>
+              </Alert>
+            )}
             {isLoading ? (
               <LoadingState />
             ) : isError ? (
@@ -265,7 +284,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                             </Badge>
                           }
                         </TableCell>
-                        <TableCell>{cert.source ?? '-'}</TableCell>
+                        <TableCell>{certificateSourceText(t, cert.source)}</TableCell>
                         <TableCell>
                           {canManageTrustStore && (
                             <RemoveIconButton
@@ -317,6 +336,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                 value={uploadCertType}
                 onChange={(e) => {
                   setUploadCertType(e.target.value);
+                  uploadMutation.reset();
                 }}
               >
                 <option value="V2GRootCertificate">
@@ -336,13 +356,14 @@ export function CaCertificatesTab(): React.JSX.Element {
                 </option>
               </Select>
             </FormField>
-            <FormField id="upload-pem" label="PEM">
+            <FormField id="upload-pem" label="PEM" error={certificateOnlyError(t, uploadPem)}>
               <Textarea
                 id="upload-pem"
                 className="h-48 font-mono"
                 value={uploadPem}
                 onChange={(e) => {
                   setUploadPem(e.target.value);
+                  uploadMutation.reset();
                 }}
                 placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
                 spellCheck={false}
@@ -354,6 +375,7 @@ export function CaCertificatesTab(): React.JSX.Element {
             {canManageTrustStore && (
               <Button
                 onClick={() => {
+                  if (certificateOnlyError(t, uploadPem) != null) return;
                   uploadMutation.mutate({
                     certificate: uploadPem,
                     certificateType: uploadCertType,

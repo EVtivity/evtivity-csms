@@ -78,3 +78,16 @@ it.each([
   expect(screen.queryByTestId('site-layout-3d-transformer-load-tfm_1') != null).toBe(shown);
   expect(screen.getByTestId('site-layout-3d-energy-ena_1').textContent).toContain('Battery');
 });
+
+it('never has its text marked by a drag that moves the view', () => {
+  const { container } = render(
+    <SceneLabels
+      {...NOTHING}
+      overhead={emptyOverhead()}
+      view={view}
+      stationMarkers={false}
+      avatars={[]}
+    />,
+  );
+  expect(container.firstElementChild?.className.split(' ')).toContain('select-none');
+});

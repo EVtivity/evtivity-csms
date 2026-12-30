@@ -406,6 +406,7 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
             success: false,
             error: `Provider returned ${String(response.status)}`,
             code: 'PROVIDER_TEST_FAILED',
+            details: { reason: `HTTP ${String(response.status)}` },
           });
           return;
         }
@@ -414,9 +415,12 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         return { success: true, provider: providerType };
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown error';
-        await reply
-          .status(502)
-          .send({ success: false, error: message, code: 'PROVIDER_TEST_FAILED' });
+        await reply.status(502).send({
+          success: false,
+          error: message,
+          code: 'PROVIDER_TEST_FAILED',
+          details: { reason: message },
+        });
         return;
       }
     },

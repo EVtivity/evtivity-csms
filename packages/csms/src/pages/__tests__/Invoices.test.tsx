@@ -37,8 +37,10 @@ vi.mock('@/lib/auth', async (importOriginal) => ({
 }));
 vi.mock('@/lib/timezone', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/timezone')>()),
-  useUserTimezone: () => 'UTC',
+  useUserTimezone: () => 'Asia/Tokyo',
 }));
+// An invoice day is a company day, whatever zone the user is in.
+vi.mock('@/hooks/use-company-timezone', () => ({ useCompanyTimezone: () => 'UTC' }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
 import { Invoices } from '../Invoices';

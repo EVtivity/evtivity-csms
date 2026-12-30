@@ -26,6 +26,13 @@ describe('sectionOfCode', () => {
     expect(sectionOfCode('zero_rate_note_empty:en,de')).toBe('texts');
     expect(sectionOfCode('unknown_variable:en.intro')).toBe('texts');
     expect(sectionOfCode('raw_variable:de.footer')).toBe('texts');
+    expect(sectionOfCode('letterhead_margin_invalid:letterheadTopMm')).toBe('style');
+    expect(sectionOfCode('text_too_long:description.separator')).toBe('descriptionParts');
+    expect(sectionOfCode('text_too_long:custom3.text')).toBe('columns');
+    expect(sectionOfCode('text_too_long:de.custom3')).toBe('columns');
+    expect(sectionOfCode('text_too_long:de.columns.net')).toBe('texts');
+    expect(sectionOfCode('text_too_long:de.zeroRateNote')).toBe('texts');
+    expect(sectionOfCode('text_too_long:de.intro')).toBe('texts');
     expect(sectionOfCode('document_too_large')).toBeNull();
   });
 

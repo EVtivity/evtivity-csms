@@ -1261,14 +1261,87 @@ describe('refusal backoff (D3, I9)', () => {
 });
 
 describe('limitSettlesOnReplies (review C3)', () => {
+  const refused: LimitRecord = { state: 'refused', mightKw: null };
+  const lostLimit: LimitRecord = { state: 'lost', sentKw: 9, mightKw: null };
+  const awaiting: LimitRecord = { state: 'awaiting', commandId: 'c', sentKw: 9, mightKw: null };
+  const record = (evseNumber: number, limit?: LimitRecord) => ({
+    evseNumber,
+    unitId: null,
+    kind: 'ac' as const,
+    limitA: 6,
+    limitKw: 4.14,
+    rateUnit: 'A' as const,
+    ratingKw: 11,
+    ...(limit != null ? { limit } : {}),
+  });
+  const onDefaults = (
+    defaults: Array<LimitRecord | undefined>,
+    extra: Partial<AppliedAllocation> = {},
+  ): AppliedAllocation =>
+    // The station limit of a station on EVSE defaults stays unknown for good.
+    entry('a', UNKNOWN_LIMIT, {
+      method: 'evse_defaults',
+      evseDefaults: defaults.map((limit, i) => record(i + 1, limit)),
+      ...extra,
+    });
+  const settles = (e: AppliedAllocation | undefined, over: Partial<StationPowerInfo> = {}) => {
+    const settling = limitSettlesOnReplies(station('a', over), e, NOW);
+    // It never settles without being reserved: both read the same records.
+    if (settling) expect(isLimitReserved(station('a', over), e, NOW)).toBe(true);
+    return settling;
+  };
+
   it('is true for no entry, an unknown and an awaiting limit, false for one that lasts', () => {
-    const entry = (state: string) =>
-      ({ stationId: 'S', stationDbId: 's', allocatedKw: 1, limit: { state } }) as never;
-    expect(limitSettlesOnReplies(undefined)).toBe(true);
-    expect(limitSettlesOnReplies(entry('unknown'))).toBe(true);
-    expect(limitSettlesOnReplies(entry('awaiting'))).toBe(true);
-    for (const state of ['accepted', 'refused', 'lost'])
-      expect(limitSettlesOnReplies(entry(state))).toBe(false);
+    expect(settles(undefined)).toBe(true);
+    expect(settles(entry('a', UNKNOWN_LIMIT))).toBe(true);
+    expect(settles(entry('a', awaiting))).toBe(true);
+    for (const limit of [accepted(9), refused, lostLimit])
+      expect(settles(entry('a', limit))).toBe(false);
+    // An answer on its way that changes no reservation is nothing to wait for.
+    expect(settles(entry('a', { ...awaiting, mightKw: 9 }))).toBe(false);
+  });
+
+  it('reads the EVSE defaults of a station on EVSE defaults, never its station record', () => {
+    expect(settles(onDefaults([accepted(4), UNKNOWN_LIMIT]))).toBe(true);
+    expect(settles(onDefaults([accepted(4), undefined]))).toBe(true);
+    expect(settles(onDefaults([accepted(4), awaiting]))).toBe(true);
+    expect(settles(onDefaults([]))).toBe(true);
+    expect(settles(onDefaults([accepted(4), accepted(4)]))).toBe(false);
+    for (const lasting of [refused, lostLimit]) {
+      const e = onDefaults([lasting, UNKNOWN_LIMIT]);
+      expect(isLimitReserved(station('a'), e, NOW)).toBe(true);
+      expect(settles(e)).toBe(false);
+    }
+  });
+
+  it('waits for the clear of a retired default, not for a refused one', () => {
+    const retired = (limit: LimitRecord) =>
+      onDefaults([accepted(4)], {
+        retiredDefaults: [record(2, limit)],
+      });
+    expect(settles(retired(accepted(4)))).toBe(true);
+    expect(settles(retired(refused))).toBe(false);
+    expect(settles(retired({ ...accepted(4), retryAfterMs: NOW + 1_000 }))).toBe(false);
+  });
+
+  it('is false for a station a check, a foreign profile or a lost connection holds', () => {
+    const e = entry('a', UNKNOWN_LIMIT);
+    const holds: Array<Partial<StationPowerInfo>> = [
+      { limitCheck: { open: true, pendingTestProfiles: 0 } },
+      { limitCheck: { open: false, pendingTestProfiles: 1 } },
+      { foreignProfile: true },
+      { isOnline: false },
+    ];
+    for (const over of holds) {
+      expect(isLimitReserved(station('a', over), e, NOW)).toBe(true);
+      expect(settles(e, over)).toBe(false);
+    }
+  });
+
+  it('is false while the next send waits for a refusal backoff', () => {
+    const waiting = { ...UNKNOWN_LIMIT, retryAfterMs: NOW + 1_000 };
+    expect(settles(entry('a', waiting))).toBe(false);
+    expect(settles(entry('a', { ...waiting, retryAfterMs: NOW }))).toBe(true);
   });
 });
 

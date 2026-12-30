@@ -5,7 +5,7 @@
 // 3D view: the view places it beside the station (layout-popup-position.ts).
 
 import { ocppVersionLabel } from '@/lib/ocpp-version';
-import { forwardRef, useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { CreditCard, MessageSquare, PlayCircle } from 'lucide-react';
@@ -112,6 +112,8 @@ interface StationLayoutPopupProps {
   loadStation?: LoadManagementStation | undefined;
   /** Payment terminals paired to the station (only with paymentTerminals:read). */
   terminals?: readonly LayoutTerminal[] | undefined;
+  /** A replayed day shows: no simulator actions, they would act on the station of now. */
+  replaying?: boolean | undefined;
   onClose: () => void;
 }
 
@@ -122,7 +124,15 @@ interface StationLayoutPopupProps {
  */
 export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupProps>(
   function StationLayoutPopup(
-    { station, currentDrawKw, allocatedLimitKw, loadStation, terminals = [], onClose },
+    {
+      station,
+      currentDrawKw,
+      allocatedLimitKw,
+      loadStation,
+      terminals = [],
+      replaying = false,
+      onClose,
+    },
     ref,
   ) {
     const { t } = useTranslation();
@@ -132,21 +142,27 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
     // The simulator screen slides over the details (simulator stations, stations:write).
     const [screen, setScreen] = useState<'details' | 'simulate'>('details');
     const backToDetails = useRef(false);
-    const canSimulate = useHasPermission('stations:write') && station.isSimulator === true;
+    const canWrite = useHasPermission('stations:write');
+    const canSimulate = canWrite && station.isSimulator === true && !replaying;
     const onCloseRef = useRef(onClose);
-    useEffect(() => {
+    // Before the browser paints: an Escape right after the window shows already closes it.
+    useLayoutEffect(() => {
       onCloseRef.current = onClose;
     }, [onClose]);
-
-    useEffect(() => {
-      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      closeRef.current?.focus({ preventScroll: true });
+    useLayoutEffect(() => {
       const onKey = (e: KeyboardEvent): void => {
         if (e.key === 'Escape') onCloseRef.current();
       };
       window.addEventListener('keydown', onKey);
       return () => {
         window.removeEventListener('keydown', onKey);
+      };
+    }, []);
+
+    useEffect(() => {
+      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      closeRef.current?.focus({ preventScroll: true });
+      return () => {
         if (opener?.isConnected === true) opener.focus({ preventScroll: true });
       };
     }, []);

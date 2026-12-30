@@ -76,6 +76,18 @@ afterEach(() => {
 });
 
 describe('AuditEntryDialog', () => {
+  it('shows the name of a record in place of its id', () => {
+    renderDialog(
+      entry({
+        before: { driverId: null },
+        after: { driverId: 'drv_000000000001' },
+        valueNames: { drv_000000000001: 'Ada Lane' },
+      }),
+    );
+    expect(screen.getByTestId('audit-field-driverId').textContent).toContain('Ada Lane');
+    expect(screen.getByTestId('audit-field-driverId').textContent).not.toContain('drv_');
+  });
+
   it('renders nothing without an entry', () => {
     render(
       <MemoryRouter>
@@ -207,5 +219,36 @@ describe('AuditEntryDialog', () => {
     cleanup();
     renderDialog(entry({ before: {}, after: {} }));
     expect(screen.getByTestId('audit-no-changes').textContent).toBe('audit.noChanges');
+  });
+
+  it('shows a report as a report, by its own id and name', () => {
+    const report = {
+      entityType: 'report_schedule',
+      entityId: null,
+      entityIdSnapshot: 'report:12',
+      entityName: 'Energy March',
+      action: 'report_generated',
+    };
+    renderDialog(entry(report));
+    screen.getByText('audit.report');
+    screen.getByText('Energy March');
+    screen.getByText('12');
+    expect(screen.queryByText('audit.entityDeleted')).toBeNull();
+    cleanup();
+    renderDialog(entry({ ...report, action: 'report_deleted' }));
+    screen.getByText('audit.entityDeleted');
+  });
+
+  it('shows the name of a report schedule beside its id', () => {
+    renderDialog(
+      entry({
+        entityType: 'report_schedule',
+        entityId: '70',
+        entityIdSnapshot: '70',
+        entityName: 'Weekly Energy',
+      }),
+    );
+    screen.getByText('Weekly Energy');
+    expect(screen.queryByText('audit.report')).toBeNull();
   });
 });

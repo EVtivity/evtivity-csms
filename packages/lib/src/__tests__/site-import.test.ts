@@ -28,9 +28,17 @@ describe('readSiteImportRow', () => {
   it('takes every limit and refuses the value next to it', () => {
     for (const [column, last, next, reason, limit] of [
       ['siteName', 'x'.repeat(255), 'x'.repeat(256), 'tooLong', 255],
+      ['stationId', 'x'.repeat(255), 'x'.repeat(256), 'tooLong', 255],
       ['stationModel', 'x'.repeat(100), 'x'.repeat(101), 'tooLong', 100],
+      ['stationSerialNumber', 'x'.repeat(100), 'x'.repeat(101), 'tooLong', 100],
+      ['stationVendor', 'x'.repeat(100), 'x'.repeat(101), 'tooLong', 100],
+      ['stationUsesUnits', 'x'.repeat(20), 'x'.repeat(21), 'tooLong', 20],
+      ['connectorType', 'CCS2', 'x'.repeat(51), 'tooLong', 50],
       ['evseId', '1', '0', 'tooSmall', 1],
+      ['evseId', '2147483647', '2147483648', 'tooLarge', 2147483647],
       ['connectorId', '1', '0', 'tooSmall', 1],
+      ['connectorId', '2147483647', '2147483648', 'tooLarge', 2147483647],
+      ['maxCurrentAmps', '0', '-1', 'tooSmall', 0],
       ['maxPowerKw', '0', '-1', 'tooSmall', 0],
       ['maxPowerKw', '10000', '10000.1', 'tooLarge', 10000],
       ['maxCurrentAmps', '1000', '1001', 'tooLarge', 1000],
@@ -48,8 +56,12 @@ describe('readSiteImportRow', () => {
       column: 'maxPowerKw',
       value: 'fast',
     });
-    expect(problemOf({ evseId: '1.5' })).toMatchObject({ reason: 'notWhole' });
-    expect(problemOf({ connectorType: 'CCS3' })).toMatchObject({ reason: 'notInList' });
+    for (const cells of [{ evseId: '1.5' }, { connectorId: '1.5' }]) {
+      expect(problemOf(cells)).toMatchObject({ reason: 'notWhole', value: '1.5' });
+    }
+    for (const cells of [{ connectorType: 'CCS3' }, { stationStatus: 'broken' }]) {
+      expect(problemOf(cells)).toMatchObject({ reason: 'notInList' });
+    }
   });
 
   it('takes the type Unknown of an older export as no type', () => {
@@ -73,6 +85,9 @@ describe('the texts of the problems', () => {
     expect(siteImportProblemText({ row: null, reason: 'siteExists', value: 'A' })).toBe(
       'Site "A" already exists, skipped',
     );
+    expect(
+      siteImportProblemText({ row: 3, reason: 'ratingNeeded', value: 'S-1, EVSE 2', limit: 1 }),
+    ).toBe('Row 3: connector 1 of S-1, EVSE 2 needs a maxPowerKw or a maxCurrentAmps above 0');
   });
 
   it('has a text for every reason in every language of the CSMS', () => {

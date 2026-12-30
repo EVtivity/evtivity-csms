@@ -18,7 +18,8 @@ import {
 import { ChartBody, type QueryState } from '@/components/charts/ChartBody';
 import { ChartCard } from '@/components/charts/ChartCard';
 import { formatCents } from '@/lib/formatting';
-import { formatDate, useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { formatDate } from '@/lib/timezone';
 import { overdueDays } from '@/lib/finance-dashboard';
 
 /** The fields of a `GET /v1/invoices` row the card shows. */
@@ -53,7 +54,7 @@ export function FinanceOverdueInvoicesCard({
   now,
 }: FinanceOverdueInvoicesCardProps): React.JSX.Element {
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
+  const timezone = useCompanyTimezone();
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
   return (

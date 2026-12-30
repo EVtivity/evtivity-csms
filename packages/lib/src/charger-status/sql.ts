@@ -134,6 +134,15 @@ export function stationDisplayReasonSql(stationId: string): string {
   )`;
 }
 
+/**
+ * The status a count of connectors puts a connector under: the one it last reported, and `offline`
+ * while its station is offline, because a disconnect leaves the stored status as it was. Never for
+ * one connector: its page shows the stored status beside the badge of the station.
+ */
+export function connectorCountStatusSql(connectorAlias: string, stationAlias: string): string {
+  return `(CASE WHEN ${stationAlias}.is_online THEN ${connectorAlias}.status::text ELSE 'offline' END)`;
+}
+
 // ---- What a driver sees ----
 //
 // Shared by every portal and mobile count (search, nearby, location, favorites, watches) and the

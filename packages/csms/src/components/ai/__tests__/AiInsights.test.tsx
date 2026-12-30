@@ -15,8 +15,10 @@ const { apiMock, perms, status } = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, o?: { count?: number }) =>
-      o?.count != null ? `${key}:${String(o.count)}` : key,
+    t: (key: string, o?: { count?: number; value?: string }) =>
+      o?.count != null
+        ? `${key}:${String(o.count)}`
+        : key + (o?.value != null ? ` ${o.value}` : ''),
     i18n: { language: 'zh' },
   }),
 }));
@@ -142,11 +144,37 @@ describe('InsightCard', () => {
     );
   });
 
+  it('Show original shows the original notes of the steps too, and Hide original the translated ones', () => {
+    wrap(
+      <InsightCard
+        insight={insight({
+          fixes: [
+            {
+              code: 'inspect_connector',
+              note: 'Im Stecker nach Eis suchen.',
+              originalNote: 'Look for ice in the socket.',
+            },
+            { code: 'monitor', note: 'Never translated.' },
+          ],
+        })}
+      />,
+    );
+    const steps = () => screen.getByTestId('ai-insight-fixes').textContent;
+    expect(steps()).toContain('Im Stecker nach Eis suchen.');
+    fireEvent.click(screen.getByRole('button', { name: 'aiInsights.showOriginal' }));
+    expect(steps()).toContain('Look for ice in the socket.');
+    expect(steps()).not.toContain('Im Stecker');
+    expect(steps()).toContain('Never translated.');
+    fireEvent.click(screen.getByRole('button', { name: 'aiInsights.hideOriginal' }));
+    expect(steps()).toContain('Im Stecker nach Eis suchen.');
+  });
+
   it('TC-AI-IN-UI-06: an out-of-date insight shows its badge and, with aiInsights:write, Regenerate', async () => {
     perms.add('aiInsights:write');
     apiMock.post.mockResolvedValue({ id: 'ins2' });
     wrap(<InsightCard insight={insight({ stale: true })} />);
     expect(screen.getByTestId('ai-insight-stale')).toBeTruthy();
+    expect(screen.getByTestId('ai-insight-brief').textContent).toBe('aiInsights.staleNote');
     fireEvent.click(screen.getByTestId('ai-insight-regenerate'));
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith('/v1/ai/insights/ins1/regenerate', {});
@@ -171,7 +199,65 @@ describe('InsightCard', () => {
     ).toBeTruthy();
   });
 
-  it('clears "being prepared" once the insight changes', async () => {
+  describe('after Regenerate the card follows the new insight', () => {
+    /** The old insight ends at once, as a known cause does; the new one has this status. */
+    function regenerated(next: Partial<AiInsightView>): void {
+      perms.add('aiInsights:write');
+      let asked = false;
+      apiMock.post.mockImplementation(() => {
+        asked = true;
+        return Promise.resolve({ id: 'ins2' });
+      });
+      apiMock.get.mockImplementation((url: string) =>
+        Promise.resolve(
+          url.startsWith('/v1/ai/insights/ins2')
+            ? insight({ id: 'ins2', ...next })
+            : asked
+              ? insight({ status: 'superseded', stale: true })
+              : insight({ stale: true }),
+        ),
+      );
+      wrap(<InsightCard insight={insight({ stale: true })} />);
+      fireEvent.click(screen.getByTestId('ai-insight-regenerate'));
+    }
+
+    afterEach(() => {
+      apiMock.get.mockReset();
+      apiMock.post.mockReset();
+    });
+
+    it('says so while it is analyzed, although the old one is replaced already', async () => {
+      regenerated({ status: 'analyzing' });
+      await waitFor(() => {
+        expect(screen.queryByTestId('ai-insight-stale')).toBeNull();
+      });
+      expect(screen.getByTestId('ai-insight-regenerated').textContent).toBe(
+        'aiInsights.regenerateQueued',
+      );
+      expect(screen.queryByTestId('ai-insight-regenerate')).toBeNull();
+      expect(screen.queryByTestId('ai-insight-replaced')).toBeNull();
+    });
+
+    it('links to it once it is ready', async () => {
+      regenerated({ status: 'open' });
+      const link = await screen.findByTestId('ai-insight-open-new');
+      expect(link.getAttribute('href')).toBe('/ai/insights/ins2');
+      expect(screen.getByTestId('ai-insight-regenerated').textContent).toContain(
+        'aiInsights.regenerateReady',
+      );
+    });
+
+    it('says when the analysis did not finish or was skipped', async () => {
+      regenerated({ status: 'failed' });
+      expect(await screen.findByText('aiInsights.failedNote')).toBeTruthy();
+      expect(screen.queryByTestId('ai-insight-open-new')).toBeNull();
+      cleanup();
+      regenerated({ status: 'skipped', skipReason: 'budget_exceeded' });
+      expect(await screen.findByText(/^aiInsights\.skippedNote/)).toBeTruthy();
+    });
+  });
+
+  it('drops what became of the new insight when the card shows another one', async () => {
     perms.add('aiInsights:write');
     apiMock.post.mockResolvedValue({ id: 'ins2' });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -185,10 +271,27 @@ describe('InsightCard', () => {
     const { rerender } = render(view(insight({ stale: true })));
     fireEvent.click(screen.getByTestId('ai-insight-regenerate'));
     expect(await screen.findByText('aiInsights.regenerateQueued')).toBeTruthy();
-    rerender(view(insight({ stale: false, basisAt: '2026-10-10T11:00:00Z' })));
+    rerender(view(insight({ id: 'ins9' })));
     await waitFor(() => {
-      expect(screen.queryByText('aiInsights.regenerateQueued')).toBeNull();
+      expect(screen.queryByTestId('ai-insight-regenerated')).toBeNull();
     });
+  });
+
+  it('a replaced insight says so and offers no Regenerate, also after a Wrong vote', () => {
+    perms.add('aiInsights:write');
+    wrap(
+      <InsightCard
+        insight={insight({
+          status: 'superseded',
+          stale: true,
+          feedback: { helpfulCount: 0, wrongCount: 1, mine: false },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('ai-insight-replaced').textContent).toBe('aiInsights.replacedNote');
+    expect(screen.getByTestId('ai-insight-wrong-panel')).toBeTruthy();
+    expect(screen.queryByTestId('ai-insight-wrong-regenerate')).toBeNull();
+    expect(screen.queryByTestId('ai-insight-stale')).toBeNull();
   });
 
   it('renders worker summaries and tariff findings by kind, without a root cause for summaries', () => {
@@ -229,6 +332,18 @@ describe('InsightCard', () => {
       'aiInsights.category.tariff',
     );
     expect(screen.getByText('aiInsights.fix.review_tariff_assignment')).toBeTruthy();
+  });
+
+  it('says how many sessions failed for the reason of one session insight', () => {
+    const failed = (count: number) =>
+      insight({ kind: 'session_failed', scope: { site: { sessionsFailedSameReason24h: count } } });
+    wrap(<InsightCard insight={failed(2)} />);
+    expect(screen.getByTestId('ai-insight-size').textContent).toBe(
+      'aiInsights.widget.atDetection aiInsights.scope.sessionsFailedSameReason24h:2',
+    );
+    cleanup();
+    wrap(<InsightCard insight={failed(1)} />);
+    expect(screen.queryByTestId('ai-insight-size')).toBeNull();
   });
 
   it('an analyzing insight shows a skeleton of the card, never an empty box', () => {
@@ -275,6 +390,12 @@ describe('InsightCard', () => {
     expect(screen.queryByTestId('ai-insight-regenerate')).toBeNull();
     expect(screen.queryByRole('button', { name: 'aiInsights.dismiss' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'aiInsights.helpful' })).toBeNull();
+  });
+
+  it('an out-of-date insight asks only who may regenerate it to do so', () => {
+    wrap(<InsightCard insight={insight({ stale: true })} />);
+    expect(screen.getByTestId('ai-insight-brief').textContent).toBe('aiInsights.staleNoteOnly');
+    expect(screen.queryByTestId('ai-insight-regenerate')).toBeNull();
   });
 
   it('TC-AI-FB-UI-01 the chosen thumb is pressed and the helpful count shows', () => {
@@ -489,6 +610,8 @@ describe('record pages', () => {
 
   it('TC-AI-IN-UI-04: a refused authorize row with an insight opens it; without one it offers Explain', async () => {
     perms.add('aiAssistant:write');
+    // The insight of the list shows; its detail is still loading.
+    apiMock.get.mockReturnValue(new Promise(() => undefined));
     wrap(
       <>
         <AuthorizeInsightCell

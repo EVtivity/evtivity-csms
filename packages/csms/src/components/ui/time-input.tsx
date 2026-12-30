@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FieldLabelContext } from '@/components/ui/field-message';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { uiLocale } from '@/lib/formatting';
@@ -47,7 +49,10 @@ export interface TimeInputProps {
   disabled?: boolean | undefined;
   /** Draws the border in the error color (a form error after a submit). */
   invalid?: boolean | undefined;
-  /** Names the field for screen readers when no `Label htmlFor` points at `id`. */
+  /**
+   * What the time is, before the name of each part ("Start Time Hour"), so two times on a page
+   * never share a name. The label of the `FormField` around it when not given.
+   */
   'aria-label'?: string | undefined;
   'aria-describedby'?: string | undefined;
   className?: string | undefined;
@@ -59,6 +64,9 @@ export interface TimeInputProps {
  * same control; the native time input differs per browser and has no picker
  * in Firefox. The value has the native input's format, so it is a drop-in
  * replacement.
+ *
+ * The hour decides: without one there is no time, so the minute and the second are off, and the
+ * empty hour clears the time. A minute can never set midnight by itself.
  */
 export function TimeInput({
   id,
@@ -76,7 +84,9 @@ export function TimeInput({
   const parts = splitTime(value);
   const empty = parts.hour === '';
   const showEmpty = allowEmpty || empty;
-  const name = (part: string): string => (ariaLabel != null ? `${ariaLabel} ${part}` : part);
+  const rowLabel = useContext(FieldLabelContext);
+  const field = ariaLabel ?? rowLabel;
+  const name = (part: string): string => (field != null ? `${field} ${part}` : part);
   const border = invalid === true ? 'border-destructive' : undefined;
 
   function emit(hour: string, minute: string, second: string): void {
@@ -109,14 +119,14 @@ export function TimeInput({
       <Select
         aria-label={name(t('common.minute'))}
         aria-invalid={invalid === true ? true : undefined}
-        disabled={disabled}
+        disabled={disabled === true || empty}
         value={parts.minute}
         onChange={(e) => {
-          emit(parts.hour === '' ? '00' : parts.hour, e.target.value, parts.second);
+          emit(parts.hour, e.target.value, parts.second);
         }}
         className={cn('w-20', border)}
       >
-        {showEmpty && <option value="">--</option>}
+        {empty && <option value="">--</option>}
         {units(60).map((m) => (
           <option key={m} value={m}>
             {m}
@@ -127,14 +137,14 @@ export function TimeInput({
         <Select
           aria-label={name(t('common.second'))}
           aria-invalid={invalid === true ? true : undefined}
-          disabled={disabled}
+          disabled={disabled === true || empty}
           value={parts.second}
           onChange={(e) => {
-            emit(parts.hour === '' ? '00' : parts.hour, parts.minute, e.target.value);
+            emit(parts.hour, parts.minute, e.target.value);
           }}
           className={cn('w-20', border)}
         >
-          {showEmpty && <option value="">--</option>}
+          {empty && <option value="">--</option>}
           {units(60).map((s) => (
             <option key={s} value={s}>
               {s}

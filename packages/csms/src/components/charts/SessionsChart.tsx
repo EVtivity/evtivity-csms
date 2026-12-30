@@ -13,6 +13,10 @@ import {
   getGridColor,
   formatChartDateLabel,
   categoryChartResponsive,
+  axisTitle,
+  categoryAxis,
+  barValuesAxis,
+  valuesAboveBars,
 } from '@/lib/chart-theme';
 import { ChartCard } from '@/components/charts/ChartCard';
 
@@ -45,20 +49,18 @@ export function SessionsChart({
       },
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
-      plotOptions: {
-        bar: { borderRadius: 4, columnWidth: '60%' },
-      },
+      ...valuesAboveBars(
+        isDark,
+        data.map((d) => d.count),
+        (val) => formatNumber(val, 0),
+      ),
       xaxis: {
-        categories: data.map((d) => d.date),
-        labels: {
-          formatter: formatChartDateLabel,
-        },
+        ...categoryAxis(data.map((d) => d.date)),
+        labels: { formatter: formatChartDateLabel },
       },
       yaxis: {
-        title: { text: t('charts.sessions') },
-        labels: {
-          formatter: (val: number) => formatNumber(val, 0),
-        },
+        ...barValuesAxis(data.map((d) => d.count)),
+        ...axisTitle(t('charts.sessions'), (val) => formatNumber(val, 0)),
       },
       colors: [CHART_COLORS.primary],
       responsive: categoryChartResponsive(data.length),

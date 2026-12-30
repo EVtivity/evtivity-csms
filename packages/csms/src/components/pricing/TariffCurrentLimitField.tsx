@@ -9,7 +9,6 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { FormField } from '@/components/ui/form-field';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { TariffSitesSummary } from './TariffScopeFields';
-import { FieldError } from '@/components/ui/field-error';
 
 const MIN_CURRENT_A = 6;
 const MAX_CURRENT_A = 500;
@@ -51,23 +50,23 @@ export function TariffCurrentLimitField({
   const { t } = useTranslation();
   if (chargingType === 'dc') return null;
   const error = showError ? tariffCurrentLimitError(value) : null;
-  const hintId = `${idPrefix}-max-current-hint`;
   return (
-    <FormField id={`${idPrefix}-max-current`} label={t('pricing.maxCurrent')} as="custom">
+    <FormField
+      id={`${idPrefix}-max-current`}
+      label={t('pricing.maxCurrent')}
+      error={error != null && t(error)}
+      help={
+        chargingType === 'both'
+          ? `${t('pricing.maxCurrentHint')} ${t('pricing.maxCurrentAcOnly')}`
+          : t('pricing.maxCurrentHint')
+      }
+    >
       <DecimalInput
         id={`${idPrefix}-max-current`}
         value={value}
         onChange={onChange}
         placeholder="16"
-        aria-describedby={hintId}
-        invalid={error != null}
       />
-      {error != null && <FieldError>{t(error)}</FieldError>}
-      <p id={hintId} className="text-xs text-muted-foreground">
-        {chargingType === 'both'
-          ? `${t('pricing.maxCurrentHint')} ${t('pricing.maxCurrentAcOnly')}`
-          : t('pricing.maxCurrentHint')}
-      </p>
     </FormField>
   );
 }

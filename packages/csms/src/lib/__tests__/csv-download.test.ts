@@ -2,31 +2,36 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { apiFileName, buildCsvText, csvCell, downloadApiFile, downloadCsv } from '../csv-download';
+import { csvEscape } from '@evtivity/lib/csv-escape';
+import { apiFileName, buildCsvText, downloadApiFile, downloadCsv } from '../csv-download';
 
 describe('csv-download', () => {
   it('quotes separators and doubles quotes', () => {
-    expect(csvCell('a,b')).toBe('"a,b"');
-    expect(csvCell('say "hi"')).toBe('"say ""hi"""');
-    expect(csvCell(null)).toBe('');
-    expect(csvCell(42)).toBe('42');
+    expect(csvEscape('a,b')).toBe('"a,b"');
+    expect(csvEscape('say "hi"')).toBe('"say ""hi"""');
+    expect(csvEscape(null)).toBe('');
+    expect(csvEscape(42)).toBe('42');
   });
 
   it('neutralises formulas at the start and after a semicolon or TAB', () => {
-    expect(csvCell('=HYPERLINK("x")')).toBe('"\'=HYPERLINK(""x"")"');
-    expect(csvCell('-North')).toBe("'-North");
-    expect(csvCell('x; =1')).toBe('"x; \'=1"');
+    expect(csvEscape('=HYPERLINK("x")')).toBe('"\'=HYPERLINK(""x"")"');
+    expect(csvEscape('-North')).toBe("'-North");
+    expect(csvEscape('x; =1')).toBe('"x; \'=1"');
   });
 
   it('builds CRLF rows with a header', () => {
     expect(buildCsvText(['a', 'b'], [[1, 'x']])).toBe('a,b\r\n1,x\r\n');
   });
 
+  it('writes the cells as the server exports do', () => {
+    expect(buildCsvText(['a'], [['=1'], ["'=1"]])).toBe("a\r\n'=1\r\n''=1\r\n");
+  });
+
   it('writes an object as quoted JSON and leaves numbers and booleans alone', () => {
-    expect(csvCell({ a: 1 })).toBe('"{""a"":1}"');
-    expect(csvCell(['=x'])).toBe('"[""=x""]"');
-    expect(csvCell(-5)).toBe('-5');
-    expect(csvCell(true)).toBe('true');
+    expect(csvEscape({ a: 1 })).toBe('"{""a"":1}"');
+    expect(csvEscape(['=x'])).toBe('"[""=x""]"');
+    expect(csvEscape(-5)).toBe('-5');
+    expect(csvEscape(true)).toBe('true');
   });
 
   it('saves the text as a CSV file under its name', () => {

@@ -6,10 +6,12 @@
  * firmware, heartbeat) and the latest connection events at the site. Only
  * the site's own stations are read, so a pack never holds another site's
  * data, and never a conformance test station. Every column is listed by name.
+ * A station pack takes only the counts of the site's other stations from here.
  */
 
 import {
   client,
+  countedStationSql,
   operatorStationSql,
   stationAvailabilitySql,
   stationStatusReasonSql,
@@ -98,6 +100,45 @@ export function buildSiteEvidence(rows: SiteEvidenceRows, subjectId: string): Ev
     },
     items,
     untrusted,
+  };
+}
+
+/** The other stations of a station's site, as counts only: no name or id reaches a station pack. */
+export interface OtherStationsAtSite {
+  total: number;
+  online: number;
+  offline: number;
+  /** Offline ones that lost their connection within five minutes of this station; 0 while it is online. */
+  offlineWithinFiveMinutesOfThis: number;
+}
+
+/**
+ * Counts the other stations of the site of `stationId` that are in service (`countedStationSql`: never
+ * a blocked station or one that waits for approval). A station that never connected counts nowhere,
+ * so it cannot look like an outage. All 0: this station is the only one there.
+ */
+export async function countOtherStationsAtSite(stationId: string): Promise<OtherStationsAtSite> {
+  const [row] = await client<
+    { total: number; online: number; offline: number; offline_together: number }[]
+  >`
+    SELECT count(*)::int AS total,
+      count(*) FILTER (WHERE cs.is_online)::int AS online,
+      count(*) FILTER (WHERE NOT cs.is_online)::int AS offline,
+      count(*) FILTER (
+        WHERE NOT cs.is_online AND NOT me.is_online
+          AND cs.disconnected_at BETWEEN me.disconnected_at - interval '5 minutes'
+            AND me.disconnected_at + interval '5 minutes'
+      )::int AS offline_together
+    FROM charging_stations me
+    JOIN charging_stations cs ON cs.site_id = me.site_id AND cs.id <> me.id
+    WHERE me.id = ${stationId} AND ${client.unsafe(countedStationSql('cs'))}
+      AND (cs.is_online OR cs.last_heartbeat IS NOT NULL OR cs.disconnected_at IS NOT NULL)
+  `;
+  return {
+    total: row?.total ?? 0,
+    online: row?.online ?? 0,
+    offline: row?.offline ?? 0,
+    offlineWithinFiveMinutesOfThis: row?.offline_together ?? 0,
   };
 }
 

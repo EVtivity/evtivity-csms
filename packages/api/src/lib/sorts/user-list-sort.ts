@@ -22,5 +22,8 @@ export const userListSort = defineListSort(
   {
     tieBreaker: users.id,
     defaultOrder: [desc(users.createdAt), desc(users.id)],
+    worded: ['role', 'status'],
+    // By id: the name of a role may hold a comma.
+    shownAs: { role: users.roleId },
   },
 );

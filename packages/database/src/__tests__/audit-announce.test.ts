@@ -15,7 +15,7 @@ const { poolDb, insertValues, announceCsmsEvent } = vi.hoisted(() => {
 vi.mock('../config.js', () => ({ db: poolDb }));
 vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
 
-const { writeAudit } = await import('../lib/audit.js');
+const { insertAudits, writeAudit } = await import('../lib/audit.js');
 
 const table = { table: { _: 'siteAuditLog' } as never, idColumn: 'site_id' };
 const args = {
@@ -39,6 +39,14 @@ describe('writeAudit refresh notice', () => {
     await writeAudit(table, args, tx as never);
     // In a transaction the client's begin holds it until the commit (after-commit.test.ts).
     expect(announceCsmsEvent.mock.calls).toEqual([NOTICE, NOTICE]);
+  });
+
+  it('announces once for several rows of one statement', async () => {
+    await insertAudits(poolDb as never, table, [args, args]);
+    expect(insertValues).toHaveBeenCalledTimes(1);
+    expect(announceCsmsEvent.mock.calls).toEqual([NOTICE]);
+    await insertAudits(poolDb as never, table, []);
+    expect(insertValues).toHaveBeenCalledTimes(1);
   });
 
   it('sends no notice when the insert fails', async () => {

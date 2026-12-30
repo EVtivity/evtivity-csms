@@ -27,6 +27,7 @@ import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { wholeNumberError } from '@/lib/field-checks';
 
 interface SimEvse {
   evseId: number;
@@ -47,6 +48,9 @@ const FAULT_CODE_LABELS = {
   HighTemperature: 'simulate.faultCodes.highTemp',
 } as const satisfies Record<FaultCode, string>;
 
+/** The highest EVSE number the EVSE dialogs take. */
+const EVSE_ID_MAX = 9999;
+
 interface ActionConfig {
   action: SimulateAction;
   label: string;
@@ -62,7 +66,14 @@ export function StationSimulate({
   ocppProtocol,
 }: StationSimulateProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [selectedEvse, setSelectedEvse] = useState<number>(evseIds[0] ?? 1);
+  const [evseIdText, setEvseIdText] = useState(String(evseIds[0] ?? 1));
+  const [evseIdRefused, setEvseIdRefused] = useState(false);
+  const selectedEvse = Number(evseIdText);
+  const evseIdError =
+    wholeNumberError(t, evseIdText, 1, EVSE_ID_MAX) ??
+    (evseIds.includes(selectedEvse)
+      ? undefined
+      : t('simulate.evseUnknown', { evseId: evseIdText }));
   const [idToken, setIdToken] = useState('');
   const [faultMode, setFaultMode] = useState<FaultMode>('end');
   const [faultCode, setFaultCode] = useState<FaultCode>('InternalError');
@@ -126,6 +137,10 @@ export function StationSimulate({
   }
 
   async function handleAction(config: ActionConfig): Promise<void> {
+    if (config.needsEvse && evseIdError != null) {
+      setEvseIdRefused(true);
+      return;
+    }
     if (config.action === 'plugIn' && car.invalid != null) {
       setCarLimitShown(true);
       return;
@@ -142,14 +157,19 @@ export function StationSimulate({
   return (
     <TabPanel title={t('simulate.tab')} bodyClassName="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-        <FormField id="sim-evse" label={t('simulate.evseId')}>
+        <FormField
+          id="sim-evse"
+          label={t('simulate.evseId')}
+          error={evseIdRefused ? evseIdError : undefined}
+        >
           <Input
             id="sim-evse"
             type="number"
             min={1}
-            value={selectedEvse}
+            value={evseIdText}
             onChange={(e) => {
-              setSelectedEvse(Number(e.target.value));
+              setEvseIdText(e.target.value);
+              setEvseIdRefused(false);
             }}
           />
         </FormField>
@@ -291,12 +311,10 @@ export function StationSimulate({
               onClick={() => {
                 void handleAction(config);
               }}
+              size="wrap"
               className="relative w-full min-w-0"
             >
-              {/* Two lines inside the 40 px button when a label is wider than a phone column. */}
-              <ButtonPendingLabel pending={isLoading}>
-                <span className="whitespace-normal text-center leading-tight">{config.label}</span>
-              </ButtonPendingLabel>
+              <ButtonPendingLabel pending={isLoading}>{config.label}</ButtonPendingLabel>
             </Button>
           );
           if (isInvalidForState && invalidReason != null) {

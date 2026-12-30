@@ -1,14 +1,15 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createContext, useContext } from 'react';
+import { createContext, Fragment, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorState, LoadingState } from '@/components/ui/content-state';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
-import { formatNumberUpTo } from '@/lib/formatting';
+import { HelpTip } from '@/components/ui/help-tip';
+import { Tooltip } from '@/components/ui/tooltip';
+import { formatPercentChange } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 
 /**
@@ -18,6 +19,35 @@ import { cn } from '@/lib/utils';
  */
 export const STAT_VALUE_CLASS =
   'text-base @min-[6.5rem]:text-lg @min-[9rem]:text-2xl font-bold whitespace-nowrap';
+
+/** The same for a long value ("831.257,31 US$"), which needs a wider card for each size. */
+const STAT_LONG_VALUE_CLASS =
+  'text-sm @min-[8.5rem]:text-base @min-[9.5rem]:text-lg @min-[12.5rem]:text-2xl font-bold whitespace-nowrap';
+
+/** From this many characters on a value is long. */
+const LONG_VALUE_CHARS = 13;
+
+/**
+ * A label breaks after a slash ("Revenue/" "Session"), which a browser does not do by itself: in a
+ * narrow tile it broke inside the word. One element, since the title lays out its children in a row.
+ */
+function breakableLabel(label: React.ReactNode): React.ReactNode {
+  if (typeof label !== 'string' || !label.includes('/')) return label;
+  return (
+    <span className="min-w-0">
+      {label.split('/').map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && (
+            <>
+              /<wbr />
+            </>
+          )}
+          {part}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 /**
  * True inside a row of stat tiles (the Dashboard `StatGrid`): each tile then spans
@@ -86,6 +116,12 @@ interface StatTileProps {
    * name says where the tile leads. Never shown.
    */
   linkLabel?: string | undefined;
+  /**
+   * The stat filters the list beside it: the whole tile is one toggle button, pressed while
+   * `selected`. Not together with `linkTo`.
+   */
+  onSelect?: (() => void) | undefined;
+  selected?: boolean | undefined;
   className?: string | undefined;
   testId?: string | undefined;
 }
@@ -100,12 +136,15 @@ function DeltaArrow({ value, range, positiveIsGood = true }: StatTileDelta): Rea
     value === 0
       ? t('dashboard.deltaNoChange', { range })
       : t('dashboard.deltaChange', {
-          value: `${isPositive ? '+' : ''}${formatNumberUpTo(value, 1)}`,
+          value: formatPercentChange(value, 1),
           range,
         });
   const Icon = isPositive ? ArrowUp : isNegative ? ArrowDown : ArrowRight;
   return (
-    <InfoTooltip content={<div className="whitespace-nowrap">{text}</div>} showOnMobile>
+    <Tooltip
+      content={<div className="whitespace-nowrap">{text}</div>}
+      triggerClassName="cursor-help"
+    >
       <span
         className={cn(
           // Above a linked tile's link layer, so its tooltip still opens.
@@ -116,7 +155,7 @@ function DeltaArrow({ value, range, positiveIsGood = true }: StatTileDelta): Rea
       >
         <Icon className="h-4 w-4" />
       </span>
-    </InfoTooltip>
+    </Tooltip>
   );
 }
 
@@ -124,7 +163,8 @@ function DeltaArrow({ value, range, positiveIsGood = true }: StatTileDelta): Rea
  * A stat tile: a muted label over a bold
  * value, always in the shared `Card` with the `stat` header. With `linkTo` the whole
  * tile is one link: the label is the link and its `after:` layer covers the card, so
- * the info and delta tooltips and a Retry button sit above it (`relative z-10`).
+ * the info and delta tooltips and a Retry button sit above it (`relative z-10`). With
+ * `onSelect` the label is a toggle button with the same layer.
  */
 export function StatTile({
   label,
@@ -138,11 +178,18 @@ export function StatTile({
   children,
   linkTo,
   linkLabel,
+  onSelect,
+  selected = false,
   className,
   testId,
 }: StatTileProps): React.JSX.Element {
   const inRow = useContext(StatTileRowContext);
   const linked = linkTo != null;
+  const name = breakableLabel(label);
+  const valueClass =
+    typeof value === 'string' && value.length >= LONG_VALUE_CHARS
+      ? STAT_LONG_VALUE_CLASS
+      : STAT_VALUE_CLASS;
   const arrow = linked ? (
     <ArrowUpRight
       aria-hidden="true"
@@ -156,6 +203,9 @@ export function StatTile({
         inRow ? STAT_TILE_ROW_CLASS : 'flex flex-col',
         linked &&
           'group relative transition-colors hover:bg-accent has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring',
+        onSelect != null &&
+          'relative transition-colors hover:bg-accent has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-ring',
+        selected && 'border-primary ring-1 ring-primary',
         className,
       )}
       data-testid={testId}
@@ -167,15 +217,27 @@ export function StatTile({
               to={linkTo}
               className="focus-visible:outline-hidden after:absolute after:inset-0 after:rounded-lg"
             >
-              {label}
+              {name}
               {linkLabel != null && <span className="sr-only">{`, ${linkLabel}`}</span>}
             </Link>
+          ) : onSelect != null ? (
+            <button
+              type="button"
+              aria-pressed={selected}
+              onClick={onSelect}
+              className="cursor-pointer text-left focus-visible:outline-hidden after:absolute after:inset-0 after:rounded-lg"
+            >
+              {name}
+            </button>
           ) : (
-            label
+            name
           )}
           {info != null && (
             <span className="relative z-10 inline-flex">
-              <InfoTooltip content={<div className="max-w-56">{info}</div>} />
+              <HelpTip
+                content={<div className="max-w-56">{info}</div>}
+                label={typeof info === 'string' ? info : undefined}
+              />
             </span>
           )}
         </CardTitle>
@@ -196,10 +258,10 @@ export function StatTile({
             <ErrorState onRetry={state.onRetry} />
           </div>
         ) : delta == null ? (
-          <p className={cn(STAT_VALUE_CLASS, TONE[tone])}>{value}</p>
+          <p className={cn(valueClass, TONE[tone])}>{value}</p>
         ) : (
           // The arrow wraps below the value when the card is too narrow.
-          <div className={cn(STAT_VALUE_CLASS, 'flex flex-wrap items-center gap-x-2')}>
+          <div className={cn(valueClass, 'flex flex-wrap items-center gap-x-2')}>
             <span className={TONE[tone]}>{value}</span>
             <DeltaArrow {...delta} />
           </div>

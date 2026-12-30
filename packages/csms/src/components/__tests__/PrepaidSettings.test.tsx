@@ -5,12 +5,16 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
+const { getMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/api', () => ({ api: { put: putMock } }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { get: getMock, put: putMock },
+}));
 vi.mock('@/hooks/use-company-currency', () => ({
   useCompanyCurrency: () => ({ currency: 'EUR', isError: false, refetch: vi.fn() }),
 }));
@@ -18,19 +22,27 @@ vi.mock('@/hooks/use-company-currency', () => ({
 import { PrepaidSettings } from '../settings/PrepaidSettings';
 
 // The viewer holds the write permissions of the controls under test, at every site.
+const access = vi.hoisted(() => ({ allSites: true }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const granted = new Set<string>(['settings.system:write']);
   const mocked = {
     useHasPermission: (perm: string) => granted.has(perm),
-    useHasAllSiteAccess: () => true,
+    useHasAllSiteAccess: () => access.allSites,
     useHasCompanyWidePermission: (perm: string) => granted.has(perm),
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
-function renderSettings(settings: Record<string, unknown> | undefined, readOnly = false): void {
+function renderSettings(
+  settings: Record<string, unknown> | undefined,
+  readOnly = false,
+  meanwhile?: Record<string, unknown>,
+): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The page loaded these settings, and nobody changed them meanwhile unless a test says so.
+  queryClient.setQueryData(['settings'], settings);
+  getMock.mockResolvedValue(meanwhile ?? settings);
   render(
     <QueryClientProvider client={queryClient}>
       <PrepaidSettings settings={settings} readOnly={readOnly} />
@@ -101,18 +113,40 @@ describe('PrepaidSettings', () => {
     });
   });
 
-  it('shows an error when the save fails', async () => {
+  it('shows the reason when the save fails', async () => {
     putMock.mockRejectedValue(new Error('403'));
     renderSettings({ 'prepaid.lowCreditThresholdCents': 500 });
+    fireEvent.change(thresholdInput(), { target: { value: '7.00' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
-    expect(await screen.findByText('settings.prepaidSettingsSaveFailed')).toBeTruthy();
+    expect(await screen.findByText('settings.prepaidSettingsSaveFailed 403')).toBeTruthy();
+  });
+
+  it('says once that another person changed the threshold before it replaces it', async () => {
+    putMock.mockResolvedValue({});
+    const key = 'prepaid.lowCreditThresholdCents';
+    renderSettings({ [key]: 500 }, false, { [key]: 900 });
+    fireEvent.change(thresholdInput(), { target: { value: '7.00' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(
+      await screen.findByText('settings.prepaidSettingsSaveFailed settings.changedByOther'),
+    ).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith(`/v1/settings/${key}`, { value: 700 });
+    });
   });
 
   it('shows the settings read-only without a save button for a site-restricted user', () => {
     renderSettings({}, true);
     expect(thresholdInput().disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+    expect(screen.getByText('settings.systemSettingsReadOnly')).toBeTruthy();
+    cleanup();
+    access.allSites = false;
+    renderSettings({}, true);
     expect(screen.getByText('settings.companyWideSettingsReadOnly')).toBeTruthy();
+    access.allSites = true;
     expect(putMock).not.toHaveBeenCalled();
   });
 });

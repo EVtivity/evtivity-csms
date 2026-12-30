@@ -53,6 +53,7 @@ import {
   OCPP_COMMAND_EXTRA_PERMISSION,
   STATIONS_WRITE_ONLY_COMMANDS,
   ocppCommandExtraPermission,
+  ocppCommandPayloadPermission,
   ocppCommandRoutePermissions,
 } from '@evtivity/lib/ocpp-command-permissions';
 import { setMockPermissions } from './helpers/rbac-permission-mock.js';
@@ -194,7 +195,11 @@ describe('OCPP command permissions', () => {
 
   it('lets every command through with stations:write and its feature permission', async () => {
     for (const url of commandUrls) {
-      setMockPermissions(ocppCommandRoutePermissions(action(url)));
+      const ofPayload = ocppCommandPayloadPermission(action(url), {});
+      setMockPermissions([
+        ...ocppCommandRoutePermissions(action(url)),
+        ...(ofPayload == null ? [] : [ofPayload]),
+      ]);
       const res = await send(url);
       expect(res.statusCode, url).not.toBe(403);
     }
@@ -224,6 +229,25 @@ describe('OCPP command permissions', () => {
     setMockPermissions(['stations:write', 'settings.stationConfig:write', 'certificates:write']);
     const allowed = await send('/ocpp/commands/v16/DataTransfer', pnc);
     expect(allowed.statusCode).not.toBe(403);
+  });
+
+  it('sends a sign-in certificate only with settings.stationConfig:write', async () => {
+    const signed = { certificateChain: 'PEM' };
+    const stationType = { ...signed, certificateType: 'ChargingStationCertificate' };
+    setMockPermissions(['stations:write', 'certificates:write']);
+    for (const [url, body] of [
+      ['/ocpp/commands/v21/CertificateSigned', signed],
+      ['/ocpp/commands/v21/CertificateSigned', stationType],
+      ['/ocpp/commands/v16/CertificateSigned', signed],
+    ] as const) {
+      expect((await send(url, body)).statusCode, url).toBe(403);
+    }
+    const v2g = { ...signed, certificateType: 'V2GCertificate' };
+    expect((await send('/ocpp/commands/v21/CertificateSigned', v2g)).statusCode).not.toBe(403);
+
+    setMockPermissions(['stations:write', 'certificates:write', 'settings.stationConfig:write']);
+    const sent = await send('/ocpp/commands/v21/CertificateSigned', stationType);
+    expect(sent.statusCode).not.toBe(403);
   });
 
   it('refuses a certificate signing trigger without certificates:write', async () => {

@@ -21,6 +21,7 @@ import {
   recordDepotSystemAuthFailure,
   recordDepotSystemBoot,
   recordDepotSystemConnected,
+  recordDepotSystemConnection,
   recordDepotSystemMessage,
   type DepotSystem,
 } from '@evtivity/database';
@@ -28,6 +29,7 @@ import type { PubSubClient, ServiceLogger, Subscription } from '@evtivity/lib';
 import { clientAddressKey } from '@evtivity/lib/ip-address';
 import { lastForwardedProto } from '@evtivity/lib/trust-proxy';
 import {
+  VDV463_CONNECTION_SEEN_MS,
   VDV463_CLOSE_DISABLED,
   VDV463_CLOSE_NO_PROTOCOL,
   VDV463_CLOSE_REPLACED,
@@ -211,6 +213,8 @@ export function attachVdv463Server(server: Server, deps: Vdv463ServerDeps): Vdv4
     applyRequests: deps.applyRequests,
     recordBoot: recordDepotSystemBoot,
     recordMessage: recordDepotSystemMessage,
+    recordConnection: (systemId, connectionId, event) =>
+      recordDepotSystemConnection(systemId, connectionId, event, VDV463_CONNECTION_SEEN_MS),
     recheck: async (systemId) => {
       if (!(await isVdv463Enabled())) return null;
       const row = await getDepotSystem(systemId);
@@ -457,7 +461,9 @@ export function attachVdv463Server(server: Server, deps: Vdv463ServerDeps): Vdv4
     connections: () => live,
     close: async () => {
       server.off('upgrade', listener);
-      for (const c of [...live.values()]) c.close(1001, 'Server shutting down');
+      const open = [...live.values()];
+      for (const c of open) c.close(1001, 'Server shutting down');
+      await Promise.all(open.map((c) => c.stateStored));
       live.clear();
       depotSystemConnections.set(0);
       wss.close();

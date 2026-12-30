@@ -17,7 +17,7 @@ vi.mock('../lib/support-case-scope.js', async () => {
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 
-import { resolveAuditEntityNames } from '../lib/audit-entity-names.js';
+import { resolveAuditEntityNames, resolveAuditValueNames } from '../lib/audit-entity-names.js';
 
 function row(
   entityType: string,
@@ -65,6 +65,19 @@ describe('resolveAuditEntityNames', () => {
     expect(query.params).toEqual(['ldc_abc123def456']);
   });
 
+  it.each([
+    ['Created', { after: { stationId: 'CS-GONE' } }],
+    ['Deleted', { before: { stationId: 'CS-GONE' } }],
+  ])('names a deleted station from its own entry (%s), and no other record', async (_a, extra) => {
+    execute.mockResolvedValue([]);
+    const rows = [
+      row('station', null, { ...extra, entityIdSnapshot: 'sta_gone' }),
+      row('pricing_assignment', null, { ...extra, entityIdSnapshot: '7' }),
+    ];
+    await resolveAuditEntityNames(rows, null);
+    expect(rows.map((r) => r.entityName)).toEqual(['CS-GONE', null]);
+  });
+
   it('names a maintenance window by its site and its planned times on the clock of the site', async () => {
     execute.mockResolvedValue([
       { id: 'mnt_1', name: 'Depot, 2026-12-01 10:00 - 2026-12-01 12:00' },
@@ -90,6 +103,19 @@ describe('resolveAuditEntityNames', () => {
     ];
     await resolveAuditEntityNames(rows, null);
     expect(rows.map((r) => r.entityName)).toEqual(['Night Buses', 'smtp.host', null]);
+  });
+
+  it('names a report by itself, not by the schedule it came from', async () => {
+    execute.mockResolvedValue([{ id: '70', name: 'Weekly Energy' }]);
+    const rows = [
+      row('report_schedule', '70', {
+        entityIdSnapshot: 'report:12',
+        after: { name: 'Energy March' },
+      }),
+      row('report_schedule', '70'),
+    ];
+    await resolveAuditEntityNames(rows, null);
+    expect(rows.map((r) => r.entityName)).toEqual(['Energy March', 'Weekly Energy']);
   });
 
   it('leaves the name null when a lookup fails', async () => {
@@ -159,5 +185,50 @@ describe('resolveAuditEntityNames', () => {
       expect(queryOf(0).sql).not.toContain('site_id IN');
       expect(rows[0]?.entityName).toBe('Site B Reader');
     });
+  });
+});
+
+describe('resolveAuditValueNames', () => {
+  const EVSE = 'evs_000000000001';
+  const DRIVER = 'drv_000000000001';
+  const CARD = 'dtk_000000000001';
+  const edit = () =>
+    row('reservation', 'rsv_1', {
+      before: { evseId: null, driverId: DRIVER, status: 'active' },
+      after: { evseId: EVSE, driverId: DRIVER, tokenId: CARD, status: 'active' },
+    }) as ReturnType<typeof row> & { valueNames?: Record<string, string> };
+
+  it('names the records of before and after, one query per type', async () => {
+    execute.mockImplementation((query: SQL) => {
+      const text = new PgDialect().sqlToQuery(query).sql;
+      if (text.includes('FROM evses')) return Promise.resolve([{ id: EVSE, name: '2' }]);
+      if (text.includes('FROM drivers')) return Promise.resolve([{ id: DRIVER, name: 'Ada Lane' }]);
+      return Promise.resolve([{ id: CARD, name: 'TAG-1' }]);
+    });
+    const rows = [edit()];
+    await resolveAuditValueNames(rows, null, (types) => Promise.resolve(types));
+    expect(rows[0]?.valueNames).toEqual({ [EVSE]: '2', [DRIVER]: 'Ada Lane', [CARD]: 'TAG-1' });
+    expect(execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('names no record the caller may not read, and none outside its sites', async () => {
+    execute.mockResolvedValue([{ id: EVSE, name: '2' }]);
+    const asked = vi.fn((types: string[]) => Promise.resolve(types.filter((t) => t === 'station')));
+    const rows = [edit()];
+    await resolveAuditValueNames(rows, ['sit_1'], asked);
+    // An EVSE is read with the right to its station.
+    expect([...(asked.mock.calls[0]?.[0] ?? [])].sort()).toEqual(['driver', 'station', 'token']);
+    expect(rows[0]?.valueNames).toEqual({ [EVSE]: '2' });
+    expect(execute).toHaveBeenCalledTimes(1);
+    const query = new PgDialect().sqlToQuery(execute.mock.calls[0]?.[0] as SQL);
+    expect(query.sql).toContain('charging_stations.site_id IN');
+    expect(query.params).toEqual([EVSE, 'sit_1']);
+  });
+
+  it('asks nothing for a row without such an id', async () => {
+    await resolveAuditValueNames([row('site', 'sit_1', { after: { name: 'x' } })], null, () =>
+      Promise.reject(new Error('not asked')),
+    );
+    expect(execute).not.toHaveBeenCalled();
   });
 });

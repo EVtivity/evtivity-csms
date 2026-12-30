@@ -10,8 +10,9 @@
 // with at its start, never the terminal's current site.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { z } from 'zod';
-import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   chargingStations,
   db,
@@ -33,7 +34,12 @@ import {
   TERMINAL_TXN_STATES,
   type TerminalProviderId,
 } from '@evtivity/payment-terminals';
-import { isVoidable, voidTerminalTransaction } from '@evtivity/payments';
+import {
+  isVoidable,
+  terminalRelease,
+  VOIDABLE_TERMINAL_STATES,
+  voidTerminalTransaction,
+} from '@evtivity/payments';
 import {
   attachPaymentTerminalSim,
   auditPaymentTerminalAction,
@@ -65,6 +71,7 @@ import { siteInScope } from '../lib/site-scope.js';
 import { paymentContext, terminalRegistry } from '../lib/payments.js';
 import { config as apiConfig } from '../lib/config.js';
 import { deploymentPortalUrl } from '../lib/portal-url.js';
+import { mayChangeSims, refuseConfirmedSimChange } from '../lib/sim-change-permission.js';
 import type { JwtPayload } from '../plugins/auth.js';
 
 export const PAYMENT_TERMINAL_NOT_FOUND = {
@@ -135,6 +142,12 @@ const transactionItem = z
     cardBrand: z.string().nullable().describe('Card brand'),
     declineCode: z.string().nullable().describe("Processor's decline code"),
     failureReason: z.string().nullable().describe('Why the payment failed or was released'),
+    release: z
+      .enum(['released', 'nothing_to_release', 'not_confirmed'])
+      .nullable()
+      .describe(
+        'What became of the hold of a payment that ended without money. released: the provider confirmed that it is gone; nothing_to_release: no hold existed; not_confirmed: the provider did not confirm it. Null while the payment is open or paid',
+      ),
     siteId: z.string().nullable().describe('Site of the station at the start'),
     stationId: z.string().nullable().describe('Station at the start'),
     evseNumber: z.number().nullable().describe('OCPP EVSE ID the start went to; 0: station-wide'),
@@ -147,14 +160,26 @@ const transactionItem = z
   })
   .loose();
 
+const transactionsQuery = paginationQuery.omit({ search: true }).extend({
+  open: z
+    .enum(['true'])
+    .optional()
+    .describe('Only the payments that can still be voided (requested, presenting or authorized)'),
+  transactionId: prefixedId('ptx').optional().describe('Only this payment of the terminal'),
+});
+
 const listQuery = paginationQuery.extend({
   siteId: z.string().optional().describe('Only terminals of this site'),
   stationId: z.string().optional().describe('Only terminals paired to this station (internal ID)'),
+  paired: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe('Only terminals paired to a station (true) or to none (false)'),
   status: z.enum(['active', 'inactive']).optional().describe('Operator status'),
   online: z.enum(['true', 'false']).optional().describe('Last known device status'),
 });
 
-/** The list query: the filters plus the sort; the export takes the filters only. */
+/** The query of the list and of its export: the filters plus the sort. */
 const listSortedQuery = listQuery.extend(paymentTerminalListSort.query);
 
 export const PAYMENT_TERMINAL_EXPORT_COLUMNS = [
@@ -178,6 +203,13 @@ function listWhere(query: z.infer<typeof listQuery>, siteIds: string[] | null): 
   const conditions: SQL[] = [siteScope(siteIds)];
   if (query.siteId != null) conditions.push(eq(paymentTerminals.siteId, query.siteId));
   if (query.stationId != null) conditions.push(eq(paymentTerminals.stationId, query.stationId));
+  if (query.paired != null) {
+    conditions.push(
+      query.paired === 'true'
+        ? isNotNull(paymentTerminals.stationId)
+        : isNull(paymentTerminals.stationId),
+    );
+  }
   if (query.status != null) conditions.push(eq(paymentTerminals.status, query.status));
   if (query.online != null) conditions.push(eq(paymentTerminals.online, query.online === 'true'));
   if (query.search != null && query.search.trim() !== '') {
@@ -250,7 +282,7 @@ const paymentBody = z.object({
     .max(TERMINAL_AMOUNT_MAX_CENTS)
     .optional()
     .describe('Hold in cents (1 to 1,000,000); default the site hold amount'),
-  receiptEmail: z.email().max(255).optional().describe('Where the receipt goes'),
+  receiptEmail: z.email().max(EMAIL_ADDRESS_MAX).optional().describe('Where the receipt goes'),
 });
 
 const simBody = z.object({
@@ -260,6 +292,15 @@ const simBody = z.object({
 function terminalActor(request: FastifyRequest): TerminalActor {
   const { userId } = request.user as JwtPayload;
   return { audit: getAuditActor(request), userId };
+}
+
+/** The context of a change that can take the SIM out of the terminal. */
+async function simChangeCtx(request: FastifyRequest) {
+  return {
+    actor: terminalActor(request),
+    log: request.log,
+    canChangeSims: await mayChangeSims(request),
+  };
 }
 
 /** The terminal, or a 404 sent for one the caller may not see. */
@@ -278,13 +319,13 @@ async function visibleTerminal(
   return terminal;
 }
 
-/** The station and EVSE of a pairing, checked against the caller's sites (404 like a missing one). */
-async function checkPairingAccess(
+/** The station of a pairing, it and the EVSE checked against the caller's sites (404 and null like a missing one). */
+async function pairingStation(
   request: FastifyRequest,
   reply: FastifyReply,
   stationId: string,
   evseId: string | null,
-): Promise<boolean> {
+): Promise<{ siteId: string | null } | null> {
   const { userId } = request.user as JwtPayload;
   const siteIds = await getUserSiteIds(userId);
   const [station] = await db
@@ -293,7 +334,7 @@ async function checkPairingAccess(
     .where(eq(chargingStations.id, stationId));
   if (station == null || !siteInScope(siteIds, station.siteId)) {
     await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
-    return false;
+    return null;
   }
   if (evseId != null) {
     const [evse] = await db
@@ -302,10 +343,10 @@ async function checkPairingAccess(
       .where(and(eq(evses.id, evseId), eq(evses.stationId, stationId)));
     if (evse == null) {
       await reply.status(404).send({ error: 'EVSE not found', code: 'EVSE_NOT_FOUND' });
-      return false;
+      return null;
     }
   }
-  return true;
+  return station;
 }
 
 function iso(value: Date | null): string | null {
@@ -399,6 +440,7 @@ function transactionView(
     cardBrand: t.cardBrand,
     declineCode: t.declineCode,
     failureReason: t.failureReason,
+    release: terminalRelease(t),
     siteId: t.siteId,
     stationId: t.stationId,
     evseNumber: t.evseNumber,
@@ -526,20 +568,20 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         tags: ['Payment Terminals'],
         summary: 'Export payment terminals as CSV',
         description:
-          'Exports every payment terminal matching the list filters (search, siteId, stationId, status, online) that the caller sees, newest first; page and limit are ignored. Columns: id, name, provider, providerDeviceId, model, serialNumber, mode, status, online, site, station (OCPP identity), connector (OCPP EVSE ID; empty: station-wide), lastSeenAt. Holds no credentials and no card data.',
+          'Exports every payment terminal matching the list filters (search, siteId, stationId, status, online) that the caller sees, in the order of sort and order as in the list (default: newest first); page and limit are ignored. Columns: id, name, provider, providerDeviceId, model, serialNumber, mode, status, online, site, station (OCPP identity), connector (OCPP EVSE ID; empty: station-wide), lastSeenAt. Holds no credentials and no card data.',
         operationId: 'exportPaymentTerminals',
         security: [{ bearerAuth: [] }],
-        querystring: zodSchema(listQuery),
+        querystring: zodSchema(listSortedQuery),
       },
     },
     async (request, reply) => {
       const { userId } = request.user as JwtPayload;
-      const query = request.query as z.infer<typeof listQuery>;
+      const query = request.query as z.infer<typeof listSortedQuery>;
       const rows = await db
         .select()
         .from(paymentTerminals)
         .where(listWhere(query, await getUserSiteIds(userId)))
-        .orderBy(desc(paymentTerminals.createdAt), desc(paymentTerminals.id));
+        .orderBy(...paymentTerminalListSort.orderBy(query));
       const views = await terminalViews(rows);
       const csv = buildCsv(
         PAYMENT_TERMINAL_EXPORT_COLUMNS,
@@ -707,7 +749,8 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
             .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
           return;
         }
-        if (!(await checkPairingAccess(request, reply, pairing.stationId, pairing.evseId))) return;
+        if ((await pairingStation(request, reply, pairing.stationId, pairing.evseId)) == null)
+          return;
       } else if (body.siteId != null) {
         const [site] = await db
           .select({ id: sites.id })
@@ -751,7 +794,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
           });
         case 'evse_taken':
           return reply.status(409).send({
-            error: 'Another active payment terminal is paired to this connector',
+            error: 'Another active payment terminal is paired to this port',
             code: 'PAYMENT_TERMINAL_EVSE_TAKEN',
           });
         case 'station_not_found':
@@ -795,7 +838,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         tags: ['Payment Terminals'],
         summary: 'Edit a payment terminal',
         description:
-          "Edits the label, vendor, model and serial number. The site of an unpaired terminal changes only with access to every site; a paired terminal follows its station's site (409 PAYMENT_TERMINAL_NOT_PAIRED is not used here: a site change of a paired terminal answers 400).",
+          "Edits the label, vendor, model and serial number. The site of an unpaired terminal changes only with access to every site; a paired terminal follows its station's site (409 PAYMENT_TERMINAL_NOT_PAIRED is not used here: a site change of a paired terminal answers 400). A site change takes the terminal's SIM out: a confirmed one needs sims:write too.",
         operationId: 'updatePaymentTerminal',
         security: [{ bearerAuth: [] }],
         params: zodSchema(terminalIdParams),
@@ -803,6 +846,9 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(terminalItem),
           400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          403: errorWith('A site change of a terminal with a confirmed SIM needs sims:write', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
           404: errorWith('Not found', [
             ERROR_CODES.PAYMENT_TERMINAL_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
@@ -831,6 +877,13 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
             return;
           }
         }
+        // The site change takes the SIM out. A paired terminal keeps its site (400 below).
+        if (
+          terminal.stationId == null &&
+          (await refuseConfirmedSimChange(request, reply, { paymentTerminalId: id }, null))
+        ) {
+          return;
+        }
       }
       const result = await updatePaymentTerminal(
         id,
@@ -841,7 +894,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
           ...(body.serialNumber !== undefined ? { serialNumber: body.serialNumber } : {}),
           ...(body.siteId !== undefined ? { siteId: body.siteId } : {}),
         },
-        { actor: terminalActor(request), log: request.log },
+        await simChangeCtx(request),
       );
       if (result.kind === 'not_found') return reply.status(404).send(PAYMENT_TERMINAL_NOT_FOUND);
       if (result.kind === 'paired_site_change') {
@@ -863,12 +916,15 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         tags: ['Payment Terminals'],
         summary: 'Delete a payment terminal',
         description:
-          'Deletes a terminal that never took a payment. A terminal with payments is kept for the payment history: deactivate it instead (409 PAYMENT_TERMINAL_HAS_TRANSACTIONS).',
+          'Deletes a terminal that never took a payment. A terminal with payments is kept for the payment history: deactivate it instead (409 PAYMENT_TERMINAL_HAS_TRANSACTIONS). A terminal with a confirmed SIM needs sims:write too.',
         operationId: 'deletePaymentTerminal',
         security: [{ bearerAuth: [] }],
         params: zodSchema(terminalIdParams),
         response: {
           200: successResponse,
+          403: errorWith('Deleting a terminal with a confirmed SIM needs sims:write', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
           404: errorWith('Not found', [ERROR_CODES.PAYMENT_TERMINAL_NOT_FOUND]),
           409: errorWith('Conflict', [ERROR_CODES.PAYMENT_TERMINAL_HAS_TRANSACTIONS]),
         },
@@ -877,10 +933,8 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as { id: string };
       if ((await visibleTerminal(request, reply, id)) == null) return;
-      const result = await deletePaymentTerminal(id, {
-        actor: terminalActor(request),
-        log: request.log,
-      });
+      if (await refuseConfirmedSimChange(request, reply, { paymentTerminalId: id }, null)) return;
+      const result = await deletePaymentTerminal(id, await simChangeCtx(request));
       if (result.kind === 'not_found') return reply.status(404).send(PAYMENT_TERMINAL_NOT_FOUND);
       if (result.kind === 'has_transactions') {
         return reply.status(409).send({
@@ -900,13 +954,17 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         tags: ['Payment Terminals'],
         summary: 'Pair a payment terminal to a station',
         description:
-          "Pairs the terminal to a station and one connector, or to the whole station (evseId null: the driver picks the connector on the terminal screen, or plugs in at any connector with a VP7200). The terminal takes the station's site. Needs access to the terminal's site and the station's site.",
+          "Pairs the terminal to a station and one connector, or to the whole station (evseId null: the driver picks the connector on the terminal screen, or plugs in at any connector with a VP7200). The terminal takes the station's site. Needs access to the terminal's site and the station's site. A station of another site takes the terminal's SIM out: a confirmed one needs sims:write too.",
         operationId: 'pairPaymentTerminal',
         security: [{ bearerAuth: [] }],
         params: zodSchema(terminalIdParams),
         body: zodSchema(pairBody),
         response: {
           200: itemResponse(terminalItem),
+          403: errorWith(
+            'Pairing a terminal with a confirmed SIM to another site needs sims:write',
+            [ERROR_CODES.INSUFFICIENT_PERMISSIONS],
+          ),
           404: errorWith('Not found', [
             ERROR_CODES.PAYMENT_TERMINAL_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
@@ -919,12 +977,21 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as { id: string };
       const body = request.body as z.infer<typeof pairBody>;
-      if ((await visibleTerminal(request, reply, id)) == null) return;
-      if (!(await checkPairingAccess(request, reply, body.stationId, body.evseId))) return;
+      const terminal = await visibleTerminal(request, reply, id);
+      if (terminal == null) return;
+      const station = await pairingStation(request, reply, body.stationId, body.evseId);
+      if (station == null) return;
+      // The terminal takes the station's site; another site takes its SIM out.
+      if (
+        station.siteId !== terminal.siteId &&
+        (await refuseConfirmedSimChange(request, reply, { paymentTerminalId: id }, null))
+      ) {
+        return;
+      }
       const result = await pairPaymentTerminal(
         id,
         { stationId: body.stationId, evseId: body.evseId },
-        { actor: terminalActor(request), log: request.log },
+        await simChangeCtx(request),
       );
       switch (result.kind) {
         case 'paired': {
@@ -935,7 +1002,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
           return reply.status(404).send(PAYMENT_TERMINAL_NOT_FOUND);
         case 'evse_taken':
           return reply.status(409).send({
-            error: 'Another active payment terminal is paired to this connector',
+            error: 'Another active payment terminal is paired to this port',
             code: 'PAYMENT_TERMINAL_EVSE_TAKEN',
           });
         case 'station_not_found':
@@ -1014,7 +1081,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
       if (result.kind === 'not_found') return reply.status(404).send(PAYMENT_TERMINAL_NOT_FOUND);
       if (result.kind === 'evse_taken') {
         return reply.status(409).send({
-          error: 'Another active payment terminal is paired to this connector',
+          error: 'Another active payment terminal is paired to this port',
           code: 'PAYMENT_TERMINAL_EVSE_TAKEN',
         });
       }
@@ -1037,7 +1104,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         operationId: 'listPaymentTerminalTransactions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(terminalIdParams),
-        querystring: zodSchema(paginationQuery.omit({ search: true })),
+        querystring: zodSchema(transactionsQuery),
         response: {
           200: paginatedResponse(transactionItem),
           404: errorWith('Not found', [ERROR_CODES.PAYMENT_TERMINAL_NOT_FOUND]),
@@ -1046,12 +1113,18 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id } = request.params as { id: string };
-      const query = request.query as { page: number; limit: number };
+      const query = request.query as z.infer<typeof transactionsQuery>;
       if ((await visibleTerminal(request, reply, id)) == null) return;
       const { userId } = request.user as JwtPayload;
       const siteIds = await getUserSiteIds(userId);
       const where = and(
         eq(paymentTerminalTransactions.paymentTerminalId, id),
+        query.open === 'true'
+          ? inArray(paymentTerminalTransactions.state, [...VOIDABLE_TERMINAL_STATES])
+          : undefined,
+        query.transactionId != null
+          ? eq(paymentTerminalTransactions.id, query.transactionId)
+          : undefined,
         siteIds == null
           ? undefined
           : siteIds.length === 0
@@ -1063,7 +1136,10 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
           .select()
           .from(paymentTerminalTransactions)
           .where(where)
-          .orderBy(desc(paymentTerminalTransactions.requestedAt))
+          .orderBy(
+            desc(paymentTerminalTransactions.requestedAt),
+            desc(paymentTerminalTransactions.id),
+          )
           .limit(query.limit)
           .offset((query.page - 1) * query.limit),
         db
@@ -1093,7 +1169,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         tags: ['Payment Terminals'],
         summary: 'Start a card payment on a terminal',
         description:
-          'Asks the terminal for a card (a test payment, or a driver at the terminal). The hold is the site hold amount unless amountCents is given. When the card is authorized the CSMS starts charging on the paired connector (or the station decides for a station-wide terminal). Limited to 5 a minute per user.',
+          'Asks the terminal for a card (a test payment, or a driver at the terminal). The hold is the site hold amount unless amountCents is given. When the card is authorized the CSMS starts charging on the paired connector (or the station decides for a station-wide terminal). Refused while an approved payment nobody has used waits for the same connector. Limited to 5 a minute per user.',
         operationId: 'startPaymentTerminalPayment',
         security: [{ bearerAuth: [] }],
         params: zodSchema(terminalIdParams),
@@ -1121,6 +1197,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
             ERROR_CODES.PAYMENT_TERMINAL_INACTIVE,
             ERROR_CODES.PAYMENT_TERMINAL_NOT_PAIRED,
             ERROR_CODES.PAYMENT_TERMINAL_BUSY,
+            ERROR_CODES.PAYMENT_TERMINAL_HOLD_UNUSED,
             ERROR_CODES.PAYMENT_TERMINAL_OFFLINE,
           ]),
           502: errorWith(
@@ -1176,6 +1253,12 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
             error: 'The payment terminal already has a payment in progress',
             code: 'PAYMENT_TERMINAL_BUSY',
           });
+        case 'hold_unused':
+          return reply.status(409).send({
+            error:
+              'An approved payment on this terminal has not been used yet. Void it, or wait until its hold is released',
+            code: 'PAYMENT_TERMINAL_HOLD_UNUSED',
+          });
         case 'hardware':
           return reply.status(400).send({
             error: 'The charging station drives this hardware mode terminal',
@@ -1224,7 +1307,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
         tags: ['Payment Terminals'],
         summary: 'Release a terminal hold',
         description:
-          'Voids a hold that is not captured (requested, presenting or authorized). A captured payment is refunded through POST /v1/payments/{id}/refund instead. Scoped by the site the payment was stamped with.',
+          'Voids a hold that is not captured (requested, presenting or authorized) and answers in release what the provider did: released, nothing_to_release or not_confirmed. A captured payment is refunded through POST /v1/payments/{id}/refund instead. Scoped by the site the payment was stamped with.',
         operationId: 'voidPaymentTerminalTransaction',
         security: [{ bearerAuth: [] }],
         params: zodSchema(transactionIdParams),
@@ -1246,22 +1329,27 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
       if (txn == null || !siteInScope(siteIds, txn.siteId)) {
         return reply.status(404).send(TERMINAL_TRANSACTION_NOT_FOUND);
       }
-      if (!isVoidable(txn)) {
-        return reply.status(409).send({
-          error: 'The terminal payment cannot do this in its current state',
-          code: 'TERMINAL_TRANSACTION_STATE',
-        });
-      }
+      const wrongState = {
+        error: 'The terminal payment cannot do this in its current state',
+        code: 'TERMINAL_TRANSACTION_STATE',
+      };
+      if (!isVoidable(txn)) return reply.status(409).send(wrongState);
       const result = await voidTerminalTransaction(
         id,
         'operator_void',
         paymentContext(request.log, getAuditActor(request)),
       );
       const after = result.transaction ?? txn;
-      await auditPaymentTerminalAction(txn.paymentTerminalId, 'payment_voided', after, {
-        actor: terminalActor(request),
-        log: request.log,
-      });
+      const release = terminalRelease(after);
+      // Settled between the read and the void: nothing was voided.
+      if (release == null) return reply.status(409).send(wrongState);
+      await auditPaymentTerminalAction(
+        txn.paymentTerminalId,
+        'payment_voided',
+        after,
+        { actor: terminalActor(request), log: request.log },
+        release,
+      );
       return transactionView(after);
     },
   );

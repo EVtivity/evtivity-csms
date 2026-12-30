@@ -153,7 +153,17 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'services/src/payment-terminal.service.ts',
   },
   'DELETE /pnc/ca-certificates/:id': { audited: 'certificate' },
-  'DELETE /pricing-groups/:id': { audited: ['tariff', 'pricing_group'] },
+  'DELETE /pricing-groups/:id': {
+    audited: [
+      'tariff',
+      'pricing_group',
+      'pricing_assignment',
+      'station',
+      'site',
+      'driver',
+      'fleet',
+    ],
+  },
   'DELETE /pricing-groups/:id/tariffs/:tariffId': { audited: 'tariff' },
   'DELETE /pricing-holidays/:id': { audited: 'holiday' },
   'DELETE /report-schedules/:id': { audited: 'report_schedule' },
@@ -170,7 +180,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'DELETE /sites/:id': { audited: 'site' },
   'DELETE /sites/:id/electricity-rates/:periodId': { audited: 'site' },
   'DELETE /sites/:id/payment-config': { audited: 'site' },
-  'DELETE /sites/:id/pricing-groups/:pricingGroupId': { audited: 'pricing_assignment' },
+  'DELETE /sites/:id/pricing-groups/:pricingGroupId': { audited: ['pricing_assignment', 'site'] },
   'DELETE /sites/:siteId/energy-assets/:assetId': {
     audited: 'site',
     service: 'database/src/lib/site-energy-assets.ts',
@@ -242,7 +252,9 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   },
   'DELETE /stations/:id/images/:imageId': { audited: 'station_image' },
   'DELETE /stations/:id/monitoring-rules/:ruleId': { audited: 'station' },
-  'DELETE /stations/:id/pricing-groups/:pricingGroupId': { audited: 'pricing_assignment' },
+  'DELETE /stations/:id/pricing-groups/:pricingGroupId': {
+    audited: ['pricing_assignment', 'station'],
+  },
   'DELETE /stations/:id/sim/attachment': {
     audited: ['sim', 'station'],
     service: 'services/src/sim-inventory.service.ts',
@@ -707,7 +719,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /notification-templates/preview': { allow: 'read-only preview' },
   'POST /notifications/test': { allow: 'test send, no stored state (notification log has it)' },
   'POST /ocpi/cdrs/credit': { audited: 'session' },
-  'POST /ocpi/cdrs/:id/reissue': { audited: 'session' },
+  'POST /ocpi/cdrs/:id/reissue': {
+    audited: 'session',
+    service: 'database/src/lib/ocpi-credit-cdr.ts',
+  },
   'POST /ocpi/cdrs/:id/push': {
     audited: 'session',
     service: 'api/src/services/ocpi-cdr-actions.service.ts',
@@ -755,6 +770,59 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'PUT /settings/local-controller-ca': {
     audited: 'setting',
     service: 'api/src/routes/local-controller-ca.ts',
+  },
+  'POST /stations/:id/certificate-install': { audited: 'station' },
+  'POST /stations/:id/certificate-install/cancel': { audited: 'station' },
+  'POST /stations/:id/certificate-install/check': {
+    allow: 'asks the station what it supports and stores its answer, no operator choice',
+  },
+  'POST /stations/:id/certificate/revoke': { audited: 'certificate' },
+  'POST /stations/:id/certificate/allow-expired': { audited: 'certificate' },
+  'POST /certificate-batches/preview': {
+    allow: 'counts what a batch would start, changes nothing',
+  },
+  'POST /certificate-batches': { audited: 'certificate' },
+  'POST /certificates/continue-without-lost': { audited: 'certificate' },
+  'POST /certificate-batches/:id/pause': {
+    audited: 'certificate',
+    service: 'api/src/routes/certificate-batches.ts',
+  },
+  'POST /certificate-batches/:id/resume': {
+    audited: 'certificate',
+    service: 'api/src/routes/certificate-batches.ts',
+  },
+  'POST /certificate-batches/:id/cancel': {
+    audited: 'certificate',
+    service: 'api/src/routes/certificate-batches.ts',
+  },
+  'POST /settings/charger-certificate-authority': {
+    audited: 'setting',
+    service: 'api/src/routes/charger-certificate-authority.ts',
+  },
+  'PUT /settings/charger-certificate-authority': {
+    audited: 'setting',
+    service: 'api/src/routes/charger-certificate-authority.ts',
+  },
+  'POST /settings/charger-certificate-authority/check': { allow: 'a check, stores nothing' },
+  'POST /settings/charger-certificate-authority/:id/stop-trusting': {
+    audited: 'setting',
+    service: 'services/src/charger-authority.ts',
+  },
+  'POST /settings/charger-server-roots': {
+    audited: 'setting',
+    service: 'api/src/routes/charger-server-roots.ts',
+  },
+  'POST /settings/charger-server-roots/:id/server-certificate': {
+    audited: 'setting',
+    service: 'api/src/routes/charger-server-roots.ts',
+  },
+  'POST /settings/charger-server-roots/:id/chargers/:stationId/check': {
+    audited: 'setting',
+    service: 'api/src/routes/charger-server-roots.ts',
+  },
+  'POST /settings/charger-server-roots/:id/remove': {
+    audited: 'setting',
+    service: 'api/src/routes/charger-server-roots.ts',
   },
   'POST /pnc/settings/local-ca/cpo-sub-ca': { audited: 'setting' },
   'POST /pnc/settings/test-provider': { allow: 'connection test, no stored state' },
@@ -904,7 +972,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'site',
     service: 'payments/src/payout-account-records.ts',
   },
-  'POST /sites/:id/pricing-groups': { audited: 'pricing_assignment' },
+  'POST /sites/:id/pricing-groups': { audited: ['pricing_assignment', 'site'] },
   'POST /sites/:siteId/maintenance/events': {
     audited: 'maintenance_event',
     service: 'services/src/maintenance.service.ts',
@@ -1012,7 +1080,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /stations/:id/images/:imageId/set-main': { audited: 'station_image' },
   'POST /stations/:id/images/upload-url': { allow: 'presigned upload URL only' },
   'POST /stations/:id/monitoring-rules': { audited: 'station' },
-  'POST /stations/:id/pricing-groups': { audited: 'pricing_assignment' },
+  'POST /stations/:id/pricing-groups': { audited: ['pricing_assignment', 'station'] },
   'POST /stations/:id/reject': {
     audited: 'station',
     service: 'api/src/services/station-onboarding.service.ts',
@@ -1028,6 +1096,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /stations/:id/sim/refresh': {
     audited: ['sim', 'station'],
     service: 'services/src/station-sim.service.ts',
+  },
+  'DELETE /stations/:id/unconfirmed-passwords': {
+    audited: 'station',
+    service: 'api/src/services/station-security.service.ts',
   },
   'POST /stations/:id/rotate-credentials': {
     audited: 'station',
@@ -1131,6 +1203,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/lib/payment-settings-writes.ts',
   },
   'PUT /settings/s3': { audited: 'setting' },
+  'PUT /settings/einvoice-endpoint': { audited: 'setting' },
   'PUT /settings/smtp': { audited: 'setting' },
   // writeWebhookSigningSecret in the same file writes the audit row.
   'POST /settings/notifications/webhook-signing-secret': {

@@ -10,7 +10,7 @@ export function Vehicles(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('account.vehicles')} />
+      <PageHeader title={t('account.vehicles')} fallbackTo="/account" />
       <AccountVehicles />
     </div>
   );

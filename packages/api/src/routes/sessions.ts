@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { pausedByField, sessionPausedBySql } from '../lib/session-list-state.js';
-import { refundableCents } from '@evtivity/lib/payment-refundable';
+import { AppError } from '@evtivity/lib';
+import { paymentFailure } from '@evtivity/lib/payment-failure';
+import { capturedCents } from '@evtivity/lib/payment-refundable';
+import { stillRefundable } from '../lib/payment-reply.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { EXPORT_LIMITED_HEADER } from '@evtivity/lib/session-export';
 import { z } from 'zod';
@@ -129,9 +132,11 @@ import { normalizeMacAddress } from '@evtivity/lib/vehicle-id';
 import * as vehicleService from '../services/vehicle.service.js';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import {
+  manualBillingSql,
   rebillStatusField,
   sessionBillingColumns,
   sessionBillingShape,
+  withBillingFor,
   sessionVehicleCapture,
   sessionVehicleColumns,
   sessionVehicleShape,
@@ -557,23 +562,30 @@ const sessionDetail = z
       .describe(
         'Session metadata jsonb. May include reservationTokenMismatch when reservation.token_id did not match the session token.',
       ),
+    paymentVisible: z
+      .boolean()
+      .describe(
+        'False without payments:read: paymentRecord, owedCents, waitingCents, terminalAttention, noPaymentReason, invoiceStatus, rebillBlockedReason and the payment of guestSession are null then because you may not see them, not because there is no payment',
+      ),
     paymentRecord: paymentRecordItem
       .nullable()
-      .describe('Linked payment record, null when no payment was taken'),
+      .describe('Linked payment record, null when no payment was taken or paymentVisible is false'),
     cost: sessionCostField,
     owedCents: z
       .number()
       .int()
       .min(0)
+      .nullable()
       .describe(
-        'What the driver still owes, in cents: the final cost after a failed or missing payment, the rest of a payment captured below the cost, until an invoice for it is paid. 0 when nothing is open or nobody can be billed',
+        'What the driver still owes (null when paymentVisible is false), in cents: the final cost after a failed or missing payment, the rest of a payment captured below the cost, until an invoice for it is paid. 0 when nothing is open or nobody can be billed',
       ),
     waitingCents: z
       .number()
       .int()
       .min(0)
+      .nullable()
       .describe(
-        'The part of the cost the payment provider has not answered for (a capture or a top-up whose answer is missing), in cents. It may be paid already, so it is not in owedCents and no driver invoice bills the session until the answer is known',
+        'The part of the cost (null when paymentVisible is false) the payment provider has not answered for (a capture or a top-up whose answer is missing), in cents. It may be paid already, so it is not in owedCents and no driver invoice bills the session until the answer is known',
       ),
     terminalAttention: z
       .object({
@@ -593,7 +605,7 @@ const sessionDetail = z
       .enum(NO_PAYMENT_REASONS)
       .nullable()
       .describe(
-        'Why the session has no payment record, null when it has one: free_vend (free vend), roaming (billed by the eMSP through OCPI), account_credit_limit (fleet credit limit refused the start), card_monthly_limit (the fleet card monthly limit refused the start), account_billed (fleet or member invoice), guest (paid through the guest session), anonymous (no driver or guest checkout), no_payment_method and payment_failed (stopped by the payment check), pending (still running), no_cost (nothing to charge), payments_off (no payment provider active now), prepaid_not_debited (prepaid balance debit not recorded), not_held (no hold was placed at the start)',
+        'Why the session has no payment record, null when it has one or paymentVisible is false: free_vend (free vend), roaming (billed by the eMSP through OCPI), account_credit_limit (fleet credit limit refused the start), card_monthly_limit (the fleet card monthly limit refused the start), account_billed (fleet or member invoice), guest (paid through the guest session), anonymous (no driver or guest checkout), no_payment_method and payment_failed (stopped by the payment check), pending (still running), no_cost (nothing to charge), payments_off (no payment provider active now), prepaid_not_debited (prepaid balance debit not recorded), not_held (no hold was placed at the start)',
       ),
     guestSession: z
       .object({
@@ -687,7 +699,7 @@ const sessionListQuery = paginationQuery.extend({
     ] as const)
     .optional()
     .describe(
-      'Filter by session status, "idling" for active and idle, "manual_billing" for re-billed sessions left to manual billing, "uncollected" for ended sessions with a cost that nobody can be billed for (not part of revenue), or "check_billing" for sessions whose station sent values that cannot be right and nobody checked yet',
+      'Filter by session status, "idling" for active and idle, "manual_billing" for re-billed sessions left to manual billing that are on no invoice, "uncollected" for ended sessions with a cost that nobody can be billed for (not part of revenue; both need payments:read, else 403), or "check_billing" for sessions whose station sent values that cannot be right and nobody checked yet',
     ),
   costMissing: z
     .enum(['true', 'false'])
@@ -869,11 +881,18 @@ async function sessionFilterConditions(
   if (range.to != null) conditions.push(lte(chargingSessions.startedAt, range.to));
   conditions.push(startedOnDays(parseStartDays(filters)));
   if (status != null) {
+    // Both tell how a session was paid, so they need what the payment itself needs.
+    if (
+      (status === 'manual_billing' || status === 'uncollected') &&
+      !(await requestHasPermission(request, 'payments:read'))
+    ) {
+      throw new AppError('Insufficient permissions', 403, 'INSUFFICIENT_PERMISSIONS');
+    }
     if (status === 'idling') {
       conditions.push(eq(chargingSessions.status, 'active'));
       conditions.push(isNotNull(chargingSessions.idleStartedAt));
     } else if (status === 'manual_billing') {
-      conditions.push(eq(chargingSessions.rebillStatus, 'manual'));
+      conditions.push(manualBillingSql);
     } else if (status === 'uncollected') {
       // The amounts the Uncollected figures count: the company currency only.
       const inCurrency = inCompanyCurrency(chargingSessions.currency, await getCompanyCurrency());
@@ -925,7 +944,12 @@ export function sessionRoutes(app: FastifyInstance): void {
         operationId: 'listSessions',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(sessionListQuery),
-        response: { 200: sessionListResponse },
+        response: {
+          200: sessionListResponse,
+          403: errorWith('The status filter needs payments:read', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
+        },
       },
       config: {
         rateLimit: {
@@ -1006,14 +1030,15 @@ export function sessionRoutes(app: FastifyInstance): void {
         .limit(limit)
         .offset(offset);
 
-      const [rows, countRows, otherCurrencies] = await Promise.all([
+      const [readsPayments, rows, countRows, otherCurrencies] = await Promise.all([
+        requestHasPermission(request, 'payments:read'),
         pageQuery,
         countQuery.where(where),
         query.status === 'uncollected' ? uncollectedInOtherCurrencies(request, query) : undefined,
       ]);
       const total = countRows[0]?.count ?? 0;
       const data = rows.map(({ guestSessionToken, ...row }) => ({
-        ...withVehicleCapture(row),
+        ...withBillingFor(readsPayments, withVehicleCapture(row)),
         isGuestSession: guestSessionToken != null,
       }));
 
@@ -1042,12 +1067,18 @@ export function sessionRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Sessions'],
         summary: 'Export charging sessions as CSV',
-        description: `The session list with its search and filters, newest first, at most ${String(SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 VALIDATION_ERROR. Without a range, sessions without a start time are included. The response header ${EXPORT_LIMITED_HEADER} says when a limit cut the file: days (older sessions exist), rows (more sessions match) or both, separated by a comma. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased driver reads Erased driver in the exporting user's language), energyKwh, cost, currency; cardLabel (the label of the RFID card), rfidCard and transactionId only with tokens:read. Every text cell is formula safe. 10 exports a minute per user.`,
+        description: `The session list with its search and filters, newest first, at most ${String(SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 SESSION_EXPORT_RANGE_TOO_LONG. Without a range, sessions without a start time are included. The response header ${EXPORT_LIMITED_HEADER} says when a limit cut the file: days (older sessions exist), rows (more sessions match) or both, separated by a comma. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased driver reads Erased driver in the exporting user's language), energyKwh, cost, currency; cardLabel (the label of the RFID card), rfidCard and transactionId only with tokens:read. Every text cell is formula safe. 10 exports a minute per user.`,
         operationId: 'exportSessions',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(sessionExportQuery),
         response: {
-          400: errorWith('Invalid filter or range', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid filter or range', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.SESSION_EXPORT_RANGE_TOO_LONG,
+          ]),
+          403: errorWith('The status filter needs payments:read', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
         },
       },
     },
@@ -1342,6 +1373,8 @@ export function sessionRoutes(app: FastifyInstance): void {
               .limit(1)
           : [];
 
+      // The payment itself needs payments:read. Whoever may see a session sees its cost.
+      const paymentVisible = await requestHasPermission(request, 'payments:read');
       const reason = await noPaymentReason(
         {
           hasPaymentRecord: paymentId != null,
@@ -1385,14 +1418,25 @@ export function sessionRoutes(app: FastifyInstance): void {
           costBreakdown,
           tariffId: costTariffId,
         }),
-        owedCents: sessionOwedCents({
-          ...session,
-          paymentOwedCents,
-          invoiceLeavesOpenCents,
-          noPaymentReason: reason,
-        }),
+        paymentVisible,
+        rebillStatus: paymentVisible ? session.rebillStatus : null,
+        rebillClaimedAt: paymentVisible ? session.rebillClaimedAt : null,
+        waitingCents: paymentVisible ? session.waitingCents : null,
+        owedCents: paymentVisible
+          ? sessionOwedCents({
+              ...session,
+              paymentOwedCents,
+              invoiceLeavesOpenCents,
+              noPaymentReason: reason,
+            })
+          : null,
         rebillable: rebill?.rebillable ?? false,
-        rebillBlockedReason: rebill != null ? rebill.blockedReason : 'status',
+        invoiceStatus: paymentVisible ? session.invoiceStatus : null,
+        rebillBlockedReason: !paymentVisible
+          ? null
+          : rebill != null
+            ? rebill.blockedReason
+            : 'status',
         rebillAmountCents: rebill?.preview?.amountCents ?? null,
         rebillPassesLimit: rebill?.preview?.passesLimit ?? false,
         token:
@@ -1418,19 +1462,23 @@ export function sessionRoutes(app: FastifyInstance): void {
         vehicleCapture: sessionVehicleCapture({ vehicleIdValue, vehicleIdType, vehicleIdSource }),
         roaming,
         paymentRecord:
-          paymentId != null
+          paymentVisible && paymentId != null
             ? {
                 id: paymentId,
                 status: paymentStatus ?? '',
                 paymentSource: paymentSource ?? '',
                 currency: paymentCurrency ?? '',
                 preAuthAmountCents,
-                capturedAmountCents,
+                capturedAmountCents: capturedCents({
+                  status: paymentStatus ?? '',
+                  capturedAmountCents,
+                }),
                 refundedAmountCents: refundedAmountCents ?? 0,
                 failureReason,
                 pendingOperation,
                 providerRefunds: providerRefunds ?? [],
-                refundableCents: refundableCents({
+                refundableCents: stillRefundable({
+                  status: paymentStatus ?? '',
                   capturedAmountCents,
                   refundedAmountCents: refundedAmountCents ?? 0,
                   providerRefunds,
@@ -1447,7 +1495,9 @@ export function sessionRoutes(app: FastifyInstance): void {
                             ? refusedReason
                             : attentionReason === 'taken_refused'
                               ? takenRefused || null
-                              : null,
+                              : attentionReason === 'rest_refused' || attentionReason === 'refused'
+                                ? failureReason && paymentFailure(failureReason).words
+                                : null,
                         ...paymentActions({
                           reason: attentionReason,
                           status: paymentStatus ?? '',
@@ -1466,17 +1516,17 @@ export function sessionRoutes(app: FastifyInstance): void {
                       },
               }
             : null,
-        noPaymentReason: reason,
-        terminalAttention: paymentId == null ? await terminalAttention(id) : null,
+        noPaymentReason: paymentVisible ? reason : null,
+        terminalAttention: paymentVisible && paymentId == null ? await terminalAttention(id) : null,
         guestSession:
           guestSessionToken != null
             ? {
                 sessionToken: guestSessionToken,
                 guestEmail: guestEmail ?? '',
                 status: guestStatus ?? '',
-                preAuthAmountCents: guestPreAuthAmountCents,
-                provider: guestProvider,
-                providerPaymentId: guestProviderPaymentId,
+                preAuthAmountCents: paymentVisible ? guestPreAuthAmountCents : null,
+                provider: paymentVisible ? guestProvider : null,
+                providerPaymentId: paymentVisible ? guestProviderPaymentId : null,
                 expiresAt: guestExpiresAt as Date,
                 createdAt: guestCreatedAt as Date,
               }

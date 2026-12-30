@@ -5,7 +5,10 @@ import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import {
   applyStationLimitEvent,
+  applyStationLimitEvents,
+  type StationLimitEventItem,
   stationEntryAfterEvent,
+  loseUnsentCommands,
   writeLoadManagementRecords,
   allocationsAfterStationEvent,
 } from '../lib/load-management-state.js';
@@ -85,6 +88,84 @@ describe('writeLoadManagementRecords', () => {
       writeLoadManagementRecords(held.sql, 'sit_1', () => []),
     );
     expect(current).toBe(true);
+  });
+});
+
+describe('loseUnsentCommands', () => {
+  const entry = (stationDbId: string, commandId: string) => ({
+    stationId: stationDbId,
+    stationDbId,
+    allocatedKw: 4,
+    limit: { state: 'awaiting', commandId, sentKw: 4, mightKw: 11 },
+  });
+  function siteRow(options: { fence?: number; enabled?: boolean } = {}) {
+    const calls: Call[] = [];
+    const tx = Object.assign(
+      (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
+        const text = strings.join('?');
+        calls.push({ text, values });
+        return Promise.resolve(
+          text.includes('FOR UPDATE')
+            ? [
+                {
+                  applied_allocations: [entry('old', 'cmd-mine'), entry('new', 'cmd-newer')],
+                  cycle_fence: options.fence ?? 3,
+                  is_enabled: options.enabled ?? true,
+                },
+              ]
+            : [],
+        );
+      },
+      { json: (v: unknown) => v },
+    );
+    const sql = { begin: (fn: (t: unknown) => unknown) => fn(tx) } as unknown as postgres.Sql;
+    const lose = (ids: string[], signal?: AbortSignal) =>
+      runWithLoadManagementFence(
+        { siteId: 'sit_1', fence: 3, ...(signal != null ? { signal } : {}) },
+        () => loseUnsentCommands(sql, 'sit_1', new Set(ids)),
+      );
+    const states = (): unknown[] | undefined => {
+      const stored = calls.find((c) => c.text.includes('SET applied_allocations'))?.values[0];
+      return (stored as { limit: { state: string; mightKw: number } }[] | undefined)?.map((e) => [
+        e.limit.state,
+        e.limit.mightKw,
+      ]);
+    };
+    const nulled = (): boolean => calls.some((c) => c.text.includes('applied_at = NULL'));
+    return { calls, lose, states, nulled };
+  }
+  const corrected = [
+    ['lost', 11],
+    ['awaiting', 11],
+  ];
+
+  it('moves the records of these commands to lost and asks for a send at once', async () => {
+    const row = siteRow();
+    expect(await row.lose(['cmd-mine'])).toBe(true);
+    expect(row.calls[0]?.text).toContain('FOR UPDATE');
+    expect(row.states()).toEqual(corrected);
+    expect(row.nulled()).toBe(true);
+  });
+
+  it('does so after a newer holder or a lost lease, and leaves what the newer holder stored', async () => {
+    for (const [fence, signal] of [
+      [4, undefined],
+      [3, AbortSignal.abort()],
+    ] as const) {
+      const row = siteRow({ fence });
+      expect(await row.lose(['cmd-mine'], signal)).toBe(true);
+      expect(row.states()).toEqual(corrected);
+      expect(row.nulled()).toBe(false);
+      const settled = siteRow({ fence });
+      expect(await settled.lose(['cmd-gone'], signal)).toBe(true);
+      expect(settled.calls).toHaveLength(1);
+    }
+  });
+
+  it('writes nothing once load management is off', async () => {
+    const row = siteRow({ enabled: false });
+    expect(await row.lose(['cmd-mine'])).toBe(false);
+    expect(row.calls).toHaveLength(1);
   });
 });
 
@@ -830,6 +911,17 @@ describe('applyStationLimitEvent', () => {
     const tx = Object.assign(
       (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
         const text = strings.join('?');
+        // The stations are read before the lock; `calls` holds what runs under it.
+        if (text.includes('WHERE id = ANY')) {
+          return Promise.resolve([
+            {
+              id: 'sta_1',
+              station_id: 'CS-1',
+              site_id: 'sit_1',
+              on_circuit: rows[0]?.['on_circuit'] ?? true,
+            },
+          ]);
+        }
         calls.push({ text, values });
         if (text.includes('FOR UPDATE')) return Promise.resolve(rows);
         if (text.includes('FROM charging_profiles')) {
@@ -955,6 +1047,258 @@ describe('applyStationLimitEvent', () => {
     const { sql, calls } = stationSql([]);
     expect(await applyStationLimitEvent(sql, 'sta_1', { type: 'boot' })).toBe(false);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('applyStationLimitEvents', () => {
+  interface Site {
+    site_id: string;
+    applied_allocations: unknown;
+    now_ms: number;
+  }
+  const DB_NOW = Date.parse('2030-01-01T00:00:00Z');
+  const awaiting = (n: number): Record<string, unknown> => ({
+    stationId: `CS-${String(n)}`,
+    stationDbId: `sta_${String(n)}`,
+    allocatedKw: 8,
+    limit: { state: 'awaiting', commandId: `c${String(n)}`, sentKw: 8, mightKw: 20 },
+  });
+  const reply = (n: number, accepted = true): StationLimitEventItem => ({
+    stationUuid: `sta_${String(n)}`,
+    event: { type: 'reply', accepted, commandId: `c${String(n)}`, unit: 'W' },
+  });
+
+  /** Two sites: stations 1 to 4 at sit_a, 5 and up at sit_b. `begin` may fail per transaction. */
+  function database(
+    fail: {
+      statement?: (tx: number, text: string) => Error | null;
+      /** The commit of this transaction fails; `stored` when it had happened all the same. */
+      commit?: (tx: number) => { error: Error; stored: boolean } | null;
+    } = {},
+  ) {
+    const siteOf = (n: number): string => (n <= 4 ? 'sit_a' : 'sit_b');
+    const stored: Record<string, Site> = {
+      sit_a: { site_id: 'sit_a', applied_allocations: [1, 2, 3, 4].map(awaiting), now_ms: DB_NOW },
+      sit_b: { site_id: 'sit_b', applied_allocations: [5, 6].map(awaiting), now_ms: DB_NOW },
+    };
+    const log: Array<{ tx: number; text: string }> = [];
+    let transactions = 0;
+    const begin = async (fn: (t: unknown) => Promise<unknown>): Promise<unknown> => {
+      const number = ++transactions;
+      const writes: Array<() => void> = [];
+      const tx = Object.assign(
+        (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
+          const text = strings.join('?');
+          log.push({ tx: number, text });
+          const error = fail.statement?.(number, text);
+          if (error != null) return Promise.reject(error);
+          if (text.includes('WHERE id = ANY')) {
+            const ids = values[0] as string[];
+            return Promise.resolve(
+              ids.map((id) => ({
+                id,
+                station_id: id.replace('sta_', 'CS-'),
+                site_id: siteOf(Number(id.slice(4))),
+                on_circuit: true,
+              })),
+            );
+          }
+          if (text.includes('FOR UPDATE')) {
+            return Promise.resolve((values[0] as string[]).map((id) => ({ ...stored[id] })));
+          }
+          if (text.includes('set_config')) return Promise.resolve([]);
+          const siteId = values[1] as string;
+          writes.push(() => {
+            (stored[siteId] as Site).applied_allocations = values[0];
+          });
+          return Promise.resolve({ count: 1 });
+        },
+        { json: (v: unknown) => v },
+      );
+      const result = await fn(tx);
+      const lost = fail.commit?.(number) ?? null;
+      if (lost?.stored !== false) for (const write of writes) write();
+      if (lost != null) throw lost.error;
+      return result;
+    };
+    const states = (siteId: string): unknown[] =>
+      (stored[siteId]?.applied_allocations as Array<{ limit: { state: string } }>).map(
+        (e) => e.limit.state,
+      );
+    return {
+      sql: { begin } as unknown as postgres.Sql,
+      log,
+      states,
+      stored,
+      transactions: () => transactions,
+    };
+  }
+
+  it('applies the events of a site in order, in one transaction with one write', async () => {
+    const db = database();
+    const results = await applyStationLimitEvents(db.sql, [
+      reply(1),
+      reply(2, false),
+      // The boot comes after the reply of the same station: the station is unknown in the end.
+      { stationUuid: 'sta_1', event: { type: 'boot' } },
+      reply(3),
+      // An answer to another command changes nothing.
+      { ...reply(4), event: { type: 'reply', accepted: true, commandId: 'other', unit: 'W' } },
+    ]);
+    expect(results.map((r) => ('changed' in r ? r.changed : r))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(db.states('sit_a')).toEqual(['unknown', 'refused', 'accepted', 'awaiting']);
+    expect(db.transactions()).toBe(1);
+    const writes = db.log.filter((l) => l.text.includes('SET applied_allocations'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.text).toContain('applied_at = NULL');
+  });
+
+  it('gives the same record whichever way the order says: a reply after the boot is not lost', async () => {
+    const db = database();
+    await applyStationLimitEvents(db.sql, [
+      { stationUuid: 'sta_1', event: { type: 'boot' } },
+      reply(1),
+    ]);
+    const one = database();
+    await applyStationLimitEvent(one.sql, 'sta_1', { type: 'boot' });
+    await applyStationLimitEvent(one.sql, 'sta_1', reply(1).event);
+    expect(db.stored).toEqual(one.stored);
+  });
+
+  it('locks several sites in one order and writes each its own events', async () => {
+    const db = database();
+    await applyStationLimitEvents(db.sql, [reply(5), reply(1)]);
+    expect(db.states('sit_a')[0]).toBe('accepted');
+    expect(db.states('sit_b')[0]).toBe('accepted');
+    const lock = db.log.find((l) => l.text.includes('FOR UPDATE'));
+    expect(lock?.text).toMatch(/ORDER BY slm\.site_id\s+FOR UPDATE OF slm/);
+  });
+
+  it('dates an event by its arrival, not by its turn', async () => {
+    const db = database();
+    await applyStationLimitEvents(db.sql, [{ ...reply(1, false), waitedMs: 4_000 }]);
+    const [first] = db.stored['sit_a']?.applied_allocations as Array<{
+      limit: { retryAfterMs: number };
+    }>;
+    expect(first?.limit.retryAfterMs).toBe(DB_NOW - 4_000 + 30_000);
+  });
+
+  it('applies each event on its own when the shared transaction fails, so one costs no other', async () => {
+    const refused = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    // The first transaction fails, and the one of the second event (the third in all).
+    const db = database({
+      statement: (tx, text) =>
+        (tx === 1 || tx === 3) && text.includes('FOR UPDATE') ? refused : null,
+    });
+    const results = await applyStationLimitEvents(db.sql, [reply(1), reply(2), reply(3)]);
+    expect(results).toEqual([{ changed: true }, { error: refused }, { changed: true }]);
+    expect(db.states('sit_a')).toEqual(['accepted', 'awaiting', 'accepted', 'awaiting']);
+  });
+
+  it('gives up at the first lost connection instead of waiting once per event', async () => {
+    const lost = Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' });
+    const db = database({ statement: () => lost });
+    const results = await applyStationLimitEvents(db.sql, [reply(1), reply(2), reply(3)]);
+    expect(results).toEqual([{ error: lost }, { error: lost }, { error: lost }]);
+    expect(db.transactions()).toBe(2);
+  });
+
+  describe('after a commit with an unknown result', () => {
+    const lost = Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' });
+    const boot = (n: number): StationLimitEventItem => ({
+      stationUuid: `sta_${String(n)}`,
+      event: { type: 'boot' },
+    });
+
+    it('never applies an answer twice', async () => {
+      const db = database({ commit: () => ({ error: lost, stored: false }) });
+      await expect(applyStationLimitEvents(db.sql, [reply(1), reply(2)])).rejects.toBe(lost);
+      expect(db.transactions()).toBe(1);
+    });
+
+    it.each([true, false])('applies a boot and the clears again (stored: %s)', async (stored) => {
+      const db = database({
+        commit: (tx) => (tx === 1 ? { error: lost, stored } : null),
+      });
+      const site = db.stored['sit_a'] as Site;
+      const entries = site.applied_allocations as Record<string, unknown>[];
+      const accepted = { state: 'accepted', commandId: 'd', sentKw: 4, mightKw: 4 };
+      entries[2] = { ...entries[2], limit: accepted };
+      entries[3] = { ...entries[3], evseDefaults: [{ evseNumber: 1, limit: accepted }] };
+      const results = await applyStationLimitEvents(db.sql, [
+        reply(1),
+        reply(2),
+        boot(2),
+        { stationUuid: 'sta_3', event: { type: 'cleared' } },
+        { stationUuid: 'sta_4', event: { type: 'defaultsCleared', evseNumbers: 'all' } },
+      ]);
+      // Changed, also when the first try had stored it: the caller asks for a recompute.
+      expect(results).toEqual([
+        { error: lost },
+        { error: lost },
+        { changed: true },
+        { changed: true },
+        { changed: true },
+      ]);
+      expect(db.states('sit_a').slice(1, 3)).toEqual(['unknown', 'unknown']);
+      expect(site.applied_allocations).toMatchObject([
+        {},
+        {},
+        {},
+        { evseDefaults: [{ limit: { state: 'unknown' } }] },
+      ]);
+      expect(db.transactions()).toBe(2);
+    });
+
+    it('tries once more, not for ever', async () => {
+      const db = database({ commit: () => ({ error: lost, stored: false }) });
+      await expect(applyStationLimitEvent(db.sql, 'sta_1', { type: 'boot' })).rejects.toBe(lost);
+      expect(db.transactions()).toBe(2);
+      expect(await applyStationLimitEvents(db.sql, [reply(1), boot(2)])).toEqual([
+        { error: lost },
+        { error: lost },
+      ]);
+    });
+  });
+
+  describe('with a time limit for a held row', () => {
+    const heldRow = Object.assign(new Error('lock timeout'), { code: '55P03' });
+    const lockTimeoutMs = 1_000;
+
+    it('sets it for the transaction, and gives up at once with nothing stored', async () => {
+      const db = database({ statement: (_tx, text) => (/FOR UPDATE/.test(text) ? heldRow : null) });
+      await expect(
+        applyStationLimitEvents(db.sql, [reply(1), reply(2)], { lockTimeoutMs }),
+      ).rejects.toBe(heldRow);
+      // Not once per event: each would wait as long again.
+      expect(db.transactions()).toBe(1);
+      expect(db.log[0]?.text).toContain("set_config('lock_timeout'");
+      expect(db.states('sit_a')).toEqual(['awaiting', 'awaiting', 'awaiting', 'awaiting']);
+    });
+
+    it('applies nothing behind the event that met the held row, so the order stays', async () => {
+      const refused = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+      const db = database({
+        statement: (tx, text) =>
+          !text.includes('FOR UPDATE') ? null : tx === 1 ? refused : tx === 3 ? heldRow : null,
+      });
+      expect(
+        await applyStationLimitEvents(db.sql, [reply(1), reply(2), reply(3)], { lockTimeoutMs }),
+      ).toEqual([{ changed: true }, { error: heldRow }, { error: heldRow }]);
+      expect(db.transactions()).toBe(3);
+    });
+  });
+
+  it('opens no transaction without events', async () => {
+    const db = database();
+    expect(await applyStationLimitEvents(db.sql, [])).toEqual([]);
+    expect(db.transactions()).toBe(0);
   });
 });
 

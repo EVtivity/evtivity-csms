@@ -85,6 +85,9 @@ vi.mock('@evtivity/database', () => ({
   fleetReservations: {},
   fleets: {},
   writeReservationAudit: vi.fn().mockResolvedValue(undefined),
+  pgErrorCode: (err: { code?: string }) => err.code,
+  pgConstraintName: (err: { constraint_name?: string }) => err.constraint_name,
+  PG_FOREIGN_KEY_VIOLATION: '23503',
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -136,10 +139,12 @@ vi.mock('@evtivity/services/reservation-notify', () => ({
   cancelReasonNoticeFlags: () => ({}),
 }));
 const mockCreateReservation = vi.fn();
+const mockAssertNewAllowed = vi.fn(() => Promise.resolve());
 vi.mock('@evtivity/services/reservation.service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@evtivity/services/reservation.service')>();
   return {
     ...actual,
+    assertNewReservationsAllowed: () => mockAssertNewAllowed(),
     createReservation: (...args: unknown[]) => mockCreateReservation(...args),
   };
 });
@@ -294,6 +299,22 @@ describe('Fleet reservation routes', () => {
       expect(res.json().code).toBe('FLEET_NOT_FOUND');
     });
 
+    it('refuses the whole request while reservations are off, before anything is read or stored', async () => {
+      mockAssertNewAllowed.mockRejectedValueOnce(
+        new AppError('Reservations are disabled system-wide', 403, 'RESERVATION_DISABLED'),
+      );
+      const response = await app.inject({
+        method: 'POST',
+        url: `/fleets/${VALID_FLEET_ID}/reservations`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { slots: [{ stationOcppId: 'CS-001' }], expiresAt: EXPIRES },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ code: 'RESERVATION_DISABLED' });
+      expect(dbCallIndex).toBe(0);
+      expect(mockCreateReservation).not.toHaveBeenCalled();
+    });
+
     it('TC-RES-20: creates every slot through the service with the fleet link', async () => {
       seed([station('CS-001'), station('CS-002')]);
       mockCreateReservation
@@ -347,6 +368,21 @@ describe('Fleet reservation routes', () => {
       );
     });
 
+    it('answers 404 when the fleet is deleted before the booking is stored', async () => {
+      seed([station('CS-001')]);
+      const { db } = await import('@evtivity/database');
+      vi.mocked(db.insert).mockImplementationOnce(() => {
+        throw Object.assign(new Error('fk'), {
+          code: '23503',
+          constraint_name: 'fleet_reservations_fleet_id_fleets_id_fk',
+        });
+      });
+      const res = await post({ slots: [{ stationOcppId: 'CS-001' }], expiresAt: EXPIRES });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().code).toBe('FLEET_NOT_FOUND');
+      expect(mockCreateReservation).not.toHaveBeenCalled();
+    });
+
     it('creates two reservations of one fleet with the same name', async () => {
       for (const rsv of ['rsv_1', 'rsv_2']) {
         seed([station('CS-001')]);
@@ -366,13 +402,13 @@ describe('Fleet reservation routes', () => {
         .mockResolvedValueOnce(reservationRow('rsv_1', 11))
         .mockRejectedValueOnce(
           new AppError(
-            'A reservation already exists for this connector during the requested window',
+            'Connector 1 already has a reservation during the requested window',
             409,
             'RESERVATION_CONFLICT',
           ),
         )
         .mockRejectedValueOnce(
-          new AppError('Driver is not a member of this fleet', 400, 'VALIDATION_ERROR'),
+          new AppError('Driver is not a member of this fleet', 400, 'DRIVER_NOT_FLEET_MEMBER'),
         );
 
       const res = await post({
@@ -394,9 +430,15 @@ describe('Fleet reservation routes', () => {
           {
             status: 'rejected',
             reservationId: null,
-            error: 'A reservation already exists for this connector during the requested window',
+            error: 'Connector 1 already has a reservation during the requested window',
+            code: 'RESERVATION_CONFLICT',
+            details: null,
           },
-          { status: 'rejected', error: 'Driver is not a member of this fleet' },
+          {
+            status: 'rejected',
+            error: 'Driver is not a member of this fleet',
+            code: 'DRIVER_NOT_FLEET_MEMBER',
+          },
         ],
       });
       // Only the created slot reaches its station.
@@ -459,7 +501,12 @@ describe('Fleet reservation routes', () => {
         failed: 1,
         results: [
           { stationOcppId: 'CS-001', status: 'confirmed' },
-          { stationOcppId: 'CS-002', status: 'rejected', error: 'No response within 35s' },
+          {
+            stationOcppId: 'CS-002',
+            status: 'rejected',
+            error:
+              'The station did not answer, so the reservation was not made or changed. Try again in a moment.',
+          },
         ],
       });
       expect(mockApplyCancellation).toHaveBeenCalledWith(
@@ -508,6 +555,8 @@ describe('Fleet reservation routes', () => {
       expect(res.json().results[1]).toMatchObject({
         status: 'rejected',
         error: 'Station rejected reservation: Occupied',
+        code: 'RESERVATION_REJECTED',
+        details: { stationAnswer: 'Occupied' },
       });
       expect(mockApplyCancellation).toHaveBeenCalledWith(
         expect.objectContaining({ reservationDbId: 'rsv_2', reason: 'station_rejected_occupied' }),
@@ -596,6 +645,7 @@ describe('Fleet reservation routes', () => {
             reservationId: null,
             status: 'rejected',
             error: 'Reservation could not be created',
+            code: 'RESERVATION_CREATE_FAILED',
           },
         ],
       });
@@ -638,6 +688,7 @@ describe('Fleet reservation routes', () => {
             stationOcppId: 'CS-002',
             status: 'rejected',
             error: 'Reservation could not be sent to the station and was cancelled',
+            code: 'COMMAND_FAILED',
           },
         ],
       });
@@ -768,6 +819,7 @@ describe('Fleet reservation routes', () => {
         createdAt: new Date('2024-01-01T00:00:00Z'),
         updatedAt: new Date('2024-01-01T00:00:00Z'),
         reservationCount: 3,
+        openReservationCount: 3,
       };
       setupDbResults([item], [{ count: 1 }]);
 

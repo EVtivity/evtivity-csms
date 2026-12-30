@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResetButton } from '@/components/reset-button';
@@ -12,11 +13,12 @@ import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SimConnectivityCard } from '@/components/sim/SimConnectivityCard';
 import { SimProviderStatus } from '@/components/sim/SimProviderStatus';
 import { SimTimelineCard } from '@/components/sim/SimTimelineCard';
-import { resetSuccessKey, simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
+import { resetSuccessKey, simKey, simResetErrorMessage } from '@/components/sim/sim-connectivity';
 import type { SimRefreshController } from '@/components/sim/use-sim-refresh';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import type { SimDetailData } from './sim-detail';
+import { useSimChangeError } from './use-sim-change-error';
 
 interface SimProviderDataTabProps {
   sim: SimDetailData;
@@ -63,6 +65,12 @@ function SimProviderCard({
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('sims:write');
   const [resetOpen, setResetOpen] = useState(false);
+  const provider = sim.provider;
+  const resetMessage = useCallback(
+    (err: unknown, translate: TFunction) => simResetErrorMessage(err, translate, provider),
+    [provider],
+  );
+  const onChangeError = useSimChangeError(resetMessage);
   const inactive = sim.status === 'inactive';
   const refresh = {
     hint: t('sims.detail.refreshHint'),
@@ -77,7 +85,9 @@ function SimProviderCard({
       void queryClient.invalidateQueries({ queryKey: simKey(sim.id) });
     },
     onError: (err) => {
-      toast({ variant: 'destructive', title: simErrorMessage(err, t) });
+      onChangeError(err, () => {
+        setResetOpen(false);
+      });
     },
   });
 

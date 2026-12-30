@@ -1,12 +1,23 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { X509Certificate } from 'node:crypto';
 import type postgres from 'postgres';
 import { certificateAuditLog, writeAudit } from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
+import {
+  namesCertificate,
+  storedCertificateType,
+  type HashColumns,
+} from './installed-certificates.js';
 import { markCsrFailed } from './csr-requests.js';
-import { sendSignedCertificate } from './station-certificate-signing.js';
+import { storeStationRoot } from '@evtivity/services/charger-server-roots';
+import {
+  describeCertificate,
+  insertStationCertificate,
+} from '@evtivity/services/station-certificate-row';
+import { leafPem, sendSignedCertificate } from './station-certificate-signing.js';
 
 const logger = createLogger('certificate-projections');
 
@@ -92,22 +103,95 @@ async function auditCsrSigned(
   );
 }
 
+/** Whether a stored PEM text is the certificate with this content. */
+function sameCertificate(pem: string, der: Buffer): boolean {
+  try {
+    return new X509Certificate(leafPem(pem) ?? '').raw.equals(der);
+  } catch {
+    // fail-open: a stored text that does not parse is another certificate
+    return false;
+  }
+}
+
+/**
+ * The station answered InstallCertificate. An accepted certificate is stored
+ * once, with the subject and validity it holds: only the
+ * certificate itself, never another PEM block of the text that was sent.
+ */
 export async function handleInstallCertificateResult(
   sql: postgres.Sql,
   stationUuid: string,
   certificate: string,
-  certificateType: string,
+  sentType: string,
   status: string,
 ): Promise<void> {
-  if (status === 'Accepted') {
-    await sql`
-      INSERT INTO station_certificates (station_id, certificate_type, certificate, source, confirmed_at)
-      VALUES (${stationUuid}, ${certificateType}, ${certificate}, 'manual_install', now())
-      ON CONFLICT DO NOTHING
-    `;
-
-    logger.info({ stationUuid, certificateType }, 'Certificate installed on station');
-  } else {
+  // OCPP 1.6 has its own name for the CSMS root, whose rows charger-server-roots.ts alone writes.
+  const certificateType = storedCertificateType(sentType);
+  if (status !== 'Accepted') {
     logger.warn({ stationUuid, certificateType, status }, 'InstallCertificate rejected by station');
+    return;
   }
+  const leaf = leafPem(certificate);
+  const fields = describeCertificate(leaf);
+  if (leaf == null || fields == null) {
+    logger.warn({ stationUuid, certificateType }, 'Installed certificate does not parse');
+    return;
+  }
+  if (certificateType === 'CSMSRootCertificate') {
+    // The installation of a charger certificate gives the station the roots it needs.
+    const [run] = await sql`
+      SELECT 1 FROM certificate_installs
+      WHERE station_id = ${stationUuid} AND state NOT IN ('done', 'failed', 'cancelled')
+    `;
+    const source = run == null ? 'manual_install' : 'certificate_install';
+    await storeStationRoot(sql, stationUuid, leaf, source);
+    logger.info({ stationUuid, certificateType }, 'Certificate installed on station');
+    return;
+  }
+  await sql.begin(async (tx) => {
+    // Two certificates can share the serial number and the issuer name: the content decides.
+    const der = new X509Certificate(leaf).raw;
+    const rows = await tx<Array<HashColumns & { id: number; certificate: string }>>`
+      SELECT id, certificate, serial_number, hash_algorithm, issuer_name_hash, issuer_key_hash
+      FROM station_certificates
+      WHERE station_id = ${stationUuid}
+        AND certificate_type = ${certificateType}
+        AND (certificate = ''
+          OR (serial_number = ${fields.serialNumber} AND issuer = ${fields.issuer}))
+      ORDER BY id
+      FOR UPDATE
+    `;
+    const same = rows.filter((row) => sameCertificate(row.certificate, der));
+    if (same.length > 0) {
+      await tx`
+        UPDATE station_certificates
+        SET status = 'active', refused_by_station = false, confirmed_at = now(), updated_at = now()
+        WHERE id IN ${tx(same.map((row) => row.id))}
+      `;
+      return;
+    }
+    // The station listed it before, so its row knows only the hash data.
+    const listed = rows.find((row) => row.certificate === '' && namesCertificate(row, leaf));
+    if (listed != null) {
+      await tx`
+        UPDATE station_certificates
+        SET certificate = ${leaf}, serial_number = ${fields.serialNumber},
+            issuer = ${fields.issuer}, subject = ${fields.subject},
+            valid_from = ${fields.validFrom}, valid_to = ${fields.validTo},
+            fingerprint = ${fields.fingerprint},
+            source = 'manual_install', status = 'active', refused_by_station = false,
+            confirmed_at = now(), updated_at = now()
+        WHERE id = ${listed.id}
+      `;
+      return;
+    }
+    await insertStationCertificate(tx, {
+      stationId: stationUuid,
+      certificateType,
+      certificate: leaf,
+      source: 'manual_install',
+      confirmed: true,
+    });
+  });
+  logger.info({ stationUuid, certificateType }, 'Certificate installed on station');
 }

@@ -16,9 +16,9 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: vi.fn(), post: vi.fn(), patch: patchMock, delete: vi.fn() },
-  ApiError: class extends Error {},
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/auth', async () => {

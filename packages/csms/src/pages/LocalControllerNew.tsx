@@ -4,8 +4,10 @@
 import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
+import { FeatureGate } from '@/components/FeatureGate';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
@@ -19,6 +21,7 @@ import { InfoNote } from '@/components/ui/info-note';
 import { SaveError } from '@/components/ui/field-error';
 import { useCreatedToast } from '@/components/saved-message';
 import { LOCAL_CONTROLLERS_KEY } from '@/components/local-controllers/local-controller-types';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
 
 const DNS_NAME =
@@ -31,6 +34,14 @@ const PASSWORD = /^[A-Za-z0-9*\-_=:+|@.]{16,40}$/;
  * security profile of its own connection.
  */
 export function LocalControllerNew(): React.JSX.Element {
+  return (
+    <FeatureGate feature="localControllers">
+      <LocalControllerForm />
+    </FeatureGate>
+  );
+}
+
+function LocalControllerForm(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -42,7 +53,7 @@ export function LocalControllerNew(): React.JSX.Element {
   const [password, setPassword] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const create = useMutation({
+  const create = useCreateMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api.post<{ id: string }>('/v1/local-controllers', body),
     onSuccess: (created) => {
@@ -52,21 +63,29 @@ export function LocalControllerNew(): React.JSX.Element {
     },
   });
 
-  const errors: Record<string, string> = {};
+  const clientErrors: Record<string, string> = {};
   if (!STATION_IDENTITY.test(stationId.trim()))
-    errors.stationId = t('localControllers.new.identityInvalid');
-  if (siteId === '') errors.siteId = t('validation.selectRequired');
+    clientErrors.stationId = t('localControllers.new.identityInvalid');
+  if (siteId === '') clientErrors.siteId = t('validation.selectRequired');
   if (!DNS_NAME.test(dnsName.trim().toLowerCase()))
-    errors.dnsName = t('localControllers.new.dnsInvalid');
+    clientErrors.dnsName = t('localControllers.new.dnsInvalid');
   if (securityProfile === 2 && !PASSWORD.test(password)) {
-    errors.password = t('localControllers.new.passwordInvalid');
+    clientErrors.password = t('localControllers.new.passwordInvalid');
   }
+  // An identity or DNS name the server refuses (taken, a public suffix) shows at its field.
+  const { errors, saveError } = useFormErrors(create, clientErrors, {
+    stationId,
+    siteId,
+    dnsName,
+    securityProfile,
+    password,
+  });
   const shown = hasSubmitted ? errors : {};
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     create.mutate({
       stationId: stationId.trim(),
       siteId,
@@ -99,7 +118,6 @@ export function LocalControllerNew(): React.JSX.Element {
                   invalid={shown.stationId != null}
                   onChange={(e) => {
                     setStationId(e.target.value);
-                    create.reset();
                   }}
                 />
               </FormField>
@@ -132,7 +150,6 @@ export function LocalControllerNew(): React.JSX.Element {
                   invalid={shown.dnsName != null}
                   onChange={(e) => {
                     setDnsName(e.target.value);
-                    create.reset();
                   }}
                 />
               </FormField>
@@ -178,7 +195,7 @@ export function LocalControllerNew(): React.JSX.Element {
           </CardContent>
         </Card>
 
-        {create.isError && <SaveError error={create.error} />}
+        {saveError != null && <SaveError error={saveError} />}
         <div className="flex justify-end gap-2">
           <CancelButton
             onClick={() => {

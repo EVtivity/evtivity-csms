@@ -37,6 +37,7 @@ import {
 } from './server/middleware/station-auth-known-good.js';
 import { knownGoodKeyFrom } from './server/middleware/station-password-verifier.js';
 import { connectionAuthLimitsFromConfig } from './server/connection-auth-limiter.js';
+import { warnWithoutMessageConnections } from './server/site-row-queue.js';
 
 const OCPP_PORT = config.OCPP_PORT;
 const OCPP_HOST = config.OCPP_HOST;
@@ -108,6 +109,12 @@ async function start(): Promise<void> {
   const sentryConfig = await getSentryConfig();
   initSentry('evtivity-ocpp', sentryConfig);
 
+  warnWithoutMessageConnections(
+    server.getLogger(),
+    client.options.max,
+    config.OCPP_AUTH_MAX_CONCURRENT,
+  );
+
   const instanceId = await deriveInstanceId();
 
   // Station events add worker jobs (maintenance re-assert, station screens,
@@ -158,7 +165,14 @@ async function start(): Promise<void> {
     server.getDispatcher(),
     server.getLogger(),
     server.getEventBus(),
-    { registry, instanceId },
+    {
+      registry,
+      instanceId,
+      databaseNow: async () => {
+        const [row] = await client<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
+        return row.now;
+      },
+    },
   );
   await commandListener.start();
 

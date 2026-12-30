@@ -5,11 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { Card, CardContent } from '@/components/ui/card';
 import { ErrorState } from '@/components/ui/content-state';
-import { ApiError } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isMissingRecord } from '@/lib/error-message';
 
 /**
- * A public charger or location page that never loaded: "not found" only for a 404,
+ * A public charger or location page that never loaded: "not found" only for a 404
+ * or an id of the wrong form,
  * else what went wrong (a busy limit included) with Retry. A page that has data keeps
  * it when a later refresh fails.
  */
@@ -22,7 +22,7 @@ export function PublicLoadError({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { companyName, companyLogo, branding } = useAuthBranding();
-  const missing = error == null || (error instanceof ApiError && error.status === 404);
+  const missing = error == null || isMissingRecord(error);
   return (
     <div className="flex min-h-screen flex-col items-center justify-center p-4">
       <AuthBranding companyName={companyName} companyLogo={companyLogo} />

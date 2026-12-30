@@ -15,6 +15,7 @@ import {
   INVOICE_TEMPLATE_LABEL_KEYS,
   applyInvoiceLabels,
   flattenInvoiceLabels,
+  invoiceTextMaxLength,
   parseInvoiceTemplateDocument,
 } from '../invoice-template-document.js';
 import type { InvoiceTemplateDocument } from '../invoice-template-document.js';
@@ -113,6 +114,47 @@ describe('invoice template document', () => {
     const long = copy();
     long.labels.en.title = 'x'.repeat(301);
     expect(parseInvoiceTemplateDocument(long).ok).toBe(false);
+  });
+
+  it('names every text over its limit, and accepts each at its limit', () => {
+    const filled = (extra: number): InvoiceTemplateDocument => {
+      const doc = copy();
+      const custom = newCustomInvoiceColumn('custom2');
+      const text = (subject: string): string => 'x'.repeat(invoiceTextMaxLength(subject) + extra);
+      custom.text = text('custom2.text');
+      custom.label.zh = text('zh.custom2');
+      doc.columns = [defaultInvoiceColumn('description'), custom];
+      doc.description.separator = text('description.separator');
+      doc.labels.de['columns.net'] = text('de.columns.net');
+      doc.texts.es.zeroRateNote = text('es.zeroRateNote');
+      // Two runs that are each within the limit: it counts the whole text.
+      doc.texts.en.closing = [
+        {
+          type: 'paragraph',
+          children: [{ text: text('en.closing').slice(1) }, { text: 'y', bold: true }],
+        },
+      ];
+      return doc;
+    };
+    expect(parseInvoiceTemplateDocument(filled(0)).ok).toBe(true);
+    const long = parseInvoiceTemplateDocument(filled(1));
+    expect(long.ok ? [] : [...long.problems].sort()).toEqual([
+      'text_too_long:custom2.text',
+      'text_too_long:de.columns.net',
+      'text_too_long:description.separator',
+      'text_too_long:en.closing',
+      'text_too_long:es.zeroRateNote',
+      'text_too_long:zh.custom2',
+    ]);
+  });
+
+  it('names a text once when one run alone is over the limit', () => {
+    const doc = copy();
+    doc.texts.en.intro = [{ type: 'paragraph', children: [{ text: 'x'.repeat(2001) }] }];
+    expect(parseInvoiceTemplateDocument(doc)).toEqual({
+      ok: false,
+      problems: ['text_too_long:en.intro'],
+    });
   });
 
   it('refuses a document over 64 KiB', () => {

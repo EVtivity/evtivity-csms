@@ -13,6 +13,30 @@ const { sendMock, syncCssMock, updates, station, configState, publishMock } = vi
 }));
 
 vi.mock('@evtivity/services/ocpp-command', () => ({ sendOcppCommandAndWait: sendMock }));
+const openInstall = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
+const maySwitch = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
+const auditMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve(undefined)));
+const signIn = vi.hoisted(() => vi.fn(() => Promise.resolve('yes')));
+vi.mock('@evtivity/services/certificate-install', () => ({
+  certificateSignIn: signIn,
+  mayStillSwitch: maySwitch,
+  openCertificateInstall: openInstall,
+}));
+const change = vi.hoisted(() => ({
+  offered: [] as string[],
+  afterRestart: false,
+  mayUseCertificate: false,
+  token: null as string | null,
+  onWrite: (columns: Record<string, unknown>): void => {
+    updates.push(columns);
+    if ('basicAuthPasswordHash' in columns) Object.assign(station, columns);
+  },
+  inUse: (): unknown => (station as Record<string, unknown>)['basicAuthPasswordHash'],
+}));
+vi.mock('@evtivity/services/station-security-state', async () => {
+  const { stationSecurityStateFake } = await import('./helpers/station-security-state.js');
+  return stationSecurityStateFake(change);
+});
 vi.mock('../lib/config.js', () => ({ config: configState }));
 vi.mock('../lib/css-pairing.js', () => ({ syncCssStationSecurity: syncCssMock }));
 vi.mock('argon2', () => ({ hash: vi.fn((pw: string) => Promise.resolve(`hash(${pw})`)) }));
@@ -33,6 +57,7 @@ vi.mock('@evtivity/database', () => {
     where: () => Promise.resolve(undefined),
   };
   return {
+    client: {},
     db: {
       select: () => selectChain,
       update: () => updateChain,
@@ -40,18 +65,21 @@ vi.mock('@evtivity/database', () => {
     },
     chargingStations: {},
     connectionLogs: {},
+    stationConfigurations: {},
     stationAuditLog: {},
-    writeAudit: vi.fn(() => Promise.resolve(undefined)),
+    writeAudit: auditMock,
   };
 });
 
 import { hash } from 'argon2';
 import { STATION_PASSWORD_HASH_OPTIONS } from '@evtivity/lib';
 import {
+  acceptOnlyOldPassword,
   changeStationPassword,
   initialStationPassword,
   rotateStationPassword,
   changeSecurityProfile,
+  moveStationEndpoint,
 } from '../services/station-security.service.js';
 
 const ctx = {
@@ -77,6 +105,8 @@ function setStation(overrides: Record<string, unknown>): void {
     isOnline: true,
     basicAuthPasswordHash: 'old-hash',
     ocppEndpointUrl: null,
+    // Every read gives this row: also the ItemsPerMessage[GetVariables] the station reported.
+    value: '50',
     ...overrides,
   });
 }
@@ -98,6 +128,13 @@ beforeEach(() => {
   publishMock.mockClear();
   sendMock.mockReset();
   updates.length = 0;
+  Object.assign(change, {
+    offered: [],
+    afterRestart: false,
+    mayUseCertificate: false,
+    token: null,
+  });
+  auditMock.mockClear();
   configState.OCPP_STATION_TLS_URL = undefined;
   setStation({});
 });
@@ -108,18 +145,25 @@ describe('changeStationPassword', () => {
 
     await expect(changeStationPassword('sta_1', PW, ctx)).resolves.toEqual({
       appliedTo: 'station',
+      restartNeeded: false,
     });
 
-    expect(sendMock).toHaveBeenCalledWith('CS-1', 'SetVariables', {
-      setVariableData: [
-        {
-          component: { name: 'SecurityCtrlr' },
-          variable: { name: 'BasicAuthPassword' },
-          attributeValue: PW,
-        },
-      ],
-    });
-    expect(sendMock.mock.calls[0]).toHaveLength(3);
+    expect(sendMock).toHaveBeenCalledWith(
+      'CS-1',
+      'SetVariables',
+      {
+        setVariableData: [
+          {
+            component: { name: 'SecurityCtrlr' },
+            variable: { name: 'BasicAuthPassword' },
+            attributeValue: PW,
+          },
+        ],
+      },
+      undefined,
+      // Never kept for a later connection.
+      { noQueue: true, waitForHolder: true, timeoutMs: 35_000 },
+    );
     expect(hashUpdates()).toEqual([`hash(${PW})`]);
   });
 
@@ -142,13 +186,265 @@ describe('changeStationPassword', () => {
     expect(hashUpdates()).toEqual([]);
   });
 
-  it('keeps the old password when the station does not answer', async () => {
-    sendMock.mockResolvedValueOnce({ commandId: 'c', error: 'No response within 35s' });
+  it('accepts the old and the new password when the answer is missing', async () => {
+    sendMock.mockResolvedValueOnce({
+      commandId: 'c',
+      error: 'No response within 35s',
+      timedOut: true,
+    });
 
     await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({
-      code: 'OCPP_COMMAND_FAILED',
+      statusCode: 504,
+      code: 'STATION_CHANGE_UNCONFIRMED',
     });
     expect(hashUpdates()).toEqual([]);
+    expect(change.offered).toEqual([`hash(${PW})`]);
+  });
+
+  it('accepts the password before it is sent, and takes a refused one back', async () => {
+    let offeredThen: string[] = [];
+    sendMock.mockImplementationOnce(() => {
+      offeredThen = [...change.offered];
+      return Promise.resolve({ commandId: 'c', response: { status: 'Rejected' } });
+    });
+    await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({
+      code: 'STATION_SECURITY_CHANGE_REJECTED',
+    });
+    expect(offeredThen).toEqual([`hash(${PW})`]);
+    expect(change.offered).toEqual([]);
+  });
+
+  // M1: a CALLERROR that says the command did not run, and a command that never left.
+  it.each([
+    [{ callError: true, error: 'CALLERROR NotImplemented: x' }, 'OCPP_COMMAND_FAILED'],
+    [{ notSent: true, code: 'OCPP_VERSION_MISMATCH', error: 'x' }, 'OCPP_COMMAND_FAILED'],
+  ])('takes the password back after %o', async (result, code) => {
+    sendMock.mockResolvedValueOnce({ commandId: 'c', ...result });
+    await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({ code });
+    expect(change.offered).toEqual([]);
+    expect(auditMock).not.toHaveBeenCalled();
+  });
+
+  // The table "Every answer" of the spec: what does not prove a no keeps both.
+  it.each([
+    { callError: true, error: 'CALLERROR InternalError: x' },
+    { callError: true, error: 'CALLERROR GenericError: x' },
+    { response: { setVariableResult: [] } },
+    { response: { status: 'Something' } },
+    { error: 'Station offline, command not queued', offline: true, code: 'NOT_CERTAIN' },
+  ])('accepts both passwords after %o', async (result) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      sendMock.mockResolvedValue({ commandId: 'c', ...result });
+      const failed = expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({
+        code: 'STATION_CHANGE_UNCONFIRMED',
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await failed;
+      expect(change.offered).toEqual([`hash(${PW})`]);
+      expect(hashUpdates()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // H1: the station has stored the password and uses it after its next restart.
+  describe.each(['ocpp1.6', 'ocpp2.0.1', 'ocpp2.1'])('RebootRequired from %s', (ocppProtocol) => {
+    const later = {
+      commandId: 'c',
+      response:
+        ocppProtocol === 'ocpp1.6'
+          ? { status: 'RebootRequired' }
+          : { setVariableResult: [{ attributeStatus: 'RebootRequired' }] },
+    };
+
+    it('keeps the old password in use and accepts the new one beside it', async () => {
+      setStation({ ocppProtocol });
+      sendMock.mockResolvedValueOnce(later);
+      await expect(changeStationPassword('sta_1', PW, ctx)).resolves.toEqual({
+        appliedTo: 'station',
+        restartNeeded: true,
+      });
+      expect(change.offered).toEqual([`hash(${PW})`]);
+      expect(change.afterRestart).toBe(true);
+      expect(hashUpdates()).toEqual([]);
+      // The operator restarts the station: a charge may run.
+      expect(actions()).toEqual(['SetVariables']);
+    });
+
+    it('does the same for a generated password', async () => {
+      setStation({ ocppProtocol });
+      sendMock.mockResolvedValueOnce(later);
+      await expect(rotateStationPassword('sta_1', ctx)).resolves.toEqual({ restartNeeded: true });
+      expect(change.offered).toHaveLength(1);
+      expect(hashUpdates()).toEqual([]);
+    });
+  });
+
+  // M2
+  it('refuses every change while a certificate is being installed, and sends nothing', async () => {
+    openInstall.mockResolvedValue('cin_1');
+    try {
+      for (const isOnline of [true, false]) {
+        setStation({ isOnline });
+        for (const refused of [
+          () => changeStationPassword('sta_1', PW, ctx),
+          () => rotateStationPassword('sta_1', ctx),
+          () => acceptOnlyOldPassword('sta_1', ctx),
+          () => changeSecurityProfile('sta_1', 2, PW, ctx),
+          () => moveStationEndpoint('sta_1', 'wss://lc.example.com', ctx),
+        ]) {
+          await expect(refused()).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'CERTIFICATE_INSTALL_RUNNING',
+          });
+          expect(change.token).toBeNull();
+        }
+      }
+      expect(sendMock).not.toHaveBeenCalled();
+      expect(updates).toEqual([]);
+      expect(change.offered).toEqual([]);
+    } finally {
+      openInstall.mockResolvedValue(null);
+    }
+  });
+
+  // A 1.6 station that never confirms: the refusal names the way out, and that is audited.
+  it('refuses a fourth unconfirmed password until the operator keeps the old one', async () => {
+    setStation({ ocppProtocol: 'ocpp1.6' });
+    change.offered = ['a', 'b', 'c'];
+    const refused = await changeStationPassword('sta_1', PW, ctx).catch((e: unknown) => e);
+    expect(refused).toMatchObject({ statusCode: 409, code: 'STATION_PASSWORDS_UNCONFIRMED' });
+    expect((refused as Error).message).toContain(
+      'accept only the old password on its Security tab',
+    );
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(change.offered).toEqual(['a', 'b', 'c']);
+
+    await acceptOnlyOldPassword('sta_1', ctx);
+    expect(change.offered).toEqual([]);
+    expect(hashUpdates()).toEqual([]);
+    expect(auditMock).toHaveBeenCalledTimes(1);
+    expect(auditMock.mock.calls[0]?.[1]).toMatchObject({
+      actorUserId: 'usr_1',
+      notes: 'New passwords the station did not confirm are not accepted any more',
+    });
+    // Nothing is left to end: no second row.
+    await acceptOnlyOldPassword('sta_1', ctx);
+    expect(auditMock).toHaveBeenCalledTimes(1);
+  });
+
+  // M6: the station has the password, only its answer was lost.
+  it.each(['its sign-in used the new one', 'it is not known'])(
+    'sends the same password again after a lost reply (%s)',
+    async (why) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        sendMock.mockResolvedValueOnce({ commandId: 'c', error: 'lost', replyLost: true });
+        sendMock.mockImplementationOnce(() => {
+          if (why.startsWith('its'))
+            Object.assign(station, { basicAuthPasswordHash: `hash(${PW})` });
+          return Promise.resolve({ commandId: 'c', response: { status: 'Rejected' } });
+        });
+        const result = changeStationPassword('sta_1', PW, ctx).catch((err: unknown) => err);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(sendMock.mock.calls[1]?.[2]).toEqual(sendMock.mock.calls[0]?.[2]);
+        if (why.startsWith('its')) {
+          expect(await result).toEqual({ appliedTo: 'station', restartNeeded: false });
+          expect(change.offered).toEqual([]);
+        } else {
+          expect(await result).toMatchObject({ code: 'STATION_CHANGE_UNCONFIRMED' });
+          expect(change.offered).toEqual([`hash(${PW})`]);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('sends nothing while three passwords have no answer yet', async () => {
+    change.offered = ['a', 'b', 'c'];
+    await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({
+      code: 'STATION_PASSWORDS_UNCONFIRMED',
+    });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(change.offered).toEqual(['a', 'b', 'c']);
+  });
+
+  // M4
+  it('refuses a second change while one runs, also for an offline station', async () => {
+    change.token = 'another';
+    for (const isOnline of [true, false]) {
+      setStation({ isOnline });
+      for (const second of [
+        changeStationPassword('sta_1', PW, ctx),
+        rotateStationPassword('sta_1', ctx),
+        changeSecurityProfile('sta_1', 2, undefined, ctx),
+        moveStationEndpoint('sta_1', 'wss://lc.example.com', ctx),
+      ]) {
+        await expect(second).rejects.toMatchObject({
+          statusCode: 409,
+          code: 'STATION_CHANGE_IN_PROGRESS',
+        });
+      }
+    }
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
+  });
+
+  // A setup code was redeemed meanwhile: the late end of the change stores nothing.
+  it('writes nothing after another change took the station over', async () => {
+    sendMock.mockImplementationOnce(() => {
+      Object.assign(change, { token: null, offered: [] });
+      return Promise.resolve(accepted);
+    });
+    await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'STATION_CHANGE_IN_PROGRESS',
+    });
+    expect(updates).toEqual([]);
+    expect(change.offered).toEqual([]);
+    expect(authInvalidations()).toEqual([]);
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('another change took over');
+  });
+
+  it('sends nothing more after another change took the station over', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      sendMock.mockImplementationOnce(() => {
+        change.token = null;
+        return Promise.resolve({ commandId: 'c', error: 'Connection closed', replyLost: true });
+      });
+      const ended = expect(changeStationPassword('sta_1', PW, ctx)).rejects.toMatchObject({
+        code: 'STATION_CHANGE_IN_PROGRESS',
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await ended;
+      expect(sendMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('frees the station after a change that worked and one that failed', async () => {
+    sendMock.mockResolvedValueOnce(accepted);
+    await changeStationPassword('sta_1', PW, ctx);
+    expect(change.token).toBeNull();
+    sendMock.mockRejectedValueOnce(new Error('redis down'));
+    await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toThrow('redis down');
+    expect(change.token).toBeNull();
+  });
+
+  // L4
+  it('writes what stayed stored to the audit log, without the password or its hash', async () => {
+    sendMock.mockResolvedValueOnce({ commandId: 'c', error: 'x', timedOut: true });
+    await expect(changeStationPassword('sta_1', PW, ctx)).rejects.toThrow();
+    expect(auditMock).toHaveBeenCalledTimes(1);
+    const row = JSON.stringify(auditMock.mock.calls[0]?.[1]);
+    expect(row).toContain(
+      'Password change failed (STATION_TIMEOUT), stored: new password accepted',
+    );
+    expect(row).not.toContain(PW);
   });
 
   it('rejects a 1.6 password longer than 20 characters before sending anything', async () => {
@@ -163,7 +459,10 @@ describe('changeStationPassword', () => {
   it('stores the password without sending when the station is offline', async () => {
     setStation({ isOnline: false });
 
-    await expect(changeStationPassword('sta_1', PW, ctx)).resolves.toEqual({ appliedTo: 'stored' });
+    await expect(changeStationPassword('sta_1', PW, ctx)).resolves.toEqual({
+      appliedTo: 'stored',
+      restartNeeded: false,
+    });
     expect(sendMock).not.toHaveBeenCalled();
     expect(hashUpdates()).toEqual([`hash(${PW})`]);
   });
@@ -229,6 +528,87 @@ describe('rotateStationPassword', () => {
 });
 
 describe('changeSecurityProfile', () => {
+  it('refuses while a certificate is being installed, and sends nothing', async () => {
+    openInstall.mockResolvedValueOnce('cin_1');
+    // The same profile too: it would take back the profile the installation has sent.
+    setStation({ securityProfile: 2, pendingSecurityProfile: 3 });
+    await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CERTIFICATE_INSTALL_RUNNING',
+    });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
+  });
+
+  it('asks first when the station may still switch to the certificate of a failed run', async () => {
+    maySwitch.mockResolvedValue(true);
+    try {
+      setStation({ securityProfile: 2, pendingSecurityProfile: 3 });
+      await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'CHARGER_MAY_STILL_SWITCH',
+      });
+      expect(updates).toEqual([]);
+      await expect(
+        changeSecurityProfile('sta_1', 2, undefined, ctx, { confirmMayStillSwitch: true }),
+      ).resolves.toEqual({ status: 'updated' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
+    } finally {
+      maySwitch.mockResolvedValue(false);
+    }
+  });
+
+  it('does not ask for No Auth, which lets the station in with its certificate too', async () => {
+    maySwitch.mockResolvedValue(true);
+    try {
+      setStation({ isOnline: false, securityProfile: 2, pendingSecurityProfile: 3 });
+      await expect(changeSecurityProfile('sta_1', 0, undefined, ctx)).resolves.toEqual({
+        status: 'updated',
+      });
+      // The next change to profile 1 or 2 asks: the station may still switch.
+      expect(change.mayUseCertificate).toBe(true);
+      await changeSecurityProfile('sta_1', 1, PW, ctx, { confirmMayStillSwitch: true });
+      expect(change.mayUseCertificate).toBe(false);
+    } finally {
+      maySwitch.mockResolvedValue(false);
+    }
+  });
+
+  // H1
+  it.each([true, false])(
+    'refuses profile 3 for a station that cannot sign in with a certificate (online %s)',
+    async (isOnline) => {
+      signIn.mockResolvedValueOnce('no');
+      setStation({ isOnline, securityProfile: 2 });
+      await expect(
+        changeSecurityProfile('sta_1', 3, undefined, ctx, { confirmCertificateUnknown: true }),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'STATION_CERTIFICATE_MISSING' });
+      expect(sendMock).not.toHaveBeenCalled();
+      expect(updates).toEqual([]);
+    },
+  );
+
+  it.each([true, false])(
+    'asks before profile 3 when the certificate is not known (online %s)',
+    async (isOnline) => {
+      setStation({ isOnline, ocppProtocol: 'ocpp1.6', securityProfile: 2 });
+      signIn.mockResolvedValue('unknown');
+      sendMock.mockResolvedValue({ commandId: 'c', response: { status: 'Accepted' } });
+      try {
+        await expect(changeSecurityProfile('sta_1', 3, undefined, ctx)).rejects.toMatchObject({
+          statusCode: 409,
+          code: 'STATION_CERTIFICATE_UNKNOWN',
+        });
+        expect(updates).toEqual([]);
+        await expect(
+          changeSecurityProfile('sta_1', 3, undefined, ctx, { confirmCertificateUnknown: true }),
+        ).resolves.toEqual({ status: isOnline ? 'pending' : 'updated' });
+      } finally {
+        signIn.mockResolvedValue('yes');
+      }
+    },
+  );
+
   it('refuses to lower a connected station profile', async () => {
     setStation({ securityProfile: 2 });
     await expect(changeSecurityProfile('sta_1', 1, undefined, ctx)).rejects.toMatchObject({
@@ -257,6 +637,17 @@ describe('changeSecurityProfile', () => {
     expect(updates[0]).toMatchObject({ pendingSecurityProfile: null });
   });
 
+  // M5
+  it.each([
+    [0, []],
+    [1, ['a']],
+  ])('ends the offered passwords with a cancel only on No Auth (%i)', async (profile, left) => {
+    setStation({ securityProfile: profile, pendingSecurityProfile: 2 });
+    change.offered = ['a'];
+    await changeSecurityProfile('sta_1', profile, undefined, ctx);
+    expect(change.offered).toEqual(left);
+  });
+
   it('requires a password when a station without one moves to profile 1', async () => {
     setStation({ securityProfile: 0, basicAuthPasswordHash: null });
     await expect(changeSecurityProfile('sta_1', 1, undefined, ctx)).rejects.toMatchObject({
@@ -282,12 +673,17 @@ describe('changeSecurityProfile', () => {
             return Promise.resolve({
               commandId: 'c',
               response: {
-                getVariableResult: items.map((i) => ({
-                  attributeStatus: 'Accepted',
-                  attributeValue: values[i.variable.name],
-                  component: i.component,
-                  variable: i.variable,
-                })),
+                getVariableResult: items.map((i) => {
+                  // Only the slots of the priority list are set up.
+                  const { instance } = i.component;
+                  const known = instance == null || priority.split(',').includes(instance);
+                  return {
+                    attributeStatus: known ? 'Accepted' : 'UnknownComponent',
+                    ...(known ? { attributeValue: values[i.variable.name] } : {}),
+                    component: i.component,
+                    variable: i.variable,
+                  };
+                }),
               },
             });
           }
@@ -313,11 +709,12 @@ describe('changeSecurityProfile', () => {
       expect(actions()).toEqual([
         'GetVariables',
         'GetVariables',
+        'GetVariables',
         'SetNetworkProfile',
         'SetVariables',
         'Reset',
       ]);
-      expect(sendMock.mock.calls[2]?.[2]).toEqual({
+      expect(sendMock.mock.calls[3]?.[2]).toEqual({
         configurationSlot: 2,
         connectionData: {
           ocppVersion: 'OCPP20',
@@ -328,7 +725,7 @@ describe('changeSecurityProfile', () => {
           securityProfile: 2,
         },
       });
-      expect(sendMock.mock.calls[3]?.[2]).toEqual({
+      expect(sendMock.mock.calls[4]?.[2]).toEqual({
         setVariableData: [
           {
             component: { name: 'OCPPCommCtrlr' },
@@ -337,7 +734,7 @@ describe('changeSecurityProfile', () => {
           },
         ],
       });
-      expect(sendMock.mock.calls[4]?.[2]).toEqual({ type: 'OnIdle' });
+      expect(sendMock.mock.calls[5]?.[2]).toEqual({ type: 'OnIdle' });
       expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 2 });
     });
 
@@ -356,7 +753,7 @@ describe('changeSecurityProfile', () => {
 
       await changeSecurityProfile('sta_1', 1, PW, ctx);
 
-      expect(sendMock.mock.calls[2]?.[2]).toMatchObject({
+      expect(sendMock.mock.calls[3]?.[2]).toMatchObject({
         configurationSlot: 2,
         connectionData: {
           ocppCsmsUrl: 'ws://csms.example.com/ocpp',
@@ -365,8 +762,35 @@ describe('changeSecurityProfile', () => {
           basicAuthPassword: PW,
         },
       });
-      expect(hashUpdates()).toEqual([`hash(${PW})`]);
+      // Offered, not in use: the station uses it once it connects with the new profile.
+      expect(hashUpdates()).toEqual([]);
+      expect(change.offered).toEqual([`hash(${PW})`]);
       expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+    });
+
+    // M5: No Auth lets the station in, so a fourth password is no dead end there.
+    it('drops the oldest offered password of a station on No Auth for a new one', async () => {
+      setStation({ securityProfile: 0, basicAuthPasswordHash: null });
+      change.offered = ['a', 'b', 'c'];
+      stationReplies('1,3');
+      await changeSecurityProfile('sta_1', 1, PW, ctx);
+      expect(change.offered).toEqual(['b', 'c', `hash(${PW})`]);
+    });
+
+    it('takes the password of the network profile back with the refused profile', async () => {
+      setStation({ securityProfile: 0, basicAuthPasswordHash: null });
+      stationReplies('1,3');
+      const base = sendMock.getMockImplementation();
+      sendMock.mockImplementation((id: string, action: string, payload: object) =>
+        action === 'SetVariables'
+          ? Promise.resolve({ commandId: 'c', response: { status: 'Rejected' } })
+          : (base?.(id, action, payload) as unknown),
+      );
+      await expect(changeSecurityProfile('sta_1', 1, PW, ctx)).rejects.toMatchObject({
+        code: 'STATION_SECURITY_CHANGE_REJECTED',
+      });
+      expect(change.offered).toEqual([]);
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
     });
 
     it('leaves out the identity when the station id exceeds the 48-character profile limit', async () => {
@@ -551,7 +975,8 @@ describe('changeSecurityProfile', () => {
         });
       });
 
-      it('keeps the old state when the station refuses the password before the upgrade', async () => {
+      // H1: the reset of the upgrade makes the station use it.
+      it('goes on with a password that needs a restart', async () => {
         setStation({
           ocppProtocol: 'ocpp2.0.1',
           securityProfile: 0,
@@ -562,8 +987,29 @@ describe('changeSecurityProfile', () => {
 
         await expect(
           changeSecurityProfile('sta_1', 1, PW, ctx, { ocppInterface: 'Wired0' }),
+        ).resolves.toEqual({ status: 'pending' });
+        expect(actions().at(-1)).toBe('Reset');
+        expect(change.offered).toEqual([`hash(${PW})`]);
+        expect(updates).toContainEqual({ pendingSecurityProfile: 1 });
+        expect(hashUpdates()).toEqual([]);
+      });
+
+      it('keeps the old state when the station refuses the password before the upgrade', async () => {
+        setStation({
+          ocppProtocol: 'ocpp2.0.1',
+          securityProfile: 0,
+          basicAuthPasswordHash: null,
+          ocppEndpointUrl: ENDPOINT,
+        });
+        sendMock.mockResolvedValue({
+          commandId: 'c',
+          response: { setVariableResult: [{ attributeStatus: 'Rejected' }] },
+        });
+        await expect(
+          changeSecurityProfile('sta_1', 1, PW, ctx, { ocppInterface: 'Wired0' }),
         ).rejects.toMatchObject({ code: 'STATION_SECURITY_CHANGE_REJECTED' });
         expect(actions()).not.toContain('SetNetworkProfile');
+        expect(change.offered).toEqual([]);
         expect(hashUpdates()).toEqual([]);
       });
 
@@ -754,10 +1200,247 @@ describe('the station may switch at any moment after it heard of the new profile
       updates.length = 0;
       watch({ [name]: { commandId: 'c', error: 'No response within 35s', timedOut: true } });
       await expect(changeSecurityProfile('sta_1', 3, undefined, ctx)).rejects.toMatchObject({
-        code: 'OCPP_COMMAND_FAILED',
+        code: 'STATION_CHANGE_UNCONFIRMED',
       });
       expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 3 });
     }
+  });
+
+  // A station drops its connection after a new password (A01) and a 1.6 one after a new profile.
+  describe('the reconnect in the middle of the upgrade', () => {
+    const LOST = { commandId: 'c', error: 'Connection closed', replyLost: true };
+    const ABSENT = {
+      commandId: 'c',
+      error: 'Station offline, command not queued',
+      offline: true,
+      notSent: true,
+    };
+    const REFUSED = { commandId: 'c', response: { status: 'Rejected' } };
+    /** The station answered, and the answer does not fit the schema. */
+    const INVALID = { commandId: 'c', error: 'Invalid reply', replyLost: true };
+    const DROPS = { station: 'the connection is gone', reply: 'the reply is lost' };
+
+    /** Runs the upgrade 0 to 1; `answers` are the first answers to the command `name`. */
+    async function run(
+      protocol: 'ocpp1.6' | 'ocpp2.0.1',
+      name: string,
+      answers: object[],
+      before?: (sent: number) => void,
+    ) {
+      setStation({
+        ocppProtocol: protocol,
+        securityProfile: 0,
+        basicAuthPasswordHash: null,
+        ocppEndpointUrl: 'ws://csms.example.com',
+      });
+      watch({});
+      const base = sendMock.getMockImplementation();
+      const left = [...answers];
+      let sent = 0;
+      sendMock.mockImplementation((id: string, action: string, payload: object) => {
+        const pending = updates.filter((u) => 'pendingSecurityProfile' in u).at(-1);
+        if (pending != null) Object.assign(station, pending);
+        const own =
+          action === name ||
+          (action === 'SetVariables' && JSON.stringify(payload).includes(`"name":"${name}"`));
+        if (own) {
+          sent++;
+          before?.(sent);
+          const next = left.shift();
+          if (next != null) return Promise.resolve(next);
+        }
+        return base?.(id, action, payload) as unknown;
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        const result = changeSecurityProfile('sta_1', 1, PW, ctx, {
+          ocppInterface: 'Wireless1',
+        }).catch((err: unknown) => err as { code: string });
+        await vi.advanceTimersByTimeAsync(60_000);
+        return { result: await result, sent };
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it.each([
+      ['ocpp2.0.1', 'SetNetworkProfile'],
+      ['ocpp2.0.1', 'NetworkConfigurationPriority'],
+      ['ocpp2.0.1', 'Reset'],
+      ['ocpp1.6', 'SecurityProfile'],
+      ['ocpp1.6', 'Reset'],
+    ] as const)('%s: sends %s again when the station is back', async (protocol, name) => {
+      for (const [why, answers] of [
+        [DROPS.station, [ABSENT, ABSENT, ABSENT]],
+        [DROPS.reply, [LOST, ABSENT]],
+      ] as const) {
+        // A reset whose reply is lost is done: a second one would stop the station again.
+        if (name === 'Reset' && why === DROPS.reply) continue;
+        updates.length = 0;
+        const { result, sent } = await run(protocol, name, [...answers]);
+        expect(result, why).toEqual({ status: 'pending' });
+        expect(sent, why).toBe(answers.length + 1);
+        expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+        expect(hashUpdates()).toEqual([`hash(${PW})`]);
+      }
+    });
+
+    it('takes the profile back when the station never came back to get it', async () => {
+      const gone = Array.from({ length: 60 }, () => ABSENT);
+      const { result } = await run('ocpp2.0.1', 'NetworkConfigurationPriority', gone);
+      expect(result).toMatchObject({ code: 'STATION_TIMEOUT' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
+      // The station took the password, so the CSMS keeps it too (A01.FR.03).
+      expect(hashUpdates()).toEqual([`hash(${PW})`]);
+      expect(actions()).not.toContain('Reset');
+    });
+
+    it('keeps the profile when the station may have got it', async () => {
+      const gone = [LOST, ...Array.from({ length: 60 }, () => ABSENT)];
+      const { result } = await run('ocpp2.0.1', 'NetworkConfigurationPriority', gone);
+      expect(result).toMatchObject({ code: 'STATION_CHANGE_UNCONFIRMED' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+    });
+
+    it('goes on when a station that has switched refuses the same value (A05.FR.01)', async () => {
+      const { result } = await run('ocpp1.6', 'SecurityProfile', [LOST, REFUSED], (sent) => {
+        if (sent === 2) Object.assign(station, { securityProfile: 1 });
+      });
+      expect(result).toEqual({ status: 'pending' });
+      expect(actions().at(-1)).toBe('Reset');
+    });
+
+    // M2: no answer, a lost one and an invalid one.
+    it.each([
+      ['lost', LOST, { status: 'pending' }],
+      ['invalid', INVALID, { status: 'pending' }],
+      [
+        'missing',
+        { commandId: 'c', error: 'x', timedOut: true },
+        { code: 'STATION_CHANGE_UNCONFIRMED' },
+      ],
+    ] as const)('sends no second reset after a %s reply', async (_what, reply, expected) => {
+      const { result, sent } = await run('ocpp2.0.1', 'Reset', [reply]);
+      expect(result).toMatchObject(expected);
+      expect(sent).toBe(1);
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+    });
+
+    it('sends no reset to a 1.6 station that has connected with the new profile', async () => {
+      const { result, sent } = await run('ocpp1.6', 'Reset', [ABSENT], () => {
+        Object.assign(station, { securityProfile: 1 });
+      });
+      expect(result).toEqual({ status: 'pending' });
+      expect(sent).toBe(1);
+    });
+
+    // M3
+    it('ends at one deadline for all commands, the time inside them included', async () => {
+      setStation({ ocppProtocol: 'ocpp1.6', securityProfile: 0, basicAuthPasswordHash: null });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const start = Date.now();
+      const limits: number[] = [];
+      sendMock.mockImplementation(
+        (_id: string, _action: string, _payload: object, _v: unknown, o: { timeoutMs: number }) => {
+          limits.push(o.timeoutMs);
+          // Each reply is lost after 20 s.
+          return new Promise((resolve) => {
+            setTimeout(
+              () => {
+                resolve(LOST);
+              },
+              Math.min(20_000, o.timeoutMs),
+            );
+          });
+        },
+      );
+      try {
+        let ended = 0;
+        const result = changeSecurityProfile('sta_1', 1, PW, ctx)
+          .catch((err: unknown) => err)
+          .finally(() => {
+            ended = Date.now() - start;
+          });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(await result).toMatchObject({ code: 'STATION_CHANGE_UNCONFIRMED' });
+        expect(ended).toBeLessThanOrEqual(50_000);
+        expect(limits).toEqual([35_000, 29_000, 8_000]);
+        // What the station may hold is still accepted.
+        expect(change.offered).toEqual([`hash(${PW})`]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('says that the new password is in use when only the profile was refused', async () => {
+      const { result } = await run('ocpp2.0.1', 'NetworkConfigurationPriority', [REFUSED]);
+      expect(result).toMatchObject({
+        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        about: { details: { passwordChanged: 1 } },
+      });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
+      expect(hashUpdates()).toEqual([`hash(${PW})`]);
+    });
+
+    it('takes the profile back after a CALLERROR', async () => {
+      const { result } = await run('ocpp1.6', 'SecurityProfile', [
+        { commandId: 'c', error: 'CALLERROR NotSupported: x', callError: true },
+      ]);
+      expect(result).toMatchObject({ code: 'OCPP_COMMAND_FAILED' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
+    });
+
+    // H1: it changes at the reset that follows.
+    it('keeps the profile a 1.6 station uses after a restart, and sends the reset', async () => {
+      const { result } = await run('ocpp1.6', 'SecurityProfile', [
+        { commandId: 'c', response: { status: 'RebootRequired' } },
+      ]);
+      expect(result).toEqual({ status: 'pending' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+      expect(actions().at(-1)).toBe('Reset');
+    });
+
+    it('keeps the profile after a CALLERROR that may come late', async () => {
+      const { result } = await run('ocpp1.6', 'SecurityProfile', [
+        { commandId: 'c', error: 'CALLERROR InternalError: x', callError: true },
+      ]);
+      expect(result).toMatchObject({ code: 'STATION_CHANGE_UNCONFIRMED' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+    });
+
+    // L7: another process may hold the station and have sent the command.
+    it('keeps the profile when no process is sure that it was not sent', async () => {
+      const unsure = { commandId: 'c', error: ABSENT.error, offline: true };
+      const { result } = await run(
+        'ocpp1.6',
+        'SecurityProfile',
+        Array.from({ length: 60 }, () => unsure),
+      );
+      expect(result).toMatchObject({ code: 'STATION_CHANGE_UNCONFIRMED' });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
+    });
+  });
+
+  // L1: from the priority list on the station uses the new address at its next restart.
+  it.each([
+    ['SetNetworkProfile', { error: 'x', timedOut: true }, 'STATION_TIMEOUT'],
+    [
+      'SetVariables NetworkConfigurationPriority',
+      { error: 'x', timedOut: true },
+      'STATION_CHANGE_UNCONFIRMED',
+    ],
+    [
+      'SetVariables NetworkConfigurationPriority',
+      { response: { status: 'Rejected' } },
+      'STATION_SECURITY_CHANGE_REJECTED',
+    ],
+    ['Reset', { error: 'x', timedOut: true }, 'STATION_CHANGE_UNCONFIRMED'],
+  ])('says after %s %o of an address change: %s', async (name, reply, code) => {
+    setStation({ ocppProtocol: 'ocpp2.1', securityProfile: 2 });
+    watch({ [name]: { commandId: 'c', ...reply } });
+    await expect(moveStationEndpoint('sta_1', 'wss://lc.example.com', ctx)).rejects.toMatchObject({
+      code,
+    });
   });
 
   it('stores the first password before the station uses it', async () => {
@@ -817,6 +1500,7 @@ describe('station auth cache invalidation and hash parameters', () => {
 
     await expect(changeStationPassword('sta_1', PW, { ...ctx, log })).resolves.toEqual({
       appliedTo: 'stored',
+      restartNeeded: false,
     });
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ stationDbId: 'sta_1' }),

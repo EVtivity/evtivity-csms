@@ -1,104 +1,64 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useId, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { memo, useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Select } from '@/components/ui/select';
+import { ConnectorSelect } from '@/components/connector-select';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
-import { DriverCombobox } from '@/components/driver-combobox';
-import { api } from '@/lib/api';
-import { formatConnectorPowerKw } from '@/lib/connector-rating';
-import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { FleetMemberCombobox } from '@/components/fleet/FleetMemberCombobox';
+import { useConnectorChoices } from '@/hooks/use-connector-choices';
 import { CloseIconButton } from '@/components/close-icon-button';
-import { ErrorState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
 
-interface Connector {
-  id: string;
-  connectorId: number;
-  connectorType: string | null;
-  maxPowerKw: string | null;
-}
-
-interface Evse {
-  id: string;
-  evseId: number;
-  connectors: Connector[];
-}
-
 export interface BulkReservationSlotState {
+  /** Names the row in the form only, so a removed row takes nothing from the others. */
+  id: number;
   station: StationSelection | null;
   connectorKey: string;
   driver: { id: string; name: string } | null;
 }
 
+let lastSlotId = 0;
+
 export function emptyBulkReservationSlot(): BulkReservationSlotState {
-  return { station: null, connectorKey: '', driver: null };
+  lastSlotId += 1;
+  return { id: lastSlotId, station: null, connectorKey: '', driver: null };
 }
 
 interface BulkReservationSlotRowProps {
+  fleetId: string;
   slot: BulkReservationSlotState;
   onChange: (next: BulkReservationSlotState) => void;
-  onRemove: (() => void) | null;
-  /** Connector keys ("evseId-connectorId") other slots already picked at this slot's station. */
-  excludeConnectorKeys?: ReadonlySet<string> | undefined;
+  /** Gets the id of the row; null for the only row. */
+  onRemove: ((id: number) => void) | null;
+  /** The EVSEs other rows already picked at this row's station. */
+  takenEvses?: ReadonlySet<number> | undefined;
+  /** Another row names the same station, so this one cannot take the whole station. */
+  stationShared?: boolean;
+  /** The form was sent: the row says when it has no station or its connectors are still loading. */
+  submitted?: boolean;
 }
 
-export function BulkReservationSlotRow({
+/**
+ * One station of a bulk reservation. A form holds up to 100 of them, so a row renders only when
+ * its own values change (`memo`): the form passes functions and sets that stay the same.
+ */
+export const BulkReservationSlotRow = memo(function BulkReservationSlotRow({
+  fleetId,
   slot,
   onChange,
   onRemove,
-  excludeConnectorKeys,
+  takenEvses,
+  stationShared = false,
+  submitted = false,
 }: BulkReservationSlotRowProps): React.JSX.Element {
   const { t } = useTranslation();
-  const typeLabel = useConnectorTypeLabel();
   const fieldId = useId();
   const stationFieldId = `${fieldId}-station`;
   const driverFieldId = `${fieldId}-driver`;
 
-  const connectorsQuery = useQuery({
-    queryKey: ['stations', slot.station?.id, 'connectors'],
-    queryFn: () => api.get<Evse[]>(`/v1/stations/${slot.station?.id ?? ''}/connectors`),
-    enabled: slot.station != null,
-  });
-
-  const connectorOptions = useMemo(() => {
-    if (connectorsQuery.data == null) return [];
-    const options: Array<{ key: string; evseId: number; connectorId: number; label: string }> = [];
-    for (const evse of connectorsQuery.data) {
-      for (const conn of evse.connectors) {
-        const type = typeLabel(conn.connectorType);
-        const power =
-          conn.maxPowerKw != null ? `${formatConnectorPowerKw(Number(conn.maxPowerKw))} kW` : '';
-        const label = `Port ${String(evse.evseId)}-${String(conn.connectorId)}: ${type}${power !== '' ? ` (${power})` : ''}`;
-        options.push({
-          key: `${String(evse.evseId)}-${String(conn.connectorId)}`,
-          evseId: evse.evseId,
-          connectorId: conn.connectorId,
-          label,
-        });
-      }
-    }
-    return options.filter(
-      (o) => excludeConnectorKeys?.has(o.key) !== true || o.key === slot.connectorKey,
-    );
-  }, [connectorsQuery.data, excludeConnectorKeys, slot.connectorKey, typeLabel]);
-
-  // Reset connector when station changes (or clears)
-  useEffect(() => {
-    if (slot.connectorKey === '') return;
-    if (slot.station == null) {
-      onChange({ ...slot, connectorKey: '' });
-      return;
-    }
-    if (
-      connectorsQuery.data != null &&
-      !connectorOptions.some((o) => o.key === slot.connectorKey)
-    ) {
-      onChange({ ...slot, connectorKey: '' });
-    }
-  }, [slot.station?.id, connectorsQuery.data, slot, onChange, connectorOptions]);
+  const stationMissing = submitted && slot.station == null;
+  const connectorChoices = useConnectorChoices(slot.station?.id);
 
   return (
     <div className="rounded-md border p-3 space-y-3">
@@ -109,9 +69,11 @@ export function BulkReservationSlotRow({
             label={t('reservations.stationId')}
             labelClassName="text-xs text-muted-foreground"
             compact
+            error={stationMissing ? t('validation.selectRequired') : undefined}
           >
             <StationCombobox
               id={stationFieldId}
+              invalid={stationMissing}
               value={slot.station}
               onSelect={(station) => {
                 onChange({ ...slot, station, connectorKey: '' });
@@ -121,44 +83,34 @@ export function BulkReservationSlotRow({
           <FormField
             id={`${fieldId}-connector`}
             label={t('reservations.connector')}
-            as="custom"
             labelClassName="text-xs text-muted-foreground"
             compact
+            // Failed connectors show their own error with Retry.
+            error={
+              submitted &&
+              slot.station != null &&
+              !connectorChoices.isLoaded &&
+              !connectorChoices.isFailed
+                ? t('reservations.connectorsNotLoaded')
+                : submitted &&
+                    stationShared &&
+                    slot.connectorKey === '' &&
+                    !connectorChoices.isFailed
+                  ? t('validation.selectRequired')
+                  : undefined
+            }
           >
-            {slot.station == null ? (
-              <Select disabled aria-label={t('reservations.connector')}>
-                <option value="">{t('reservations.selectStationFirst')}</option>
-              </Select>
-            ) : connectorsQuery.isLoadingError ? (
-              <ErrorState
-                onRetry={() => {
-                  void connectorsQuery.refetch();
-                }}
-              />
-            ) : connectorsQuery.data == null ? (
-              <Select disabled aria-label={t('reservations.connector')}>
-                <option value="">{t('common.loading')}</option>
-              </Select>
-            ) : connectorOptions.length === 0 ? (
-              <Select disabled aria-label={t('reservations.connector')}>
-                <option value="">{t('reservations.noConnectors')}</option>
-              </Select>
-            ) : (
-              <Select
-                aria-label={t('reservations.connector')}
-                value={slot.connectorKey}
-                onChange={(e) => {
-                  onChange({ ...slot, connectorKey: e.target.value });
-                }}
-              >
-                <option value="">{t('reservations.selectConnector')}</option>
-                {connectorOptions.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
-              </Select>
-            )}
+            <ConnectorSelect
+              id={`${fieldId}-connector`}
+              hasStation={slot.station != null}
+              choices={connectorChoices}
+              value={slot.connectorKey}
+              onChange={(connectorKey) => {
+                onChange({ ...slot, connectorKey });
+              }}
+              takenEvses={takenEvses}
+              wholeStationTaken={stationShared}
+            />
           </FormField>
           <FormField
             id={driverFieldId}
@@ -166,8 +118,9 @@ export function BulkReservationSlotRow({
             labelClassName="text-xs text-muted-foreground"
             compact
           >
-            <DriverCombobox
+            <FleetMemberCombobox
               id={driverFieldId}
+              fleetId={fleetId}
               value={slot.driver}
               onSelect={(driver) => {
                 onChange({ ...slot, driver });
@@ -178,20 +131,13 @@ export function BulkReservationSlotRow({
         {onRemove != null && (
           <CloseIconButton
             title={t('reservations.removeSlotStation')}
-            onClick={onRemove}
+            onClick={() => {
+              onRemove(slot.id);
+            }}
             className="mt-5"
           />
         )}
       </div>
     </div>
   );
-}
-
-// Parse the connectorKey ("evseId-connectorId") back to the OCPP integer evseId.
-export function parseSlotEvseId(connectorKey: string): number | null {
-  if (connectorKey === '') return null;
-  const [first] = connectorKey.split('-');
-  if (first == null) return null;
-  const n = Number(first);
-  return Number.isFinite(n) ? n : null;
-}
+});

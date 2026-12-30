@@ -3,8 +3,7 @@
 
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import type { LegalDocumentKey } from '@evtivity/lib/legal-documents';
-import { Badge } from '@/components/ui/badge';
+import type { LegalDocumentKey, LegalRequirement } from '@evtivity/lib/legal-documents';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
@@ -19,12 +18,15 @@ import {
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { LEGAL_DOCUMENTS_KEY, type LegalVersionSummary } from '@/lib/legal-documents';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { LegalRenewalBadge } from './LegalRenewalBadge';
 
 /** The published versions of one document, newest first; a row opens its text. */
 export function LegalVersionHistory({
   documentKey,
+  requirement,
 }: {
   documentKey: LegalDocumentKey;
+  requirement: LegalRequirement;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -95,15 +97,10 @@ export function LegalVersionHistory({
                       {v.publishedByName ?? t('legalDocuments.versions.system')}
                     </TableCell>
                     <TableCell>
-                      {v.requiresRenewal ? (
-                        <Badge variant="warning">
-                          {t('legalDocuments.versions.renewalRequired')}
-                        </Badge>
-                      ) : (
-                        <Badge variant="secondary">
-                          {t('legalDocuments.versions.renewalMinor')}
-                        </Badge>
-                      )}
+                      <LegalRenewalBadge
+                        requiresRenewal={v.requiresRenewal}
+                        requirement={requirement}
+                      />
                     </TableCell>
                     <TableCell className="max-w-xs truncate">
                       {v.changeNote ?? t('common.na')}

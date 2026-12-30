@@ -154,7 +154,9 @@ export function AiPanel({ onClose }: AiPanelProps): React.JSX.Element {
   }, [messages]);
 
   const uploading = attachments.some((a) => a.status === 'uploading');
-  const busy = streaming;
+  // From the press on: the first message waits for its new conversation before the stream starts.
+  const [opening, setOpening] = useState(false);
+  const busy = streaming || opening;
 
   const updateMessage = useCallback((key: string, update: (m: AiMessageView) => AiMessageView) => {
     setMessages((prev) => prev.map((m) => (m.key === key ? update(m) : m)));
@@ -226,12 +228,15 @@ export function AiPanel({ onClose }: AiPanelProps): React.JSX.Element {
     const trimmed = text.trim();
     if (trimmed === '' || busy || uploading || !canWrite) return;
     setPanelError(null);
+    setOpening(true);
     let id: string;
     try {
       id = await ensureConversation();
     } catch (err) {
       setPanelError(err);
       return;
+    } finally {
+      setOpening(false);
     }
     const sent = attachments.filter((a) => a.status === 'ready' && a.attachmentId != null);
     const chips: AiAttachmentChip[] = sent.map((a) => ({

@@ -3,7 +3,8 @@
 
 import type { TFunction } from 'i18next';
 import { energyAssetSupply } from '@evtivity/load-rules/energy-supply';
-import { plain, type FormulaText } from './formula-text';
+import { formatPercentUpTo } from '@/lib/formatting';
+import { type FormulaText } from './formula-text';
 import { kw } from './infrastructure-formulas';
 import type { EnergyAssetItem } from './load-management-types';
 
@@ -91,7 +92,7 @@ export function assetCreditFormula(t: TFunction, asset: EnergyAssetItem): Formul
   if (reading.socPercent != null && reading.socPercent <= asset.reservePercent) {
     return {
       formula: t('loadManagement.formula.creditBatteryReserve'),
-      calculation: `${plain(reading.socPercent, 0)}% <= ${plain(asset.reservePercent, 0)}% = ${kw(
+      calculation: `${formatPercentUpTo(reading.socPercent, 0)} <= ${formatPercentUpTo(asset.reservePercent, 0)} = ${kw(
         0,
       )}`,
       value: 0,

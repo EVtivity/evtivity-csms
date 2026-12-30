@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { cn } from '@/lib/utils';
 
 export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
@@ -14,6 +15,7 @@ const chevronUrl =
 
 const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, invalid, style, autoComplete = 'off', ...props }, ref) => {
+    const disabled = useFieldDisabled(props.disabled);
     return (
       <select
         autoComplete={autoComplete}
@@ -31,6 +33,7 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
         }}
         ref={ref}
         {...props}
+        disabled={disabled}
         aria-invalid={invalid === true ? true : props['aria-invalid']}
       />
     );

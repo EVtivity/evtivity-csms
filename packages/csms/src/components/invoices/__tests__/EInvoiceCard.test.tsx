@@ -8,8 +8,19 @@ const toastMock = vi.hoisted(() => vi.fn());
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+const invalidate = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => ({ invalidateQueries: invalidate }),
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import de from '@/i18n/locales/de.json';
+import en from '@/i18n/locales/en.json';
+import es from '@/i18n/locales/es.json';
+import zhTW from '@/i18n/locales/zh-TW.json';
+import zh from '@/i18n/locales/zh.json';
+import modelProblems from '../../../../../services/src/einvoice/model-problems.ts?raw';
 import { EInvoiceCard } from '../EInvoiceCard';
 
 const invoice = { id: 'inv_1', invoiceNumber: 'INV-1', status: 'issued' };
@@ -48,6 +59,10 @@ describe('EInvoiceCard', () => {
         expect.stringMatching(/\/v1\/invoices\/inv_1\/einvoice$/),
         expect.objectContaining({ credentials: 'include' }),
       );
+    });
+    // The first download makes the file, so the card loads its state again.
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['invoices', 'inv_1'] });
     });
   });
 
@@ -91,6 +106,7 @@ describe('EInvoiceCard', () => {
   });
 
   it('shows a refused download', async () => {
+    invalidate.mockClear();
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ error: 'Seller country missing', code: 'EINVOICE_DATA_INCOMPLETE' }),
@@ -110,6 +126,41 @@ describe('EInvoiceCard', () => {
         expect.objectContaining({ variant: 'destructive', title: 'Seller country missing' }),
       );
     });
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('lists the data the e-invoice lacks', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: 'incomplete',
+          code: 'EINVOICE_DATA_INCOMPLETE',
+          details: { problems: ['seller_phone', 'buyer_address'] },
+        }),
+        { status: 422 },
+      ),
+    );
+    render(
+      <EInvoiceCard
+        invoice={invoice}
+        einvoice={{ format: 'xrechnung_cii', status: 'missing', reason: 'default' }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'invoices.einvoice.download' }));
+    const list = await screen.findByTestId('einvoice-missing-data');
+    expect([...list.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'invoices.einvoice.problems.seller_phone',
+      'invoices.einvoice.problems.buyer_address',
+    ]);
+  });
+
+  it('names every problem of the services in five languages', () => {
+    const list = /EINVOICE_MODEL_PROBLEMS = \[([^\]]+)\]/.exec(modelProblems)?.[1] ?? '';
+    const codes = [...list.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort();
+    expect(codes.length).toBeGreaterThan(10);
+    for (const texts of [en, de, es, zh, zhTW]) {
+      expect(Object.keys(texts.invoices.einvoice.problems).sort()).toEqual(codes);
+    }
   });
 
   it('renders nothing for a draft', () => {

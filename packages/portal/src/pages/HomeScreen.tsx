@@ -10,7 +10,7 @@ export function HomeScreen(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('account.homeScreen')} />
+      <PageHeader title={t('account.homeScreen')} fallbackTo="/account" />
       <AccountHomeCards />
     </div>
   );

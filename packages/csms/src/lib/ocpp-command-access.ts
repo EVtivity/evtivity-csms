@@ -10,8 +10,8 @@ import { hasPermissionCheck, useAuth } from '@/lib/auth';
 
 /**
  * Whether the current user may send a station command: `stations:write` plus
- * the feature permission of the action, and `certificates:write` for a
- * certificate signing trigger (the API's map). Controls
+ * the feature permission of the action, and the one its payload needs (the
+ * API's map). Controls
  * that would only answer 403 are hidden with it.
  */
 export function useCanSendOcppCommand(): (

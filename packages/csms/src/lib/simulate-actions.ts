@@ -91,7 +91,7 @@ export function getValidActions(connectorStatus: string): Set<SimulateAction> {
     case 'reserved':
       return new Set(['plugIn', 'authorize', 'goOffline', 'injectFault', 'powerCycle']);
     case 'faulted':
-      // clearFault returns a session the fault kept to Occupied (1.6 SuspendedEVSE)
+      // clearFault lets a session the fault kept charge on
       return new Set(['clearFault', 'goOffline', 'powerCycle']);
     case 'unavailable':
       return new Set(['comeOnline', 'goOffline']);

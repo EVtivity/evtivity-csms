@@ -77,6 +77,19 @@ describe('FleetInviteDriverDialog', () => {
     },
   );
 
+  it('takes an address of 254 characters and names the length of a longer one', () => {
+    const domain = `@${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(55)}.example.com`;
+    const longest = `${'a'.repeat(64)}${domain}`;
+    expect(longest).toHaveLength(254);
+    h.post.mockResolvedValue({ success: true, expiresAt: '2026-12-08T00:00:00Z' });
+    renderDialog();
+    send(`${longest}m`);
+    expect(screen.getByText('validation.maxLength:{"max":254}')).toBeTruthy();
+    expect(h.post).not.toHaveBeenCalled();
+    send(longest);
+    expect(screen.queryByText('validation.maxLength:{"max":254}')).toBeNull();
+  });
+
   it('posts only the trimmed email and shows the same success for every address', async () => {
     h.post.mockResolvedValue({ success: true, expiresAt: '2026-12-08T00:00:00Z' });
     const { onOpenChange } = renderDialog();

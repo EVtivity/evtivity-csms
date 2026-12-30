@@ -26,6 +26,7 @@ import { reservationAuditReason } from '@evtivity/lib/ai-insights';
 import type { EvidenceItem, EvidencePack, UntrustedEvidence } from './pack.js';
 import { untrustedString } from './pack.js';
 import { keyedSubjectHash } from '@evtivity/lib';
+import { capturedCents } from '@evtivity/lib/payment-refundable';
 import { loadStationEvidenceRows, buildStationEvidence } from './station.js';
 import type { StationEvidenceRows } from './station.js';
 
@@ -153,7 +154,10 @@ export function buildReservationEvidence(
         status: p.status,
         currency: p.currency,
         preAuthAmountCents: p.pre_auth_amount_cents,
-        capturedAmountCents: p.captured_amount_cents,
+        capturedAmountCents: capturedCents({
+          status: p.status,
+          capturedAmountCents: p.captured_amount_cents,
+        }),
       },
     });
     const failure = untrustedString(id, 'payment_failure_reason', p.failure_reason);

@@ -6,9 +6,15 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify from 'fastify';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import type { FastifyInstance } from 'fastify';
 
-const state = vi.hoisted(() => ({ results: [] as unknown[][], index: 0 }));
+const state = vi.hoisted(() => ({
+  results: [] as unknown[][],
+  index: 0,
+  wheres: [] as unknown[],
+}));
 
 function queue(...results: unknown[][]): void {
   state.results = results;
@@ -17,18 +23,13 @@ function queue(...results: unknown[][]): void {
 
 function makeChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const method of [
-    'from',
-    'where',
-    'orderBy',
-    'limit',
-    'offset',
-    'innerJoin',
-    'leftJoin',
-    'groupBy',
-  ]) {
+  for (const method of ['from', 'orderBy', 'limit', 'offset', 'innerJoin', 'leftJoin', 'groupBy']) {
     chain[method] = vi.fn(() => chain);
   }
+  chain['where'] = vi.fn((condition: unknown) => {
+    state.wheres.push(condition);
+    return chain;
+  });
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
     const result = state.results[state.index] ?? [];
     state.index++;
@@ -136,6 +137,24 @@ describe('smart charging list sorting', () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it('finds templates by name and OCPP version', async () => {
+    queue([], [{ total: 0 }]);
+    state.wheres = [];
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/smart-charging/templates?search=pea&ocppVersion=1.6',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    // The page and its total.
+    expect(state.wheres).toHaveLength(2);
+    for (const where of state.wheres) {
+      const query = new PgDialect().sqlToQuery(where as SQL);
+      expect(query.sql).toContain('"name" ilike');
+      expect(query.params).toEqual(['1.6', '%pea%']);
+    }
   });
 
   const get = (url: string) =>

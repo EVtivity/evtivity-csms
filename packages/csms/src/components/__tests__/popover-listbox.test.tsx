@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { SearchCombobox } from '../ui/search-combobox';
 import { Combobox } from '../ui/combobox';
-import { Dialog, DialogBody, DialogContent, DialogTitle } from '../ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '../ui/dialog';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -185,6 +185,53 @@ describe('PopoverListbox', () => {
     expect(list.style.maxHeight).toBe('240px');
   });
 
+  /** The dialog of `InDialog` with buttons: the field at `field`, the buttons from `buttons` on. */
+  function openWithButtons(field: number, buttons: number, listHeight: number): HTMLElement {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const y = this.hasAttribute('data-dialog-footer') ? buttons : field;
+      return DOMRect.fromRect({ x: 0, y, width: 300, height: 40 });
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(listHeight);
+    render(
+      <Dialog open onOpenChange={vi.fn()}>
+        <DialogContent>
+          <DialogTitle>Pair</DialogTitle>
+          <Search />
+          <DialogFooter>
+            <button type="button">Cancel</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>,
+    );
+    fireEvent.focus(screen.getByRole('combobox', { name: 'Find' }));
+    return screen.getByRole('listbox');
+  }
+
+  it('ends above the buttons of its dialog, so Cancel keeps its click', () => {
+    // 200 px between the field (100 to 140) and the buttons, less 12 px of space.
+    const list = openWithButtons(100, 340, 400);
+    expect(list.style.top).toBe('144px');
+    expect(list.style.maxHeight).toBe('188px');
+  });
+
+  it('opens above the field when the buttons leave too little room, and stays there', () => {
+    const list = openWithButtons(300, 400, 400);
+    expect(list.style.top).toBe('');
+    expect(list.style.maxHeight).toBe('240px');
+    // Typing leaves one result: it would fit under the field, but the list does not jump.
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(36);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Find' }), { target: { value: 'Al' } });
+    expect(screen.getByRole('listbox').style.top).toBe('');
+  });
+
+  it('stays readable over the buttons when neither side has room beside them', () => {
+    const list = openWithButtons(60, 130, 400);
+    expect(list.style.top).toBe('104px');
+    expect(list.style.maxHeight).toBe('240px');
+  });
+
   it('moves with the field when an ancestor scrolls', () => {
     const rect = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
@@ -195,6 +242,16 @@ describe('PopoverListbox', () => {
     rect.mockReturnValue(DOMRect.fromRect({ x: 0, y: 50, width: 300, height: 40 }));
     fireEvent.scroll(document.body);
     expect(screen.getByRole('listbox').style.top).toBe('94px');
+  });
+
+  it('closes the list of the suggestion Combobox when Enter sends the form', () => {
+    render(<Combobox aria-label="Make" value="" onChange={vi.fn()} options={['Audi', 'BMW']} />);
+    const input = screen.getByRole('combobox', { name: 'Make' });
+    fireEvent.focus(input);
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    // Not prevented, so the browser sends the form.
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('gives the suggestion Combobox the same floating list', () => {

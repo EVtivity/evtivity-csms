@@ -48,7 +48,7 @@ export function RecipientFieldsList({
                 {name}
               </Label>
             </div>
-            {item.field === 'taxId' && (
+            {item.field === 'taxId' && !item.visible && (
               <p className="w-full text-xs text-muted-foreground sm:order-last">
                 {t('invoiceTemplates.rules.recipientTaxIdNote')}
               </p>

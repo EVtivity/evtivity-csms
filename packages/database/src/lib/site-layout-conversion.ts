@@ -40,7 +40,7 @@ import {
 import type { db } from '../config.js';
 import { siteLayoutDesigns, sites } from '../schema/assets.js';
 import { siteAuditLog } from '../schema/audit.js';
-import { writeAudit } from './audit.js';
+import { insertAudits } from './audit.js';
 import { operatorStationSql } from './conformance-stations.js';
 import { saveGeneratedDesign } from './generated-design.js';
 import { moveCarportRow } from './site-energy-assets.js';
@@ -272,8 +272,7 @@ export async function convertSiteLayout(tx: Tx, siteId: string): Promise<LayoutC
     base,
     userId: LAYOUT_CONVERSION_USER,
   });
-  await writeAudit(
-    { table: siteAuditLog, idColumn: 'site_id' },
+  await insertAudits(tx, { table: siteAuditLog, idColumn: 'site_id' }, [
     {
       entityId: siteId,
       entityIdSnapshot: siteId,
@@ -283,8 +282,7 @@ export async function convertSiteLayout(tx: Tx, siteId: string): Promise<LayoutC
       after: { layoutDesign: { revision: saved.revision, ...saved.counts } },
       notes: 'layout of an earlier release converted',
     },
-    tx,
-  );
+  ]);
   return 'converted';
 }
 

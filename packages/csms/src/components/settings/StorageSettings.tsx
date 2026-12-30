@@ -19,6 +19,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { readBeforeSave } from '@/lib/read-before-save';
 import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import {
   R2_SETUP_DOCS_URL,
@@ -67,6 +69,10 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 
 /** The URL parameter of the provider tab inside Settings > Integrations & Features > Storage. */
 export const STORAGE_TAB_PARAM = 'storage';
+
+// PUT /v1/settings/s3 accepts at most this many characters.
+const MAX_REGION_LENGTH = 64;
+const MAX_ENDPOINT_LENGTH = 2048;
 
 /** The IAM policy the AWS S3 access key needs (the actions `S3ObjectStorage` uses). */
 const AWS_IAM_POLICY = `{
@@ -245,10 +251,10 @@ type SaveErrorKey =
   | 'settings.storage.endpointRefused'
   | 'settings.storage.allowedHostsRefused'
   | 'settings.storage.r2EndpointRefused'
-  | 'settings.storage.regionRequired'
-  | 'settings.storage.saveFailed';
+  | 'settings.storage.regionRequired';
 
-function saveErrorKey(err: unknown): SaveErrorKey {
+/** The storage text of a refused save, null when the reply itself says why. */
+function saveErrorKey(err: unknown): SaveErrorKey | null {
   if (err instanceof ApiError && (err.body as { code?: unknown } | null)?.code === 'PRIVATE_URL') {
     return 'settings.storage.endpointRefused';
   }
@@ -256,7 +262,7 @@ function saveErrorKey(err: unknown): SaveErrorKey {
   if (field === 'allowedPrivateHosts') return 'settings.storage.allowedHostsRefused';
   if (field === 'endpoint') return 'settings.storage.r2EndpointRefused';
   if (field === 'region') return 'settings.storage.regionRequired';
-  return 'settings.storage.saveFailed';
+  return null;
 }
 
 interface StorageSettingsProps {
@@ -407,7 +413,7 @@ function StorageProviderForm({
     // The provider, address, bucket and keys are one connection, saved as a
     // whole: an unedited field goes as it is stored now, not as it was loaded.
     mutationFn: async (sentProof: FactorProof | null) => {
-      const now = await api.get<Record<string, unknown> | undefined>('/v1/settings');
+      const now = await readBeforeSave<Record<string, unknown> | undefined>('/v1/settings');
       const storedNow = now == null ? stored : storedStorageOf(now);
       const current =
         now != null && storedNow.tab === tab
@@ -443,6 +449,12 @@ function StorageProviderForm({
   const keyKept = (configured: boolean): boolean => configured && !destinationChanged;
   const accountIdShown = values.accountId.trim() !== '';
   const accountIdValid = isR2AccountId(values.accountId);
+  const tooLong = (value: string, max: number): string | undefined =>
+    value.trim().length > max ? t('validation.maxLength', { max }) : undefined;
+  const regionError = tab === 'compatible' ? tooLong(values.region, MAX_REGION_LENGTH) : undefined;
+  const endpointError =
+    tab === 'compatible' ? tooLong(values.endpoint, MAX_ENDPOINT_LENGTH) : undefined;
+  const saveError = saveErrorKey(saveMutation.error);
   const missing =
     values.bucket.trim() === '' ||
     ((tab === 'aws' || tab === 'wasabi') && values.region.trim() === '') ||
@@ -566,6 +578,7 @@ function StorageProviderForm({
             id={id('endpoint')}
             label={t('settings.storage.endpoint')}
             help={t('settings.storage.endpointHint')}
+            error={endpointError}
             className="sm:col-span-2"
           >
             <Input
@@ -604,6 +617,7 @@ function StorageProviderForm({
             help={t('settings.storage.compatibleRegionHint', {
               region: S3_COMPATIBLE_DEFAULT_REGION,
             })}
+            error={regionError}
           >
             <Input
               id={id('region')}
@@ -715,7 +729,7 @@ function StorageProviderForm({
           access={canWriteSystem}
           isPending={saveMutation.isPending}
           type="button"
-          disabled={missing}
+          disabled={missing || regionError != null || endpointError != null}
           {...(isActive
             ? {}
             : { label: t('settings.storage.saveAndUse', { provider: providerName }) })}
@@ -740,7 +754,11 @@ function StorageProviderForm({
         <SavedMessage className="text-right">{t('settings.storage.saved')}</SavedMessage>
       )}
       {saveMutation.isError && (
-        <SaveError align="end">{t(saveErrorKey(saveMutation.error))}</SaveError>
+        <SaveError align="end">
+          {saveError != null
+            ? t(saveError)
+            : getErrorMessage(saveMutation.error, t, 'settings.storage.saveFailed')}
+        </SaveError>
       )}
       {testMutation.isSuccess && (
         <StatusMessage tone="success" className="text-right">

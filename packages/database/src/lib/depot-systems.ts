@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { SiteType } from '@evtivity/lib/site-layout';
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { db } from '../config.js';
 import {
   depotSystemRefusedRequests,
@@ -25,6 +25,8 @@ export type NewDepotSystem = Omit<
   | 'lastConnectedAt'
   | 'lastBootAt'
   | 'lastMessageAt'
+  | 'connectionSeenAt'
+  | 'connectionId'
   | 'createdAt'
   | 'updatedAt'
 >;
@@ -205,6 +207,38 @@ export async function recordDepotSystemMessage(id: string, tx: DepotSystemDb = d
     .update(depotSystems)
     .set({ lastMessageAt: sql`now()` })
     .where(eq(depotSystems.id, id));
+}
+
+/** `opened` once, `seen` at every ping, `closed` at the end. */
+export type DepotConnectionEvent = 'opened' | 'seen' | 'closed';
+
+/**
+ * Stores the open connection of the system. The newest one opened owns the state: an older one
+ * of the same system, maybe at another API process, neither refreshes nor clears it. A `seen`
+ * takes a state nobody owns, or whose owner is `staleAfterMs` silent.
+ */
+export async function recordDepotSystemConnection(
+  id: string,
+  connectionId: string,
+  event: DepotConnectionEvent,
+  staleAfterMs: number,
+  tx: DepotSystemDb = db,
+): Promise<void> {
+  const mine = eq(depotSystems.connectionId, connectionId);
+  const unowned = or(
+    mine,
+    isNull(depotSystems.connectionId),
+    sql`${depotSystems.connectionSeenAt} < now() - make_interval(secs => ${staleAfterMs / 1000})`,
+  );
+  const guard = event === 'opened' ? undefined : event === 'seen' ? unowned : mine;
+  await tx
+    .update(depotSystems)
+    .set(
+      event === 'closed'
+        ? { connectionId: null, connectionSeenAt: null }
+        : { connectionId, connectionSeenAt: sql`now()` },
+    )
+    .where(and(eq(depotSystems.id, id), guard));
 }
 
 export async function listDepotSystemRefusals(

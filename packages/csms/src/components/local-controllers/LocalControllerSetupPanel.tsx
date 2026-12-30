@@ -214,6 +214,13 @@ export function LocalControllerSetupPanel({
           return false;
         }}
       >
+        {controller.securityProfile === 3 && (
+          <Alert variant="warning">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{t('localControllers.setup.certificateEnds')}</AlertDescription>
+          </Alert>
+        )}
+        <p className="text-sm text-muted-foreground">{t('localControllers.setup.afterTheft')}</p>
         {create.isError && <SaveError error={create.error} />}
       </ConfirmDialog>
 

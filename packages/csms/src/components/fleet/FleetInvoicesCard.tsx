@@ -32,10 +32,20 @@ import type { DriverInvoice } from '@/components/driver/DriverInvoicesTab';
 import { api } from '@/lib/api';
 import { downloadApiFile } from '@/lib/csv-download';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isStateConflict } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
+import {
+  invoiceIssuedToast,
+  invoiceSendQuestion,
+  invoiceSentToast,
+  type InvoiceIssueResult,
+  type InvoiceSendResult,
+  type InvoiceSendTarget,
+} from '@/lib/invoice-send';
 import { formatCents, formatNumber } from '@/lib/formatting';
 import { currentMonth, formatPeriodMonth, previousMonth } from '@/lib/fleet-invoice';
 import { sessionLabel } from '@/lib/session-label';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { EntityLink } from '@/components/entity-link';
 import { BillToButton } from '@/components/bill-to-button';
@@ -51,6 +61,7 @@ import type { FleetMemberPreview } from './FleetMemberInvoices';
 import type { AccountInvoiceRecipient } from './FleetBillingTab';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { useClientPage } from '@/hooks/use-client-page';
 import { useClientSort, type ClientSortAccessors } from '@/hooks/use-client-sort';
 import { useListPage } from '@/hooks/use-list-page';
@@ -237,17 +248,21 @@ function FleetUnbilledCard({
 
   const generate = useMutation({
     mutationFn: () =>
-      api.post<{ emailed: boolean; invoice: { id: string } }>(`/v1/fleets/${fleetId}/invoices`, {
+      api.post<InvoiceIssueResult & { invoice: { id: string } }>(`/v1/fleets/${fleetId}/invoices`, {
         period,
         expectedTotalCents: question?.totalCents,
       }),
     onSuccess: (result) => {
-      toast({
-        variant: 'success',
-        title: result.emailed
-          ? t('fleets.invoices.generated')
-          : t('fleets.invoices.generatedNotEmailed'),
-      });
+      toast(
+        invoiceIssuedToast(
+          result,
+          {
+            emailed: t('fleets.invoices.generated'),
+            noRecipient: t('fleets.invoices.generatedNotEmailed'),
+          },
+          t,
+        ),
+      );
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId] });
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -259,8 +274,11 @@ function FleetUnbilledCard({
         void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'unbilled'] });
         return;
       }
+      // Another person issued it: the question is settled, and the month shows their invoice.
+      if (!isStateConflict(err)) return;
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
       setConfirmOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId] });
     },
   });
 
@@ -316,6 +334,7 @@ function FleetUnbilledCard({
                   currency: data.currency,
                   changed: false,
                 });
+                generate.reset();
                 setConfirmOpen(true);
               }}
               phoneCompact
@@ -525,6 +544,7 @@ function FleetUnbilledCard({
               monthLabel={monthLabel}
               currency={data.currency}
               members={data.members ?? []}
+              discounted={data.beforeDiscount === true}
               onBatchStarted={() => {
                 setPollUntil(Date.now() + BATCH_POLL_WINDOW_MS);
               }}
@@ -600,6 +620,10 @@ function FleetUnbilledCard({
         }}
       >
         {question?.changed === true && <InvoiceTotalChanged question={question} />}
+        {question?.changed !== true && <SaveError error={generate.error} />}
+        {data?.beforeDiscount === true && (
+          <p className="text-sm text-muted-foreground">{t('fleets.invoices.afterDiscount')}</p>
+        )}
         {data?.recipientAddressMissing === true && <RecipientAddressWarning />}
       </ConfirmDialog>
     </TabPanel>
@@ -612,6 +636,8 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
+  // An invoice is issued and due on a day of the company.
+  const companyTimezone = useCompanyTimezone();
   // Resend needs invoices:write, Mark Paid payments:write and a credit note
   // creditNotes:write, as their routes.
   const canWrite = useHasPermission('invoices:write');
@@ -623,7 +649,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const [recipientFilter, setRecipientFilter] = useState<'' | AccountInvoiceRecipient>('');
   const [sendTarget, setSendTarget] = useState<FleetInvoiceRow | null>(null);
 
-  const urlSort = useListSort(FLEET_INVOICE_SORT_KEYS);
+  const urlSort = useListSort(FLEET_INVOICE_SORT_KEYS, { status: textsAt(t, 'invoices.status') });
   // A new sort starts again at page 1.
   const listSort: ListSort<FleetInvoiceSortKey> = {
     ...urlSort,
@@ -650,16 +676,29 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   });
 
   const send = useMutation({
-    mutationFn: (invoiceId: string) => api.post(`/v1/invoices/${invoiceId}/send`, {}),
-    onSuccess: () => {
-      toast({ variant: 'success', title: t('fleets.invoices.sent') });
+    mutationFn: (invoiceId: string) =>
+      api.post<InvoiceSendResult>(`/v1/invoices/${invoiceId}/send`, {}),
+    onSuccess: (sent) => {
+      toast(invoiceSentToast(sent, t('fleets.invoices.sent'), t));
       setSendTarget(null);
       void queryClient.invalidateQueries({ queryKey: fleetInvoicesKey(fleetId) });
     },
     onError: (err: unknown) => {
+      if (!isStateConflict(err)) return;
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
       setSendTarget(null);
+      void queryClient.invalidateQueries({ queryKey: fleetInvoicesKey(fleetId) });
     },
+  });
+
+  // Who gets the invoice: its page names the email addresses, the row here only the person.
+  const { data: sendDetail } = useQuery({
+    queryKey: ['invoices', sendTarget?.id],
+    queryFn: () =>
+      api.get<Pick<InvoiceSendTarget, 'driver'> & { fleetBillingContacts?: string[] | null }>(
+        `/v1/invoices/${sendTarget?.id ?? ''}`,
+      ),
+    enabled: sendTarget != null,
   });
 
   const rows = data?.data ?? [];
@@ -718,7 +757,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
             )}
           />
         ) : (
-          <EmptyState>{t('fleets.invoices.noInvoices')}</EmptyState>
+          <EmptyState>{t('invoices.noMatches')}</EmptyState>
         )
       ) : (
         <>
@@ -800,10 +839,12 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {row.issuedAt != null ? formatDate(row.issuedAt, timezone) : '-'}
+                        {row.issuedAt != null ? formatDate(row.issuedAt, companyTimezone) : '-'}
                       </TableCell>
                       <TableCell>
-                        {!isCreditNote && row.dueAt != null ? formatDate(row.dueAt, timezone) : '-'}
+                        {!isCreditNote && row.dueAt != null
+                          ? formatDate(row.dueAt, companyTimezone)
+                          : '-'}
                       </TableCell>
                       <TableCell>
                         {row.sentAt != null
@@ -836,6 +877,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                               aria-label={t('fleets.invoices.send')}
                               title={t('fleets.invoices.send')}
                               onClick={() => {
+                                send.reset();
                                 setSendTarget(row);
                               }}
                             >
@@ -896,18 +938,29 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
             ? t('fleets.invoices.sendMemberTitle')
             : t('fleets.invoices.sendTitle')
         }
-        description={
-          sendTarget?.memberBilled === true
-            ? t('fleets.invoices.sendMemberConfirm', { number: sendTarget.invoiceNumber })
-            : t('fleets.invoices.sendConfirm', { number: sendTarget?.invoiceNumber ?? '' })
-        }
+        description={invoiceSendQuestion(
+          {
+            number: sendTarget?.invoiceNumber ?? '',
+            fleetName: sendTarget?.memberBilled === true ? null : (sendTarget?.fleetName ?? ''),
+            fleetEmails: sendDetail?.fleetBillingContacts,
+            driver: sendDetail?.driver ?? {
+              firstName: sendTarget?.driverName ?? '',
+              lastName: '',
+              email: null,
+            },
+            withPdf: true,
+          },
+          t,
+        )}
         confirmLabel={t('fleets.invoices.send')}
         isPending={send.isPending}
         onConfirm={() => {
           if (sendTarget != null) send.mutate(sendTarget.id);
           return false;
         }}
-      />
+      >
+        <SaveError error={send.error} />
+      </ConfirmDialog>
     </TabPanel>
   );
 }

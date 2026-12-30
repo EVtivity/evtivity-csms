@@ -107,7 +107,8 @@ export function zonedDayStart(date: string, timeZone: string): Date {
   return zonedMidnight(year, month, day, timeZone);
 }
 
-function nextDay(date: string): string {
+/** The calendar day after a day, both YYYY-MM-DD. */
+export function nextDay(date: string): string {
   const [year, month, day] = date.split('-').map(Number) as [number, number, number];
   return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
 }
@@ -122,7 +123,11 @@ export function coveredDays(input: CoveredDaysInput): SimCoveredDay[] {
   const merged = mergeIntervals(input.coverage);
   const pendingSince = input.now.getTime() - input.reportingDelayHours * 3_600_000;
   const days: SimCoveredDay[] = [];
-  const last = zonedDay(input.to, input.timeZone);
+  // The end is the first moment after the range: midnight does not add the day that starts there.
+  const last = zonedDay(
+    new Date(Math.max(input.to.getTime() - 1, input.from.getTime())),
+    input.timeZone,
+  );
   let date = zonedDay(input.from, input.timeZone);
   // A guard against an unbounded loop for a malformed range.
   for (let i = 0; i < 400 && date <= last; i += 1, date = nextDay(date)) {

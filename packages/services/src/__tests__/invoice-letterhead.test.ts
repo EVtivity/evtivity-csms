@@ -21,18 +21,22 @@ import {
   chainedFilterLetterhead,
   cleanLetterhead,
   contentBombLetterhead,
+  damagedAnnotationsLetterhead,
   embeddedFileLetterhead,
   escapedObjectStreamLetterhead,
   hiddenContentBombLetterhead,
   encryptedLetterhead,
   formLetterhead,
+  harmlessLetterhead,
   inflateBombLetterhead,
   javascriptLetterhead,
   launchLetterhead,
   letterSizeLetterhead,
   linkLetterhead,
   lzwLetterhead,
+  mixedLetterhead,
   oversizedLetterhead,
+  sharedActionsLetterhead,
   threePageLetterhead,
   truncatedFlateLetterhead,
   truncatedLetterhead,
@@ -66,19 +70,34 @@ describe('sanitizeLetterheadPdf', () => {
   });
 
   it.each([
-    ['a JavaScript open action', javascriptLetterhead],
-    ['a Launch page action', launchLetterhead],
-    ['a form field', formLetterhead],
-    ['a URI link', linkLetterhead],
-    ['an embedded file', embeddedFileLetterhead],
-  ])('removes %s: the clean PDF holds no active content', async (_name, make) => {
+    ['a JavaScript open action', javascriptLetterhead, ['scripts']],
+    ['a Launch page action', launchLetterhead, ['scripts']],
+    ['a form field', formLetterhead, ['forms']],
+    ['a URI link', linkLetterhead, ['links']],
+    ['an embedded file', embeddedFileLetterhead, ['attachments']],
+    ['everything at once', mixedLetterhead, ['links', 'forms', 'scripts', 'annotations']],
+  ])('removes %s, names it and leaves no active content', async (_name, make, removed) => {
     const input = await make();
     expect(hasActiveContent(input)).toBe(true);
     const result = await sanitizeLetterheadPdf(input);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
+    expect(result.removed).toEqual(removed);
     expect(hasActiveContent(result.pdf)).toBe(false);
     expect(allText(result.pdf)).toContain(LETTERHEAD_PAGE_1);
+  });
+
+  it('names nothing for a page without annotations, an empty list and a plain opening view', async () => {
+    for (const make of [cleanLetterhead, harmlessLetterhead]) {
+      expect(await sanitizeLetterheadPdf(await make())).toMatchObject({ ok: true, removed: [] });
+    }
+  });
+
+  it('cleans a file whose annotations are damaged', async () => {
+    expect(await sanitizeLetterheadPdf(await damagedAnnotationsLetterhead())).toMatchObject({
+      ok: true,
+      removed: ['annotations'],
+    });
   });
 
   it.each([
@@ -96,6 +115,19 @@ describe('sanitizeLetterheadPdf', () => {
     const result = await sanitizeLetterheadPdf(inflateBombLetterhead());
     expect(result.ok).toBe(false);
     expect(performance.now() - started).toBeLessThan(5_000);
+  }, 20_000);
+
+  it('reads an action dictionary that every annotation names once', async () => {
+    const input = await sharedActionsLetterhead(20_000, 20_000);
+    const started = performance.now();
+    expect(await sanitizeLetterheadPdf(input)).toMatchObject({ ok: true, removed: ['links'] });
+    // 400 million lookups when read for each annotation: minutes, not a second.
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }, 20_000);
+
+  it('takes a dictionary of more entries than a function call has arguments', async () => {
+    const input = await sharedActionsLetterhead(1, 130_000);
+    expect(await sanitizeLetterheadPdf(input)).toMatchObject({ ok: true, removed: ['links'] });
   }, 20_000);
 
   it('refuses a file that is not a PDF', async () => {

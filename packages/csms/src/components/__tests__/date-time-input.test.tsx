@@ -16,6 +16,7 @@ vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }))
 import { DateTimeInput, splitDateTime } from '../ui/date-time-input';
 import { TimeInput, hourLabel, joinTime, splitTime } from '../ui/time-input';
 import { Label } from '../ui/label';
+import { FormField } from '../ui/form-field';
 
 afterEach(cleanup);
 
@@ -78,6 +79,23 @@ describe('TimeInput', () => {
     fireEvent.change(screen.getByLabelText('Start common.minute'), { target: { value: '45' } });
     expect(onChange).toHaveBeenLastCalledWith('07:45');
     fireEvent.change(screen.getByLabelText('Start common.hour'), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith('');
+  });
+
+  it('has no time without an hour: the minute and the second are off until one is chosen', () => {
+    const onChange = vi.fn();
+    const field = (part: string) => screen.getByLabelText<HTMLSelectElement>(`Start ${part}`);
+    const { rerender } = render(
+      <TimeInput value="" seconds onChange={onChange} aria-label="Start" />,
+    );
+    expect(field('common.minute').disabled).toBe(true);
+    expect(field('common.second').disabled).toBe(true);
+    fireEvent.change(field('common.hour'), { target: { value: '09' } });
+    expect(onChange).toHaveBeenLastCalledWith('09:00:00');
+    rerender(<TimeInput value="09:00:00" seconds onChange={onChange} aria-label="Start" />);
+    expect(field('common.minute').disabled).toBe(false);
+    expect([...field('common.minute').options].some((o) => o.value === '')).toBe(false);
+    fireEvent.change(field('common.hour'), { target: { value: '' } });
     expect(onChange).toHaveBeenLastCalledWith('');
   });
 
@@ -154,5 +172,33 @@ describe('DateTimeInput', () => {
     expect(day(/November 30, 2026/).disabled).toBe(false);
     expect(day(/common.datePicker.previousMonth/).disabled).toBe(true);
     expect(day(/common.datePicker.nextMonth/).disabled).toBe(true);
+  });
+});
+
+describe('the names of two times on one page', () => {
+  it('start with the label of their row', () => {
+    render(
+      <>
+        <FormField id="start" label="Start Time">
+          <TimeInput id="start" value="08:00" onChange={() => {}} seconds />
+        </FormField>
+        <FormField id="end" label="End Time">
+          <TimeInput id="end" value="10:00" onChange={() => {}} />
+        </FormField>
+        <FormField id="until" label="Until">
+          <DateTimeInput id="until" value="2026-12-28T10:00" onChange={() => {}} />
+        </FormField>
+      </>,
+    );
+    const names = screen.getAllByRole('combobox').map((s) => s.getAttribute('aria-label'));
+    expect(names).toEqual([
+      'Start Time common.hour',
+      'Start Time common.minute',
+      'Start Time common.second',
+      'End Time common.hour',
+      'End Time common.minute',
+      'Until common.hour',
+      'Until common.minute',
+    ]);
   });
 });

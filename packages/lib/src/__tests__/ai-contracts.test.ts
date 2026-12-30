@@ -249,6 +249,7 @@ describe('reserved error codes and setting keys', () => {
       ...AI_USAGE_ERROR_CODES,
     }).toEqual({
       AI_INSIGHT_NOT_FOUND: 404,
+      AI_INSIGHT_ANALYZING: 429,
       AI_INSIGHT_COOLDOWN: 429,
       AI_INSIGHTS_DISABLED: 400,
       AI_SITE_BUDGET_EXCEEDED: 429,
@@ -258,6 +259,7 @@ describe('reserved error codes and setting keys', () => {
       AI_PROPOSAL_EXPIRED: 409,
       AI_PROPOSAL_STALE: 409,
       AI_PROPOSAL_ALREADY_DECIDED: 409,
+      AI_PROPOSAL_CHANGED: 409,
       AI_CONFIRMATION_REQUIRES_SESSION: 403,
       AI_MCP_RATE_LIMITED: 429,
     });

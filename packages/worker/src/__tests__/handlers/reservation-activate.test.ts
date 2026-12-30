@@ -92,6 +92,7 @@ vi.mock('drizzle-orm', () => ({
     isNullCalls.push(col);
   }),
   lte: vi.fn(),
+  ne: vi.fn(),
   or: vi.fn(),
   sql: vi.fn(),
 }));
@@ -106,7 +107,9 @@ vi.mock('@evtivity/services/reservation-notify', async (original) => ({
   notifyReservationDriver: (...args: unknown[]) => mockNotify(...args),
 }));
 const mockReserveNowPayload = vi.fn();
+const mockPublishCancel = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('@evtivity/services/reservation.service', () => ({
+  publishCancelReservation: (...args: unknown[]) => mockPublishCancel(...args),
   reserveNowPayload: (...args: unknown[]) => mockReserveNowPayload(...args),
 }));
 
@@ -160,6 +163,7 @@ describe('handleReservationActivate', () => {
     mockPublish.mockReset().mockResolvedValue(undefined);
     mockWriteAudit.mockClear();
     mockNotify.mockClear();
+    mockPublishCancel.mockClear();
     mockAlertStationWatchers.mockClear();
     mockApplyCancel.mockReset().mockResolvedValue({
       cancelled: true,
@@ -210,6 +214,8 @@ describe('handleReservationActivate', () => {
         expect.objectContaining({ pubsub }),
       );
       expect(reserveNowCalls()).toHaveLength(0);
+      // An edit shortly before the start may have left a hold there.
+      expect(mockPublishCancel).toHaveBeenCalledWith(pubsub, 'CS-001', 42, expect.anything());
       // The shared cancel writes the audit row; the handler writes none.
       expect(mockWriteAudit).not.toHaveBeenCalled();
     });
@@ -221,6 +227,26 @@ describe('handleReservationActivate', () => {
       await handleReservationActivate(makeJob('rsv_1'), pubsub);
 
       expect(mockNotify).not.toHaveBeenCalled();
+      expect(mockPublishCancel).not.toHaveBeenCalled();
+    });
+
+    it('a reserved connector is its own hold, unless another reservation is active there', async () => {
+      const reserved = [{ status: 'reserved', evseId: 'evse_1' }];
+      setupDbResults([row()], reserved, [{ evseId: 'evse_2' }], [], [{ id: 'rsv_1' }]);
+      await handleReservationActivate(makeJob('rsv_1'), pubsub);
+      expect(mockApplyCancel).not.toHaveBeenCalled();
+      expect(reserveNowCalls()).toHaveLength(1);
+
+      mockPublish.mockClear();
+      for (const evseId of ['evse_1', null]) {
+        mockApplyCancel.mockClear();
+        setupDbResults([row()], reserved, [{ evseId }], []);
+        await handleReservationActivate(makeJob('rsv_1'), pubsub);
+        expect(mockApplyCancel).toHaveBeenCalledWith(
+          expect.objectContaining({ reason: 'evse_in_use_at_activation' }),
+        );
+      }
+      expect(reserveNowCalls()).toHaveLength(0);
     });
 
     it('cancels with evse_in_use_at_activation when the connector is occupied', async () => {

@@ -161,6 +161,6 @@ describe('Plug and Charge actions', () => {
 
   it('needs a known EVSE', async () => {
     const h = await liveHarness('ocpp2.1');
-    await expect(h.sim.createPncEv(99)).rejects.toThrow(/Unknown EVSE/);
+    await expect(h.sim.createPncEv(99)).rejects.toThrow(/This station has no EVSE 99/);
   });
 });

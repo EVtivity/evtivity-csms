@@ -55,6 +55,12 @@ export const DEFAULT_OPS_AI_EFFORT: AiEffort = 'low';
 /** Driver support analyses default to the cheapest effort (decision E7). */
 export const DEFAULT_DRIVER_AI_EFFORT: AiEffort = 'low';
 
+/**
+ * The longest system prompt a person or the company can set, counted on the text as typed (the
+ * fields, the settings routes and the personal routes).
+ */
+export const AI_SYSTEM_PROMPT_MAX_LENGTH = 8000;
+
 export const AI_SUPPORT_TONES = ['professional', 'friendly', 'formal'] as const;
 export type AiSupportTone = (typeof AI_SUPPORT_TONES)[number];
 export const DEFAULT_AI_SUPPORT_TONE: AiSupportTone = 'professional';

@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { CopyableId } from '@/components/copyable-id';
 import { FormField } from '@/components/ui/form-field';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -35,6 +35,7 @@ import { ExportButton } from '@/components/export-button';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { formatNumberUpTo } from '@/lib/formatting';
@@ -50,6 +51,7 @@ import {
 } from './DepotSystemFields';
 import {
   DEPOT_SYSTEMS_KEY,
+  DEPOT_SYSTEM_REFRESH_MS,
   DEPOT_TIMING_FIELDS,
   depotSystemIdentifiersKey,
   depotSystemKey,
@@ -76,16 +78,19 @@ export function DepotSystemDetail({
   onBack: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const canReadAudit = useHasPermission('audit:read');
   const [tab, setTab] = useTab('details', 'depotTab');
   const activeTab = (DETAIL_TABS as readonly string[]).includes(tab) ? tab : 'details';
   const {
     data,
     isLoading,
     isLoadingError: isError,
+    error,
     refetch,
   } = useQuery({
     queryKey: depotSystemKey(id),
     queryFn: () => api.get<DepotSystem>(`/v1/depot-systems/${encodeURIComponent(id)}`),
+    refetchInterval: DEPOT_SYSTEM_REFRESH_MS,
   });
 
   return (
@@ -109,6 +114,7 @@ export function DepotSystemDetail({
         <LoadingState />
       ) : isError || data == null ? (
         <ErrorState
+          error={error}
           onRetry={() => {
             void refetch();
           }}
@@ -119,7 +125,9 @@ export function DepotSystemDetail({
             <TabsTrigger value="details">{t('depotSystems.tabs.details')}</TabsTrigger>
             <TabsTrigger value="refused">{t('depotSystems.tabs.refused')}</TabsTrigger>
             <TabsTrigger value="identifiers">{t('depotSystems.tabs.identifiers')}</TabsTrigger>
-            <TabsTrigger value="history">{t('depotSystems.tabs.history')}</TabsTrigger>
+            {canReadAudit && (
+              <TabsTrigger value="history">{t('depotSystems.tabs.history')}</TabsTrigger>
+            )}
           </TabsList>
           <TabsContent value="details" className="mt-4 space-y-6">
             <ConnectionCard system={data} canWrite={canWrite} />
@@ -132,9 +140,11 @@ export function DepotSystemDetail({
           <TabsContent value="identifiers" className="mt-4">
             <Identifiers system={data} />
           </TabsContent>
-          <TabsContent value="history" className="mt-4">
-            <EntityHistoryTab entityType="depot_system" entityId={data.id} />
-          </TabsContent>
+          {canReadAudit && (
+            <TabsContent value="history" className="mt-4">
+              <EntityHistoryTab entityType="depot_system" entityId={data.id} />
+            </TabsContent>
+          )}
         </Tabs>
       )}
     </div>
@@ -226,7 +236,7 @@ function ConnectionCard({
           as="group"
           help={t('depotSystems.systemIdFixed')}
         >
-          <CopyableId id={system.presystemId} />
+          <CopyableId id={system.presystemId} wrap />
         </FormField>
       </CardContent>
       <ConfirmDialog
@@ -617,11 +627,9 @@ function Identifiers({ system }: { system: DepotSystem }): React.JSX.Element {
                 </TableHeader>
                 <TableBody>
                   {data.depots.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={4}>
-                        <EmptyState>{t('depotSystems.noDepots')}</EmptyState>
-                      </TableCell>
-                    </TableRow>
+                    <TableStateRow colSpan={4}>
+                      <EmptyState>{t('depotSystems.noDepots')}</EmptyState>
+                    </TableStateRow>
                   )}
                   {data.depots.flatMap((depot) =>
                     depot.stations.length === 0
@@ -669,11 +677,9 @@ function Identifiers({ system }: { system: DepotSystem }): React.JSX.Element {
                     </TableHeader>
                     <TableBody>
                       {data.buses.length === 0 && (
-                        <TableRow>
-                          <TableCell colSpan={3}>
-                            <EmptyState>{t('depotSystems.noBuses')}</EmptyState>
-                          </TableCell>
-                        </TableRow>
+                        <TableStateRow colSpan={3}>
+                          <EmptyState>{t('depotSystems.noBuses')}</EmptyState>
+                        </TableStateRow>
                       )}
                       {data.buses.map((bus) => (
                         <TableRow key={bus.vehicleId}>

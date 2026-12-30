@@ -9,6 +9,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { ScrollFade } from '../ui/scroll-fade';
+import { Table } from '../ui/table';
 
 function size(scrollWidth: number, clientWidth: number): () => void {
   const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
@@ -58,6 +59,51 @@ describe('ScrollFade', () => {
     );
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('Short')).toBeTruthy();
+    restore();
+  });
+});
+
+describe('Table', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  const table = (
+    <Table>
+      <tbody>
+        <tr>
+          <td>Cell</td>
+        </tr>
+      </tbody>
+    </Table>
+  );
+
+  it('shades the edge that hides columns, and only that one', () => {
+    const restore = size(600, 300);
+    render(table);
+    expect(screen.queryByTestId('table-more-left')).toBeNull();
+    // Never in the way of a tap on a cell.
+    expect(screen.getByTestId('table-more-right').className).toContain('pointer-events-none');
+
+    const box = screen.getByRole('table').parentElement as HTMLElement;
+    box.scrollLeft = 300;
+    fireEvent.scroll(box);
+    expect(screen.getByTestId('table-more-left')).toBeTruthy();
+    expect(screen.queryByTestId('table-more-right')).toBeNull();
+    restore();
+  });
+
+  it('holds the hidden texts of its cells in the scrolling box, so they never widen the page', () => {
+    render(table);
+    const box = screen.getByRole('table').parentElement as HTMLElement;
+    expect(box.classList.contains('overflow-auto')).toBe(true);
+    expect(box.classList.contains('relative')).toBe(true);
+  });
+
+  it('shows no shade when every column fits', () => {
+    const restore = size(300, 300);
+    render(table);
+    expect(screen.queryByTestId('table-more-right')).toBeNull();
     restore();
   });
 });

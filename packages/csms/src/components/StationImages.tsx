@@ -63,18 +63,26 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   const fileInputRef = useRef<HTMLInputElement>(null);
   const storage = useStorageGuard();
 
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  // The picture a person chose, by id: a changed list never puts another one in its place unsaid.
+  const [selected, setSelected] = useState<{ id: number; index: number; name: string } | null>(
+    null,
+  );
+  // The shown picture was deleted by somebody else: none is shown until a person chooses one.
+  const [choosing, setChoosing] = useState(false);
   const [mainImageUrl, setMainImageUrl] = useState<string | null>(null);
   const [mainImageLoading, setMainImageLoading] = useState(false);
   const [thumbnailUrls, setThumbnailUrls] = useState<Map<number, string>>(new Map());
   const [viewerOpen, setViewerOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(
-    null,
-  );
+  const [uploadProgress, setUploadProgress] = useState<{
+    name: string;
+    current: number;
+    total: number;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StationImage | null>(null);
   const [driverVisiblePending, setDriverVisiblePending] = useState<boolean | null>(null);
   const [newTag, setNewTag] = useState('');
+  const deletedHere = useRef(new Set<number>());
 
   const queryKey = ['stations', stationId, 'images'];
 
@@ -88,7 +96,17 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     queryFn: () => api.get<StationImage[]>(`/v1/stations/${stationId}/images`),
   });
 
-  const selectedImage = images[selectedIndex] ?? null;
+  const chosenIndex = selected == null ? 0 : images.findIndex((i) => i.id === selected.id);
+  const selectedIndex =
+    chosenIndex >= 0 ? chosenIndex : Math.min(selected?.index ?? 0, Math.max(images.length - 1, 0));
+  const selectedImage = choosing ? null : (images[selectedIndex] ?? null);
+
+  function selectIndex(index: number): void {
+    const image = images[index];
+    if (image == null) return;
+    setChoosing(false);
+    setSelected({ id: image.id, index, name: image.fileName });
+  }
 
   // A caption that is being typed stays when the pictures are read again.
   const [{ caption: captionValue }, setCaption, takeNextCaption] = useLoadedValues(
@@ -139,12 +157,31 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     }
   }, [images, stationId, thumbnailUrls]);
 
-  // Keep selectedIndex in bounds
+  // The shown picture left the list. Deleted here, its neighbor takes its place; deleted by somebody
+  // else, that is said and no picture is shown, so nobody changes the neighbor by mistake.
   useEffect(() => {
-    if (images.length > 0 && selectedIndex >= images.length) {
-      setSelectedIndex(images.length - 1);
+    if (choosing) {
+      if (images.length === 0) setChoosing(false);
+      return;
     }
-  }, [images.length, selectedIndex]);
+    if (selected != null && images.some((image) => image.id === selected.id)) return;
+    if (selected != null && !deletedHere.current.has(selected.id)) {
+      toast({
+        title: t('stations.imageGone', { name: selected.name }),
+        variant: 'warning',
+      });
+      setDeleteTarget(null);
+      setDriverVisiblePending(null);
+      setSelected(null);
+      setChoosing(true);
+      return;
+    }
+    setSelected(
+      selectedImage == null
+        ? null
+        : { id: selectedImage.id, index: selectedIndex, name: selectedImage.fileName },
+    );
+  }, [choosing, images, selected, selectedImage, selectedIndex, t, toast]);
 
   const invalidate = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey });
@@ -155,7 +192,8 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     meta: { errorToast: true },
     mutationFn: ({ imageId, body }: { imageId: number; body: Record<string, unknown> }) =>
       api.patch(`/v1/stations/${stationId}/images/${String(imageId)}`, body),
-    onSuccess: () => {
+    // Also after a refusal: the picture may be gone.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey });
     },
   });
@@ -164,9 +202,12 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     meta: { errorToast: true },
     mutationFn: (imageId: number) =>
       api.delete(`/v1/stations/${stationId}/images/${String(imageId)}`),
-    onSuccess: () => {
-      invalidate();
+    onSuccess: (_data, imageId) => {
+      deletedHere.current.add(imageId);
       setDeleteTarget(null);
+    },
+    onSettled: () => {
+      invalidate();
     },
   });
 
@@ -174,7 +215,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     meta: { errorToast: true },
     mutationFn: (imageId: number) =>
       api.post(`/v1/stations/${stationId}/images/${String(imageId)}/set-main`, {}),
-    onSuccess: () => {
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey });
     },
   });
@@ -201,7 +242,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         if (file == null) continue;
-        setUploadProgress({ current: i + 1, total: files.length });
+        setUploadProgress({ name: file.name, current: i + 1, total: files.length });
 
         const ticket = await api.post<
           StorageUploadTicket & {
@@ -302,16 +343,11 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   }
 
   const getDownloadUrl = useCallback(
-    async (file: ViewerFile): Promise<string | null> => {
-      try {
-        const { downloadUrl } = await api.get<{ downloadUrl: string }>(
-          `/v1/stations/${stationId}/images/${String(file.id)}/download-url`,
-        );
-        return downloadUrl;
-      } catch (err) {
-        console.warn('Load station image download URL failed', err);
-        return null;
-      }
+    async (file: ViewerFile): Promise<string> => {
+      const { downloadUrl } = await api.get<{ downloadUrl: string }>(
+        `/v1/stations/${stationId}/images/${String(file.id)}/download-url`,
+      );
+      return downloadUrl;
     },
     [stationId],
   );
@@ -384,6 +420,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
           {uploading && uploadProgress != null && (
             <ProgressLine>
               {t('stations.uploading', {
+                name: uploadProgress.name,
                 current: uploadProgress.current,
                 total: uploadProgress.total,
               })}
@@ -407,7 +444,9 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
       <div className="grid gap-4">
         {/* Main image */}
         <div className="relative flex items-center justify-center min-h-[300px] rounded-lg bg-muted">
-          {mainImageLoading ? (
+          {choosing ? (
+            <EmptyState>{t('stations.chooseImage')}</EmptyState>
+          ) : mainImageLoading ? (
             <Spinner className="h-8 w-8" />
           ) : mainImageUrl != null ? (
             <button
@@ -428,7 +467,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
           )}
 
           {/* Navigation arrows */}
-          {images.length > 1 && (
+          {images.length > 1 && !choosing && (
             <>
               <PrevNextButtons
                 variant="overlay"
@@ -437,10 +476,10 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
                 prevDisabled={selectedIndex === 0}
                 nextDisabled={selectedIndex === images.length - 1}
                 onPrev={() => {
-                  setSelectedIndex((i) => i - 1);
+                  selectIndex(selectedIndex - 1);
                 }}
                 onNext={() => {
-                  setSelectedIndex((i) => i + 1);
+                  selectIndex(selectedIndex + 1);
                 }}
               />
             </>
@@ -448,19 +487,19 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
         </div>
 
         {/* Thumbnail strip */}
-        {images.length > 1 && (
+        {(images.length > 1 || choosing) && (
           <div className="flex gap-2 overflow-x-auto pb-1">
             {images.map((image, index) => (
               <button
                 key={image.id}
                 type="button"
                 className={`shrink-0 h-16 w-16 rounded-md overflow-hidden border-2 transition-colors ${
-                  index === selectedIndex
+                  index === selectedIndex && !choosing
                     ? 'ring-2 ring-primary border-primary'
                     : 'border-transparent hover:border-border'
                 }`}
                 onClick={() => {
-                  setSelectedIndex(index);
+                  selectIndex(index);
                 }}
               >
                 {thumbnailUrls.has(image.id) ? (
@@ -539,11 +578,12 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
           {/* Driver visible toggle */}
           <div className="flex items-center gap-3">
             <Toggle
+              id="img-driver-visible"
               checked={selectedImage.isDriverVisible}
               disabled={!canWrite}
               onCheckedChange={canWrite ? handleToggleDriverVisible : undefined}
             />
-            <Label>{t('stations.driverVisible')}</Label>
+            <Label htmlFor="img-driver-visible">{t('stations.driverVisible')}</Label>
           </div>
 
           {/* Main image + Delete */}
@@ -628,7 +668,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
             setViewerOpen(false);
           }}
           onNavigate={(index) => {
-            setSelectedIndex(index);
+            selectIndex(index);
           }}
           getDownloadUrl={getDownloadUrl}
         />

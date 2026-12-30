@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import pino from 'pino';
 import type { PubSubClient, Subscription, DomainEvent } from '@evtivity/lib';
 import { StationNotConnectedError } from '../server/command-dispatcher.js';
@@ -11,6 +11,7 @@ import {
   isIssuedCentralToken,
 } from '../authorization/issued-central-tokens.js';
 import {
+  CommandNotSentError,
   CommandQueueTimeoutError,
   CommandReplacedError,
   CommandReplyLostError,
@@ -26,6 +27,8 @@ vi.mock('@evtivity/ocpp-protocol/protocol/message-types', () => ({
 }));
 
 const logger = pino({ level: 'silent' });
+
+type OnSend = (messageId: string, action: string, payload: Record<string, unknown>) => void;
 
 describe('CommandListener', () => {
   let dispatcher: {
@@ -61,11 +64,11 @@ describe('CommandListener', () => {
     // Like the real dispatcher, the CALL goes out (onSend) before the response.
     const sendAndAccept = (
       _stationId: string,
-      _action: string,
-      _payload: Record<string, unknown>,
-      options?: { onSend?: (messageId: string) => void },
+      action: string,
+      payload: Record<string, unknown>,
+      options?: { onSend?: OnSend },
     ): Promise<Record<string, unknown>> => {
-      options?.onSend?.('wire-1');
+      options?.onSend?.('wire-1', action, payload);
       return Promise.resolve({ status: 'Accepted' });
     };
     dispatcher = {
@@ -172,11 +175,158 @@ describe('CommandListener', () => {
     );
   });
 
+  it('logs the action and payload a 1.6 station got, and its missing answer under that action', async () => {
+    dispatcher.sendVersionAwareCommand.mockImplementationOnce(
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: OnSend }) => {
+        options?.onSend?.('wire-16', 'ChangeConfiguration', {
+          key: 'AuthorizationKey',
+          value: '53454352455453454352455453454352',
+        });
+        return Promise.reject(new Error('no answer'));
+      },
+    );
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'c-16',
+        stationId: 'CS-16',
+        action: 'SetVariables',
+        payload: {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    const logs = eventBus.publish.mock.calls
+      .map(([e]) => e)
+      .filter((e) => e.eventType === 'ocpp.MessageLog')
+      .map((e) => e.payload);
+    expect(logs.map((l) => [l['direction'], l['action']])).toEqual([
+      ['outbound', 'ChangeConfiguration'],
+      ['inbound', 'ChangeConfiguration'],
+    ]);
+    expect(logs[0]?.['payload']).toEqual({ key: 'AuthorizationKey', value: '[redacted]' });
+  });
+
+  it('masks the password of a 1.6 file transfer URL in the log', async () => {
+    dispatcher.sendVersionAwareCommand.mockImplementationOnce(
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: OnSend }) => {
+        options?.onSend?.('wire-16', 'GetDiagnostics', {
+          location: 'ftp://up:secret@files.test/l',
+        });
+        return Promise.resolve({ fileName: 'l.zip' });
+      },
+    );
+    await createAndStart();
+    subscribeHandler!(JSON.stringify({ stationId: 'CS-16', action: 'GetLog', payload: {} }));
+    await new Promise((r) => setTimeout(r, 10));
+    const logged = eventBus.publish.mock.calls.filter(([e]) => e.eventType === 'ocpp.MessageLog');
+    expect(JSON.stringify(logged)).toContain('GetDiagnostics');
+    expect(JSON.stringify(logged)).not.toContain('secret');
+  });
+
+  it.each(['GetInstalledCertificateIds', 'DeleteCertificate'])(
+    'hands the answer to %s to the certificate projection',
+    async (action) => {
+      const order: string[] = [];
+      dispatcher.sendVersionAwareCommand.mockImplementation(() => {
+        order.push('sent');
+        return Promise.resolve({ status: 'Accepted' });
+      });
+      const listener = new CommandListener(pubsub, dispatcher as never, logger, eventBus, {
+        databaseNow: () => {
+          order.push('time');
+          return Promise.resolve(new Date('2026-12-28T10:00:00.123Z'));
+        },
+      });
+      await listener.start();
+      subscribeHandler!(JSON.stringify({ stationId: 'CS-001', action, payload: { a: 1 } }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(eventBus.publish).toHaveBeenCalledWith({
+        eventType: `command.${action}`,
+        aggregateType: 'ChargingStation',
+        aggregateId: 'CS-001',
+        payload: {
+          request: { a: 1 },
+          response: { status: 'Accepted' },
+          askedAt: '2026-12-28T10:00:00.123Z',
+        },
+      });
+      expect(order).toEqual(['time', 'sent']);
+    },
+  );
+
+  it('asks the station also when the database gives no time', async () => {
+    const listener = new CommandListener(pubsub, dispatcher as never, logger, eventBus, {
+      databaseNow: () => Promise.reject(new Error('down')),
+    });
+    await listener.start();
+    const action = 'GetInstalledCertificateIds';
+    subscribeHandler!(JSON.stringify({ stationId: 'CS-001', action, payload: {} }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: `command.${action}`,
+        payload: { request: {}, response: { status: 'Accepted' }, askedAt: null },
+      }),
+    );
+  });
+
+  describe('the time read before a question about certificates', () => {
+    const send = (stationId: string, action: string): void => {
+      subscribeHandler!(JSON.stringify({ stationId, action, payload: {} }));
+    };
+    const sent = (): string[] =>
+      dispatcher.sendVersionAwareCommand.mock.calls.map(([s, a]) => `${String(s)} ${String(a)}`);
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps the commands of the station in order and holds up no other station', async () => {
+      let answer: ((now: Date) => void) | undefined;
+      const listener = new CommandListener(pubsub, dispatcher as never, logger, eventBus, {
+        databaseNow: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      });
+      await listener.start();
+      send('CS-001', 'GetInstalledCertificateIds');
+      send('CS-001', 'InstallCertificate');
+      send('CS-002', 'InstallCertificate');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent()).toEqual(['CS-002 InstallCertificate']);
+      answer?.(new Date('2026-12-28T10:00:00.123Z'));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent().slice(1)).toEqual([
+        'CS-001 GetInstalledCertificateIds',
+        'CS-001 InstallCertificate',
+      ]);
+    });
+
+    it('sends without the time when the database does not answer', async () => {
+      const listener = new CommandListener(pubsub, dispatcher as never, logger, eventBus, {
+        databaseNow: () => new Promise(() => undefined),
+      });
+      await listener.start();
+      send('CS-001', 'DeleteCertificate');
+      await vi.advanceTimersByTimeAsync(1900);
+      expect(sent()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sent()).toEqual(['CS-001 DeleteCertificate']);
+      expect(eventBus.publish).toHaveBeenCalledWith(
+        expect.objectContaining({ payload: expect.objectContaining({ askedAt: null }) }),
+      );
+    });
+  });
+
   it('publishes a sent marker when a command that asked for it goes out, not before (issue 76)', async () => {
-    let send: ((messageId: string) => void) | undefined;
+    let send: OnSend | undefined;
     let answer: ((response: Record<string, unknown>) => void) | undefined;
     dispatcher.sendVersionAwareCommand.mockImplementationOnce(
-      (_s: string, _a: string, _p: unknown, options?: { onSend?: (messageId: string) => void }) => {
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: OnSend }) => {
         send = options?.onSend;
         return new Promise((resolve) => {
           answer = resolve;
@@ -203,7 +353,7 @@ describe('CommandListener', () => {
         .map(([, p]) => p);
     // Queued behind the station's outstanding CALL: no marker yet.
     expect(results()).toHaveLength(0);
-    send?.('wire-q');
+    send?.('wire-q', 'Reset', {});
     await vi.waitFor(() => {
       expect(results()).toEqual([JSON.stringify({ commandId: 'cut-16', sent: true })]);
     });
@@ -230,10 +380,10 @@ describe('CommandListener', () => {
   });
 
   it('logs the outbound CALL when the dispatcher sends it, not when it is received', async () => {
-    let send: ((messageId: string) => void) | undefined;
+    let send: OnSend | undefined;
     let answer: ((response: Record<string, unknown>) => void) | undefined;
     dispatcher.sendVersionAwareCommand.mockImplementationOnce(
-      (_s: string, _a: string, _p: unknown, options?: { onSend?: (messageId: string) => void }) => {
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: OnSend }) => {
         send = options?.onSend;
         return new Promise((resolve) => {
           answer = resolve;
@@ -255,7 +405,7 @@ describe('CommandListener', () => {
     // Still waiting behind the station's outstanding CALL: nothing on the wire yet.
     expect(callLogs()).toHaveLength(0);
 
-    send?.('wire-q');
+    send?.('wire-q', 'Reset', {});
     expect(callLogs()).toHaveLength(1);
     expect(eventBus.publish).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -281,8 +431,8 @@ describe('CommandListener', () => {
     await createAndStart();
     const command = { stationId: 'CS-001', action: 'Reset', payload: {} };
     dispatcher.sendVersionAwareCommand.mockImplementationOnce(
-      (_s: string, _a: string, _p: unknown, options?: { onSend?: (messageId: string) => void }) => {
-        options?.onSend?.('wire-lost');
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: OnSend }) => {
+        options?.onSend?.('wire-lost', 'Reset', {});
         return Promise.reject(new CommandTimeoutError('Reset', 'wire-lost'));
       },
     );
@@ -404,6 +554,7 @@ describe('CommandListener', () => {
         commandId: 'cmd-201',
         error: refusal.message,
         code: 'OCPP_VERSION_MISMATCH',
+        notSent: true,
       }),
     );
     // Nothing reached the station, so the OCPP log holds no station CALLERROR.
@@ -459,6 +610,28 @@ describe('CommandListener', () => {
         eventType: 'command.ReserveNow',
         aggregateId: 'CS-201',
         payload: { request: payload, error: refusal.message, code: 'OCPP_VERSION_MISMATCH' },
+      }),
+    );
+  });
+
+  it('marks a ReserveNow answer whose caller settles it, so the projection cancels nothing', async () => {
+    dispatcher.sendVersionAwareCommand.mockResolvedValueOnce({ status: 'Rejected' });
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-edit',
+        stationId: 'CS-001',
+        action: 'ReserveNow',
+        payload: { id: 7 },
+        callerSettles: true,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'command.ReserveNow',
+        payload: { request: { id: 7 }, response: { status: 'Rejected' }, callerSettles: true },
       }),
     );
   });
@@ -766,8 +939,9 @@ describe('CommandListener', () => {
       JSON.stringify({
         commandId: 'cmd-pw',
         error: 'Station offline, a station credential change is not queued',
-        // Callers tell an unsent command from a failed one by this flag.
+        // Callers tell an unsent command from a failed one by these flags.
         offline: true,
+        notSent: true,
       }),
     );
     // The outbound CALL row is logged masked.
@@ -821,8 +995,175 @@ describe('CommandListener', () => {
         commandId: 'cmd-ocpi',
         error: 'Station offline, command not queued',
         offline: true,
+        notSent: true,
       }),
     );
+  });
+
+  // M1: only a certain "never sent" says so.
+  it.each<[string, Error, true | undefined]>([
+    ['left in a full queue', new CommandQueueTimeoutError('SetVariables'), true],
+    ['dropped from the queue on close', new CommandNotSentError(), true],
+    [
+      'sent, the reply lost',
+      new CommandReplyLostError('Connection closed', 'connection_closed'),
+      undefined,
+    ],
+    [
+      'sent, the reply invalid',
+      new CommandReplyLostError('Invalid reply', 'invalid_reply'),
+      undefined,
+    ],
+    ['refused by the station', new StationCallError('InternalError', 'x'), undefined],
+  ])('tells whether a command was sent: %s', async (_what, err, notSent) => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(err);
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-n',
+        stationId: 'CS-001',
+        action: 'SetVariables',
+        payload: { setVariableData: [] },
+        noQueue: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(mockPublish).toHaveBeenCalledWith('ocpp_command_results', expect.any(String));
+    });
+    const [, raw] = mockPublish.mock.calls.find((c) => c[0] === 'ocpp_command_results') ?? [];
+    expect((JSON.parse(raw ?? '{}') as { notSent?: boolean }).notSent).toBe(notSent);
+  });
+
+  // L7: the station may be on its way from this process to another one.
+  describe('a station this process does not hold any more', () => {
+    async function answer(
+      second: () => Promise<string | null>,
+      listeners: Promise<number> = Promise.resolve(1),
+    ): Promise<unknown> {
+      vi.useFakeTimers();
+      try {
+        const getInstanceId = vi.fn().mockResolvedValueOnce(null).mockImplementationOnce(second);
+        const countListeners = vi.fn(() => listeners);
+        dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
+          new StationNotConnectedError('CS-001'),
+        );
+        const listener = new CommandListener(pubsub, dispatcher as never, logger, eventBus, {
+          registry: { register: vi.fn(), unregister: vi.fn(), getInstanceId, countListeners },
+          instanceId: 'instance-1',
+        });
+        await listener.start();
+        subscribeHandler!(
+          JSON.stringify({
+            commandId: 'cmd-r',
+            stationId: 'CS-001',
+            action: 'SetVariables',
+            payload: { setVariableData: [] },
+            noQueue: true,
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+        const call = mockPublish.mock.calls.find((c) => c[0] === 'ocpp_command_results');
+        return call == null ? null : JSON.parse(call[1]);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it('says nothing when another process has it by now', async () => {
+      expect(await answer(() => Promise.resolve('instance-2'))).toBeNull();
+    });
+
+    it('is sure that nothing was sent when no process has it', async () => {
+      expect(await answer(() => Promise.resolve(null))).toMatchObject({
+        offline: true,
+        notSent: true,
+      });
+    });
+
+    // M1: the other process took the connection and has not registered it yet.
+    it.each<[string, () => Promise<string | null>]>([
+      ['no entry', () => Promise.resolve(null)],
+      ['its own old entry', () => Promise.resolve('instance-1')],
+    ])('is not sure while a second process listens (%s)', async (_what, entry) => {
+      const result = await answer(entry, Promise.resolve(2));
+      expect(result).toMatchObject({ offline: true });
+      expect(result).not.toHaveProperty('notSent');
+    });
+
+    it('is not sure when Redis does not count the listeners', async () => {
+      const failed = Promise.reject(new Error('redis down'));
+      failed.catch(() => undefined);
+      const result = await answer(() => Promise.resolve(null), failed);
+      expect(result).toMatchObject({ offline: true });
+      expect(result).not.toHaveProperty('notSent');
+    });
+
+    // The answer of the process that has the station comes after the uncertain one.
+    it('leaves the command open for the answer of a second process a second later', async () => {
+      vi.useFakeTimers();
+      try {
+        const registry = {
+          register: vi.fn(),
+          unregister: vi.fn(),
+          getInstanceId: vi.fn(() => Promise.resolve(null)),
+          countListeners: () => Promise.resolve(2),
+        };
+        const second = {
+          ...dispatcher,
+          sendVersionAwareCommand: vi.fn(
+            () =>
+              new Promise((resolve) => {
+                setTimeout(() => {
+                  resolve({ status: 'Accepted' });
+                }, 1_000);
+              }),
+          ),
+        };
+        dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
+          new StationNotConnectedError('CS-001'),
+        );
+        const handlers: ((payload: string) => void)[] = [];
+        for (const [instanceId, own] of [
+          ['instance-1', dispatcher],
+          ['instance-2', second],
+        ] as const) {
+          const listener = new CommandListener(pubsub, own as never, logger, eventBus, {
+            registry,
+            instanceId,
+          });
+          await listener.start();
+          if (subscribeHandler != null) handlers.push(subscribeHandler);
+        }
+        for (const handler of handlers) {
+          handler(
+            JSON.stringify({
+              commandId: 'cmd-two',
+              stationId: 'CS-001',
+              action: 'SetVariables',
+              payload: { setVariableData: [] },
+              noQueue: true,
+            }),
+          );
+        }
+        await vi.advanceTimersByTimeAsync(2_000);
+        const answers = mockPublish.mock.calls
+          .filter((c) => c[0] === 'ocpp_command_results')
+          .map((c) => JSON.parse(c[1]) as Record<string, unknown>)
+          .filter((a) => a['sent'] !== true);
+        expect(answers).toHaveLength(2);
+        expect(answers[0]).toMatchObject({ offline: true });
+        expect(answers[0]).not.toHaveProperty('notSent');
+        expect(answers[1]).toMatchObject({ response: { status: 'Accepted' } });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is not sure when the registry does not answer', async () => {
+      const result = await answer(() => Promise.reject(new Error('redis down')));
+      expect(result).toMatchObject({ offline: true });
+      expect(result).not.toHaveProperty('notSent');
+    });
   });
 
   describe('SetVariableMonitoring', () => {
@@ -1740,7 +2081,7 @@ describe('CommandListener', () => {
   );
 
   it('ends an UpdateFirmware dropped from the queue on close (never sent) as failed', async () => {
-    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(new Error('Connection closed'));
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(new CommandNotSentError());
     await createAndStart();
     const payload = { requestId: 12, firmware: { location: 'https://fw' } };
     subscribeHandler!(

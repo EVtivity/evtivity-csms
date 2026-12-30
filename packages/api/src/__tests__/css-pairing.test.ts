@@ -321,6 +321,19 @@ describe('enableCssPair', () => {
     );
   });
 
+  it('gives a station with a long ID a serial number BootNotification takes', async () => {
+    h.state.selectResults = [[], [], []];
+
+    await enableCssPair({ ...baseOpts, stationId: 'BERLIN-HAUPTBAHNHOF-NORD-1' });
+
+    const [defaults] = h.buildCssConfigDefaultsMock.mock.calls.at(-1) as unknown as [
+      { serialNumber: string },
+    ];
+    const { serialNumber } = defaults;
+    expect(serialNumber).toMatch(/^SN-BERLIN-/);
+    expect(serialNumber.length).toBeLessThanOrEqual(25);
+  });
+
   it('ignores a blank vendor name and keeps the EVtivity default', async () => {
     h.state.selectResults = [
       [],

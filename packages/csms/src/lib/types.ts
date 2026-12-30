@@ -15,6 +15,16 @@ export interface PricingGroup {
   description: string | null;
   isDefault: boolean;
   tariffCount: number;
+  /** On the group of a page only: who uses it, and the group that prices the rest. */
+  usage?: {
+    stations: number;
+    sites: number;
+    drivers: number;
+    fleets: number;
+    /** Tariffs published to roaming partners from the group; they go with it. */
+    roamingTariffs: number;
+    defaultGroupName: string | null;
+  };
   createdAt: string;
   updatedAt: string;
 }

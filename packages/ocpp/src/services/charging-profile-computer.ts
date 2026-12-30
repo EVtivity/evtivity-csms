@@ -19,7 +19,7 @@ import {
   type Iso15118SendDecision,
 } from '@evtivity/services/iso15118-send-decision';
 import { sessionProfileCap } from '@evtivity/services/session-profile-cap';
-import { requestLoadManagementRecompute } from '@evtivity/database';
+import type { SiteRowQueue } from '../server/site-row-queue.js';
 import { createLogger } from '@evtivity/lib';
 
 const logger = createLogger('charging-profile-computer');
@@ -86,6 +86,7 @@ export async function computeAndSendChargingProfile(
   sql: Sql,
   pubsub: PubSubClient,
   input: ChargingNeedsInput,
+  siteRows: Pick<SiteRowQueue, 'requestRecompute'>,
   now: Date = new Date(),
 ): Promise<void> {
   const { stationUuid, stationOcppId, evseId, transactionId, chargingNeeds, maxScheduleTuples } =
@@ -117,14 +118,7 @@ export async function computeAndSendChargingProfile(
       });
     } else if (whether.reason === 'load_managed') {
       // The next cycle folds the EV's limit into load management's own value for the session.
-      try {
-        await requestLoadManagementRecompute(sql, { stationOcppId }, 'iso15118_needs');
-      } catch (err: unknown) {
-        logger.warn(
-          { err, stationId: stationOcppId },
-          'Asking load management to fold the ISO 15118 limit into its own session limit failed',
-        );
-      }
+      siteRows.requestRecompute(stationOcppId, 'iso15118_needs');
     }
     return;
   }

@@ -12,7 +12,7 @@ import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBran
 import { LoadingLogo } from '@/components/loading-logo';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isRateLimited } from '@/lib/error-message';
 import { cn } from '@/lib/utils';
 import { submitGuestPaymentDetails, submitSetupDetails } from '@/payments/api';
 import { adyenRefusedMessage } from '@/payments/adyen/config';
@@ -47,6 +47,7 @@ export function parseReturn(params: URLSearchParams): ReturnRequest | null {
   return null;
 }
 
+// `refused` is an answer that stays the same: only `failed` offers Retry.
 type View =
   | { kind: 'working' }
   | { kind: 'invalid' }
@@ -55,6 +56,11 @@ type View =
 
 function refusedText(provider: string, reason: string, t: TFunction): string {
   return provider === 'adyen' ? adyenRefusedMessage(reason, t) : refusedMessage(reason, t);
+}
+
+/** No clear answer, a server error or too many requests: a second try may work. */
+function retryHelps(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status < 400 || err.status >= 500 || isRateLimited(err);
 }
 
 export function PaymentReturn(): React.JSX.Element {
@@ -104,9 +110,17 @@ export function PaymentReturn(): React.JSX.Element {
         });
         return;
       }
+      const notDone =
+        request.flow === 'method'
+          ? 'paymentProviders.adyen.return.notSaved'
+          : 'paymentProviders.adyen.return.guestNotChecked';
       setView({
-        kind: 'failed',
-        message: getErrorMessage(err, t, 'paymentProviders.adyen.return.failed'),
+        kind: retryHelps(err) ? 'failed' : 'refused',
+        // The values come from the link, not from a form: its fields mean nothing to a person.
+        message:
+          getApiErrorCode(err) === 'VALIDATION_ERROR'
+            ? t(notDone)
+            : getErrorMessage(err, t, 'paymentProviders.adyen.return.failed'),
       });
     }
   }, [request, navigate, t, toast]);

@@ -467,7 +467,7 @@ describe('NotifyEVChargingSchedule handler', () => {
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: 'ocpp.NotifyEVChargingSchedule',
-        payload: expect.objectContaining({ withinLimits: true }),
+        payload: expect.objectContaining({ withinLimits: null }),
       }),
     );
   });

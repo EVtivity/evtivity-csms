@@ -16,7 +16,7 @@ import { MemoryRouter } from 'react-router';
 
 const { getMock, perms, previewRequests } = vi.hoisted(() => ({
   getMock: vi.fn(),
-  perms: { set: new Set<string>() },
+  perms: { set: new Set<string>(), allSites: true },
   previewRequests: [] as unknown[],
 }));
 
@@ -26,7 +26,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
 vi.mock('@/lib/auth', () => ({
   useHasPermission: (p: string) => perms.set.has(p),
-  useHasAllSiteAccess: () => true,
+  useHasAllSiteAccess: () => perms.allSites,
 }));
 vi.mock('@/hooks/use-debounced-value', () => ({ useDebouncedValue: <T,>(v: T) => v }));
 vi.mock('../LivePdfPreview', () => ({
@@ -54,6 +54,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   perms.set = new Set();
+  perms.allSites = true;
   previewRequests.length = 0;
 });
 
@@ -144,6 +145,13 @@ describe('InvoicePreviewButton', () => {
       sample: 'driver',
       sourcesOverride: { 'pdf.footer': 'Hi' },
     });
+  });
+
+  it('is hidden for a user without access to every site, whom the API refuses', () => {
+    perms.set = new Set(['settings.invoiceTemplates:read']);
+    perms.allSites = false;
+    render(<InvoicePreviewButton sourcesOverride={{}} />, { wrapper });
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('is hidden without the template read permission', () => {

@@ -137,7 +137,10 @@ describe('Local Controller CA card', () => {
     const submit = within(dialog).getByRole('button', {
       name: 'settings.localControllerCa.upload',
     });
+    expect(within(dialog).queryByText('validation.required')).toBeNull();
     fireEvent.click(submit);
+    // DNS suffix, certificate and private key each say that they are missing.
+    expect(within(dialog).getAllByText('validation.required')).toHaveLength(3);
     expect(apiMock.put).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText(/settings.localControllerCa.certificatePem/), {
       target: { value: 'CERT' },

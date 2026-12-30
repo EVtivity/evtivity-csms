@@ -17,8 +17,15 @@ const svc = vi.hoisted(() => ({
   deleteUnit: vi.fn(),
   assignEvseUnit: vi.fn(),
 }));
+const { UnitRatingMissingError } = vi.hoisted(() => ({
+  UnitRatingMissingError: class extends Error {
+    constructor(public readonly evseNumbers: number[]) {
+      super('missing');
+    }
+  },
+}));
 
-vi.mock('../services/station-unit.service.js', () => svc);
+vi.mock('../services/station-unit.service.js', () => ({ ...svc, UnitRatingMissingError }));
 vi.mock('@evtivity/database', () => ({
   STATION_UNIT_NAME_MAX: 50,
   STATION_UNIT_SERIAL_MAX: 64,
@@ -91,14 +98,15 @@ describe('station unit routes', () => {
   });
 
   it('lists the units of a station', async () => {
-    svc.listUnits.mockResolvedValue([VIEW]);
+    const view = { ...VIEW, evsesWithoutRating: [2] };
+    svc.listUnits.mockResolvedValue([view]);
     const res = await app.inject({
       method: 'GET',
       url: `/stations/${STATION}/units`,
       headers: auth,
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([VIEW]);
+    expect(res.json()).toEqual([view]);
   });
 
   it('answers STATION_NOT_FOUND for a station outside the caller sites, before any read', async () => {
@@ -279,6 +287,21 @@ describe('station unit routes', () => {
       payload: { unitId: 'sta_000000000002' },
     });
     expect(bad.statusCode).toBe(400);
+  });
+
+  it('names the EVSEs without the value the budget of the unit counts', async () => {
+    svc.assignEvseUnit.mockRejectedValue(new UnitRatingMissingError([2]));
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/stations/${STATION}/evses/2/unit`,
+      headers: auth,
+      payload: { unitId: UNIT },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      code: 'UNIT_RATING_NEEDS_EVSE_VALUES',
+      details: { evses: ['2'] },
+    });
   });
 
   it('deletes a unit', async () => {

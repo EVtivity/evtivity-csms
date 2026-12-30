@@ -79,6 +79,7 @@ vi.mock('@evtivity/database', async () => ({
         insert: vi.fn(() => makeChain()),
         update: vi.fn(() => makeChain()),
         delete: vi.fn(() => makeChain()),
+        execute: (query: never): unknown => db.execute(query),
       };
       return fn(tx);
     }),
@@ -103,7 +104,7 @@ vi.mock('drizzle-orm', () => ({
   ilike: vi.fn(),
   sql: Object.assign(
     vi.fn(() => ({ mapWith: vi.fn() })),
-    { raw: vi.fn() },
+    { raw: vi.fn(), join: vi.fn() },
   ),
   desc: vi.fn(),
   count: vi.fn(),
@@ -783,6 +784,57 @@ describe('Dashboard routes', () => {
     expect(body.uptimePercent).toBeNull();
     expect(body.totalPorts).toBe(0);
     expect(body.stationsBelowThreshold).toBe(0);
+  });
+
+  it('GET /v1/dashboard/uptime calculates once for the same sites, and counts the ports live', async () => {
+    const ask = async (siteIds: string[] | null, query = 'days=30') => {
+      getUserSiteIdsMock.mockResolvedValueOnce(siteIds);
+      const response = await app.inject({
+        method: 'GET',
+        url: `/dashboard/uptime?${query}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json<Record<string, unknown>>();
+    };
+    let ports = 20;
+    let calculations = 0;
+    const texts: string[] = [];
+    // Queries that keep their own text, to tell the count of the ports from the calculation.
+    const { sql } = await import('drizzle-orm');
+    vi.mocked(sql).mockImplementation(((strings: TemplateStringsArray) => ({
+      text: strings.join('?'),
+    })) as never);
+    vi.mocked(db.execute).mockImplementation(((query: unknown) => {
+      texts.push((query as { text: string }).text);
+      if ((query as { text: string }).text.includes('total_ports'))
+        return Promise.resolve([{ total_ports: String(ports) }]);
+      if ((query as { text: string }).text.includes('stations_below_threshold')) calculations++;
+      return Promise.resolve([{ uptime_percent: '99.456', stations_below_threshold: '1' }]);
+    }) as never);
+    try {
+      const both = await Promise.all([ask(null), ask(null)]);
+      expect(both[0]).toEqual({ uptimePercent: 99.46, totalPorts: 20, stationsBelowThreshold: 1 });
+      expect(both[1]).toEqual(both[0]);
+      expect(calculations).toBe(1);
+      // Its compilation would take longer than the calculation.
+      const at = texts.findIndex((text) => text.includes('stations_below_threshold'));
+      expect(texts.slice(0, at)).toContain('SET LOCAL jit = off');
+      ports = 21;
+      expect(await ask(null)).toMatchObject({ uptimePercent: 99.46, totalPorts: 21 });
+      expect(calculations).toBe(1);
+      // Other sites and other days are other figures; the order of the sites is not.
+      await ask(['sit_a', 'sit_b']);
+      await ask(['sit_b', 'sit_a']);
+      expect(calculations).toBe(2);
+      await ask(['sit_a']);
+      await ask(null, 'days=7');
+      await ask(null, 'months=7');
+      expect(calculations).toBe(5);
+    } finally {
+      vi.mocked(db.execute).mockImplementation((() => Promise.resolve([])) as never);
+      vi.mocked(sql).mockImplementation((() => ({ mapWith: vi.fn() })) as never);
+    }
   });
 
   it('GET /v1/dashboard/ocpp-health returns the fleet health and each process', async () => {

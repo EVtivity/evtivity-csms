@@ -230,7 +230,8 @@ interface StationsTableProps {
   stations: Station[] | undefined;
   timezone: string;
   emptyMessage?: string;
-  siteMap?: Map<string, string>;
+  /** Shows the site of each station (`siteName`). */
+  showSite?: boolean;
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: (() => void) | undefined;
@@ -244,7 +245,7 @@ export function StationsTable({
   stations,
   timezone,
   emptyMessage,
-  siteMap,
+  showSite = false,
   isLoading,
   isError = false,
   onRetry,
@@ -255,11 +256,10 @@ export function StationsTable({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
-  const showSiteColumn = siteMap != null;
   const hasActions = onRemove != null;
   const isVisible = (key: string): boolean => visibility == null || visibility[key] !== false;
   const visibleCount = STATIONS_COLUMNS.filter(
-    (c) => (c.key !== 'site' || showSiteColumn) && isVisible(c.key),
+    (c) => (c.key !== 'site' || showSite) && isVisible(c.key),
   ).length;
   const colSpan = visibleCount + (hasActions ? 1 : 0);
 
@@ -297,7 +297,7 @@ export function StationsTable({
                 {t('status.online')}
               </SortableTableHead>
             )}
-            {showSiteColumn && isVisible('site') && (
+            {showSite && isVisible('site') && (
               <SortableTableHead sortKey="site" sort={sort}>
                 {t('sites.siteName')}
               </SortableTableHead>
@@ -460,7 +460,7 @@ export function StationsTable({
                   />
                 </TableCell>
               )}
-              {showSiteColumn && isVisible('site') && (
+              {showSite && isVisible('site') && (
                 <TableCell>
                   {station.siteId != null ? (
                     <EntityLink
@@ -470,7 +470,7 @@ export function StationsTable({
                         e.stopPropagation();
                       }}
                     >
-                      {station.siteName ?? siteMap.get(station.siteId) ?? t('common.unnamedSite')}
+                      {station.siteName ?? t('common.unnamedSite')}
                     </EntityLink>
                   ) : (
                     '-'

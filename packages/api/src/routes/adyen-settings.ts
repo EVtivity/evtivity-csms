@@ -85,7 +85,7 @@ const adyenSettingsResponse = z
       .describe('Path of the Adyen webhook on this API; prefix it with the public API URL'),
   })
   .describe(
-    'Adyen settings. The secrets are returned decrypted only to callers that also hold settings.system:read; every caller gets whether each one is stored. The previous HMAC key is reported only as stored or not.',
+    'Adyen settings. The secrets are never returned: they are null, and each `*Configured` flag says whether one is stored. The previous HMAC key is reported only as stored or not.',
   );
 
 const updateAdyenSettingsBody = z.object({
@@ -93,7 +93,11 @@ const updateAdyenSettingsBody = z.object({
     .string()
     .optional()
     .describe('Adyen API key (stored encrypted). An empty string clears it.'),
-  merchantAccount: z.string().min(1).optional().describe('Adyen merchant account code'),
+  merchantAccount: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Adyen merchant account code. It can be replaced, not cleared.'),
   clientKey: z.string().optional().describe('Public client key. An empty string clears it.'),
   environment: z.enum(['test', 'live']).optional().describe('Adyen environment'),
   liveUrlPrefix: z
@@ -325,7 +329,7 @@ export function adyenSettingsRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Update Adyen settings',
         description:
-          'Updates the given Adyen settings. Secrets (apiKey, hmacKey, webhookPassword) are stored encrypted; an omitted field keeps its value and an empty string clears it. A live environment needs a live URL prefix. Saving does not select Adyen for new payments.',
+          'Updates the given Adyen settings. Secrets (apiKey, hmacKey, webhookPassword) are stored encrypted; an omitted field keeps its value and an empty string clears it, except merchantAccount, which cannot be empty. A live environment needs a live URL prefix. Saving does not select Adyen for new payments.',
         operationId: 'updateAdyenSettings',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateAdyenSettingsBody),

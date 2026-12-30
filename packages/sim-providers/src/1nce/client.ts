@@ -152,12 +152,12 @@ export class OneNceClient {
       raw = await readLimited(response, ONENCE_MAX_TOKEN_REPLY_BYTES);
     } catch (err: unknown) {
       if (err instanceof ReplyTooLargeError) {
-        throw new SimProviderError('unavailable', `${label} answered a reply too large to read`);
+        throw new SimProviderError('bad_reply', `${label} answered a reply too large to read`);
       }
       throw new SimProviderError('unavailable', `${label} failed: reply not read`, { cause: err });
     }
     if (status < 200 || status >= 300) {
-      throw new SimProviderError('unavailable', `${label} answered ${String(status)}`);
+      throw new SimProviderError('bad_reply', `${label} answered ${String(status)}`);
     }
     const body = raw === '' ? undefined : tryParseJson(raw);
     const fields =
@@ -166,7 +166,7 @@ export class OneNceClient {
         : null;
     const value = fields?.['access_token'];
     if (typeof value !== 'string' || value === '' || value.length > ONENCE_MAX_TOKEN_LENGTH) {
-      throw new SimProviderError('unavailable', `${label} answered without an access token`);
+      throw new SimProviderError('bad_reply', `${label} answered without an access token`);
     }
     const expiresIn = fields?.['expires_in'];
     const lifetime =
@@ -228,7 +228,7 @@ export class OneNceClient {
       raw = await readLimited(response, ONENCE_MAX_REPLY_BYTES);
     } catch (err: unknown) {
       if (err instanceof ReplyTooLargeError) {
-        throw new SimProviderError('unavailable', `${label} answered a reply too large to read`);
+        throw new SimProviderError('bad_reply', `${label} answered a reply too large to read`);
       }
       throw new SimProviderError('unavailable', `${label} failed: reply not read`, { cause: err });
     }
@@ -237,7 +237,7 @@ export class OneNceClient {
       const body = tryParseJson(raw);
       if (body === undefined) {
         throw new SimProviderError(
-          'unavailable',
+          'bad_reply',
           `${label} answered ${String(status)} without valid JSON`,
         );
       }
@@ -251,9 +251,9 @@ export class OneNceClient {
     if (status === 404) throw new SimProviderError('not_found', `${label} answered 404`);
     if (status === 409) throw new SimProviderError('unsupported', `${label} answered 409`);
     if (status === 400) {
-      throw new SimProviderError(req.badRequest ?? 'unavailable', `${label} answered 400`);
+      throw new SimProviderError(req.badRequest ?? 'bad_reply', `${label} answered 400`);
     }
-    throw new SimProviderError('unavailable', `${label} answered ${String(status)}`);
+    throw new SimProviderError('bad_reply', `${label} answered ${String(status)}`);
   }
 }
 

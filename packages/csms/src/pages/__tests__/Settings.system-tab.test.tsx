@@ -37,6 +37,7 @@ vi.mock('@/lib/auth', async (importOriginal) => {
     ...actual,
     useAuth: (select: (s: { permissions: string[] }) => unknown) =>
       select({ permissions: perms.list }),
+    useHasPermission: (permission: string) => hasPermission(perms.list, permission),
     useHasAllSiteAccess: () => true,
   };
 });
@@ -70,6 +71,7 @@ vi.stubGlobal(
   },
 );
 
+import { hasPermission } from '@evtivity/lib/permissions';
 import { Settings } from '../Settings';
 
 afterEach(() => {
@@ -125,6 +127,63 @@ describe('Settings System tab', () => {
     );
   });
 
+  it.each([
+    ['notification', ['settings.notification:read']],
+    ['integrations', ['settings.integrations:read']],
+    ['smart-charging', ['settings.smartCharging:read', 'smartCharging:read']],
+    ['ai', ['settings.ai:read']],
+  ])('names the missing permission on the %s tab, without Retry', async (tab, permissions) => {
+    perms.list = permissions;
+    getMock.mockClear();
+    getMock.mockResolvedValue({ data: [], total: 0 });
+    renderAt(`/settings?tab=${tab}`);
+    expect(await screen.findByTestId('missing-permission')).toBeTruthy();
+    expect(screen.queryByText('common.loadError')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
+    expect(getMock.mock.calls.map(([url]) => String(url))).not.toContain('/v1/settings');
+    getMock.mockResolvedValue({});
+  });
+
+  it('names what the history leaves out for a person who may not read it', async () => {
+    perms.list = ['audit:read', 'legalDocuments:read'];
+    getMock.mockResolvedValue({ data: [], total: 0 });
+    renderAt('/settings?tab=history');
+    expect(await screen.findAllByTestId('missing-permission')).toHaveLength(2);
+    getMock.mockResolvedValue({});
+  });
+
+  it('offers System Information only with settings.system:read', () => {
+    renderAt('/settings?tab=system');
+    expect(screen.getByRole('button', { name: 'systemInfo.button' })).toBeTruthy();
+    cleanup();
+    perms.list = ['settings.payment:read'];
+    // The payment settings never answer: this test is about the button only.
+    getMock.mockReturnValue(new Promise(() => undefined));
+    renderAt('/settings?tab=payment');
+    expect(screen.queryByRole('button', { name: 'systemInfo.button' })).toBeNull();
+    getMock.mockResolvedValue({});
+  });
+
+  it('opens the first tab of the person for a tab it does not have', async () => {
+    renderAt('/settings?tab=payment');
+    expect(await screen.findByTestId('company-panel')).toBeTruthy();
+    cleanup();
+    renderAt('/settings?tab=nope');
+    expect(await screen.findByTestId('company-panel')).toBeTruthy();
+  });
+
+  it('opens Payment on its Invoices tab with settings.invoiceTemplates:read alone', async () => {
+    perms.list = ['settings.invoiceTemplates:read'];
+    getMock.mockClear();
+    renderAt('/settings');
+    const tab = await screen.findByRole('tab', { name: 'settings.invoiceSettings' });
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('tab', { name: 'settings.paymentSubTabStripe' })).toBeNull();
+    const asked = getMock.mock.calls.map(([url]) => String(url));
+    expect(asked).not.toContain('/v1/settings/stripe');
+    expect(asked).not.toContain('/v1/settings/payments');
+  });
+
   it('hides the System tab without settings.system:read', () => {
     perms.list = ['settings.security:read'];
     renderAt('/settings?tab=system');
@@ -145,6 +204,7 @@ describe('Settings Company tab', () => {
   it('opens the Payment tab with settings.payment:read alone and asks for no other setting', async () => {
     perms.list = ['settings.payment:read'];
     getMock.mockClear();
+    getMock.mockReturnValue(new Promise(() => undefined));
     renderAt('/settings?tab=payment');
     expect(await screen.findByRole('tab', { name: 'paymentProviders.general.tab' })).toBeTruthy();
     const asked = getMock.mock.calls.map(([url]) => String(url));
@@ -158,5 +218,6 @@ describe('Settings Company tab', () => {
     ]) {
       expect(screen.queryByRole('tab', { name })).toBeNull();
     }
+    getMock.mockResolvedValue({});
   });
 });

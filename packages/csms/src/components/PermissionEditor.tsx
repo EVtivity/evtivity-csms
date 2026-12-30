@@ -1,24 +1,21 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   FLEET_USER_PERMISSIONS,
   permissionCatalog,
   type PermissionKind,
 } from '@evtivity/lib/permissions';
-import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useIsFleetUser } from '@/lib/auth';
 
-/** A group of `GET /v1/permissions`. */
-export interface PermissionGroup {
+interface PermissionGroup {
   resource: string;
   kind: PermissionKind;
   labelKey: string;
-  permissions: string[];
+  permissions: readonly string[];
 }
 
 const FLEET_USER_SET = new Set<string>(FLEET_USER_PERMISSIONS);
@@ -49,19 +46,10 @@ export function PermissionEditor({
   presets,
 }: PermissionEditorProps): React.JSX.Element {
   const { t } = useTranslation();
-  // A fleet user (its own API keys) cannot read the catalog route and never
-  // holds more than the fleet user list, so it builds the groups from the
-  // built-in catalog.
+  // The shared catalog, which GET /v1/permissions answers too: that route needs users:read,
+  // and a person without it still chooses the permissions of its own API keys.
   const isFleetUser = useIsFleetUser();
-
-  const { data: fetchedGroups = [] } = useQuery({
-    queryKey: ['permission-groups'],
-    queryFn: () => api.get<PermissionGroup[]>('/v1/permissions'),
-    enabled: !isFleetUser,
-  });
-  const allGroups: PermissionGroup[] = isFleetUser
-    ? permissionCatalog.groups().map((g) => ({ ...g, permissions: [...g.permissions] }))
-    : fetchedGroups;
+  const allGroups: readonly PermissionGroup[] = permissionCatalog.groups();
   const offered = isFleetUser
     ? (allowed ?? FLEET_USER_PERMISSIONS).filter((p) => FLEET_USER_SET.has(p))
     : allowed;

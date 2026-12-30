@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { countLostAuditNotes } from '@evtivity/lib/audit-metrics';
 import { WORKER_METRIC_NAMES } from '@evtivity/lib/worker-metrics';
 import {
   createWorkerMetricsRegistry,
@@ -94,6 +95,23 @@ describe('createWorkerMetricsRegistry', () => {
     clock += 1;
     await register.metrics();
     expect(q.getJobCounts).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('lost audit notes', () => {
+  it('start at 0 for every audit table, or Prometheus sees no increase with the first one', async () => {
+    await import('@evtivity/database');
+    const text = await createWorkerMetricsRegistry([], logger).metrics();
+    for (const table of ['site_audit_log', 'payment_audit_log', 'vehicle_departure_audit_log']) {
+      expect(text).toContain(`audit_notes_lost_total{table="${table}"} 0`);
+    }
+  });
+
+  it('are exported by table, the same total on every scrape', async () => {
+    const register = createWorkerMetricsRegistry([], logger);
+    countLostAuditNotes('site_audit_log', 2);
+    await register.metrics();
+    expect(await register.metrics()).toContain('audit_notes_lost_total{table="site_audit_log"} 2');
   });
 });
 

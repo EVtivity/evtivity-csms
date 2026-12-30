@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { eq, and, gte, lte, count, sql, inArray } from 'drizzle-orm';
 import {
@@ -9,9 +9,11 @@ import {
   neviStationData,
   neviExcludedDowntime,
   chargingStations,
+  evses,
   isOperatorStation,
 } from '@evtivity/database';
 import { outagesRecordedFrom } from '@evtivity/services/port-outages';
+import { ValidationError } from '@evtivity/lib';
 import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
@@ -157,9 +159,12 @@ const STATION_DATA_FIELDS = Object.keys(upsertStationDataBody.shape) as Array<
   keyof z.infer<typeof upsertStationDataBody>
 >;
 
+const downtimeTime = z.iso.datetime({ offset: true });
+
 const createExcludedDowntimeBody = z.object({
   stationId: ID_PARAMS.stationId.describe('Station ID'),
-  evseId: z.number().int().min(1).describe('EVSE ID on the station'),
+  // An OCPP EVSE number, stored as a 32-bit integer.
+  evseId: z.number().int().min(1).max(2_147_483_647).describe('EVSE ID on the station'),
   reason: z
     .enum([
       'utility_outage',
@@ -169,17 +174,22 @@ const createExcludedDowntimeBody = z.object({
       'vehicle_caused',
     ])
     .describe('Reason for the excluded downtime'),
-  startedAt: z.string().describe('ISO 8601 date-time when downtime started'),
-  endedAt: z.string().optional().describe('ISO 8601 date-time when downtime ended'),
-  notes: z.string().max(1000).optional(),
+  startedAt: downtimeTime.describe('ISO 8601 date-time when downtime started'),
+  endedAt: downtimeTime
+    .nullable()
+    .optional()
+    .describe('ISO 8601 date-time when downtime ended, after its start; null while it goes on'),
+  notes: z.string().max(1000).nullable().optional(),
 });
 
 const updateExcludedDowntimeBody = createExcludedDowntimeBody.partial();
 
+const downtimeBound = z.union([z.iso.date(), downtimeTime]);
+
 const excludedDowntimeQuery = paginationQuery.extend({
   stationId: ID_PARAMS.stationId.optional().describe('Filter by station ID'),
-  from: z.string().optional().describe('ISO 8601 date-time lower bound for startedAt'),
-  to: z.string().optional().describe('ISO 8601 date-time upper bound for startedAt'),
+  from: downtimeBound.optional().describe('ISO 8601 date-time lower bound for startedAt'),
+  to: downtimeBound.optional().describe('ISO 8601 date-time upper bound for startedAt'),
   ...neviDowntimeListSort.query,
 });
 
@@ -202,6 +212,33 @@ function downtimeAudit(row: DowntimeRow): Record<string, unknown> {
     endedAt: row.endedAt,
     notes: row.notes,
   };
+}
+
+/**
+ * What stands against an excluded downtime, for create and change: the end must be after the
+ * start, and the station must have the EVSE. Without it the record would match no port of the
+ * NEVI report. A retired EVSE counts: it had outages. Sends the 404 itself and answers false.
+ */
+async function downtimeAllowed(
+  reply: FastifyReply,
+  record: { stationId: string; evseId: number; startedAt: Date; endedAt: Date | null },
+): Promise<boolean> {
+  if (record.endedAt != null && record.endedAt <= record.startedAt) {
+    throw new ValidationError('The end must be after the start', {
+      endedAt: 'The end must be after the start',
+    });
+  }
+  const [evse] = await db
+    .select({ id: evses.id })
+    .from(evses)
+    .where(and(eq(evses.stationId, record.stationId), eq(evses.evseId, record.evseId)));
+  if (evse == null) {
+    await reply
+      .status(404)
+      .send({ error: 'EVSE not found on this station', code: 'EVSE_NOT_FOUND' });
+    return false;
+  }
+  return true;
 }
 
 const downtimeParams = z.object({
@@ -281,6 +318,7 @@ export function neviRoutes(app: FastifyInstance): void {
         body: zodSchema(upsertStationDataBody),
         response: {
           200: itemResponse(neviStationDataItem),
+          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
@@ -359,7 +397,10 @@ export function neviRoutes(app: FastifyInstance): void {
         operationId: 'listNeviExcludedDowntime',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(excludedDowntimeQuery),
-        response: { 200: paginatedResponse(neviExcludedDowntimeItem) },
+        response: {
+          200: paginatedResponse(neviExcludedDowntimeItem),
+          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+        },
       },
     },
     async (request) => {
@@ -434,7 +475,11 @@ export function neviRoutes(app: FastifyInstance): void {
         body: zodSchema(createExcludedDowntimeBody),
         response: {
           200: itemResponse(neviExcludedDowntimeItem),
-          404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          404: errorWith('Station or EVSE not found', [
+            ERROR_CODES.STATION_NOT_FOUND,
+            ERROR_CODES.EVSE_NOT_FOUND,
+          ]),
         },
       },
     },
@@ -457,14 +502,19 @@ export function neviRoutes(app: FastifyInstance): void {
         return;
       }
 
+      const times = {
+        startedAt: new Date(body.startedAt),
+        endedAt: body.endedAt != null ? new Date(body.endedAt) : null,
+      };
+      if (!(await downtimeAllowed(reply, { ...body, ...times }))) return;
+
       const [row] = await db
         .insert(neviExcludedDowntime)
         .values({
           stationId: body.stationId,
           evseId: body.evseId,
           reason: body.reason,
-          startedAt: new Date(body.startedAt),
-          endedAt: body.endedAt ? new Date(body.endedAt) : null,
+          ...times,
           notes: body.notes ?? null,
           createdById: user.userId,
         })
@@ -495,9 +545,11 @@ export function neviRoutes(app: FastifyInstance): void {
         body: zodSchema(updateExcludedDowntimeBody),
         response: {
           200: itemResponse(neviExcludedDowntimeItem),
-          404: errorWith('Downtime or station not found', [
+          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          404: errorWith('Downtime, station or EVSE not found', [
             ERROR_CODES.DOWNTIME_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
+            ERROR_CODES.EVSE_NOT_FOUND,
           ]),
         },
       },
@@ -551,13 +603,38 @@ export function neviRoutes(app: FastifyInstance): void {
         }
       }
 
+      const startedAt = body.startedAt != null ? new Date(body.startedAt) : existing.startedAt;
+      const endedAt =
+        body.endedAt === undefined
+          ? existing.endedAt
+          : body.endedAt != null
+            ? new Date(body.endedAt)
+            : null;
+      // Only a change of the port or the times is checked: a record from before the check keeps
+      // its reason and notes editable.
+      const checked =
+        body.stationId != null ||
+        body.evseId != null ||
+        body.startedAt != null ||
+        body.endedAt !== undefined;
+      if (
+        checked &&
+        !(await downtimeAllowed(reply, {
+          stationId: body.stationId ?? existing.stationId,
+          evseId: body.evseId ?? existing.evseId,
+          startedAt,
+          endedAt,
+        }))
+      ) {
+        return;
+      }
+
       const updates: Record<string, unknown> = { updatedAt: sql`now()` };
       if (body.stationId != null) updates['stationId'] = body.stationId;
       if (body.evseId != null) updates['evseId'] = body.evseId;
       if (body.reason != null) updates['reason'] = body.reason;
-      if (body.startedAt != null) updates['startedAt'] = new Date(body.startedAt);
-      if (body.endedAt !== undefined)
-        updates['endedAt'] = body.endedAt ? new Date(body.endedAt) : null;
+      if (body.startedAt != null) updates['startedAt'] = startedAt;
+      if (body.endedAt !== undefined) updates['endedAt'] = endedAt;
       if (body.notes !== undefined) updates['notes'] = body.notes ?? null;
 
       const [updated] = await db

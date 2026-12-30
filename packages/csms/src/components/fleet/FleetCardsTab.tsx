@@ -50,7 +50,8 @@ import {
   fleetMemberName,
   type FleetMemberSelection,
 } from '@/components/fleet/FleetMemberCombobox';
-import { api } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { api, getApiErrorCode } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import {
@@ -110,6 +111,11 @@ function runningSessionText(t: TFunction, isFleetUser: boolean): string {
   return isFleetUser ? `${goesOn} ${t('fleets.cards.askOperatorToStop')}` : goesOn;
 }
 
+/** The RFID card left the fleet, or somebody deleted it: the fleet pages never say token. */
+function isCardGone(error: unknown): boolean {
+  return getApiErrorCode(error) === 'TOKEN_NOT_FOUND';
+}
+
 function refusalBody(error: unknown): unknown {
   return error instanceof ApiError ? error.body : null;
 }
@@ -153,6 +159,9 @@ export function fleetCardActiveLock(
   return null;
 }
 
+/** The longest RFID card number the API takes. */
+const ID_TOKEN_MAX_LENGTH = 255;
+
 interface FleetCardsTabProps {
   fleetId: string;
 }
@@ -163,6 +172,7 @@ interface FleetCardsTabProps {
  */
 export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Element {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const queryClient = useQueryClient();
   const isFleetUser = useIsFleetUser();
   // Fleet card writes are for the fleet's own users and all-site operators.
@@ -198,8 +208,14 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
     mutationFn: (card: FleetCard) => api.delete(`/v1/fleets/${fleetId}/cards/${card.id}`),
     onSuccess: () => {
       setDeactivateCard(null);
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'cards'] });
     },
+    onError: (err: unknown) => {
+      if (!isCardGone(err)) return;
+      toast({ variant: 'destructive', title: t('fleets.cards.gone') });
+      setDeactivateCard(null);
+    },
+    // Also after a refusal: another person may have changed the RFID card.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'cards'] }),
   });
 
   const rows = data?.data ?? [];
@@ -440,6 +456,18 @@ function fleetCardTypeLabel(tokenType: string, isFleetUser: boolean, t: TFunctio
     : tokenType;
 }
 
+/** How the RFID card stands that is already in this fleet; null when it belongs elsewhere. */
+function statusInThisFleet(error: unknown): 'active' | 'suspended' | 'deactivated' | null {
+  const status = (refusalBody(error) as { details?: { status?: unknown } } | null)?.details?.status;
+  return status === 'active' || status === 'suspended' || status === 'deactivated' ? status : null;
+}
+
+/** With `statusInThisFleet`: an operator turned the RFID card off. */
+function isBlockedByOperator(error: unknown): boolean {
+  const body = refusalBody(error) as { details?: { blockedByOperator?: unknown } } | null;
+  return body?.details?.blockedByOperator === true;
+}
+
 function FleetCardAddDialog({
   fleetId,
   onClose,
@@ -457,6 +485,8 @@ function FleetCardAddDialog({
   const [member, setMember] = useState<FleetMemberSelection | null>(null);
   const [limit, setLimit] = useState('');
   const [scope, setScope] = useState<FleetCardChargeScope>('network');
+  // Only a choice is sent: an RFID card that is added again keeps its sites otherwise.
+  const [scopeChosen, setScopeChosen] = useState(false);
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [usage, setUsage] = useState<CardUsageLimitInputs>(EMPTY_USAGE_INPUTS);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -472,7 +502,7 @@ function FleetCardAddDialog({
         ...(label.trim() !== '' ? { label: label.trim() } : {}),
         ...(member != null ? { driverId: member.id } : {}),
         ...(typeof limitCents === 'number' ? { monthlyLimitCents: limitCents } : {}),
-        chargeScope: scope,
+        ...(scopeChosen ? { chargeScope: scope } : {}),
         ...(scope === 'sites' ? { chargeSiteIds: siteIds } : {}),
         ...Object.fromEntries(
           CARD_USAGE_LIMIT_FIELDS.flatMap(({ field }) =>
@@ -488,10 +518,17 @@ function FleetCardAddDialog({
   });
 
   // One answer for every value the operator's network refuses (in use, a vehicle id).
-  const valueRefused = 'idToken' in apiFieldErrors(refusalBody(mutation.error));
+  const known = getApiErrorCode(mutation.error) === 'TOKEN_DUPLICATE';
+  const inThisFleet = known ? statusInThisFleet(mutation.error) : null;
+  // A fleet user cannot turn it on in its row.
+  const blockedInThisFleet =
+    isFleetUser && inThisFleet === 'suspended' && isBlockedByOperator(mutation.error);
+  const valueRefused = !known && 'idToken' in apiFieldErrors(refusalBody(mutation.error));
 
   const errors: Record<string, string> = {};
   if (idToken.trim() === '') errors['idToken'] = t('validation.required');
+  else if (idToken.trim().length > ID_TOKEN_MAX_LENGTH)
+    errors['idToken'] = t('validation.maxLength', { max: ID_TOKEN_MAX_LENGTH });
   if (limitCents === 'invalid') errors['limit'] = t('fleets.cards.monthlyLimit.invalid');
   if (!chargeSitesValid(scope, siteIds))
     errors['sites'] = t('fleets.cards.chargeScope.sitesRequired');
@@ -522,7 +559,10 @@ function FleetCardAddDialog({
               label={t('fleets.cards.value')}
               error={
                 (hasSubmitted && errors['idToken']) ||
-                (valueRefused ? t('fleets.cards.valueRefused') : undefined)
+                (valueRefused ? t('fleets.cards.valueRefused') : undefined) ||
+                (blockedInThisFleet ? t('fleets.cards.lockedByOperator') : undefined) ||
+                (inThisFleet != null ? t(`fleets.cards.inThisFleet.${inThisFleet}`) : undefined) ||
+                (known ? t('fleets.cards.valueKnown') : undefined)
               }
             >
               <Input
@@ -596,6 +636,7 @@ function FleetCardAddDialog({
               scope={scope}
               onScopeChange={(value) => {
                 setScope(value);
+                setScopeChosen(true);
                 mutation.reset();
               }}
               siteIds={siteIds}
@@ -615,7 +656,7 @@ function FleetCardAddDialog({
               invalid={hasSubmitted ? usageLimits.invalid : []}
             />
           </DialogBody>
-          {mutation.isError && !valueRefused && <SaveError error={mutation.error} />}
+          {mutation.isError && !valueRefused && !known && <SaveError error={mutation.error} />}
           <DialogFooter>
             <CancelButton onClick={onClose} />
             <CreateButton
@@ -667,9 +708,10 @@ function FleetCardEditDialog({
       api.patch(`/v1/fleets/${fleetId}/cards/${card.id}`, body),
     onSuccess: () => {
       savedToast();
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'cards'] });
       onClose();
     },
+    // Also after a refusal: another person may have changed the RFID card.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'cards'] }),
   });
 
   function handleSubmit(e: React.SyntheticEvent): void {
@@ -811,7 +853,11 @@ function FleetCardEditDialog({
               invalid={hasSubmitted ? usageLimits.invalid : []}
             />
           </DialogBody>
-          {mutation.isError && <SaveError error={mutation.error} />}
+          {mutation.isError && (
+            <SaveError error={mutation.error}>
+              {isCardGone(mutation.error) ? t('fleets.cards.gone') : undefined}
+            </SaveError>
+          )}
           <DialogFooter>
             <CancelButton onClick={onClose} />
             <SaveButton

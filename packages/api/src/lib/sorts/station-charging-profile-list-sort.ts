@@ -21,5 +21,6 @@ export const stationChargingProfileListSort = defineListSort(
   {
     tieBreaker: chargingProfiles.id,
     defaultOrder: [desc(chargingProfiles.createdAt), desc(chargingProfiles.id)],
+    worded: ['source'],
   },
 );

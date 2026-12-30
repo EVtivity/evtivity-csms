@@ -25,3 +25,6 @@ export const SUPPORT_CASE_STATUSES = [
   'resolved',
   'closed',
 ] as const;
+
+/** Of a longer text file only this many bytes are stored: the message form says so. */
+export const SUPPORT_TEXT_FILE_KEPT_BYTES = 2 * 1024 * 1024;

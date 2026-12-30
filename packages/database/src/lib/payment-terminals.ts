@@ -6,11 +6,14 @@ import { db } from '../config.js';
 import { chargingStations, evses } from '../schema/assets.js';
 import { paymentTerminals, paymentTerminalTransactions } from '../schema/payment-terminals.js';
 import {
+  assertMayDeleteSimHolder,
+  assertMayEndAttachment,
   closeAttachment,
   openTerminalAttachment,
   raiseTerminalSimHistoryFloor,
   type SimAttachment,
 } from './sim-inventory.js';
+import { announceTerminalChange } from './payment-terminal-events.js';
 import { PG_UNIQUE_VIOLATION, pgErrorCode } from './pg-errors.js';
 
 // The only writer of `payment_terminals` (P3, guard test
@@ -18,6 +21,7 @@ import { PG_UNIQUE_VIOLATION, pgErrorCode } from './pg-errors.js';
 // and optionally one EVSE, unpair, the operator status, the device status and
 // the delete. No audit rows and no site rules here: the payment terminal
 // service decides and audits. Every function takes the caller's transaction.
+// Every change a person can see is announced (`paymentTerminal.changed`).
 
 export type PaymentTerminal = typeof paymentTerminals.$inferSelect;
 export type PaymentTerminalDb = Pick<
@@ -87,16 +91,20 @@ export interface ClosedTerminalSim {
  * floor), so no attachment window spans two sites and the new site's users
  * see none of the SIM's history from the old one (security case 276, the
  * station rule of cases 42 to 59). The SIM can be entered again at once.
+ * Ending a confirmed attachment needs the right to SIMs (`canChangeSims`): the
+ * throw rolls the site change back (security case 1033).
  */
 async function closeSimOnSiteChange(
   before: PaymentTerminal,
   after: PaymentTerminal,
+  canChangeSims: boolean,
   tx: PaymentTerminalDb,
 ): Promise<ClosedTerminalSim | null> {
   if (before.siteId === after.siteId) return null;
   const open = await openTerminalAttachment(after.id, tx);
   if (open == null) return null;
   const closed = await closeAttachment(open.id, 'detached', null, tx);
+  assertMayEndAttachment(closed, canChangeSims);
   return closed != null ? { open, closed } : null;
 }
 
@@ -152,7 +160,10 @@ export async function createTerminal(
       })
       .onConflictDoNothing()
       .returning();
-    if (row != null) return { kind: 'created', terminal: row };
+    if (row != null) {
+      announceTerminalChange(row.id, row.siteId);
+      return { kind: 'created', terminal: row };
+    }
     if (input.providerDeviceId != null) {
       const [dup] = await tx
         .select({ id: paymentTerminals.id })
@@ -200,6 +211,7 @@ export type UpdateTerminalResult =
 export async function updateTerminal(
   id: string,
   changes: TerminalFieldChanges,
+  canChangeSims: boolean,
   executor: PaymentTerminalDb = db,
 ): Promise<UpdateTerminalResult> {
   return executor.transaction(async (tx) => {
@@ -222,7 +234,8 @@ export async function updateTerminal(
       .where(eq(paymentTerminals.id, id))
       .returning();
     if (after == null) return { kind: 'not_found' };
-    const simClosed = await closeSimOnSiteChange(before, after, tx);
+    const simClosed = await closeSimOnSiteChange(before, after, canChangeSims, tx);
+    announceTerminalChange(id, before.siteId, after.siteId);
     return { kind: 'updated', before, after, simClosed };
   });
 }
@@ -242,6 +255,7 @@ export type PairTerminalResult =
 export async function pairTerminal(
   id: string,
   pairing: TerminalPairing,
+  canChangeSims: boolean,
   executor: PaymentTerminalDb = db,
 ): Promise<PairTerminalResult> {
   try {
@@ -265,7 +279,8 @@ export async function pairTerminal(
         .where(eq(paymentTerminals.id, id))
         .returning();
       if (after == null) return { kind: 'not_found' };
-      const simClosed = await closeSimOnSiteChange(before, after, tx);
+      const simClosed = await closeSimOnSiteChange(before, after, canChangeSims, tx);
+      announceTerminalChange(id, before.siteId, after.siteId);
       return { kind: 'paired', before, after, simClosed };
     });
   } catch (err: unknown) {
@@ -298,6 +313,7 @@ export async function unpairTerminal(
       .where(eq(paymentTerminals.id, id))
       .returning();
     if (after == null) return { kind: 'not_found' };
+    announceTerminalChange(id, after.siteId);
     return { kind: 'unpaired', before, after };
   });
 }
@@ -329,6 +345,7 @@ export async function setTerminalStatus(
         .where(eq(paymentTerminals.id, id))
         .returning();
       if (after == null) return { kind: 'not_found' };
+      announceTerminalChange(id, after.siteId);
       return { kind: 'changed', before, after };
     });
   } catch (err: unknown) {
@@ -364,6 +381,7 @@ export async function recordTerminalDeviceStatus(
   return executor.transaction(async (tx) => {
     const [before] = await tx
       .select({
+        siteId: paymentTerminals.siteId,
         online: paymentTerminals.online,
         offlineSince: paymentTerminals.offlineSince,
         lastSeenAt: paymentTerminals.lastSeenAt,
@@ -396,8 +414,11 @@ export async function recordTerminalDeviceStatus(
           : {}),
       })
       .where(eq(paymentTerminals.id, id));
+    const onlineChanged = input.online != null && input.online !== before.online;
+    // Not for every poll: only a terminal that went online or offline looks different.
+    if (onlineChanged) announceTerminalChange(id, before.siteId);
     return {
-      onlineChanged: input.online != null && input.online !== before.online,
+      onlineChanged,
       before: before.online,
       after: input.online ?? before.online,
     };
@@ -413,9 +434,11 @@ export type DeleteTerminalResult =
  * Deletes a terminal that never took a payment. One with transactions is kept
  * for the payment history (RESTRICT): deactivate it instead. The SIM history
  * floor is raised first (its SIM attachments cascade away, security case 44).
+ * A terminal with a confirmed SIM needs the right to SIMs (`canChangeSims`).
  */
 export async function deleteTerminal(
   id: string,
+  canChangeSims: boolean,
   executor: PaymentTerminalDb = db,
 ): Promise<DeleteTerminalResult> {
   return executor.transaction(async (tx) => {
@@ -432,7 +455,9 @@ export async function deleteTerminal(
       .limit(1);
     if (txn != null) return { kind: 'has_transactions' };
     await raiseTerminalSimHistoryFloor([id], tx);
+    await assertMayDeleteSimHolder({ paymentTerminalId: id }, canChangeSims, tx);
     await tx.delete(paymentTerminals).where(eq(paymentTerminals.id, id));
+    announceTerminalChange(id, terminal.siteId);
     return { kind: 'deleted', terminal };
   });
 }

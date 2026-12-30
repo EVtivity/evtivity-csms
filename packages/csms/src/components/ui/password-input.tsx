@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { useFieldDisabled } from '@/components/ui/field-lock';
+import { FieldLabelContext } from '@/components/ui/field-message';
 import { cn } from '@/lib/utils';
 
 export interface PasswordInputProps extends Omit<
@@ -18,7 +20,11 @@ export interface PasswordInputProps extends Omit<
 const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
   ({ className, invalid, ...props }, ref) => {
     const { t } = useTranslation();
+    const disabled = useFieldDisabled(props.disabled);
     const [visible, setVisible] = useState(false);
+    // Named after its field, as a form can have several passwords.
+    const label = React.useContext(FieldLabelContext);
+    const action = visible ? t('auth.hidePassword') : t('auth.showPassword');
 
     return (
       <div className="relative">
@@ -31,11 +37,12 @@ const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
           )}
           ref={ref}
           {...props}
+          disabled={disabled}
           aria-invalid={invalid === true ? true : props['aria-invalid']}
         />
         <button
           type="button"
-          aria-label={visible ? t('auth.hidePassword') : t('auth.showPassword')}
+          aria-label={label != null ? `${action}: ${label}` : action}
           aria-pressed={visible}
           className="absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => {

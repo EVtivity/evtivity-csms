@@ -525,6 +525,82 @@ describe('Portal sessions routes - handler logic', () => {
       expect(body.payment.status).toBe('captured');
     });
 
+    it('says that nothing was captured of a payment that failed', async () => {
+      setupDbResults(
+        [
+          {
+            id: VALID_SESSION_ID,
+            transactionId: 'tx-1',
+            status: 'completed',
+            startedAt: '2024-01-01T00:00:00Z',
+            endedAt: '2024-01-01T01:00:00Z',
+            energyDeliveredWh: 10000,
+            currentCostCents: null,
+            finalCostCents: 500,
+            // The split stored with the final cost (as read back from jsonb).
+            costBreakdown: {
+              basis: 'net',
+              netCents: 420,
+              taxCents: 80,
+              grossCents: 500,
+              taxLines: [{ taxRate: 0.19, netCents: 420, taxCents: 80 }],
+              components: null,
+            },
+            currency: 'USD',
+            meterStart: 0,
+            meterStop: 10000,
+            stoppedReason: 'EVDisconnected',
+            stationName: 'CS-001',
+            siteName: 'Site A',
+            evseId: null,
+            unitName: null,
+            connectorId: null,
+            connectorType: null,
+            siteAddress: '123 Main St',
+            siteCity: 'Austin',
+            siteState: 'TX',
+            driverId: DRIVER_ID,
+            updatedAt: '2024-01-01T01:00:00Z',
+            idleStartedAt: null,
+            co2AvoidedKg: null,
+            currentPrice: null,
+            pausedBy: null,
+            reservationId: null,
+            autocharge: false,
+          },
+        ],
+        [
+          {
+            id: 1,
+            status: 'failed',
+            paymentSource: 'stripe',
+            currency: 'USD',
+            preAuthAmountCents: 5000,
+            // The record keeps the amount that failed.
+            capturedAmountCents: 500,
+            refundedAmountCents: 0,
+            failureReason: 'Top-up declined: Acquirer 4711 says no; shortfall 400c',
+            createdAt: '2024-01-01T00:00:00.000Z',
+            updatedAt: '2024-01-01T00:00:00.000Z',
+          },
+        ],
+        [],
+      );
+      const response = await app.inject({
+        method: 'GET',
+        url: `/portal/sessions/${VALID_SESSION_ID}`,
+        headers: { authorization: `Bearer ${driverToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.payment).toMatchObject({
+        status: 'failed',
+        capturedAmountCents: 0,
+        // The kind, never the text of the payment provider.
+        failureReason: 'other',
+      });
+    });
+
     it('returns no tax split when the cost contains no tax or the split is not known', async () => {
       setupDbResults(
         [

@@ -8,6 +8,7 @@ import { SaveButton } from '@/components/save-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { SavedMessage } from '@/components/saved-message';
 import {
@@ -123,7 +124,9 @@ export function FleetCreditReservationSettings({ settings }: Props): React.JSX.E
           <SavedMessage>{t('settings.fleetCreditReservationSaved')}</SavedMessage>
         )}
         {mutation.isError && (
-          <SaveError>{t('settings.fleetCreditReservationSaveFailed')}</SaveError>
+          <SaveError>
+            {getErrorMessage(mutation.error, t, 'settings.fleetCreditReservationSaveFailed')}
+          </SaveError>
         )}
       </CardSection>
     </form>

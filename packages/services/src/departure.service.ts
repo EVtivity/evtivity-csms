@@ -322,7 +322,7 @@ function checkDepartureTime(departureAt: Date, now: Date): Date {
 function checkSocCapacity(target: DepartureTarget, capacityKwh: number | null): void {
   if (target.kind === 'soc' && (capacityKwh == null || capacityKwh <= 0)) {
     throw new ValidationError("A state of charge target needs the vehicle's battery capacity", {
-      field: 'targetSoc',
+      field: 'batteryCapacityKwh',
     });
   }
 }

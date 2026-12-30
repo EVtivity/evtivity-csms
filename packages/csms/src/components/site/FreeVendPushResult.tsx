@@ -7,6 +7,7 @@ import { AlertTriangle, Info } from 'lucide-react';
 import { EntityLink } from '@/components/entity-link';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { api } from '@/lib/api';
+import { stationErrorText } from '@/lib/station-error-text';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
@@ -104,10 +105,10 @@ export function FreeVendPushResult({
           {notSet > 0
             ? t(enabled ? 'sites.freeVendRefusedOn' : 'sites.freeVendRefusedOff', {
                 refused: notSet,
-                total,
+                count: total,
               })
             : pending > 0
-              ? t('sites.freeVendWaiting', { pending, total })
+              ? t('sites.freeVendWaiting', { pending, count: total })
               : t('sites.freeVendAllSet', { total })}
         </p>
         {affected.length > 0 && (
@@ -120,7 +121,7 @@ export function FreeVendPushResult({
                 >
                   {station.stationName}
                 </EntityLink>
-                {station.errorInfo != null && `: ${station.errorInfo}`}
+                {station.errorInfo != null && `: ${stationErrorText(t, station.errorInfo)}`}
               </li>
             ))}
           </ul>

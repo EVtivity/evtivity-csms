@@ -4,8 +4,7 @@
 import { optionalEmailError } from '@/lib/field-checks';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
@@ -13,6 +12,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { StartButton } from '@/components/start-button';
 import { preAuthAmountError } from '@/components/settings/payment-amount-validation';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
+import { useHasPermission } from '@/lib/auth';
 import { api } from '@/lib/api';
 import { formatCents } from '@/lib/formatting';
 import {
@@ -22,6 +22,8 @@ import {
 } from '@evtivity/lib/currency';
 import {
   PAYMENT_TERMINALS_KEY,
+  paymentTerminalKey,
+  txnReasonLabel,
   txnStateLabel,
   txnStateVariant,
   type PaymentTerminal,
@@ -42,12 +44,18 @@ interface StartPaymentReply {
 /** The terminal still asks for the credit card. */
 const WAITING_STATES: ReadonlySet<string> = new Set(['requested', 'presenting']);
 
-/** The translated message of an API error code, or the code itself when unknown. */
-function errorCodeText(t: TFunction, code: string): string {
-  const key = `errors.${code}` as 'errors.unknown';
-  const text: string = t(key);
-  return text !== key ? text : code;
-}
+/** The payment is approved, or already charged for its session. */
+const PAID_STATES: ReadonlySet<string> = new Set([
+  'authorized',
+  'capture_requested',
+  'captured',
+  'refund_pending',
+  'partially_refunded',
+  'refunded',
+]);
+
+/** How often the panel asks while the payment can still change, beside the real-time messages. */
+const FOLLOW_INTERVAL_MS = 5_000;
 
 /**
  * Start Test Payment: asks the terminal for a card. The hold is the site hold
@@ -106,6 +114,25 @@ export function TerminalTestPaymentPanel({
   }
 
   const reply = start.data;
+  // The approval of the credit card comes after the reply, so the panel follows
+  // the stored payment. Reading payments needs its own right.
+  const canReadPayments = useHasPermission('payments:read');
+  const startedId = reply?.transaction.id;
+  const { data: followed } = useQuery({
+    queryKey: [...paymentTerminalKey(terminal.id), 'transactions', { transactionId: startedId }],
+    queryFn: () =>
+      api.get<{ data: TerminalTransaction[] }>(
+        `/v1/payment-terminals/${terminal.id}/transactions?transactionId=${startedId ?? ''}`,
+      ),
+    enabled: startedId != null && canReadPayments,
+    refetchInterval: (query) => {
+      const state = query.state.data?.data[0]?.state;
+      return state == null || WAITING_STATES.has(state) || state === 'authorized'
+        ? FOLLOW_INTERVAL_MS
+        : false;
+    },
+  });
+  const payment = followed?.data.find((txn) => txn.id === startedId) ?? reply?.transaction;
 
   return (
     <TabPanel
@@ -155,34 +182,17 @@ export function TerminalTestPaymentPanel({
         </div>
         {blocked != null && <p className="text-sm text-muted-foreground">{blocked}</p>}
         {start.isError && <SaveError error={start.error} />}
-        {reply != null && (
+        {payment != null && (
           <div className="space-y-1 text-sm" data-testid="terminal-test-payment-result">
             <p className="flex flex-wrap items-center gap-2">
-              <Badge variant={txnStateVariant(reply.transaction.state)}>
-                {txnStateLabel(t, reply.transaction.state)}
+              <Badge variant={txnStateVariant(payment.state)}>
+                {txnStateLabel(t, payment.state)}
               </Badge>
               <span>
-                {formatCents(
-                  reply.transaction.authorizedCents ?? reply.transaction.requestedCents,
-                  reply.transaction.currency,
-                )}
+                {formatCents(payment.authorizedCents ?? payment.requestedCents, payment.currency)}
               </span>
             </p>
-            {reply.chargingStarted ? (
-              <StatusMessage tone="success">
-                {t('paymentTerminals.testPayment.chargingStarted')}
-              </StatusMessage>
-            ) : reply.startError != null ? (
-              <StatusMessage tone="error">
-                {t('paymentTerminals.testPayment.chargingNotStarted', {
-                  reason: errorCodeText(t, reply.startError),
-                })}
-              </StatusMessage>
-            ) : WAITING_STATES.has(reply.transaction.state) ? (
-              <p className="text-muted-foreground">{t('paymentTerminals.testPayment.waiting')}</p>
-            ) : (
-              <p className="text-muted-foreground">{t('paymentTerminals.testPayment.notPaid')}</p>
-            )}
+            <TestPaymentResult payment={payment} startError={reply?.startError ?? null} />
           </div>
         )}
         <div className="flex justify-end">
@@ -196,5 +206,43 @@ export function TerminalTestPaymentPanel({
         </div>
       </form>
     </TabPanel>
+  );
+}
+
+/** What became of the payment, from the state the CSMS stores now. */
+function TestPaymentResult({
+  payment,
+  startError,
+}: {
+  payment: TerminalTransaction;
+  startError: string | null;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  if (WAITING_STATES.has(payment.state)) {
+    return <p className="text-muted-foreground">{t('paymentTerminals.testPayment.waiting')}</p>;
+  }
+  if (startError == null && PAID_STATES.has(payment.state)) {
+    return (
+      <StatusMessage tone="success">
+        {payment.sessionId != null
+          ? t('paymentTerminals.testPayment.sessionStarted')
+          : t('paymentTerminals.testPayment.chargingStarted')}
+      </StatusMessage>
+    );
+  }
+  const reason = startError != null ? `start_${startError.toLowerCase()}` : payment.failureReason;
+  return (
+    <>
+      {reason != null ? (
+        <StatusMessage tone="error">{txnReasonLabel(t, reason)}</StatusMessage>
+      ) : (
+        <p className="text-muted-foreground">{t('paymentTerminals.testPayment.notPaid')}</p>
+      )}
+      {payment.release != null && (
+        <p className="text-muted-foreground">
+          {t(`paymentTerminals.payments.release.${payment.release}`)}
+        </p>
+      )}
+    </>
   );
 }

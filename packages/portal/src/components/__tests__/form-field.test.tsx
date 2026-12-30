@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -51,6 +51,25 @@ describe('field errors and field rows', () => {
     expect(screen.getByRole('alert').textContent).toBe('Save failed');
     rerender(<SaveError error={null} />);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('SaveError goes with the next submit of its form and comes back with a new error', () => {
+    const form = (error: unknown): React.JSX.Element => (
+      <form
+        aria-label="Edit"
+        onSubmit={(e) => {
+          e.preventDefault();
+        }}
+      >
+        <SaveError error={error} />
+      </form>
+    );
+    const { rerender } = render(form(new ApiError(500, {})));
+    expect(screen.getByRole('alert')).toBeDefined();
+    fireEvent.submit(screen.getByRole('form'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    rerender(form(new ApiError(500, {})));
+    expect(screen.getByRole('alert')).toBeDefined();
   });
 
   it('FormField names the help and error in the control and marks it invalid', () => {

@@ -53,7 +53,12 @@ describe('SIM locale keys', () => {
           const translated = lookup(messages, key);
           expect(typeof translated, `${lang} ${key}`).toBe('string');
           expect((translated as string).trim(), `${lang} ${key}`).not.toBe('');
-          expect(variables(translated as string), `${lang} ${key}`).toEqual(variables(text));
+          // "Letzter Tag", "Último día": the singular may leave the number out.
+          const optional = key.endsWith('_one') ? ['count'] : [];
+          const needed = (names: string[]): string[] => names.filter((n) => !optional.includes(n));
+          expect(needed(variables(translated as string)), `${lang} ${key}`).toEqual(
+            needed(variables(text)),
+          );
         }
         expect(leaves(lookup(messages, root), root).length, `${lang} ${root}`).toBe(english.length);
       });

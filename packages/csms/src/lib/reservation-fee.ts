@@ -26,3 +26,21 @@ export function reservationFeeLabel(
     ? t('reservations.feeInclTax', { amount, rate: formatTaxPercent(fee.taxRate) })
     : amount;
 }
+
+/** `cancellationFeeNow` of `GET /v1/reservations/:id`: what a cancel by the operator charges now. */
+export interface CancellationFeeNow extends ReservationCancellationFee {
+  currency: string;
+  /** Why `grossCents` is 0; null when a fee is due. */
+  noFeeReason:
+    | 'no_fee'
+    | 'no_driver'
+    | 'no_payment_method'
+    | 'payments_not_configured'
+    | 'payout_not_ready'
+    /** One of the three before, for a person without `payments:read`. */
+    | 'not_chargeable'
+    | 'too_early'
+    | null;
+  /** `too_early`: from when on a cancel costs the fee. */
+  feeFrom: string | null;
+}

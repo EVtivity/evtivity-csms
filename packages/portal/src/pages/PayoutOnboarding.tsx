@@ -12,7 +12,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { StatusMessage } from '@/components/saved-message';
-import { FieldError } from '@/components/ui/field-error';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 // Public pages of a site host's Stripe payout onboarding (plan P3.5 O4). The
 // site host has no login: the operator's 7-day link carries the token, which
@@ -94,7 +94,7 @@ function OnboardingStatus({
     case 'failed':
       return (
         <>
-          <FieldError>{t('payoutOnboarding.failed')}</FieldError>
+          <SaveError>{t('payoutOnboarding.failed')}</SaveError>
           <Button variant="outline" className="w-full" onClick={onRetry}>
             {t('errors.retry')}
           </Button>

@@ -5,6 +5,7 @@ import postgres from 'postgres';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CACHE_INVALIDATE_CHANNEL, createLogger, maskTokenNumbers } from '@evtivity/lib';
+import { shownRecipientOf } from '@evtivity/lib/recipient-address';
 import type {
   DomainEvent,
   DriverNotificationOptions,
@@ -25,7 +26,6 @@ import {
   renderTemplate,
   sendEmail,
   sendWebhook,
-  logNotification,
   wrapEmailHtml,
   dispatchDriverNotification as _dispatchDriverNotification,
   dispatchSystemNotification,
@@ -280,15 +280,9 @@ export async function dispatchOcppNotification(
           const eventVariables = formatDateVariables(variables, systemTimezone, language);
           // What a person reads never shows a token number; the data of a webhook keeps it.
           const formattedVariables = maskTokenNumbers(eventVariables);
-          let channel = settingChannel;
-
-          if (channel === 'email' && notificationSettings.smtp == null) {
-            channel = 'log';
-          }
-
-          const templateChannel = channel === 'log' || channel === 'webhook' ? 'email' : channel;
+          const channel = settingChannel;
           const rendered = await renderTemplate(
-            templateChannel,
+            channel,
             event.eventType,
             language,
             formattedVariables,
@@ -329,7 +323,7 @@ export async function dispatchOcppNotification(
                       : 'smtp_send_failed',
                 };
               }
-            } else if (channel === 'webhook') {
+            } else {
               const result = await sendWebhook(
                 recipient.address,
                 rendered.subject,
@@ -341,8 +335,6 @@ export async function dispatchOcppNotification(
               if (result !== 'ok') {
                 return { status: 'failed', failureReason: `webhook_${result}` };
               }
-            } else {
-              logNotification(channel, recipient.address, rendered.subject, rendered.body);
             }
             return { status: 'sent', failureReason: null };
           });
@@ -355,7 +347,7 @@ export async function dispatchOcppNotification(
           recording = true;
           await once(`${stepKey}:record`, () =>
             recordNotificationAttempt(sql, {
-              channel: channel as 'email' | 'sms' | 'push' | 'webhook' | 'log',
+              channel: channel as 'email' | 'webhook',
               recipient: recipient.address,
               subject: rendered.subject,
               body: storedBody,
@@ -368,7 +360,11 @@ export async function dispatchOcppNotification(
           const kind = pgConnectionErrorKind(err);
           if (retrying && kind != null && !(recording && kind === 'interrupted')) throw err;
           logger.error(
-            { err, eventType: event.eventType, recipient: recipient.address },
+            {
+              err,
+              eventType: event.eventType,
+              recipient: shownRecipientOf(settingChannel, recipient.address),
+            },
             'OCPP notification dispatch failed for recipient',
           );
         }

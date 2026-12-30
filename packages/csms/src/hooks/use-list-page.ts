@@ -12,7 +12,10 @@ export interface ListPage {
   setPage: (page: number) => void;
   /** Rows per page for the current viewport (`usePageSize`), the `limit` to send. */
   pageSize: number;
-  /** The number of pages for this many rows, at least 1. */
+  /**
+   * The number of pages for this many rows, at least 1. Called while the list renders: a page
+   * that has no rows any more (the last one on it was removed) gives way to the last page.
+   */
   pageCount: (total: number) => number;
 }
 
@@ -36,8 +39,13 @@ export function useListPage(resetKey = ''): ListPage {
     setState({ key: current.current.key, page: next, size: current.current.size });
   }, []);
   const pageCount = useCallback(
-    (total: number) => Math.max(1, Math.ceil(total / pageSize)),
-    [pageSize],
+    (total: number) => {
+      const count = Math.max(1, Math.ceil(total / pageSize));
+      // A total of 0 is also what a list says that is still loading.
+      if (total > 0 && page > count) setState({ key: resetKey, page: count, size: pageSize });
+      return count;
+    },
+    [page, pageSize, resetKey],
   );
   return { page, setPage, pageSize, pageCount };
 }

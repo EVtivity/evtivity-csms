@@ -56,6 +56,7 @@ import {
 } from './load-management-tabs';
 import { UnboundBreachAlert, type UnboundBreachStation } from './UnboundBreachAlert';
 import { AboveLimitAlert } from './AboveLimitAlert';
+import { UnitRatingNotice, type UnitWithoutRatings } from './UnitRatingNotice';
 import { SafetyMarginAlert } from './SafetyMarginAlert';
 import { nodesWithoutLimit } from './safety-margin';
 import { StationLiveView, type LiveSession } from './StationLiveView';
@@ -74,6 +75,7 @@ import {
   historySiteLimitFormula,
   historyStationTotalFormula,
 } from './allocation-history-formulas';
+import { siteChargingPlanKey } from '@/components/fleet/departure-types';
 import { ViewIconButton } from '@/components/view-icon-button';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -215,6 +217,8 @@ interface LoadManagementData {
   stations: StationStatus[];
   /** The installation accepts simulated battery and solar readings. */
   simulatedEnergyAssetsAllowed?: boolean;
+  /** Units whose rating may not be held, because EVSEs lack the value it counts them by. */
+  unitsWithoutRatings?: UnitWithoutRatings[];
   /** Nodes stations no limit bounds put over their limit (unavoidable breach). */
   unboundBreach?: {
     since: string;
@@ -508,6 +512,8 @@ export function LoadManagement({
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'load-management'] });
+      // Fleet Readiness says whether the depot plans with Departure Aware.
+      void queryClient.invalidateQueries({ queryKey: siteChargingPlanKey(siteId) });
     },
   });
 
@@ -552,6 +558,7 @@ export function LoadManagement({
 
   const hierarchy = data?.hierarchy ?? [];
   const stations = data?.stations ?? [];
+  const unitsWithoutRatings = data?.unitsWithoutRatings ?? [];
   const transformers = asList<TransformerItem>(transformersQuery.data);
   const energyAssets = asList<EnergyAssetItem>(energyAssetsQuery.data);
   const unenforcedTariffs = (tariffList?.data ?? []).filter(
@@ -688,6 +695,7 @@ export function LoadManagement({
       </TabPanel>
 
       {isEnabled && <SafetyMarginAlert nodes={nodesWithoutLimit(hierarchy)} />}
+      <UnitRatingNotice units={unitsWithoutRatings} />
 
       <Tabs value={activeTab} onValueChange={setSub}>
         <TabsList>
@@ -739,6 +747,7 @@ export function LoadManagement({
                   transformers={transformers}
                   selection={selection}
                   onSelect={setSelection}
+                  canWrite={canWrite}
                   focusStationId={new URLSearchParams(window.location.search).get('station')}
                 />
               </div>
@@ -750,6 +759,7 @@ export function LoadManagement({
                   stations={stations}
                   transformers={transformers}
                   canWrite={canWrite}
+                  unitsWithoutRatings={unitsWithoutRatings}
                   strategy={savedStrategy}
                   onRefresh={handleRefresh}
                   onSelect={setSelection}

@@ -304,12 +304,15 @@ const startPaymentProblem = vi.hoisted(() =>
 vi.mock('@evtivity/payments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/payments')>()),
   startPaymentProblem,
+  sendReachedLimitNotices,
 }));
 
 vi.mock('../../authorization/authorize-log.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../authorization/authorize-log.js')>()),
   logAuthorizeAttempt: logAuthorizeAttemptMock,
 }));
+
+const sendReachedLimitNotices = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 const NOW = new Date('2026-10-07T12:00:00.000Z');
 const PAST = new Date('2026-10-01T00:00:00.000Z');
@@ -1816,6 +1819,71 @@ describe('recordAuthorizeDecision', () => {
   );
 });
 
+describe('the notice of a used up fleet limit', () => {
+  const refused = (more: Partial<AuthorizeDecision>): AuthorizeDecision => ({
+    status: 'no_credit',
+    outcome: 'no_credit',
+    reason: 'usage_limit',
+    source: 'driver_token',
+    matchedTokenId: 'dtk_1',
+    matchedDriverId: 'drv_1',
+    expiresAt: null,
+    prepaid: false,
+    prepaidBalanceCents: null,
+    echoGroupId: false,
+    ...more,
+  });
+  const send = (decision: AuthorizeDecision): void => {
+    sendReachedLimitNotices.mockClear();
+    recordAuthorizeDecision(input('authorize', 'CARD-1', 'ISO14443'), decision, logger);
+  };
+  const spent = { limitCents: 450, usedCents: 450, fleetId: 'flt_1' };
+
+  it('tells the fleet when a spending limit is used up', () => {
+    send(refused({ startRefusal: { kind: 'fleet_spend', ...spent } }));
+    expect(sendReachedLimitNotices).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ logger }),
+      { tokenId: null, fleetId: 'flt_1', driverId: 'drv_1', cardFleetId: null },
+    );
+  });
+
+  it('tells the fleet when its credit is used up', () => {
+    send(
+      refused({
+        reason: 'account_credit_limit',
+        startRefusal: { kind: 'fleet_credit', ...spent },
+      }),
+    );
+    expect(sendReachedLimitNotices).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ fleetId: 'flt_1' }),
+    );
+  });
+
+  it('names the fleet RFID card at a limit on sessions or energy', () => {
+    send(refused({ usageLimitFleetId: 'flt_1', fleetCardFleetId: 'flt_1' }));
+    expect(sendReachedLimitNotices).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      tokenId: 'dtk_1',
+      fleetId: 'flt_1',
+      driverId: 'drv_1',
+      cardFleetId: 'flt_1',
+    });
+  });
+
+  it('looks for a used up limit behind one that has too little left', () => {
+    send(refused({ startRefusal: { kind: 'fleet_spend', ...spent, usedCents: 440 } }));
+    expect(sendReachedLimitNotices).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ fleetId: 'flt_1' }),
+    );
+  });
+
+  it('leaves the limit of an RFID card to its own notice', () => {
+    send(refused({ reason: 'card_monthly_limit', startRefusal: { kind: 'card_spend', ...spent } }));
+    expect(sendReachedLimitNotices).not.toHaveBeenCalled();
+  });
+});
+
 describe('recordAuthorizeDecision failure', () => {
   it('returns before the insert settles and warns when it rejects', async () => {
     let reject: (err: Error) => void = () => undefined;
@@ -2405,7 +2473,14 @@ describe('authorizeToken: fleet usage limits', () => {
   ] as const)('refuses a reached %s limit at Authorize as %s', async (kind, status) => {
     h.usage = usageRead(kind, 10, 10);
     const d = await authorizeToken(input('authorize', 'DRIVERTAG', 'ISO14443'), logger);
-    expect(d).toMatchObject({ status, outcome: status, reason: 'usage_limit', echoGroupId: false });
+    expect(d).toMatchObject({
+      status,
+      outcome: status,
+      reason: 'usage_limit',
+      echoGroupId: false,
+      // The fleet to tell: a limit on sessions or energy has no amount left to name it.
+      usageLimitFleetId: 'flt-1',
+    });
     expect(h.usageCalls).toEqual([{ tokenId: null, fleetId: 'flt-1', driverId: 'drv-1' }]);
   });
 

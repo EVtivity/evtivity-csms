@@ -204,9 +204,9 @@ describe('InvoiceDetail', () => {
   });
 
   it('shows not found for an invoice the driver may not read', async () => {
-    getMock.mockRejectedValue(new ApiError(404, { code: 'INVOICE_NOT_FOUND' }));
+    getMock.mockRejectedValue(new ApiError(404, { error: 'Not there', code: 'INVOICE_NOT_FOUND' }));
     renderAt('/account/invoices/inv_other');
-    expect(await screen.findByText('invoices.notFound')).toBeDefined();
+    expect(await screen.findByText('Not there')).toBeDefined();
   });
 
   it('offers the e-invoice only when the invoice has one', async () => {

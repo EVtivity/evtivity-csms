@@ -125,6 +125,11 @@ const mocks = vi.hoisted(() => ({
   sqlCalls: [] as unknown[][],
 }));
 
+vi.mock('../lib/charging-profile-id.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/charging-profile-id.js')>()),
+  loadManagedStationIds: (ids: string[]) => Promise.resolve(new Set(ids)),
+}));
+
 // The AI insights scope reads the database; these tests cover the routes only.
 // The station and site pricing assignment runs on the mocked db (the scope
 // lock and the Selected Sites check are covered in tariff-sites.test.ts).
@@ -219,6 +224,8 @@ vi.mock('@evtivity/database', async () => {
   };
   dbMock['transaction'] = vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(dbMock));
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
+    vehicles: {},
     evses: {},
     connectors: {},
     stationUnits: {},
@@ -607,6 +614,14 @@ describe('Station routes - extra coverage', () => {
       expect(res.statusCode).toBe(502);
       expect(res.json()).toEqual({ error: 'Timeout', code: 'OCPP_COMMAND_FAILED' });
     });
+
+    it('says that the station did not answer', async () => {
+      queue([{ id: STATION, stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }]);
+      mocks.sendOcpp.mockResolvedValue({ commandId: 'c', error: 'No response', timedOut: true });
+      const res = await inject('POST', `/stations/${STATION}/configurations/refresh`, {});
+      expect(res.statusCode).toBe(504);
+      expect(res.json()).toEqual({ error: 'Station did not respond', code: 'STATION_TIMEOUT' });
+    });
   });
 
   // ---------------------------------------------------------------------------
@@ -777,6 +792,16 @@ describe('Station routes - extra coverage', () => {
       const res = await inject('PATCH', `/stations/${STATION}`, { siteId: SITE_A });
       expect(res.statusCode).toBe(404);
       expect(res.json().code).toBe('SITE_NOT_FOUND');
+      expect(chainsOf('update')).toHaveLength(0);
+    });
+
+    it('says that a site user cannot take a station off its site', async () => {
+      mocks.getUserSiteIds.mockResolvedValue([SITE_A]);
+      mocks.userCanAccessSite.mockResolvedValue(false);
+      queue([{ siteId: SITE_A }]);
+      const res = await inject('PATCH', `/stations/${STATION}`, { siteId: null });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('STATION_SITE_REQUIRED');
       expect(chainsOf('update')).toHaveLength(0);
     });
 
@@ -1236,6 +1261,8 @@ describe('Station routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       expect(publishedOn('cache_invalidate')).toEqual([
         { kind: 'station_disconnect', stationId: 'CS-1' },
+        // What its certificate opened for the chargers behind it, if it is a Local Controller.
+        { kind: 'charger_trust' },
       ]);
     });
 
@@ -1450,6 +1477,7 @@ describe('Station routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.total).toBe(2);
+      expect(body.loadManaged).toBe(true);
       expect(body.data[0]).toMatchObject({ id: 1, templateId: 'tpl-1', templateName: 'Night cap' });
       expect(body.data[1]).toMatchObject({ id: 2, templateId: null, templateName: null });
     });
@@ -1669,6 +1697,14 @@ describe('Station routes - extra coverage', () => {
       expect(res.statusCode).toBe(502);
       expect(res.json()).toEqual({ error: 'Rejected', code: 'OCPP_COMMAND_FAILED' });
     });
+
+    it('says that the station did not answer', async () => {
+      queue([{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }]);
+      mocks.sendOcpp.mockResolvedValue({ commandId: 'c', error: 'No response', timedOut: true });
+      const res = await inject('POST', `/stations/${STATION}/charging-profiles/refresh`, {});
+      expect(res.statusCode).toBe(504);
+      expect(res.json()).toEqual({ error: 'Station did not respond', code: 'STATION_TIMEOUT' });
+    });
   });
 
   describe('POST /stations/:id/charging-profiles/composite', () => {
@@ -1734,6 +1770,14 @@ describe('Station routes - extra coverage', () => {
       const res = await inject('POST', `/stations/${STATION}/charging-profiles/composite`, {});
       expect(res.statusCode).toBe(502);
       expect(res.json().code).toBe('OCPP_COMMAND_FAILED');
+    });
+
+    it('says that the station did not answer', async () => {
+      queue([{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }]);
+      mocks.sendOcpp.mockResolvedValue({ commandId: 'c', error: 'No response', timedOut: true });
+      const res = await inject('POST', `/stations/${STATION}/charging-profiles/composite`, {});
+      expect(res.statusCode).toBe(504);
+      expect(res.json()).toEqual({ error: 'Station did not respond', code: 'STATION_TIMEOUT' });
     });
   });
 
@@ -1903,6 +1947,7 @@ describe('Station routes - extra coverage', () => {
   describe('POST /stations/:id/charging-profiles/push', () => {
     const template = {
       id: 'tpl-1',
+      name: 'Night Cap',
       profileId: 101,
       stackLevel: 2,
       profilePurpose: 'TxDefaultProfile',
@@ -1912,7 +1957,7 @@ describe('Station routes - extra coverage', () => {
       validTo: null,
       evseId: 1,
       chargingRateUnit: 'W',
-      startSchedule: null,
+      startSchedule: new Date('2026-10-01T00:00:00.000Z'),
       duration: 3600,
       schedulePeriods: [{ startPeriod: 0, limit: 7000 }],
     };
@@ -1984,6 +2029,25 @@ describe('Station routes - extra coverage', () => {
       expect(ocppCalls('SetChargingProfile')).toHaveLength(1);
     });
 
+    it('sends nothing, no clear either, for a template the station must refuse', async () => {
+      const slots = Array.from({ length: 1025 }, (_, i) => ({ startPeriod: i * 60, limit: 7000 }));
+      for (const [stored, code] of [
+        [{ schedulePeriods: slots }, 'VALIDATION_ERROR'],
+        [{ profileId: 1_000_000_000 }, 'CHARGING_PROFILE_ID_RESERVED'],
+      ] as const) {
+        queue(
+          [{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }],
+          [{ ...template, ...stored }],
+        );
+        const res = await inject('POST', `/stations/${STATION}/charging-profiles/push`, {
+          templateId: 'tpl-1',
+        });
+        expect(res.statusCode).toBe(400);
+        expect(res.json().code).toBe(code);
+      }
+      expect(mocks.sendOcpp).not.toHaveBeenCalled();
+    });
+
     it('answers 400 OCPP_VERSION_MISMATCH when the OCPP server refused the profile for 2.0.1', async () => {
       queue([{ stationId: 'CS-201', isOnline: true, ocppProtocol: 'ocpp2.0.1' }], [template]);
       const error =
@@ -2035,7 +2099,7 @@ describe('Station routes - extra coverage', () => {
             {
               id: 1,
               chargingRateUnit: 'W',
-              startSchedule: undefined,
+              startSchedule: '2026-10-01T00:00:00.000Z',
               duration: 3600,
               chargingSchedulePeriod: [{ startPeriod: 0, limit: 7000 }],
             },
@@ -2047,7 +2111,7 @@ describe('Station routes - extra coverage', () => {
         expect.objectContaining({
           entityId: STATION,
           action: 'configuration_pushed',
-          notes: 'Charging profile template tpl-1 pushed',
+          notes: 'Charging profile template "Night Cap" pushed',
         }),
         expect.anything(),
         expect.anything(),
@@ -2095,7 +2159,12 @@ describe('Station routes - extra coverage', () => {
         templateId: 'tpl-1',
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ success: false, status: 'Failed', errorInfo: 'Timeout' });
+      // The clear took the old profile and nothing took its place.
+      expect(res.json()).toEqual({
+        success: false,
+        status: 'Failed',
+        errorInfo: 'Timeout; limit_removed TxDefaultProfile 2 1',
+      });
       expect(mocks.writeAudit).not.toHaveBeenCalled();
     });
   });
@@ -2172,7 +2241,7 @@ describe('Station routes - extra coverage', () => {
     it('batches SetVariables on 2.1, refreshes with GetBaseReport, and audits', async () => {
       queue(
         [{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }],
-        [{ variables, ocppVersion: '2.1' }],
+        [{ name: 'Depot', variables, ocppVersion: '2.1' }],
       );
       mocks.sendOcpp.mockImplementation((_s: string, action: string) =>
         Promise.resolve(
@@ -2237,17 +2306,46 @@ describe('Station routes - extra coverage', () => {
         expect.anything(),
         expect.objectContaining({
           action: 'configuration_pushed',
-          notes: 'Config template ct-1 pushed (2 of 2 accepted)',
+          notes: 'Config template "Depot" pushed (2 of 2 accepted)',
         }),
         expect.anything(),
         expect.anything(),
       );
     });
 
+    it('counts a variable the station does not answer about as failed', async () => {
+      queue(
+        [{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }],
+        [{ name: 'Depot', variables, ocppVersion: '2.1' }],
+      );
+      mocks.sendOcpp.mockResolvedValueOnce({
+        commandId: 'c',
+        response: {
+          setVariableResult: [
+            {
+              attributeStatus: 'Accepted',
+              component: { name: 'TxCtrlr' },
+              variable: { name: 'EVConnectionTimeOut' },
+            },
+          ],
+        },
+      });
+      const res = await inject('POST', `/stations/${STATION}/configurations/push`, {
+        templateId: 'ct-1',
+      });
+      expect(res.json()).toEqual({
+        success: false,
+        results: [
+          { component: 'TxCtrlr', variable: 'EVConnectionTimeOut', status: 'Accepted' },
+          { component: 'OCPPCommCtrlr', variable: 'WebSocketPingInterval', status: 'Unknown' },
+        ],
+      });
+    });
+
     it('reports a partial rejection on 2.1 and audits what the station accepted', async () => {
       queue(
         [{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }],
-        [{ variables, ocppVersion: '2.1' }],
+        [{ name: 'Depot', variables, ocppVersion: '2.1' }],
       );
       mocks.sendOcpp.mockResolvedValueOnce({
         commandId: 'c',
@@ -2258,7 +2356,7 @@ describe('Station routes - extra coverage', () => {
               component: { name: 'OCPPCommCtrlr' },
               variable: { name: 'WebSocketPingInterval' },
             },
-            {},
+            { component: { name: 'TxCtrlr' }, variable: { name: 'EVConnectionTimeOut' } },
           ],
         },
       });
@@ -2270,7 +2368,7 @@ describe('Station routes - extra coverage', () => {
         success: false,
         results: [
           { component: 'OCPPCommCtrlr', variable: 'WebSocketPingInterval', status: 'Accepted' },
-          { component: '', variable: '', status: 'Unknown' },
+          { component: 'TxCtrlr', variable: 'EVConnectionTimeOut', status: 'Unknown' },
         ],
       });
       // The accepted variable changed on the station, so the push is audited.
@@ -2278,7 +2376,7 @@ describe('Station routes - extra coverage', () => {
         expect.anything(),
         expect.objectContaining({
           action: 'configuration_pushed',
-          notes: 'Config template ct-1 pushed (1 of 2 accepted)',
+          notes: 'Config template "Depot" pushed (1 of 2 accepted)',
         }),
         expect.anything(),
         expect.anything(),
@@ -2288,7 +2386,7 @@ describe('Station routes - extra coverage', () => {
     it('marks every variable failed when the 2.1 batch errors', async () => {
       queue(
         [{ stationId: 'CS-1', isOnline: true, ocppProtocol: 'ocpp2.1' }],
-        [{ variables, ocppVersion: '2.1' }],
+        [{ name: 'Depot', variables, ocppVersion: '2.1' }],
       );
       mocks.sendOcpp.mockResolvedValueOnce({ commandId: 'c', error: 'Timeout' });
       mocks.sendOcpp.mockRejectedValueOnce(new Error('refresh failed'));
@@ -2305,7 +2403,7 @@ describe('Station routes - extra coverage', () => {
       });
       expect(mocks.writeAudit).toHaveBeenCalledWith(
         expect.anything(),
-        expect.objectContaining({ notes: 'Config template ct-1 pushed (0 of 2 accepted)' }),
+        expect.objectContaining({ notes: 'Config template "Depot" pushed (0 of 2 accepted)' }),
         expect.anything(),
         expect.anything(),
       );
@@ -2314,7 +2412,7 @@ describe('Station routes - extra coverage', () => {
     it('sends one SetVariables per variable on 1.6 and refreshes with GetConfiguration', async () => {
       queue(
         [{ stationId: 'CS-16', isOnline: true, ocppProtocol: 'ocpp1.6' }],
-        [{ variables, ocppVersion: '1.6' }],
+        [{ name: 'Depot', variables, ocppVersion: '1.6' }],
       );
       mocks.sendOcpp
         .mockResolvedValueOnce({ commandId: 'a', response: { status: 'Accepted' } })
@@ -2345,7 +2443,7 @@ describe('Station routes - extra coverage', () => {
       expect(ocppCalls('GetConfiguration')).toEqual([['CS-16', 'GetConfiguration', {}, '1.6']]);
       expect(mocks.writeAudit).toHaveBeenCalledWith(
         expect.anything(),
-        expect.objectContaining({ notes: 'Config template ct-1 pushed (1 of 2 accepted)' }),
+        expect.objectContaining({ notes: 'Config template "Depot" pushed (1 of 2 accepted)' }),
         expect.anything(),
         expect.anything(),
       );
@@ -2354,7 +2452,7 @@ describe('Station routes - extra coverage', () => {
     it('refuses a template of another OCPP version with OCPP_VERSION_MISMATCH', async () => {
       queue(
         [{ stationId: 'CS-16', isOnline: true, ocppProtocol: 'ocpp1.6' }],
-        [{ variables, ocppVersion: '2.1' }],
+        [{ name: 'Depot', variables, ocppVersion: '2.1' }],
       );
       const res = await inject('POST', `/stations/${STATION}/configurations/push`, {
         templateId: 'ct-1',
@@ -2440,7 +2538,7 @@ describe('Station routes - extra coverage', () => {
     it('reads the per-variable attributeStatus on 1.6', async () => {
       queue(
         [{ stationId: 'CS-16', isOnline: true, ocppProtocol: 'ocpp1.6' }],
-        [{ variables: [variables[0]], ocppVersion: '1.6' }],
+        [{ name: 'Depot', variables: [variables[0]], ocppVersion: '1.6' }],
       );
       mocks.sendOcpp.mockResolvedValueOnce({
         commandId: 'a',
@@ -2449,8 +2547,10 @@ describe('Station routes - extra coverage', () => {
       const res = await inject('POST', `/stations/${STATION}/configurations/push`, {
         templateId: 'ct-1',
       });
+      // The station saved the value for its next restart, which nobody asked for here.
+      expect(ocppCalls('Reset')).toHaveLength(0);
       expect(res.json()).toEqual({
-        success: false,
+        success: true,
         results: [
           {
             component: 'OCPPCommCtrlr',
@@ -2625,7 +2725,7 @@ describe('Station routes - extra coverage', () => {
       });
       const res = await inject('POST', `/stations/${STATION}/monitoring-rules`, body);
       expect(res.statusCode).toBe(502);
-      expect(res.json().code).toBe('STATION_REJECTED');
+      expect(res.json().code).toBe('MONITOR_REJECTED');
       expect(argsOf(chainsOf('update')[0], 'set')?.[0]).toMatchObject({
         status: 'error',
         monitoringId: null,
@@ -2703,7 +2803,7 @@ describe('Station routes - extra coverage', () => {
       });
       const res = await inject('DELETE', `/stations/${STATION}/monitoring-rules/3`);
       expect(res.statusCode).toBe(502);
-      expect(res.json().code).toBe('STATION_REJECTED');
+      expect(res.json().code).toBe('MONITOR_CLEAR_REJECTED');
       expect(chainsOf('update')).toHaveLength(0);
     });
 

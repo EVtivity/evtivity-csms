@@ -52,7 +52,7 @@ describe('operator view of the driver AI step (TC-AI-DR-UI-04)', () => {
     const card = screen.getByTestId('support-case-ai-card');
     expect(within(card).getByText('supportCases.ai.consentTitle')).toBeTruthy();
     expect(within(card).getByText('supportCases.ai.consent.granted')).toBeTruthy();
-    expect(within(card).getByText('de')).toBeTruthy();
+    expect(within(card).getByText('Deutsch')).toBeTruthy();
     expect(within(card).getByText('1')).toBeTruthy();
     expect(within(card).getByText('supportCases.ai.state.escalated')).toBeTruthy();
     expect(within(card).getByText('supportCases.ai.reason.driver_declined_answer')).toBeTruthy();

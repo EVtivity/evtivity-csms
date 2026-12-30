@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
   BAND_COLOR,
-  CHART_SURFACE_COLOR,
   REFERENCE_LINE_COLOR,
   SERIES_COLORS,
   SERIES_OTHER_COLOR,
@@ -182,15 +181,16 @@ export function ChargingPlanChart({
       },
       theme: { mode },
       colors,
-      // A 2px surface gap between stacked segments; the capacity line 2px and dashed.
+      // The bars have no outline: at a site with much capacity a car's bar is 3px high, and an
+      // outline in the surface color hides it and the axis. The capacity line is 2px and dashed.
       stroke: {
-        width: [...data.vehicles.map(() => 2), 2],
-        colors: [...data.vehicles.map(() => CHART_SURFACE_COLOR[mode]), colors.at(-1) ?? ''],
+        width: [...data.vehicles.map(() => 0), 2],
+        colors,
         dashArray: [...data.vehicles.map(() => 0), 6],
         curve: 'stepline',
       },
       plotOptions: {
-        bar: { columnWidth: '90%', borderRadius: 4, borderRadiusApplication: 'end' },
+        bar: { columnWidth: '90%', borderRadius: 1, borderRadiusApplication: 'end' },
       },
       dataLabels: { enabled: false },
       grid: { borderColor: getGridColor(isDark), strokeDashArray: 4 },

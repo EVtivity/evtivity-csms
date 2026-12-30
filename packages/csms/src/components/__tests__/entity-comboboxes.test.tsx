@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -22,7 +23,10 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/api', () => ({ api: { get: h.get } }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { get: h.get },
+}));
 
 import { SiteCombobox } from '../site-combobox';
 import { UserCombobox, userComboboxLabel } from '../user-combobox';
@@ -31,6 +35,7 @@ import { StationIdCombobox } from '../station-id-combobox';
 import { SiteMultiPicker } from '../site-multi-picker';
 import { permissionCatalog } from '@evtivity/lib/permissions';
 import { useAuth } from '@/lib/auth';
+import { ApiError } from '@/lib/api';
 
 // Every list permission, so the shared pickers render (they check the source list).
 useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
@@ -61,6 +66,111 @@ describe('SiteCombobox', () => {
     });
     fireEvent.click(await screen.findByRole('option', { name: /^North/ }));
     expect(onChange).toHaveBeenCalledWith('sit_1', expect.objectContaining({ id: 'sit_1' }));
+  });
+
+  it('says that the search failed, not that nothing was found, and lists the sites after Retry', async () => {
+    h.get.mockRejectedValue(new Error('offline'));
+    wrap(<SiteCombobox aria-label="site" value="" onChange={vi.fn()} />);
+    const field = screen.getByLabelText('site');
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: 'Nor' } });
+    await waitFor(() => {
+      expect(h.get).toHaveBeenCalledWith('/v1/sites?page=1&limit=10&search=Nor');
+    });
+    expect(await screen.findByText('common.searchFailed')).toBeTruthy();
+    expect(screen.queryByText('common.noResults')).toBeNull();
+
+    h.get.mockResolvedValue({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByRole('option', { name: /^North/ })).toBeTruthy();
+    expect(screen.queryByText('common.searchFailed')).toBeNull();
+  });
+
+  it('says that nothing was found when the search worked', async () => {
+    h.get.mockResolvedValue({ data: [], total: 0 });
+    wrap(<SiteCombobox aria-label="site" value="" onChange={vi.fn()} />);
+    const field = screen.getByLabelText('site');
+    fireEvent.change(field, { target: { value: 'Nor' } });
+    expect(await screen.findByText('common.noResults')).toBeTruthy();
+    expect(screen.queryByText('common.searchFailed')).toBeNull();
+  });
+
+  it('shows no failed search beside a picked site', async () => {
+    h.get.mockRejectedValue(new Error('offline'));
+    const picker = (value: string) => (
+      <SiteCombobox aria-label="site" value={value} valueLabel="North" onChange={vi.fn()} />
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const shown = (value: string) => (
+      <QueryClientProvider client={queryClient}>{picker(value)}</QueryClientProvider>
+    );
+    const { rerender } = render(shown(''));
+    expect(await screen.findByText('common.searchFailed')).toBeTruthy();
+    rerender(shown('sit_1'));
+    expect(screen.queryByText('common.searchFailed')).toBeNull();
+  });
+
+  it('says that there are more sites than the list shows', async () => {
+    h.get.mockResolvedValue({ data: [{ id: 'sit_1', name: 'North' }], total: 42 });
+    wrap(<SiteCombobox aria-label="site" value="" onChange={vi.fn()} />);
+    fireEvent.focus(screen.getByLabelText('site'));
+    const more = await screen.findByText('common.moreResults');
+    expect(more.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  function goneSite(): void {
+    h.get.mockImplementation((url: string) =>
+      url === '/v1/sites/sit_gone'
+        ? Promise.reject(new ApiError(404, { error: 'Site not found', code: 'SITE_NOT_FOUND' }))
+        : Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 }),
+    );
+  }
+
+  it('keeps a pick that is gone as an error and holds back the form until it is cleared', async () => {
+    goneSite();
+    const onSubmit = vi.fn((e: React.SyntheticEvent) => {
+      e.preventDefault();
+    });
+    const onChange = vi.fn();
+    function Form(): React.JSX.Element {
+      const [value, setValue] = useState('sit_gone');
+      return (
+        <form aria-label="form" onSubmit={onSubmit}>
+          <SiteCombobox
+            aria-label="site"
+            value={value}
+            onChange={(id) => {
+              onChange(id);
+              setValue(id);
+            }}
+          />
+        </form>
+      );
+    }
+    wrap(<Form />);
+    expect(await screen.findByText('common.choiceGone')).toBeTruthy();
+    const field = screen.getByLabelText<HTMLInputElement>('site');
+    expect(field.value).toBe('common.na');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.submit(screen.getByRole('form'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }));
+    expect(onChange).toHaveBeenCalledWith('');
+    expect(screen.queryByText('common.choiceGone')).toBeNull();
+    fireEvent.submit(screen.getByRole('form'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the words to the form when it shows an error of its own', async () => {
+    goneSite();
+    wrap(<SiteCombobox aria-label="site" value="sit_gone" invalid onChange={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('site').value).toBe('common.na');
+    });
+    expect(screen.queryByText('common.choiceGone')).toBeNull();
   });
 
   it('names a picked site by id and clears back to none', async () => {

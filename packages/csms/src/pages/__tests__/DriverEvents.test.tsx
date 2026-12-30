@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as templateVariables from '@/lib/template-variables';
 
@@ -14,7 +14,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: vi.fn().mockResolvedValue([]), put: vi.fn() } }));
+const { get } = vi.hoisted(() => ({
+  get: vi.fn<(path: string) => Promise<unknown>>(() => Promise.resolve([])),
+}));
+vi.mock('@/lib/api', () => ({ api: { get, put: vi.fn() } }));
 
 vi.mock('@/lib/auth', () => ({
   useHasPermission: () => true,
@@ -31,6 +34,32 @@ vi.mock('@/components/EventSettingsLayout', () => ({
 }));
 
 import { DriverEvents } from '../DriverEvents';
+import { OcppEvents } from '../OcppEvents';
+
+describe('event settings that do not load', () => {
+  it.each([
+    ['Driver Events', DriverEvents, '/v1/driver-event-settings'],
+    ['OCPP Events', OcppEvents, '/v1/ocpp-event-settings'],
+  ])('%s says so with Retry, never the events without their settings', async (_name, Page, url) => {
+    let down = true;
+    get.mockImplementation((path: string) =>
+      down && path === url ? Promise.reject(new Error('down')) : Promise.resolve([]),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Page />
+      </QueryClientProvider>,
+    );
+    const retry = await screen.findByRole('button', { name: 'common.retry' });
+    layoutProps.length = 0;
+    down = false;
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(layoutProps.length).toBeGreaterThan(0);
+    });
+  });
+});
 
 // Events with templates that are not driver notifications.
 // report.Scheduled is the scheduled report email the worker renders; it has no event settings.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
+import { useFieldLocked } from '@/components/ui/field-lock';
 import { cn } from '@/lib/utils';
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
@@ -11,6 +12,7 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
 
 const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className, invalid, ...props }, ref) => {
+    const locked = useFieldLocked() && props.readOnly !== true;
     return (
       <textarea
         className={cn(
@@ -20,6 +22,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
         )}
         ref={ref}
         {...props}
+        disabled={locked || props.disabled}
         aria-invalid={invalid === true ? true : props['aria-invalid']}
       />
     );

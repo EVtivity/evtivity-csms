@@ -87,6 +87,7 @@ async function runOneSchedule(
         format: schedule.format,
         filters,
         siteScope,
+        columns: decision.columns,
         scheduleId: schedule.id,
       },
       { actor: 'system', actorLabel: 'report-scheduler' },
@@ -119,6 +120,7 @@ async function advanceSchedule(
     schedule.frequency,
     schedule.dayOfWeek,
     schedule.dayOfMonth,
+    { dueAt: schedule.nextRunAt },
   );
   await db
     .update(reportSchedules)

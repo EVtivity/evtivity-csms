@@ -44,6 +44,7 @@ export function DisclosureButton({
       type="button"
       variant={variant}
       size={size}
+      data-keeps-values=""
       aria-expanded={open}
       aria-controls={controls}
       onClick={() => {

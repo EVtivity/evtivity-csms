@@ -38,6 +38,7 @@ import {
   INSIGHT_KIND_FALLBACKS,
   INSIGHT_KINDS,
   INSIGHT_LIVE_STATUSES,
+  INSIGHT_REGENERATABLE_STATUSES,
   INSIGHT_VISIBLE_STATUSES,
   insightFixSchema,
   insightScopeSchema,
@@ -289,10 +290,38 @@ export interface InsightResult {
   feedbackUsed?: boolean;
 }
 
+/** `regenerate:<old insight id>:<ts>`: the insight a regeneration replaces. */
+const REGENERATION_KEY = /^regenerate:([^:]+):/;
+
+/**
+ * A regeneration that got its result replaces the old insight: it ends
+ * `superseded` when it is still open, and the members of a site incident move
+ * to the new one. Until then the old insight stays as it is, so an analysis
+ * that is skipped or fails takes nothing away.
+ */
+async function replaceRegenerated(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  created: Pick<AiInsightRow, 'id' | 'kind' | 'triggerKey'>,
+): Promise<void> {
+  const oldId = REGENERATION_KEY.exec(created.triggerKey)?.[1];
+  if (oldId == null) return;
+  if (created.kind === 'site_incident') {
+    await tx
+      .update(aiInsights)
+      .set({ parentInsightId: created.id, updatedAt: sql`now()` })
+      .where(eq(aiInsights.parentInsightId, oldId));
+  }
+  await tx
+    .update(aiInsights)
+    .set({ status: 'superseded', updatedAt: sql`now()` })
+    .where(and(eq(aiInsights.id, oldId), eq(aiInsights.status, 'open')));
+}
+
 /**
  * Stores a generated or rule insight: `analyzing` to `open` with its
- * structured fields, and the canonical text, in one transaction. False (and
- * nothing written) when the insight was no longer analyzing (P5).
+ * structured fields, and the canonical text, in one transaction, which also
+ * replaces the insight a regeneration was asked for. False (and nothing
+ * written) when the insight was no longer analyzing (P5).
  */
 export async function activateInsight(id: string, result: InsightResult): Promise<boolean> {
   return db.transaction(async (tx) => {
@@ -316,8 +345,14 @@ export async function activateInsight(id: string, result: InsightResult): Promis
         updatedAt: sql`now()`,
       })
       .where(and(eq(aiInsights.id, id), eq(aiInsights.status, 'analyzing')))
-      .returning({ id: aiInsights.id });
-    if (rows.length === 0) return false;
+      .returning({
+        id: aiInsights.id,
+        kind: aiInsights.kind,
+        triggerKey: aiInsights.triggerKey,
+      });
+    const stored = rows[0];
+    if (stored == null) return false;
+    await replaceRegenerated(tx, stored);
     if (result.summary == null) return true;
     await tx
       .insert(aiInsightTexts)
@@ -728,9 +763,6 @@ async function wrongVoteNote(
   return row?.reason ?? null;
 }
 
-/** `regenerate:<old insight id>:<ts>`: the insight a regeneration replaced. */
-const REGENERATION_KEY = /^regenerate:([^:]+):/;
-
 /**
  * The note a regeneration reads: the wrong-vote
  * note the user who asked for the regeneration left on the insight it
@@ -778,9 +810,6 @@ async function auditInsight(
   );
 }
 
-/** Statuses an operator can regenerate from (never an analyzing or dismissed one). */
-export const REGENERATABLE_STATUSES = ['open', 'resolved', 'skipped', 'failed'] as const;
-
 export type RegenerateResult =
   /** `feedbackUsed`: the user's note on the old insight goes to the new analysis. */
   | { status: 'created'; insightId: string; feedbackUsed: boolean }
@@ -791,9 +820,9 @@ export type RegenerateResult =
 
 /**
  * A new generation of an insight an operator asked for: a new `analyzing`
- * insight of the same subject, charged to the user, and the old one
- * `superseded` when it was still open. The old row is locked, so two clicks
- * make one new insight; an analyzing generation of the subject refuses
+ * insight of the same subject, charged to the user. The old one stays until
+ * the new one has its result (`activateInsight`). The old row is locked, so two
+ * clicks make one new insight; an analyzing generation of the subject refuses
  * another.
  */
 export async function regenerateInsight(
@@ -810,7 +839,7 @@ export async function regenerateInsight(
     if (
       old == null ||
       old.parentInsightId != null ||
-      !(REGENERATABLE_STATUSES as readonly string[]).includes(old.status)
+      !(INSIGHT_REGENERATABLE_STATUSES as readonly string[]).includes(old.status)
     ) {
       return { status: 'not_allowed' };
     }
@@ -848,17 +877,6 @@ export async function regenerateInsight(
       })
       .returning({ id: aiInsights.id });
     if (created == null) throw new Error('Insight regeneration insert returned no row');
-    // Members of a site incident move to the new incident.
-    if (old.kind === 'site_incident') {
-      await tx
-        .update(aiInsights)
-        .set({ parentInsightId: created.id, updatedAt: sql`now()` })
-        .where(eq(aiInsights.parentInsightId, old.id));
-    }
-    await tx
-      .update(aiInsights)
-      .set({ status: 'superseded', updatedAt: sql`now()` })
-      .where(and(eq(aiInsights.id, old.id), eq(aiInsights.status, 'open')));
     return { status: 'created', insightId: created.id, feedbackUsed: note != null };
   });
   if (result.status === 'created') {
@@ -906,18 +924,20 @@ export async function requestInsightTranslation(
 }
 
 /**
- * Stores a translation (or `unavailable` when it could not be made: over
+ * Stores a translation of the summary and the step notes (or `unavailable` when it could not be made: over
  * budget, provider error). Only a pending translation row is written.
  */
 export async function storeInsightTranslation(
   id: string,
   language: string,
   summary: string | null,
+  fixNotes: (string | null)[] | null = null,
 ): Promise<boolean> {
   const rows = await db
     .update(aiInsightTexts)
     .set({
       summary,
+      fixNotes,
       status: summary == null ? 'unavailable' : 'ready',
       updatedAt: sql`now()`,
     })
@@ -1190,6 +1210,8 @@ export interface InsightTextRow {
   insightId: string;
   language: string;
   summary: string | null;
+  /** Translated step notes, one entry per fix of the insight. */
+  fixNotes?: (string | null)[] | null;
   status: string;
 }
 
@@ -1205,6 +1227,7 @@ export async function insightTexts(
       insightId: aiInsightTexts.insightId,
       language: aiInsightTexts.language,
       summary: aiInsightTexts.summary,
+      fixNotes: aiInsightTexts.fixNotes,
       status: aiInsightTexts.status,
     })
     .from(aiInsightTexts)
@@ -1269,10 +1292,16 @@ export function toInsightDto(
   }
   // The schema keeps the site counts only: a key left from an older release is dropped.
   const scope = parseJson(insightScopeSchema, row.scope, {});
+  // A translation made before the notes were translated too leaves them as written.
+  const notes = textStatus === 'ready' ? (requested?.fixNotes ?? []) : [];
   const fixes = Array.isArray(row.fixes)
-    ? (row.fixes as unknown[]).flatMap((f) => {
+    ? (row.fixes as unknown[]).flatMap((f, i) => {
         const parsed = insightFixSchema.safeParse(f);
-        return parsed.success ? [parsed.data] : [];
+        if (!parsed.success) return [];
+        const note = notes[i];
+        const original = parsed.data.note;
+        if (note == null || original == null) return [parsed.data];
+        return [{ ...parsed.data, note, originalNote: original }];
       })
     : [];
   const dto = {

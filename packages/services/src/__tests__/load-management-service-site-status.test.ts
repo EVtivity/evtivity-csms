@@ -10,6 +10,7 @@ import {
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import {
   makeStation,
+  orderedBy,
   resetLoadManagementService,
   setResult,
 } from './helpers/load-management-service-fixtures.js';
@@ -49,6 +50,12 @@ describe('getSitePowerStatus', () => {
     expect(
       vi.mocked(and).mock.calls.some((args) => (args as unknown[]).includes('OPERATOR_STATION')),
     ).toBe(true);
+  });
+
+  it('reads the stations by their station ID, the order of the Unmanaged list', async () => {
+    setResult('chargingStations', []);
+    await getSitePowerStatus('site-1');
+    expect(orderedBy('chargingStations')).toEqual([{ asc: 'station_id' }]);
   });
 
   it('aggregates connector max power, recent draw, active sessions and departures', async () => {

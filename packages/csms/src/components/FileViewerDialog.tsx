@@ -13,6 +13,8 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { formatFileSize } from '@/lib/formatting';
+import { getErrorMessage } from '@/lib/error-message';
+import { ErrorState } from '@/components/ui/content-state';
 import { LoadingLogo } from '@/components/loading-logo';
 import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 
@@ -38,7 +40,8 @@ interface FileViewerDialogProps {
   currentIndex: number;
   onClose: () => void;
   onNavigate: (index: number) => void;
-  getDownloadUrl: (file: ViewerFile) => Promise<string | null>;
+  /** Rejects with the reason when the file cannot be read: the dialog shows it with Retry. */
+  getDownloadUrl: (file: ViewerFile) => Promise<string>;
 }
 
 export function FileViewerDialog({
@@ -51,6 +54,8 @@ export function FileViewerDialog({
   const { t } = useTranslation();
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const file = files[currentIndex];
   const isImage = file != null && IMAGE_CONTENT_TYPES.has(file.contentType);
@@ -61,18 +66,23 @@ export function FileViewerDialog({
     if (file == null) return;
     setLoading(true);
     setDownloadUrl(null);
-
+    setFailure(null);
+    // The answer for a file the viewer left no longer counts.
+    let current = true;
     getDownloadUrl(file)
       .then((url) => {
-        setDownloadUrl(url);
+        if (current) setDownloadUrl(url);
       })
-      .catch(() => {
-        setDownloadUrl(null);
+      .catch((err: unknown) => {
+        if (current) setFailure(err);
       })
       .finally(() => {
-        setLoading(false);
+        if (current) setLoading(false);
       });
-  }, [file, getDownloadUrl]);
+    return () => {
+      current = false;
+    };
+  }, [file, getDownloadUrl, attempt]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -122,10 +132,22 @@ export function FileViewerDialog({
         <div className="flex items-center justify-center min-h-[200px]">
           {loading ? (
             <LoadingLogo size="inline" />
+          ) : failure != null ? (
+            <ErrorState
+              message={getErrorMessage(failure, t, 'supportCases.downloadFailed')}
+              onRetry={() => {
+                setAttempt((n) => n + 1);
+              }}
+            />
           ) : isImage && downloadUrl != null ? (
             <img
               src={downloadUrl}
               alt={file.fileName}
+              onError={() => {
+                // The link works, the file behind it does not load.
+                setDownloadUrl(null);
+                setFailure(new Error(t('supportCases.downloadFailed')));
+              }}
               className="max-h-[60vh] object-contain rounded-md"
             />
           ) : (

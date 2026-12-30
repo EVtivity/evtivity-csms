@@ -143,6 +143,11 @@ export function SiteAiInsightsRow({
           {t('sites.aiInsights.maintenance')}
         </p>
       )}
+      {canWrite && suppressed && !operatorSuppressed && !off && (
+        <p className="text-sm font-normal text-muted-foreground">
+          {t('sites.aiInsights.suppressOutlasts')}
+        </p>
+      )}
 
       <AiInsightsSuppressDialog
         target="site"

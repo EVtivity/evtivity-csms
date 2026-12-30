@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { isEmailAddress } from '@evtivity/lib/email-address';
+import { emailError } from '@/lib/field-checks';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -209,11 +209,8 @@ export function SitePayoutAccountCard({
     },
   });
 
-  const emailError = !isEmailAddress(contactEmail.trim())
-    ? contactEmail.trim() === ''
-      ? t('validation.required')
-      : t('validation.email')
-    : null;
+  const contactEmailError =
+    contactEmail.trim() === '' ? t('validation.required') : emailError(t, contactEmail);
   const countryError =
     country.trim() !== '' && !/^[A-Za-z]{2}$/.test(country.trim())
       ? t('payments.payoutAccountCountryInvalid')
@@ -230,7 +227,7 @@ export function SitePayoutAccountCard({
   function submitCreate(): boolean {
     setCreateSubmitted(true);
     setCreateError(null);
-    if (emailError != null || countryError != null) return false;
+    if (contactEmailError != null || countryError != null) return false;
     const body: { contactEmail: string; country?: string } = { contactEmail: contactEmail.trim() };
     if (country.trim() !== '') body.country = country.trim().toUpperCase();
     createMutation.mutate(body);
@@ -434,7 +431,7 @@ export function SitePayoutAccountCard({
             id="payout-contact-email"
             label={t('payments.payoutAccountContactEmail')}
             help={t('payments.payoutAccountContactEmailHint')}
-            error={createSubmitted && emailError != null ? emailError : undefined}
+            error={createSubmitted ? contactEmailError : undefined}
           >
             <Input
               id="payout-contact-email"

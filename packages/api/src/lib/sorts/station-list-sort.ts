@@ -47,6 +47,7 @@ export const stationListSort = defineListSort(
   {
     tieBreaker: chargingStations.id,
     defaultOrder: [desc(chargingStations.createdAt), desc(chargingStations.id)],
+    worded: ['status', 'online'],
   },
 );
 
@@ -73,5 +74,6 @@ export const siteStationListSort = defineListSort(
   {
     tieBreaker: chargingStations.id,
     defaultOrder: [desc(chargingStations.createdAt), desc(chargingStations.id)],
+    worded: ['status', 'online'],
   },
 );

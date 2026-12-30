@@ -61,7 +61,7 @@ export class PingMonitor {
   // Key of this process's ocpp_server_health row. The server passes the
   // connection registry instance ID; without one the process gets a unique ID.
   private instanceId = `ocpp-${randomUUID()}`;
-  // Built once at start from the process configuration; it never changes.
+  // Built at start from the process configuration; the server adds what changes while it runs.
   private processConfig: OcppProcessConfig | null = null;
 
   start(
@@ -113,6 +113,13 @@ export class PingMonitor {
     if (sql != null) {
       await this.writeShutdownSnapshot(sql);
     }
+  }
+
+  /** Changes what this process reports of itself, and writes it at once. */
+  updateProcessConfig(change: Partial<OcppProcessConfig>): void {
+    if (this.processConfig == null) return;
+    this.processConfig = { ...this.processConfig, ...change };
+    this.writeNow();
   }
 
   getInstanceId(): string {

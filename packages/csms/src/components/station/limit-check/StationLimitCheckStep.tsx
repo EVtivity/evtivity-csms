@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, CircleDashed, TriangleAlert, XCircle } from 'lucide-react';
 import type { LimitCheckStep as Step } from '@evtivity/lib/charging-limit-check';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible } from '@/components/ui/collapsible';
@@ -23,7 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Spinner } from '@/components/ui/spinner';
+import { CheckStateIcon, type CheckListState } from '@/components/ui/check-list';
 
 interface Props {
   step: Step;
@@ -45,18 +44,13 @@ const STATE_VARIANT: Record<string, 'success' | 'destructive' | 'warning' | 'out
   pending: 'outline',
 };
 
-function StateIcon({ state }: { state: string }): React.JSX.Element {
-  const cls = 'h-4 w-4 shrink-0';
-  if (state === 'passed')
-    return <CheckCircle2 className={`${cls} text-success`} aria-hidden="true" />;
-  if (state === 'failed' || state === 'conflict') {
-    return <XCircle className={`${cls} text-destructive`} aria-hidden="true" />;
-  }
-  if (state === 'warning')
-    return <TriangleAlert className={`${cls} text-warning-text`} aria-hidden="true" />;
-  if (state === 'running') return <Spinner className={cls} />;
-  return <CircleDashed className={`${cls} text-muted-foreground`} aria-hidden="true" />;
-}
+const CHECK_STATE: Record<string, CheckListState> = {
+  passed: 'ok',
+  failed: 'problem',
+  conflict: 'problem',
+  warning: 'warning',
+  running: 'waiting',
+};
 
 const SHAPE_METHOD = {
   station_limit: 'station_max',
@@ -113,7 +107,7 @@ export function StationLimitCheckStep({
       data-testid={`limit-check-step-${step.id}`}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <StateIcon state={shown} />
+        <CheckStateIcon state={CHECK_STATE[shown] ?? 'open'} />
         <span className="min-w-0 font-medium wrap-anywhere">{stepLabel(t, step.id, ocpp16)}</span>
         <Badge variant={STATE_VARIANT[shown] ?? 'outline'}>
           {t(`limitCheck.states.${shown}` as const)}

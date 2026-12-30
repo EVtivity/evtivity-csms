@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { PowerChart } from '@/components/PowerChart';
 import { EnergyChart } from '@/components/EnergyChart';
-import { formatNumber } from '@/lib/utils';
+import { formatNumber, formatPercentUpTo } from '@/lib/utils';
 
 interface PowerDataPoint {
   timestamp: string;
@@ -95,7 +95,7 @@ export function SessionCharts({
             {batteryPercent != null && (
               <span className="flex items-center gap-1 text-sm font-bold text-muted-foreground">
                 <Battery className="h-4 w-4" />
-                {formatNumber(batteryPercent, 0)}%
+                {formatPercentUpTo(batteryPercent, 0)}
               </span>
             )}
             <span className="text-sm font-bold text-link">

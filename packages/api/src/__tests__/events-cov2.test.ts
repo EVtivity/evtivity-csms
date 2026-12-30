@@ -308,7 +308,7 @@ describe('event stream fan-out', () => {
     expect(res.body).toContain('UNAUTHORIZED');
   });
 
-  it('removes payment failure reasons for a user without payments:read', async () => {
+  it('tells a user without payments:read only that a payment changed, never what happened', async () => {
     getUserSiteIds.mockResolvedValue(null);
     getUserPermissions.mockImplementation((userId: string) =>
       Promise.resolve(userId === 'usr_pay' ? ['payments:read'] : ['stations:read']),
@@ -317,15 +317,36 @@ describe('event stream fan-out', () => {
     const viewer = await openStream(port, app.jwt.sign({ userId: 'usr_view', roleId: 'rol_1' }));
     const handler = handlers[0]!;
     handler(
-      JSON.stringify({ type: 'payment.preAuthFailed', sessionId: 's1', reason: 'card_declined' }),
+      JSON.stringify({
+        type: 'payment.settled',
+        sessionId: 's1',
+        reason: 'card_declined',
+        change: 'refund_failed',
+        paymentRecordId: 77,
+      }),
+    );
+    handler(
+      JSON.stringify({
+        eventType: 'payment.preAuthFailed',
+        stationId: 'sta_1',
+        siteId: 'sit_1',
+        sessionId: 's2',
+        aFieldAddedLater: 'insufficient_funds',
+      }),
     );
     handler(JSON.stringify({ type: 'ai.x', n: 9 }));
     await payer.waitFor('"n":9');
     await viewer.waitFor('"n":9');
     expect(payer.chunks.join('')).toContain('"reason":"card_declined"');
     const viewerText = viewer.chunks.join('');
-    expect(viewerText).toContain('"type":"payment.preAuthFailed","sessionId":"s1"');
-    expect(viewerText).not.toContain('card_declined');
+    const seen = [...viewerText.matchAll(/^data: (.*)$/gm)]
+      .map((m) => JSON.parse(m[1] ?? '{}') as Record<string, unknown>)
+      .filter((e) => String(e['eventType'] ?? e['type']).startsWith('payment.'));
+    expect(seen).toEqual([
+      { eventType: 'payment.changed', stationId: null, siteId: null, sessionId: 's1' },
+      { eventType: 'payment.changed', stationId: 'sta_1', siteId: 'sit_1', sessionId: 's2' },
+    ]);
+    expect(payer.chunks.join('')).toContain('"eventType":"payment.preAuthFailed"');
     payer.req.destroy();
     viewer.req.destroy();
     getUserPermissions.mockImplementation(() =>
@@ -504,7 +525,7 @@ describe('event types follow the read permission', () => {
     expect(eventReadPermissions('authorize.attempt')).toEqual(['tokens:read']);
     expect(eventReadPermissions('station.status')).toEqual(['stations:read']);
     expect(eventReadPermissions('ocpp.health')).toEqual(['stations:read']);
-    // Payment events reach every client, without their reasons (eventForClient).
+    // Payment events reach every client, as one neutral type without payments:read (eventForClient).
     expect(eventReadPermissions('payment.settled')).toBeNull();
     // A family in neither list reaches no client.
     expect(eventReadPermissions('something.else')).toBe(false);

@@ -221,6 +221,13 @@ describe('OCPI partner routes', () => {
       const body = res.json<Record<string, unknown>>();
       expect(body['endpoints']).toEqual([{ id: 1, partnerId: ID, module: 'locations' }]);
       expect(body['hasPartnerRegistrationToken']).toBe(true);
+      expect(body['hasRegistered']).toBe(false);
+    });
+
+    it('says that a partner exchanged credentials once', async () => {
+      queue([partner()], [], [], [{ id: 7 }]);
+      const res = await send('GET', `/v1/ocpi/partners/${ID}`);
+      expect(res.json()).toMatchObject({ hasRegistered: true });
     });
 
     it('answers 404 for an unknown partner', async () => {
@@ -390,6 +397,24 @@ describe('OCPI partner routes', () => {
         versionUrl: 'https://partner.example.com/versions',
       });
       expect(callsOf('update', 'set')[0]).not.toHaveProperty('partnerRegistrationTokenEnc');
+    });
+
+    it('removes the versions URL of a partner that never registered, with its token', async () => {
+      queue([partner()], [], [partner({ versionUrl: null })]);
+      const res = await send('PATCH', `/v1/ocpi/partners/${ID}`, { versionUrl: null });
+      expect(res.statusCode).toBe(200);
+      expect(callsOf('update', 'set')[0]).toMatchObject({
+        versionUrl: null,
+        partnerRegistrationTokenEnc: null,
+      });
+    });
+
+    it('keeps the versions URL of a partner that registered', async () => {
+      queue([partner({ status: 'suspended' })], [{ id: 7 }]);
+      const res = await send('PATCH', `/v1/ocpi/partners/${ID}`, { versionUrl: null });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'PARTNER_VERSIONS_URL_REQUIRED' });
+      expect(callsOf('update', 'set')).toHaveLength(0);
     });
 
     it('refuses connected for a pending partner', async () => {

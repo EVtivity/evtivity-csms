@@ -59,6 +59,7 @@ import {
   refusedTokenIds,
 } from './refused-tokens.js';
 import type { TokenOutcome } from './refused-tokens.js';
+import { unansweredCode } from '../lib/registration-failure.js';
 import { noteMissingRoles } from './missing-roles.js';
 import {
   claimDueObjects,
@@ -364,7 +365,7 @@ function assertAccepted(
 }
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : 'Push failed';
+  return unansweredCode(err) ?? (err instanceof Error ? err.message : 'Push failed');
 }
 
 /** The data of one location push job: one partner, one OCPI location id. */
@@ -911,7 +912,7 @@ async function pushMissedTokens(partnerId: string, since: Date): Promise<void> {
     sent += step.sent;
     blockedRefused += step.blockedRefused;
     if (step.failure != null) {
-      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, step.failure.message);
+      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, errorMessage(step.failure));
       throw step.failure;
     }
     if (offset + rows.length >= total || rows.length === 0) break;
@@ -946,7 +947,7 @@ async function pushRefusedTokens(partnerId: string): Promise<void> {
     sent += step.sent;
     blockedRefused += step.blockedRefused;
     if (step.failure != null) {
-      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, step.failure.message);
+      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, errorMessage(step.failure));
       throw step.failure;
     }
   }
@@ -1001,7 +1002,7 @@ async function pushTokensToPartner(job: TokenPushJob): Promise<void> {
     new Date(Math.min(...tokens.map((t) => t.updatedAt.getTime()))),
   );
   logger.error({ partnerId, err: failure, sent }, 'Failed to push token update');
-  await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, failure.message);
+  await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, errorMessage(failure));
   throw failure;
 }
 
@@ -1077,7 +1078,7 @@ export async function pushFleetCardInvalidation(partnerId: string): Promise<numb
     const step = await putTokens(target, tokens, { clientErrorIsDone: true });
     sent += step.sent;
     if (step.failure != null) {
-      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, step.failure.message);
+      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, errorMessage(step.failure));
       throw step.failure;
     }
   }

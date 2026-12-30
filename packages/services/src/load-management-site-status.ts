@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, and, gte, desc, inArray, isNull, sql } from 'drizzle-orm';
+import { asc, eq, and, gte, desc, inArray, isNull, sql } from 'drizzle-orm';
 import {
   db,
   circuits,
@@ -694,7 +694,9 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     })
     .from(chargingStations)
     .leftJoin(circuits, eq(circuits.id, chargingStations.circuitId))
-    .where(and(eq(chargingStations.siteId, siteId), isOperatorStation()));
+    .where(and(eq(chargingStations.siteId, siteId), isOperatorStation()))
+    // The Unmanaged list shows the stations in this order.
+    .orderBy(asc(chargingStations.stationId));
 
   if (stationRows.length === 0) {
     return { totalDrawKw: 0, stations: [] };

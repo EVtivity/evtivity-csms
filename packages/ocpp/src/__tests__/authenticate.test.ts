@@ -780,7 +780,8 @@ describe('authenticateConnection', () => {
       basic_auth_password_hash: passwordHash,
       onboarding_status: 'accepted',
     };
-    const sql = createQueuedSql({ results: [[station]] });
+    // The second one: its password is confirmed under the lock.
+    const sql = createQueuedSql({ results: [[station], [station]] });
     const authHeader = 'Basic ' + Buffer.from('SP2-OK:sp2pass').toString('base64');
     const req = createMockTlsRequest('/SP2-OK', {
       authorized: true,
@@ -1110,9 +1111,9 @@ describe('authenticateConnection with a pending security profile upgrade', () =>
     expect(result.authenticated).toBe(true);
     const update = queries.find((q) => q.text.includes('UPDATE charging_stations'));
     expect(update?.text).toContain('pending_security_profile = NULL');
-    expect(update?.values).toEqual([1, 1, 'sta_up', 1]);
+    expect(update?.values).toEqual([1, 1, 'sta_up', 1, 1]);
     // The password hash is cleared only for an upgrade to Mutual TLS (profile 3).
-    expect(update?.text).toContain('basic_auth_password_hash = CASE WHEN');
+    expect(update?.text).toMatch(/basic_auth_password_hash =\s+CASE WHEN/);
     expect(queries.some((q) => q.values.includes('security_profile_upgraded'))).toBe(true);
     expect(mockWriteAudit).toHaveBeenCalledWith(
       { table: expect.anything() as unknown, idColumn: 'station_id' },
@@ -1129,6 +1130,100 @@ describe('authenticateConnection with a pending security profile upgrade', () =>
       undefined,
       expect.anything(),
     );
+  });
+
+  /** A sql stand-in: the lookup reads `before`, the lock (`FOR NO KEY UPDATE`) reads `now`. */
+  function replacedSql(before: Record<string, unknown>, now: string | null, offered: string[]) {
+    const base = recordingSql(before);
+    const { queries } = base;
+    const tag = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
+      const text = strings.join('?');
+      if (!text.includes('FOR NO KEY UPDATE') && !text.includes('FOR UPDATE')) {
+        return (base.sql as unknown as typeof tag)(strings, ...values);
+      }
+      queries.push({ text, values });
+      return Promise.resolve(
+        text.includes('FROM charging_stations')
+          ? [{ basic_auth_password_hash: now }]
+          : [{ offered, running: false }],
+      );
+    };
+    const sql = Object.assign(tag, {
+      json: (v: unknown) => v,
+      begin: (work: (tx: typeof tag) => Promise<unknown>) => work(tag),
+    });
+    return { sql: sql as unknown as Parameters<typeof authenticateConnection>[2], queries };
+  }
+  const onProfile1 = (hashInUse: string, offeredHashes: string[] = []) => ({
+    id: 'sta_replaced',
+    security_profile: 1,
+    pending_security_profile: null,
+    basic_auth_password_hash: hashInUse,
+    offered_password_hashes: offeredHashes,
+    onboarding_status: 'accepted',
+  });
+  const signIn = (sql: Parameters<typeof authenticateConnection>[2]) =>
+    authenticateConnection(createMockRequest('/CS-UP', basic('CS-UP')), createMockLogger(), sql);
+
+  // M3: a setup code replaced every password while the sign-in ran.
+  it.each([
+    ['in use', false],
+    ['offered', true],
+  ])('refuses a password replaced since it was read (%s)', async (_what, wasOffered) => {
+    const other = await hash('some-other-password', { ...STATION_PASSWORD_HASH_OPTIONS });
+    const { sql, queries } = replacedSql(
+      wasOffered ? onProfile1(other, [passwordHash]) : onProfile1(passwordHash),
+      other,
+      [],
+    );
+    expect(await signIn(sql)).toMatchObject({ authenticated: false, failure: 'credentials' });
+    expect(queries.some((q) => q.text.includes('UPDATE charging_stations'))).toBe(false);
+  });
+
+  it('refuses when no password is left', async () => {
+    const { sql } = replacedSql(onProfile1(passwordHash), null, []);
+    expect(await signIn(sql)).toMatchObject({ authenticated: false, failure: 'credentials' });
+  });
+
+  // A rehash of another connection stores the same password under a new hash.
+  it('accepts the same password under another hash', async () => {
+    const rehashed = await hash(PASSWORD, { ...STATION_PASSWORD_HASH_OPTIONS });
+    const { sql } = replacedSql(onProfile1(passwordHash), rehashed, []);
+    expect(await signIn(sql)).toMatchObject({ authenticated: true });
+  });
+
+  it('sends the station away to try again when the database does not confirm', async () => {
+    const { sql } = replacedSql(onProfile1(passwordHash), null, []);
+    const failing = Object.assign(
+      (strings: TemplateStringsArray, ...values: unknown[]) =>
+        strings.join('?').includes('FOR NO KEY UPDATE')
+          ? Promise.reject(new Error('db down'))
+          : (sql as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown[]>)(
+              strings,
+              ...values,
+            ),
+      { json: (v: unknown) => v },
+    ) as unknown as typeof sql;
+    expect(await signIn(failing)).toMatchObject({ authenticated: false, failure: 'unavailable' });
+  });
+
+  it('refuses a password that is neither in use nor offered, as one failed attempt', async () => {
+    const other = await hash('some-other-password', { ...STATION_PASSWORD_HASH_OPTIONS });
+    const { sql, queries } = recordingSql({
+      id: 'sta_up_wrong',
+      security_profile: 1,
+      pending_security_profile: null,
+      basic_auth_password_hash: other,
+      offered_password_hashes: [other, other],
+      onboarding_status: 'accepted',
+    });
+    const result = await authenticateConnection(
+      createMockRequest('/CS-UP', basic('CS-UP')),
+      createMockLogger(),
+      sql,
+    );
+    expect(result).toMatchObject({ authenticated: false, failure: 'credentials' });
+    expect(queries.some((q) => q.text.includes('UPDATE station_security_changes'))).toBe(false);
   });
 
   it('writes no station audit row when another connection promoted it first', async () => {

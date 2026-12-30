@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Filter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { FieldLock } from '@/components/ui/field-lock';
 import { Label } from '@/components/ui/label';
 import { CountBadge } from '@/components/ui/count-badge';
 import {
@@ -95,12 +96,10 @@ interface ListFilterBarProps {
   /** The column visibility toggle: before the filter button on phones, at the end of the desktop row. */
   columns?: React.ReactNode;
   /**
-   * `grid` (default): a toolbar card with labeled cells in a grid from `md`.
+   * `grid` (default): a toolbar card with labeled cells from `md`, each as wide as its text.
    * `inline`: unlabeled fields in a row, for the `filterBar` slot of `TabPanel` or `CardHeader`.
    */
   layout?: 'grid' | 'inline';
-  /** Grid columns of the `grid` layout from `md` (for example `md:grid-cols-3`). */
-  gridClassName?: string;
   className?: string;
 }
 
@@ -108,9 +107,20 @@ interface ListFilterBarProps {
  * The list filter toolbar of every list page and tab. Below
  * `md` (768 px) a phone row holds the search, the column toggle and, always at
  * its right end, the filter button (the filters open in a dialog); from `md` the
- * filters show in the desktop row. Filter state stays in the page.
+ * filters show in the desktop row. There every field is as wide as its longest text, in every
+ * language, and the row wraps onto a second line when they do not fit side by side. Filter state
+ * stays in the page.
  */
-export function ListFilterBar({
+export function ListFilterBar(props: ListFilterBarProps): React.JSX.Element {
+  // Filters only choose what is shown: they work in a form the person may not change.
+  return (
+    <FieldLock locked={false}>
+      <FilterToolbar {...props} />
+    </FieldLock>
+  );
+}
+
+function FilterToolbar({
   search,
   searchLabel,
   filters,
@@ -119,7 +129,6 @@ export function ListFilterBar({
   onClearAll,
   columns,
   layout = 'grid',
-  gridClassName,
   className,
 }: ListFilterBarProps): React.JSX.Element {
   const phoneRow = (
@@ -140,7 +149,7 @@ export function ListFilterBar({
       <div className={className}>
         {phoneRow}
         <div className="hidden md:flex md:flex-wrap md:items-center md:gap-2">
-          {search}
+          {search != null && <div className="max-w-full min-w-60">{search}</div>}
           {filters}
           {columns}
         </div>
@@ -152,9 +161,9 @@ export function ListFilterBar({
     <div className={className}>
       {phoneRow}
       <div className="hidden items-end gap-4 md:flex">
-        <div className={cn('grid flex-1 grid-cols-1 items-start gap-4', gridClassName)}>
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-4 *:max-w-full">
           {search != null && (
-            <div className="space-y-2">
+            <div className="min-w-60 space-y-2">
               {searchLabel != null && <Label className="leading-6">{searchLabel}</Label>}
               {search}
             </div>

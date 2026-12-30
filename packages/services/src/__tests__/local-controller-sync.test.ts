@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LOCAL_CONTROLLER_COMPATIBLE_RANGE } from '@evtivity/lib/local-controller';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@evtivity/database', () => ({
@@ -60,6 +61,7 @@ const {
   joinSkipsMemberList,
   mayDelegateToController,
   mayUpdateForExtension,
+  withVersionCompatible,
   sendMemberList,
   refreshLocalControllerReport,
   storedLocalControllerExtension,
@@ -170,6 +172,20 @@ describe('join decisions (invariant I3)', () => {
     expect(mayUpdateForExtension('evtivity')).toBe(true);
     expect(mayUpdateForExtension('standard')).toBe(false);
   });
+
+  it('compares the version of a controller only when it may run the extension', () => {
+    const row = (firmwareVersion: string | null, extension: string | null) =>
+      withVersionCompatible({ id: 'lc', firmwareVersion, extension });
+    expect(row('garbage', 'standard')).toEqual({
+      id: 'lc',
+      firmwareVersion: 'garbage',
+      versionCompatible: true,
+    });
+    for (const extension of ['evtivity', null, 'other']) {
+      expect(row('garbage', extension).versionCompatible).toBe(false);
+      expect(row(LOCAL_CONTROLLER_COMPATIBLE_RANGE.min, extension).versionCompatible).toBe(true);
+    }
+  });
 });
 
 describe('member list and the stored extension state', () => {
@@ -209,6 +225,41 @@ describe('member list and the stored extension state', () => {
         logger,
       ),
     ).toBe('rejected');
+  });
+
+  /** Sends the list without members to a controller that has accepted one; returns what is written. */
+  async function sentAfterAcceptance(result: object | Error): Promise<string[]> {
+    clientMock.mockReset();
+    clientMock
+      .mockResolvedValueOnce([{ station_id: 'LC-1', extension: null }])
+      .mockResolvedValue([]);
+    const send =
+      result instanceof Error
+        ? vi.fn().mockRejectedValue(result)
+        : vi.fn().mockResolvedValue(result);
+    await sendMemberList(send, 'sta_lc', logger);
+    return clientMock.mock.calls
+      .map(([parts]) => (parts as TemplateStringsArray).join('?').replace(/\s+/g, ' ').trim())
+      .filter((query) => query.startsWith('UPDATE'));
+  }
+
+  it.each([
+    ['refused it', { response: { status: 'Rejected' } }],
+    ['answered with an error', { error: 'InternalError: no', callError: true }],
+    ['was not connected', { error: 'Station not connected', offline: true }],
+  ])('keeps the list it accepted before for a controller that %s', async (_what, result) => {
+    expect(await sentAfterAcceptance(result)).toEqual([]);
+  });
+
+  it.each([
+    ['did not answer', { error: 'No response within 35s', timedOut: true }],
+    ['went before its answer', { error: 'Connection closed', replyLost: true }],
+    ['got it or not, nobody knows', new Error('publish failed')],
+  ])('forgets which list it has for a controller that %s', async (_what, result) => {
+    const written = await sentAfterAcceptance(result);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toContain('SET member_list_hash = NULL');
+    expect(written[0]).toContain('AND member_list_hash <> ?');
   });
 
   it('stores the decided state from an answered read, and keeps it when no reply came', async () => {

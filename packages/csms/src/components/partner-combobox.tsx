@@ -32,7 +32,7 @@ export function PartnerCombobox({
       getLabel={(partner) => partner.name}
       renderItem={(partner) => (
         <>
-          <span className="font-medium">{partner.name}</span>
+          <span className="font-medium">{partner.name}</span>{' '}
           {partner.countryCode != null && partner.partyId != null && (
             <span className="ml-2 text-muted-foreground">
               {partner.countryCode}-{partner.partyId}

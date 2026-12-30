@@ -44,6 +44,28 @@ describe('invoice template save rules', () => {
     expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual(problems);
   });
 
+  it('refuses a text over its limit and files a language text under its language', () => {
+    const doc = copy();
+    doc.description.separator = ' '.repeat(11);
+    doc.texts.de.zeroRateNote = 'x'.repeat(501);
+    const problems = templateSaveProblems(doc, false, 'DE', NONE);
+    expect([...problems].sort()).toEqual([
+      'text_too_long:de.zeroRateNote',
+      'text_too_long:description.separator',
+    ]);
+    const split = splitTemplateCodesByLanguage(problems, doc);
+    expect(split.general).toEqual(['text_too_long:description.separator']);
+    expect(split.byLanguage.de).toEqual(['text_too_long:de.zeroRateNote']);
+  });
+
+  it('leaves the other schema problems to the parse of the save', () => {
+    const doc = copy();
+    doc.numbering.startAt = Number.NaN;
+    expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual([
+      'numbering_start_invalid:startAt',
+    ]);
+  });
+
   it('only warns about the rules of the General profile', () => {
     const doc = copy();
     doc.blocks = doc.blocks.map((b) => (b.type === 'sessionTable' ? { ...b, visible: false } : b));

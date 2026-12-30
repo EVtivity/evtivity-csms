@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/table';
 import { CodeBlock } from '@/components/ai/CodeBlock';
 import { actorDisplay, AuditActorBadge, type AuditEntry } from '@/components/EntityHistoryTab';
-import { auditActionLabel, auditEntityLabel } from '@/lib/audit-labels';
+import { auditEntryActionLabel, auditEntryEntityLabel, auditReportId } from '@/lib/audit-labels';
 import { auditNote } from '@/lib/audit-notes';
 import { auditEntityRoute } from '@/lib/audit-entity-routes';
 import {
@@ -63,12 +63,14 @@ function FieldValue({
   value,
   moneyCurrency = null,
   notRecorded = false,
+  names,
 }: {
   fieldKey: string;
   value: unknown;
   /** The currency of an amount in cents; null for any other field. */
   moneyCurrency?: string | null;
   notRecorded?: boolean;
+  names?: Record<string, string> | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -85,6 +87,14 @@ function FieldValue({
   const choice = auditChoiceLabel(t, fieldKey, value);
   if (choice != null) return <span>{choice}</span>;
   if (typeof value === 'string') {
+    const name = names?.[value];
+    if (name != null) {
+      return (
+        <Tooltip content={value}>
+          <span className="wrap-anywhere">{name}</span>
+        </Tooltip>
+      );
+    }
     const text = STORED_TIME.test(value) ? formatTimestamp(value, timezone) : value;
     return <span className="wrap-anywhere">{text}</span>;
   }
@@ -142,8 +152,10 @@ function AuditEntryDialogBody({
     showUnchanged || !hasBefore || !hasAfter ? changes : changes.filter((c) => c.changed);
   const unchangedCount = changes.length - changedCount;
   const partial = changes.some((c) => c.notRecorded === 'after');
-  const deleted = entry.entityId == null;
-  const entityId = entry.entityId ?? entry.entityIdSnapshot;
+  // A report has no entity id of its own, whether it is still there or not.
+  const reportId = auditReportId(entry);
+  const deleted = reportId == null ? entry.entityId == null : entry.action === 'report_deleted';
+  const entityId = reportId ?? entry.entityId ?? entry.entityIdSnapshot;
   const entityPath = route?.path(
     route.bySnapshot === true ? entry.entityIdSnapshot : (entry.entityId ?? ''),
   );
@@ -151,8 +163,8 @@ function AuditEntryDialogBody({
   const showGoTo =
     route != null && entityPath != null && !deleted && canOpenEntity && canOpenPath(entityPath);
   const title = t('audit.entryTitle', {
-    action: auditActionLabel(t, entry.action),
-    entity: auditEntityLabel(t, entry.entityType),
+    action: auditEntryActionLabel(t, entry),
+    entity: auditEntryEntityLabel(t, entry),
   });
 
   return (
@@ -166,13 +178,13 @@ function AuditEntryDialogBody({
         <DescriptionList>
           <DescriptionItem label={t('audit.action')}>
             <Tooltip content={entry.action}>
-              <Badge variant="outline">{auditActionLabel(t, entry.action)}</Badge>
+              <Badge variant="outline">{auditEntryActionLabel(t, entry)}</Badge>
             </Tooltip>
           </DescriptionItem>
           <DescriptionItem label={t('audit.entityType')}>
             <span className="flex min-w-0 flex-wrap items-center gap-2">
               <Tooltip content={entry.entityType}>
-                <Badge variant="secondary">{auditEntityLabel(t, entry.entityType)}</Badge>
+                <Badge variant="secondary">{auditEntryEntityLabel(t, entry)}</Badge>
               </Tooltip>
               {deleted && (
                 <span className="text-xs text-muted-foreground" data-testid="audit-entity-deleted">
@@ -181,6 +193,9 @@ function AuditEntryDialogBody({
               )}
             </span>
           </DescriptionItem>
+          {entry.entityName != null && entry.entityName !== '' && entry.entityName !== entityId && (
+            <DescriptionItem label={t('audit.entityName')}>{entry.entityName}</DescriptionItem>
+          )}
           <DescriptionItem label={t('audit.entityId')}>
             <IdText value={entityId} />
           </DescriptionItem>
@@ -255,6 +270,7 @@ function AuditEntryDialogBody({
                             value={change.before}
                             moneyCurrency={currencyOf(change.key)}
                             notRecorded={change.notRecorded === 'before'}
+                            names={entry.valueNames}
                           />
                         </TableCell>
                       )}
@@ -265,6 +281,7 @@ function AuditEntryDialogBody({
                             value={change.after}
                             moneyCurrency={currencyOf(change.key)}
                             notRecorded={change.notRecorded === 'after'}
+                            names={entry.valueNames}
                           />
                         </TableCell>
                       )}

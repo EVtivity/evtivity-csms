@@ -9,18 +9,21 @@ import {
   useSavedBaseline,
 } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
-import { useHasCompanyWidePermission } from '@/lib/auth';
+import { MissingPermissionNote } from '@/components/MissingPermissionNote';
+import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { roleLabel } from '@/lib/role-label';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { tryParseJson } from '@evtivity/lib/safe-json';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SettingsLoadError } from './LoadedSettings';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Select } from '@/components/ui/select';
 import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
+import { holdsPrivateKey } from '@evtivity/lib/pem';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { isEmailDomain, isSsoEntryPoint, ssoValueIsChecked } from '@evtivity/lib/sso-settings';
 import { getErrorMessage } from '@/lib/error-message';
@@ -194,7 +197,12 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
   const timezone = useUserTimezone();
 
   // Load SSO settings
-  const { data: ssoSettings } = useQuery({
+  const {
+    data: ssoSettings,
+    isLoadingError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['sso-settings'],
     queryFn: () => api.get<Record<string, unknown>>('/v1/sso/settings'),
   });
@@ -241,10 +249,11 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
   const loadedFields = JSON.stringify(protectedFields(protectedOf(loaded)));
 
   // Load roles for default role dropdown
+  const canReadRoles = useHasPermission('users:read');
   const { data: rolesData } = useQuery({
     queryKey: ['roles'],
     queryFn: () => api.get<Role[]>('/v1/roles'),
-    enabled: autoProvision,
+    enabled: autoProvision && canReadRoles,
   });
 
   const unsaved = JSON.stringify(form) !== JSON.stringify(baseline);
@@ -294,6 +303,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
     ...(checks('cert') && enabled && cert.trim() === '' && !certSet
       ? { cert: t('validation.required') }
       : {}),
+    ...(holdsPrivateKey(cert) ? { cert: t('errors.CERTIFICATE_ONLY') } : {}),
     ...(checks('autoProvision', 'defaultRoleId') && enabled && autoProvision && defaultRoleId === ''
       ? { defaultRoleId: t('settings.ssoDefaultRoleRequired') }
       : {}),
@@ -358,6 +368,25 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
       : t('settings.ssoCertSet');
 
   const callbackUrl = `${window.location.origin}/v1/auth/sso/callback`;
+
+  // Without the stored settings the form would show single sign-on as off.
+  if (isLoadingError) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('settings.sso')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <SettingsLoadError
+            error={error}
+            onRetry={() => {
+              void refetch();
+            }}
+          />
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>
@@ -471,7 +500,17 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                 />
 
                 {/* Default Role */}
-                {autoProvision && (
+                {autoProvision && !canReadRoles && (
+                  <FormField
+                    id="sso-default-role-select"
+                    label={t('settings.ssoDefaultRole')}
+                    as="group"
+                    error={fieldError('defaultRoleId')}
+                  >
+                    <MissingPermissionNote permission="users:read" />
+                  </FormField>
+                )}
+                {autoProvision && canReadRoles && (
                   <FormField
                     id="sso-default-role-select"
                     label={t('settings.ssoDefaultRole')}

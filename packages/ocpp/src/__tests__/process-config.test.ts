@@ -11,6 +11,11 @@ const BASE = {
   OCPP_MAX_MESSAGES_PER_IP_PER_SECOND: 5000,
   OCPP_MAX_PENDING_AUTH_PER_IP: 50,
   OCPP_TRUSTED_PROXY_CIDRS: '',
+  CSMS_URL: 'https://csms.example.com',
+  PORTAL_URL: 'https://portal.example.com',
+  OCPP_STATION_TLS_URL: 'wss://chargers.example.com:8443',
+  OCPP_SERVER_URL: 'ws://ocpp:8080',
+  OCPP_TLS_SERVER_URL: 'wss://ocpp:8443',
 };
 
 describe('buildOcppProcessConfig', () => {
@@ -27,6 +32,8 @@ describe('buildOcppProcessConfig', () => {
       maxMessagesPerIpPerSecond: 5000,
       maxPendingAuthPerIp: 50,
       trustedProxiesConfigured: false,
+      servedHosts: ['csms.example.com', 'portal.example.com', 'chargers.example.com', 'ocpp'],
+      stationTlsUrl: 'wss://chargers.example.com:8443',
     });
   });
 

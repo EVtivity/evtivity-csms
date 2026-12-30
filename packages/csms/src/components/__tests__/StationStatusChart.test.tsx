@@ -28,11 +28,10 @@ vi.mock('@/lib/auth', () => ({
 
 import { StationStatusChart } from '../charts/StationStatusChart';
 
-function donutLabel(value: number): string {
-  const dataLabels = captured.options?.dataLabels as
-    | { formatter?: (val: number) => string }
-    | undefined;
-  return dataLabels?.formatter?.(value) ?? '';
+/** The legend of 1900 of 12000 connectors: count and percent. */
+function legendText(): string {
+  const w = { globals: { series: [1900, 10100] } };
+  return captured.options?.legend?.formatter?.('Available', { seriesIndex: 0, w }) ?? '';
 }
 
 describe('StationStatusChart', () => {
@@ -45,16 +44,29 @@ describe('StationStatusChart', () => {
     await i18next.changeLanguage('en');
   });
 
-  it('formats donut percentages in the UI language', async () => {
+  it('writes counts and percentages in the UI language', async () => {
     await i18next.changeLanguage('de');
     render(<StationStatusChart data={[{ status: 'available', count: 3 }]} />);
 
-    expect(donutLabel(15.8333)).toBe('15,8%');
+    expect(legendText()).toBe('Available: 1.900 (15,8\u00a0%)');
   });
 
   it('keeps English formatting for English', () => {
     render(<StationStatusChart data={[{ status: 'available', count: 3 }]} />);
 
-    expect(donutLabel(15.8333)).toBe('15.8%');
+    expect(legendText()).toBe('Available: 1,900 (15.8%)');
+  });
+
+  it('names the connectors of offline stations and gives them their gray', () => {
+    render(
+      <StationStatusChart
+        data={[
+          { status: 'offline', count: 1 },
+          { status: 'unavailable', count: 1 },
+        ]}
+      />,
+    );
+    expect(captured.options?.labels?.[0]).toBe('offline');
+    expect(captured.options?.colors).toEqual(['#94a3b8', '#475569']);
   });
 });

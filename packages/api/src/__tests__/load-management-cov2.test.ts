@@ -114,6 +114,7 @@ vi.mock('@evtivity/database', () => ({
   toIsoOrNull: (value: Date | string | null) =>
     value == null ? null : new Date(value).toISOString(),
   parseUnboundBreach: () => null,
+  readUnitsWithoutRatings: async () => [],
   isFleetChargingEnabled: () => isFleetChargingEnabledMock() as unknown,
   isFleetEnabled: () => isFleetEnabledMock() as unknown,
 }));

@@ -64,6 +64,7 @@ vi.mock('@evtivity/database', async () => ({
         insert: vi.fn(() => makeChain()),
         update: vi.fn(() => makeChain()),
         delete: vi.fn(() => makeChain()),
+        execute: (query: never): unknown => db.execute(query),
       };
       return fn(tx);
     }),
@@ -313,6 +314,16 @@ describe('dashboard routes - site scoping and date ranges', () => {
         expect(inArray).toHaveBeenCalledWith(expect.any(String), [SITE]);
       });
     }
+
+    it('GET /dashboard/station-status counts connectors of offline stations as offline', async () => {
+      getUserSiteIdsMock.mockResolvedValue([SITE]);
+      vi.mocked(sql.raw).mockClear();
+      const res = await app.inject({ method: 'GET', url: '/dashboard/station-status', headers });
+      expect(res.statusCode).toBe(200);
+      expect(sql.raw).toHaveBeenCalledWith(
+        "(CASE WHEN charging_stations.is_online THEN connectors.status::text ELSE 'offline' END)",
+      );
+    });
 
     it('GET /dashboard/financial-stats reads the revenue items of the user sites only', async () => {
       getUserSiteIdsMock.mockResolvedValue([SITE]);

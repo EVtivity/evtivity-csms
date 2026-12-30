@@ -555,11 +555,32 @@ describe('legal document routes', () => {
   describe('DELETE /legal-documents/:key/draft', () => {
     it('discards through the writer', async () => {
       mocks.discardDraft.mockResolvedValue({ changed: true });
-      const res = await inject('DELETE', '/legal-documents/terms_of_service/draft');
+      const res = await inject(
+        'DELETE',
+        '/legal-documents/terms_of_service/draft?baseUpdatedAt=2026-12-05T10:00:00.000Z',
+      );
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ changed: true });
       expect(mocks.discardDraft).toHaveBeenCalledWith(
         'terms_of_service',
+        new Date('2026-12-05T10:00:00.000Z'),
+        expect.objectContaining({ actor: 'operator' }),
+      );
+    });
+
+    it('answers 409 with the stored draft time when the draft is not the loaded one', async () => {
+      const stored = new Date('2026-12-05T10:30:00.000Z');
+      mocks.discardDraft.mockRejectedValue(new mocks.DraftChanged(stored));
+      // A client that names no draft (an older one) loaded none.
+      const res = await inject('DELETE', '/legal-documents/terms_of_service/draft');
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'LEGAL_DOCUMENT_DRAFT_CHANGED',
+        draftUpdatedAt: stored.toISOString(),
+      });
+      expect(mocks.discardDraft).toHaveBeenCalledWith(
+        'terms_of_service',
+        null,
         expect.objectContaining({ actor: 'operator' }),
       );
     });

@@ -4,14 +4,15 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
   client,
+  countedStationSql,
   db,
   getCompanyCurrency,
   getOcppFleetHealth,
   operatorStationIdSql,
-  operatorStationSql,
   pgErrorCode,
 } from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
+import { connectorCountStatusSql } from '@evtivity/lib/charger-status/sql';
 import {
   driversTotal,
   driversActive,
@@ -145,22 +146,24 @@ async function runCollection(): Promise<void> {
           AND ${sessionAtOperatorStation}
       `),
 
-      // Stations by online status
+      // Stations by online status: the stations that count on the Dashboard
       db.execute(sql`
         SELECT is_online::text AS is_online, count(*)::int AS count
         FROM charging_stations
-        WHERE ${sql.raw(operatorStationSql('charging_stations'))}
+        WHERE ${sql.raw(countedStationSql('charging_stations'))}
         GROUP BY is_online
       `),
 
-      // Connectors by status
+      // Connectors in service by status, counted like the Station Status chart
       db.execute(sql`
-        SELECT c.status, count(*)::int AS count
+        SELECT ${sql.raw(connectorCountStatusSql('c', 'st'))} AS status, count(*)::int AS count
         FROM connectors c
         INNER JOIN evses e ON e.id = c.evse_id
         INNER JOIN charging_stations st ON st.id = e.station_id
-        WHERE ${sql.raw(operatorStationSql('st'))}
-        GROUP BY c.status
+        WHERE ${sql.raw(countedStationSql('st'))}
+          AND e.retired_at IS NULL
+          AND c.retired_at IS NULL
+        GROUP BY 1
       `),
 
       // Active sessions

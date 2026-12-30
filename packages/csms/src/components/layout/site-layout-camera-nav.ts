@@ -80,6 +80,40 @@ export function focusDistance(heightM: number, currentDistance: number, fovDeg: 
   return Math.max(MIN_DISTANCE, Math.min(current, fit));
 }
 
+/** The share of the free area an item shown whole takes at most: it keeps clear of the panels. */
+export const WHOLE_FILL = 0.9;
+
+/**
+ * The nearest view distance that shows every one of `points` (offsets from the
+ * orbit center, in meters) from the camera's own angle: in the height and the
+ * width of the part of the stage no panel covers (`free`, of a stage
+ * `stageHeightPx` high). `flat`: the plan view, where nothing gets larger with
+ * its height.
+ */
+export function wholeDistance(
+  points: ReadonlyArray<{ x: number; y: number; z: number }>,
+  angle: { azimuth: number; polar: number },
+  free: { width: number; height: number },
+  stageHeightPx: number,
+  fovDeg: number,
+  flat = false,
+): number {
+  const perPx = (Math.tan((fovDeg * Math.PI) / 360) * WHOLE_FILL) / Math.max(1, stageHeightPx);
+  const tanX = free.width * perPx;
+  const tanY = free.height * perPx;
+  const [sinA, cosA] = [Math.sin(angle.azimuth), Math.cos(angle.azimuth)];
+  const [sinP, cosP] = [Math.sin(angle.polar), Math.cos(angle.polar)];
+  let least = 0;
+  for (const { x, y, z } of points) {
+    const across = x * cosA - z * sinA;
+    const back = x * sinA + z * cosA;
+    const up = y * sinP - back * cosP;
+    const nearer = flat ? 0 : y * cosP + back * sinP;
+    least = Math.max(least, nearer + Math.abs(across) / tanX, nearer + Math.abs(up) / tanY);
+  }
+  return least;
+}
+
 /** Ease out cubic, from 0 to 1 (fast first, settling at the end). */
 export function easeOutCubic(t: number): number {
   const c = Math.min(1, Math.max(0, t));

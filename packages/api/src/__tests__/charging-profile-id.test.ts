@@ -50,6 +50,7 @@ import {
   txProfileTransactionId,
   assertNotLimitCheckProfileId,
   assertProfileIdAllowed,
+  assertTemplateProfileIdAllowed,
   isReservedProfileId,
   mayOverrideLoadManagement,
   overridesLoadManagement,
@@ -100,6 +101,27 @@ describe('the Charging Limit Check test id range', () => {
     for (const id of [1, 1_000_000_999, 2 ** 30]) {
       expect(() => {
         assertNotLimitCheckProfileId(id);
+      }).not.toThrow();
+    }
+  });
+});
+
+describe('the profile ids of a template', () => {
+  it('end below the ids the CSMS uses itself', () => {
+    for (const id of [1_000_000_000, 1_000_001_000, 2 ** 30, 2 ** 31 - 1]) {
+      expect(() => {
+        assertTemplateProfileIdAllowed(id);
+      }).toThrow(
+        expect.objectContaining({
+          statusCode: 400,
+          code: 'CHARGING_PROFILE_ID_RESERVED',
+          about: { field: 'profileId' },
+        }) as Error,
+      );
+    }
+    for (const id of [1, 999_999_999]) {
+      expect(() => {
+        assertTemplateProfileIdAllowed(id);
       }).not.toThrow();
     }
   });

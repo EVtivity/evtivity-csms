@@ -17,5 +17,6 @@ export const neviDowntimeListSort = defineListSort(
   {
     tieBreaker: neviExcludedDowntime.id,
     defaultOrder: [desc(neviExcludedDowntime.startedAt)],
+    worded: ['reason'],
   },
 );

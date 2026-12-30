@@ -8,12 +8,13 @@
 
 import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import type { DepotSystem } from '@evtivity/database';
+import type { DepotConnectionEvent, DepotSystem } from '@evtivity/database';
 import {
   VDV463_CLOSE_DISABLED,
   VDV463_CLOSE_NOT_CONFIRMED,
   VDV463_CLOSE_RATE,
   VDV463_CLOSE_REJECTED,
+  VDV463_CLOSE_REPLACED,
   VDV463_CLOSE_SILENT,
   VDV463_CONFIRMATION,
   VDV463_CONFIRMATION_SCHEMAS,
@@ -47,6 +48,12 @@ export interface ConnectionDeps {
   applyRequests: (system: DepotSystem, list: Vdv463ChargingRequest[]) => Promise<unknown>;
   recordBoot: (systemId: string) => Promise<void>;
   recordMessage: (systemId: string) => Promise<void>;
+  /** The connection is open (at the start and every ping interval) or closed: the state the CSMS shows. */
+  recordConnection: (
+    systemId: string,
+    connectionId: string,
+    event: DepotConnectionEvent,
+  ) => Promise<void>;
   /**
    * The interface is on and the stored system is enabled, read again before
    * each request is applied and each charging information is sent (the kill
@@ -85,6 +92,11 @@ export class Vdv463Connection {
   private readonly signedInHash: string;
   private readonly signedInType: string;
   private closed = false;
+  /** A newer connection of the system replaced this one: the state is the newer one's. */
+  private replaced = false;
+  private closeRecorded = false;
+  /** The state writes, one after another, so an old one never lands after the close. */
+  private stateWrites: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly ws: WebSocket,
@@ -112,6 +124,23 @@ export class Vdv463Connection {
     this.pingTimer = deps.setInterval(() => {
       this.keepalive();
     }, VDV463_PING_INTERVAL_MS);
+    this.recordState('opened');
+  }
+
+  /** Settles when the last state of the connection is stored (the server shutdown waits for it). */
+  get stateStored(): Promise<void> {
+    return this.stateWrites;
+  }
+
+  private recordState(event: DepotConnectionEvent): void {
+    this.stateWrites = this.stateWrites
+      .then(() => this.deps.recordConnection(this.system.id, this.id, event))
+      .catch((err: unknown) => {
+        this.deps.log.warn(
+          { err, depotSystemId: this.system.id },
+          'Depot system connection state not stored',
+        );
+      });
   }
 
   get systemId(): string {
@@ -131,6 +160,7 @@ export class Vdv463Connection {
   close(code: number, reason: string): void {
     if (this.closed) return;
     this.closed = true;
+    this.replaced = code === VDV463_CLOSE_REPLACED;
     try {
       this.ws.close(code, reason);
     } catch (err: unknown) {
@@ -157,6 +187,7 @@ export class Vdv463Connection {
       this.close(VDV463_CLOSE_SILENT, 'No message or ping within the keepalive time');
       return;
     }
+    this.recordState('seen');
     try {
       this.ws.ping();
     } catch (err: unknown) {
@@ -510,6 +541,8 @@ export class Vdv463Connection {
     this.infoTimer = null;
     this.pingTimer = null;
     this.outstanding = null;
+    if (!this.closeRecorded && !this.replaced) this.recordState('closed');
+    this.closeRecorded = true;
     this.deps.onClosed(this);
   }
 }

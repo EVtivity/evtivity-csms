@@ -6,7 +6,7 @@
 // ring on the card), and the row layout of a tile inside StatTileRowContext.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('react-i18next', () => ({
@@ -20,6 +20,27 @@ afterEach(cleanup);
 function renderTile(node: React.ReactNode): void {
   render(<MemoryRouter>{node}</MemoryRouter>);
 }
+
+describe('StatTile text', () => {
+  it('lets a label break after a slash, and keeps it one text', () => {
+    renderTile(<StatTile label="Revenue/Session" value="$4.50" testId="tile" />);
+    const label = screen.getByText('Revenue/Session');
+    expect(label.innerHTML).toBe('Revenue/<wbr>Session');
+  });
+
+  it('gives a long value a smaller size until its card is wide enough', () => {
+    renderTile(
+      <>
+        <StatTile label="Short" value="$4.50" />
+        <StatTile label="Long" value="831.257,31 US$" />
+      </>,
+    );
+    expect(screen.getByText('$4.50').className).toContain('@min-[9rem]:text-2xl');
+    const long = screen.getByText('831.257,31 US$').className;
+    expect(long).toContain('@min-[12.5rem]:text-2xl');
+    expect(long).not.toContain('@min-[9rem]:text-2xl');
+  });
+});
 
 describe('StatTile linkTo', () => {
   it('makes the whole tile one link named by the label and the target text', () => {
@@ -96,5 +117,21 @@ describe('StatTile row layout', () => {
     for (const cls of STAT_TILE_ROW_CLASS.split(' ')) expect(card.classList).toContain(cls);
     expect(card.children).toHaveLength(3);
     expect(card.children[2]?.textContent).toBe('today');
+  });
+});
+
+describe('StatTile onSelect', () => {
+  it('makes the whole tile one toggle button that says whether it is pressed', () => {
+    const onSelect = vi.fn();
+    renderTile(<StatTile label="Expired" value="1" onSelect={onSelect} testId="tile" />);
+    const button = screen.getByRole('button', { name: 'Expired', pressed: false });
+    expect(button.className).toContain('after:inset-0');
+    fireEvent.click(button);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('stat-tile-link-arrow')).toBeNull();
+    cleanup();
+    renderTile(<StatTile label="Expired" value="1" onSelect={onSelect} selected testId="tile" />);
+    expect(screen.getByRole('button', { name: 'Expired', pressed: true })).toBeDefined();
+    expect(screen.getByTestId('tile').className).toContain('border-primary');
   });
 });

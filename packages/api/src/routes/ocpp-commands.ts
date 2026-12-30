@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/lib';
+import { FIRMWARE_URL_PATTERN, OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/lib';
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -32,6 +32,7 @@ import { itemResponse, errorResponse } from '../lib/response-schemas.js';
 import { ocppCommandQueued, ocppCommandQueuedBody } from '../lib/ocpp-command-queued.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { getAuditActor } from '../lib/audit-actor.js';
+import { certificatesOnly } from '../lib/certificate-only.js';
 import { assertFirmwareSignature } from '../lib/firmware-signature.js';
 import {
   assertMaskableUrlPasswords,
@@ -109,6 +110,7 @@ import {
   chargingRateUnitEnum as chargingRateUnitEnumV16,
 } from '../lib/ocpp-zod-types-v16.js';
 import { findCommandStation } from '../lib/command-station.js';
+import { stationAnswer } from '../lib/station-command-audit.js';
 import { ocppVersionMismatchReason } from '../lib/ocpp-version-mismatch.js';
 
 const REMOTE_START_ACTIONS: ReadonlySet<string> = new Set([
@@ -184,7 +186,8 @@ const commandResponses = {
   403: errorResponse,
   404: errorResponse,
   409: errorResponse,
-  500: itemResponse(ocppCommandError),
+  // An unexpected error answers from the error handler, without the command fields.
+  500: itemResponse(ocppCommandError.partial({ status: true, stationId: true, action: true })),
   502: itemResponse(ocppCommandError),
   504: itemResponse(ocppCommandError),
 };
@@ -247,8 +250,8 @@ async function recordCommandAudit(
     );
     // A successful GetLocalListVersion reads the station's local list
     // version: recorded on the station's local auth list history too.
-    if (action === 'GetLocalListVersion' && outcome === 'accepted') {
-      const body = (response ?? {}) as Record<string, unknown>;
+    if (action === 'GetLocalListVersion' && response != null) {
+      const body = response as Record<string, unknown>;
       // 2.1 answers versionNumber, 1.6 listVersion.
       const listVersion = body['versionNumber'] ?? body['listVersion'] ?? null;
       await writeAudit(
@@ -564,8 +567,8 @@ async function dispatchCommandRaw(
       stationInternalId,
       action,
       payload,
-      'accepted',
-      result.response,
+      stationAnswer(result.response),
+      result.response ?? {},
     );
     return {
       code: 200,
@@ -715,12 +718,19 @@ function commandRoute(
       assertNoStationCredentialWrite(commandName, payload);
       // A file transfer URL password every stored copy can mask.
       assertMaskableUrlPasswords(payload);
-      // A certificate signing trigger is a certificate action.
+      // A certificate signing trigger is a certificate action, a sign-in certificate configuration.
       const payloadPermission = ocppCommandPayloadPermission(commandName, payload);
       if (payloadPermission != null && !(await requestHasPermission(request, payloadPermission))) {
         return reply
           .status(403)
           .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
+      }
+      // A certificate goes to the station alone, never with its private key.
+      if (commandName === 'InstallCertificate') {
+        payload['certificate'] = certificatesOnly(payload['certificate'] as string);
+      }
+      if (commandName === 'CertificateSigned') {
+        payload['certificateChain'] = certificatesOnly(payload['certificateChain'] as string);
       }
       validatePayload?.(payload);
       return dispatchCommand(
@@ -850,7 +860,8 @@ const updateFirmwareV21Body = z.object({
       location: z
         .string()
         .max(FILE_TRANSFER_URL_MAX)
-        .describe('URI defining the origin of the firmware.'),
+        .regex(FIRMWARE_URL_PATTERN)
+        .describe('URL of the firmware (http, https, ftp, ftps or sftp).'),
     })
     .describe('Firmware details'),
   retries: z.number().int().optional().describe('Number of retries'),
@@ -1221,7 +1232,11 @@ const clearCacheV16Body = z.object({
 
 const updateFirmwareV16Body = z.object({
   stationId: stationIdField,
-  location: z.string().max(FILE_TRANSFER_URL_MAX).describe('URI of firmware image'),
+  location: z
+    .string()
+    .max(FILE_TRANSFER_URL_MAX)
+    .regex(FIRMWARE_URL_PATTERN)
+    .describe('URL of the firmware image (http, https, ftp, ftps or sftp)'),
   retrieveDate: z.string().describe('ISO 8601 retrieve date'),
   retries: z.number().int().optional().describe('Number of retries'),
   retryInterval: z.number().int().optional().describe('Seconds between retries'),
@@ -1275,7 +1290,11 @@ const signedUpdateFirmwareV16Body = z.object({
   requestId: z.number().int().describe('Request ID'),
   firmware: z
     .object({
-      location: z.string().max(512).describe('URI of firmware image'),
+      location: z
+        .string()
+        .max(512)
+        .regex(FIRMWARE_URL_PATTERN)
+        .describe('URL of the firmware image (http, https, ftp, ftps or sftp)'),
       retrieveDateTime: z.string().describe('ISO 8601 retrieve date'),
       installDateTime: z.string().optional().describe('ISO 8601 install date'),
       signingCertificate: z.string().max(5500).describe('PEM signing certificate'),
@@ -1677,7 +1696,7 @@ export function ocppCommandRoutes(app: FastifyInstance): void {
     'ocpp2.1',
     'Send signed certificate to station',
     certificateSignedV21Body,
-    'Delivers a signed certificate chain to the station in response to its earlier SignCertificate request. Used for charging-station mTLS certificates (SP3 renewal) and V2G contract certificates. The station answer comes back with HTTP 200 in `response`, also when it is Rejected. 502 COMMAND_ERROR means the station answered with an OCPP error or the command could not be delivered; 504 COMMAND_TIMEOUT means no answer in time.',
+    'Delivers a signed certificate chain to the station in response to its earlier SignCertificate request. Used for charging-station mTLS certificates (SP3 renewal) and V2G contract certificates. A charging station certificate also needs settings.stationConfig:write. The station answer comes back with HTTP 200 in `response`, also when it is Rejected. 502 COMMAND_ERROR means the station answered with an OCPP error or the command could not be delivered; 504 COMMAND_TIMEOUT means no answer in time.',
   );
 
   commandRoute(
@@ -2242,7 +2261,7 @@ export function ocppCommandRoutes(app: FastifyInstance): void {
     'ocpp1.6',
     'Send signed certificate to station',
     certificateSignedV16Body,
-    'OCPP 1.6 Security Extension command that delivers a signed certificate chain to the station in response to its earlier SignCertificate request. Used for SP2/SP3 mTLS renewal. The station answer comes back with HTTP 200 in `response`, also when it is Rejected. 502 COMMAND_ERROR means the station answered with an OCPP error or the command could not be delivered; 504 COMMAND_TIMEOUT means no answer in time.',
+    'OCPP 1.6 Security Extension command that delivers a signed certificate chain to the station in response to its earlier SignCertificate request. Used for SP2/SP3 mTLS renewal. Also needs settings.stationConfig:write. The station answer comes back with HTTP 200 in `response`, also when it is Rejected. 502 COMMAND_ERROR means the station answered with an OCPP error or the command could not be delivered; 504 COMMAND_TIMEOUT means no answer in time.',
   );
 
   commandRoute(

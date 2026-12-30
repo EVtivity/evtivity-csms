@@ -40,7 +40,7 @@ const ALL_SITES_SETTING_NOT_FOUND = {
   code: 'SETTING_NOT_FOUND',
 } as const;
 
-const CA_KEY = 'pnc.local.caEnc';
+export const PNC_LOCAL_CA_KEY = 'pnc.local.caEnc';
 
 const caCertificate = z
   .object({
@@ -131,7 +131,7 @@ async function loadCa(): Promise<{ ca: LocalContractCa; stored: string } | null>
   const [row] = await db
     .select({ value: settings.value })
     .from(settings)
-    .where(eq(settings.key, CA_KEY));
+    .where(eq(settings.key, PNC_LOCAL_CA_KEY));
   const value = row?.value;
   if (typeof value !== 'string' || value === '') return null;
   const ca = parseLocalContractCa(decryptString(value, encryptionKey()));
@@ -204,12 +204,12 @@ export function pncLocalRoutes(app: FastifyInstance): void {
       // requests cannot both create a CA.
       await db
         .insert(settings)
-        .values({ key: CA_KEY, value: '' })
+        .values({ key: PNC_LOCAL_CA_KEY, value: '' })
         .onConflictDoNothing({ target: settings.key });
       const [written] = await db
         .update(settings)
         .set({ value: encrypted, updatedAt: new Date() })
-        .where(and(eq(settings.key, CA_KEY), eq(settings.value, '')))
+        .where(and(eq(settings.key, PNC_LOCAL_CA_KEY), eq(settings.value, '')))
         .returning({ key: settings.key });
       if (written == null) {
         await reply
@@ -221,12 +221,12 @@ export function pncLocalRoutes(app: FastifyInstance): void {
       await writeAudit(
         { table: settingAuditLog, idColumn: 'setting_key' },
         {
-          entityId: CA_KEY,
-          entityIdSnapshot: CA_KEY,
+          entityId: PNC_LOCAL_CA_KEY,
+          entityIdSnapshot: PNC_LOCAL_CA_KEY,
           action: 'updated',
           ...getAuditActor(request),
-          before: { key: CA_KEY, configured: false },
-          after: { key: CA_KEY, configured: true },
+          before: { key: PNC_LOCAL_CA_KEY, configured: false },
+          after: { key: PNC_LOCAL_CA_KEY, configured: true },
           facts: { createdAt: ca.createdAt },
         },
         db,
@@ -278,7 +278,7 @@ export function pncLocalRoutes(app: FastifyInstance): void {
       const [written] = await db
         .update(settings)
         .set({ value: encryptString(JSON.stringify(next), encryptionKey()), updatedAt: new Date() })
-        .where(and(eq(settings.key, CA_KEY), eq(settings.value, loaded.stored)))
+        .where(and(eq(settings.key, PNC_LOCAL_CA_KEY), eq(settings.value, loaded.stored)))
         .returning({ key: settings.key });
       if (written == null) {
         await reply
@@ -289,12 +289,12 @@ export function pncLocalRoutes(app: FastifyInstance): void {
       await writeAudit(
         { table: settingAuditLog, idColumn: 'setting_key' },
         {
-          entityId: CA_KEY,
-          entityIdSnapshot: CA_KEY,
+          entityId: PNC_LOCAL_CA_KEY,
+          entityIdSnapshot: PNC_LOCAL_CA_KEY,
           action: 'updated',
           ...getAuditActor(request),
-          before: { key: CA_KEY, cpoSubCa: false },
-          after: { key: CA_KEY, cpoSubCa: true },
+          before: { key: PNC_LOCAL_CA_KEY, cpoSubCa: false },
+          after: { key: PNC_LOCAL_CA_KEY, cpoSubCa: true },
         },
         db,
         request.log,

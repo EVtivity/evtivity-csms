@@ -250,7 +250,11 @@ beforeEach(() => {
     creditedInvoice: null,
     creditNote: null,
   } as never);
-  vi.mocked(sendAccountInvoiceEmail).mockResolvedValue({ status: 'sent', recipients: 2 });
+  vi.mocked(sendAccountInvoiceEmail).mockResolvedValue({
+    status: 'sent',
+    recipients: 2,
+    emailed: true,
+  });
 });
 
 function generate(body: Record<string, unknown> = { period: '2026-09' }) {
@@ -401,7 +405,15 @@ describe('POST /fleets/:id/invoices', () => {
 
   it('reports emailed false without billing contacts and when the email fails', async () => {
     vi.mocked(sendAccountInvoiceEmail).mockResolvedValueOnce({ status: 'no_contacts' });
-    expect((await generate()).json()).toMatchObject({ emailed: false });
+    expect((await generate()).json()).toMatchObject({ emailed: false, noRecipient: true });
+
+    // The send ran and no mail server accepted it.
+    vi.mocked(sendAccountInvoiceEmail).mockResolvedValueOnce({
+      status: 'sent',
+      recipients: 1,
+      emailed: false,
+    });
+    expect((await generate()).json()).toMatchObject({ emailed: false, noRecipient: false });
 
     vi.mocked(sendAccountInvoiceEmail).mockRejectedValueOnce(new Error('smtp down'));
     const res = await generate();
@@ -464,7 +476,11 @@ describe('POST /fleets/:id/member-invoices', () => {
       excluded: [],
       excludedCount: 0,
     } as never);
-    vi.mocked(sendAccountInvoiceEmail).mockResolvedValue({ status: 'sent', recipients: 1 });
+    vi.mocked(sendAccountInvoiceEmail).mockResolvedValue({
+      status: 'sent',
+      recipients: 1,
+      emailed: true,
+    });
   });
 
   it("issues one driver's member invoice, audits it and sends it to the driver once", async () => {
@@ -502,7 +518,13 @@ describe('POST /fleets/:id/member-invoices', () => {
 
   it('reports emailed false for a driver without an email and when the send fails', async () => {
     vi.mocked(sendAccountInvoiceEmail).mockResolvedValueOnce({ status: 'no_email' });
-    expect((await generateMember()).json()).toMatchObject({ emailed: false });
+    expect((await generateMember()).json()).toMatchObject({ emailed: false, noRecipient: true });
+    vi.mocked(sendAccountInvoiceEmail).mockResolvedValueOnce({
+      status: 'sent',
+      recipients: 1,
+      emailed: false,
+    });
+    expect((await generateMember()).json()).toMatchObject({ emailed: false, noRecipient: false });
     vi.mocked(sendAccountInvoiceEmail).mockRejectedValueOnce(new Error('smtp down'));
     const res = await generateMember();
     expect(res.statusCode).toBe(201);
@@ -1029,6 +1051,8 @@ describe('fleet users (access scope fleets)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().driver).toMatchObject({ id: DRIVER_ID, email: null });
     expect(res.json().invoice).toMatchObject({ paymentReference: null, metadata: null });
+    // Whom the operator emails the invoice to is not told to a fleet user.
+    expect(res.json().fleetBillingContacts).toBeNull();
   });
 
   it.each([

@@ -3,7 +3,7 @@
 
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import { AppError, publishStationDisconnect } from '@evtivity/lib';
+import { AppError, publishChargerTrustChanged, publishStationDisconnect } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import {
   chargingSessions,
@@ -121,6 +121,8 @@ async function endStationWork(
   ctx: OnboardingContext,
 ): Promise<void> {
   await publishStationDisconnect(getPubSub(), stationOcppId, ctx.log);
+  // Its certificate opens connections for the chargers behind it when it is a Local Controller.
+  await publishChargerTrustChanged(getPubSub(), ctx.log);
   try {
     await failBlockedStationFirmwareCampaigns(client, {
       stationUuid: stationDbId,

@@ -90,8 +90,16 @@ function cleanDescription(desc: string | undefined): string {
   return desc.replace(/\r\n/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-function numericConstraints(node: SchemaNode): Partial<CommandFieldDef> {
+/** Ranges OCPP states only in the description of a field, not in its schema. */
+const DOCUMENTED_RANGES: Record<string, { minimum: number; maximum: number }> = {
+  severity: { minimum: 0, maximum: 9 },
+  chargingPriority: { minimum: -9, maximum: 9 },
+  pctMaxDischargePower: { minimum: 0, maximum: 100 },
+};
+
+function numericConstraints(name: string, node: SchemaNode): Partial<CommandFieldDef> {
   return {
+    ...DOCUMENTED_RANGES[name],
     ...(node.minimum != null && { minimum: node.minimum }),
     ...(node.maximum != null && { maximum: node.maximum }),
     ...(node.multipleOf != null && { multipleOf: node.multipleOf }),
@@ -162,7 +170,7 @@ function resolveNode(
   }
 
   if (node.type === 'integer' || node.type === 'number') {
-    return { name, type: node.type, required, description, ...numericConstraints(node) };
+    return { name, type: node.type, required, description, ...numericConstraints(name, node) };
   }
 
   if (node.type === 'boolean') {

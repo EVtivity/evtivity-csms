@@ -10,7 +10,7 @@ import {
   type ContinuousLoad,
 } from '@evtivity/load-rules/load-allocation';
 import { continuousLoadOrDefault, continuousLoadTerm } from './continuous-load';
-import { formatNumber } from '@/lib/formatting';
+import { formatNumber, formatPercentUpTo } from '@/lib/formatting';
 import { phaseFactorText, plain, withUnit, type FormulaText } from './formula-text';
 
 /** A power figure as the detail pane shows it: one decimal, "63.5 kW". */
@@ -108,7 +108,7 @@ export function transformerCapacityFormula(
     calculation: `${withUnit(transformer.ratedKva, 'kVA')} × ${plain(
       transformer.powerFactor,
       2,
-    )} × ${plain(transformer.loadingLimitPercent, 0)}% = ${kw(value)}`,
+    )} × ${formatPercentUpTo(transformer.loadingLimitPercent, 0)} = ${kw(value)}`,
     value,
   };
 }
@@ -118,7 +118,7 @@ export function drawPercentFormula(t: TFunction, drawKw: number, capacityKw: num
   const value = drawPercent(drawKw, capacityKw);
   return {
     formula: t('loadManagement.formula.drawPercent'),
-    calculation: `${kw(drawKw)} / ${kw(capacityKw)} × 100 = ${String(value)}%`,
+    calculation: `${kw(drawKw)} / ${kw(capacityKw)} × 100 = ${formatPercentUpTo(value, 0)}`,
     value,
   };
 }

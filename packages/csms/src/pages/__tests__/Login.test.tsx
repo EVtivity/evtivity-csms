@@ -187,6 +187,12 @@ describe('Login and required MFA', () => {
 });
 
 describe('Login errors follow the language', () => {
+  it('says that single sign-on is switched off, not that its settings are wrong', async () => {
+    localStorage.setItem('language', 'de');
+    await renderLogin('/login?error=sso_disabled');
+    expect(await screen.findByText(de.auth.ssoDisabled)).toBeTruthy();
+  });
+
   it('shows an SSO error in the saved language and after a language change', async () => {
     localStorage.setItem('language', 'de');
     const { loadLanguage } = await renderLogin('/login?error=sso_no_email');

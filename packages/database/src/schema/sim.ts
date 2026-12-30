@@ -118,8 +118,12 @@ export const simAttachments = pgTable(
     // closes the attachment (security case 276). A station attachment: null
     // while the station is at the site it had then (it follows the station);
     // a station site change stamps the old site on every row of the station
-    // that has none and opens the attachment again.
+    // that still follows it and opens the attachment again.
     siteId: text('site_id').references(() => sites.id, { onDelete: 'set null' }),
+    // The site above is final, also when it is null: the station had no site
+    // then, or the site was deleted since. Such a row never takes the current
+    // site of its station (security case 1032). False: the row follows it.
+    siteFixed: boolean('site_fixed').notNull().default(false),
     source: varchar('source', { length: 16 }).$type<SimAttachmentSource>().notNull(),
     attachedAt: timestamp('attached_at', { withTimezone: true }).notNull().defaultNow(),
     attachedBy: text('attached_by').references(() => users.id, { onDelete: 'set null' }),

@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import { REDACTED, isSecretShapedKey, redactToolText, redactToolValue } from '../redact.js';
+import {
+  REDACTED,
+  isSecretShapedKey,
+  redactShownArguments,
+  redactToolText,
+  redactToolValue,
+} from '../redact.js';
 
 describe('AI tool result redactor', () => {
   it('TC-AI-R-02 drops secret-shaped keys at any depth', () => {
@@ -207,6 +213,54 @@ describe('AI tool result redactor', () => {
     expect(redactToolText('mail jane.doe@example.com', 'driver').text).toBe(
       'mail j***@example.com',
     );
+  });
+
+  it('masks a vehicle id and a license plate on every surface, not the model of the car', () => {
+    const rows = {
+      sessions: [
+        {
+          vehicleName: 'B-AB 1234',
+          vehicleCapture: { value: 'WVWZZZE1ZMP012345', type: 'VIN', source: 'id_token' },
+        },
+        {
+          vehicleName: '2024 Tesla Model 3',
+          vehicleCapture: { value: 'A0B1C2D3E4F5', type: 'MacAddress', source: 'id_tag' },
+        },
+      ],
+      vehicle: { vin: 'WVWZZZE1ZMP012345', evccid: 'A0B1C2D3E4F5', licensePlate: 'B-AB 1234' },
+      attempt: { vehicleIdValue: 'A0B1C2D3E4F5' },
+      tokens: [
+        { idToken: 'A0B1C2D3E4F5', tokenType: 'EVCCID' },
+        { additionalIdToken: 'WVWZZZE1ZMP012345', type: 'VIN' },
+      ],
+      audit: {
+        entityType: 'vehicle',
+        entityName: 'B-AB 1234',
+        after: { licensePlate: 'B-AB 1234' },
+      },
+      other: { value: 'kept as it is', type: 'text' },
+    };
+    for (const surface of ['chatbot', 'support', 'driver'] as const) {
+      const { value, counts } = redactToolValue(rows, surface);
+      const text = JSON.stringify(value);
+      expect(text, surface).not.toMatch(/WVWZZZE1ZMP012345|A0B1C2D3E4F5|B-AB 1234/);
+      expect(text, surface).toContain('2024 Tesla Model 3');
+      expect(text, surface).toContain('kept as it is');
+      expect(text, surface).toContain(surface === 'support' ? 'sha256:' : '****2345');
+      expect(counts.pii, surface).toBe(11);
+    }
+    // A plate of four characters is not sent whole.
+    expect(redactToolValue({ licensePlate: 'AB12' }, 'chatbot').value).toEqual({
+      licensePlate: '****12',
+    });
+  });
+
+  it('shows the user the license plate a confirmation is about to store, and no secret', () => {
+    const args = { licensePlate: 'B-AB 1234', password: 'p' };
+    expect(redactShownArguments(args, 'chatbot')).toMatchObject({
+      value: { licensePlate: 'B-AB 1234' },
+      counts: { keys: 1, pii: 0 },
+    });
   });
 
   it('never mutates its input', () => {

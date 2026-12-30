@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { TFunction } from 'i18next';
+import { stateTexts, textsAt, type ValueTexts } from '@/lib/sort-texts';
 import { notificationStatusBadgeClass } from '@/lib/status-variants';
 import { formatDateTime } from '@/lib/timezone';
 
@@ -37,6 +39,14 @@ export const NOTIFICATION_SORT_KEYS_NO_SUBJECT = [
   'status',
 ] as const;
 
+/** The texts of the event and status columns, so the lists sort by them. */
+export function notificationSortTexts(t: TFunction): { eventType: ValueTexts; status: ValueTexts } {
+  return {
+    eventType: textsAt(t, 'notifications.eventNames'),
+    status: stateTexts(t, ['pending', 'sent', 'failed']),
+  };
+}
+
 export function formatTimestamp(
   sentAt: string | null,
   createdAt: string,
@@ -48,38 +58,30 @@ export function formatTimestamp(
 /** Render the recipient column. Empty strings come from dispatch attempts
  * where no address was on file (the failureReason carries that signal). */
 export function formatRecipient(recipient: string): string {
-  return recipient === '' ? '—' : recipient;
+  return recipient === '' ? '-' : recipient;
 }
 
-/** Map the dispatcher's failureReason enum to short, operator-friendly text.
- * Unknown reasons fall through as-is so a future reason added to the dispatcher
- * still surfaces something rather than nothing. */
-export function formatFailureReason(reason: string | undefined | null): string | null {
+/** The reasons of the dispatchers, each with its text (`notifications.failureReasons`). */
+const FAILURE_REASONS = [
+  'recipient_missing',
+  'smtp_not_configured',
+  'twilio_not_configured',
+  'credentials_decrypt_failed',
+  'smtp_send_failed',
+  'twilio_send_failed',
+  'webhook_send_failed',
+  'webhook_blocked_private_url',
+  'webhook_http_error',
+  'webhook_network_error',
+  'webhook_timeout',
+] as const;
+
+/** Why a message failed, in words. A reason without a text shows as it is stored. */
+export function formatFailureReason(
+  t: TFunction,
+  reason: string | undefined | null,
+): string | null {
   if (reason == null || reason === '') return null;
-  switch (reason) {
-    case 'recipient_missing':
-      return 'No address on file';
-    case 'smtp_not_configured':
-      return 'SMTP not configured';
-    case 'twilio_not_configured':
-      return 'Twilio not configured';
-    case 'credentials_decrypt_failed':
-      return 'Credentials decrypt failed';
-    case 'smtp_send_failed':
-      return 'SMTP send failed';
-    case 'twilio_send_failed':
-      return 'Twilio send failed';
-    case 'webhook_send_failed':
-      return 'Webhook delivery failed';
-    case 'webhook_blocked_private_url':
-      return 'Webhook blocked (private URL)';
-    case 'webhook_http_error':
-      return 'Webhook returned non-2xx';
-    case 'webhook_network_error':
-      return 'Webhook network error';
-    case 'webhook_timeout':
-      return 'Webhook timed out';
-    default:
-      return reason;
-  }
+  const known = FAILURE_REASONS.find((code) => code === reason);
+  return known == null ? reason : t(`notifications.failureReasons.${known}`);
 }

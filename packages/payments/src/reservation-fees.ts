@@ -75,6 +75,8 @@ export interface ReservationFeeInput {
   basis: TaxBasis;
   /** Tax rate as a fraction (0.19); null for none. */
   taxRate: string | number | null;
+  /** The currency the fee was agreed in; the company currency of now without it. */
+  currency?: string;
   /**
    * False: the driver was told that nothing is charged without a default payment method. One
    * saved since is not charged; the fee is recorded as not collected.
@@ -183,6 +185,52 @@ export async function driverHasDefaultPaymentMethod(driverId: string): Promise<b
   return rows.length > 0;
 }
 
+/** Why a reservation fee cannot be charged at all, in the order the charge asks. */
+export type ReservationFeeBlocker =
+  | 'no_payment_method'
+  | 'payments_not_configured'
+  | 'payout_not_ready';
+
+/**
+ * Why a fee of this driver at this site would not be charged now, by the checks of the charge
+ * itself; null when nothing stands in its way. Asked before a fee is offered.
+ */
+export async function reservationFeeBlocker(
+  target: { driverId: string; siteId: string | null },
+  ctx: PaymentContext,
+): Promise<ReservationFeeBlocker | null> {
+  const [method] = await db
+    .select({ provider: driverPaymentMethods.provider })
+    .from(driverPaymentMethods)
+    .where(
+      and(
+        eq(driverPaymentMethods.driverId, target.driverId),
+        eq(driverPaymentMethods.isDefault, true),
+      ),
+    )
+    .limit(1);
+  if (method == null) return 'no_payment_method';
+  try {
+    await pinnedProvider(ctx.registry, method.provider);
+  } catch (err) {
+    if (err instanceof PaymentProviderNotConfiguredError) return 'payments_not_configured';
+    throw err;
+  }
+  if (target.siteId == null) return null;
+  return (await sitePayoutReadiness(target.siteId, ctx)) === 'not_ready'
+    ? 'payout_not_ready'
+    : null;
+}
+
+/** The status of the payment record of a reservation fee; null when none was written. */
+export async function reservationFeeStatus(
+  reservationId: string,
+  type: ReservationFeeType,
+): Promise<string | null> {
+  const recordId = await findReservationCharge(reservationId, type);
+  return recordId == null ? null : ((await findRecord(recordId))?.status ?? null);
+}
+
 /**
  * Charges a reservation fee once. The payment record is inserted as `pending`
  * before the card is charged (unique per reservation and fee type, so a retry
@@ -243,7 +291,7 @@ export async function chargeReservationFee(
   }
 
   const [currency, site, platformFeePercent] = await Promise.all([
-    getCompanyCurrency(),
+    input.currency ?? getCompanyCurrency(),
     input.siteId != null ? getSitePaymentConfig(input.siteId) : Promise.resolve(null),
     getPlatformFeePercent(input.siteId),
   ]);

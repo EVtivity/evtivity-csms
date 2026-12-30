@@ -36,6 +36,9 @@ export function isReportPeriod(value: unknown): value is ReportPeriod {
   return typeof value === 'string' && (REPORT_PERIODS as readonly string[]).includes(value);
 }
 
+/** The last day of the month a monthly schedule can be set to: every month has it. */
+export const SCHEDULE_DAY_OF_MONTH_MAX = 28;
+
 /** Settings > Company: the first day of a report week. */
 export const COMPANY_WEEK_START_KEY = 'company.weekStart';
 export const WEEK_STARTS = ['monday', 'sunday'] as const;

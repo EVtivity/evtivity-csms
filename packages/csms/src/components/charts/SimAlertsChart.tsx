@@ -6,9 +6,16 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
+} from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import {
   SIM_DASHBOARD_ALERT_KINDS,
@@ -54,6 +61,11 @@ export function SimAlertsChart({
     [t],
   );
 
+  const counts = useMemo(
+    () => SIM_DASHBOARD_ALERT_KINDS.map((k) => alerts?.byKind[k] ?? 0),
+    [alerts],
+  );
+
   const options = useMemo<ApexOptions>(
     () => ({
       chart: {
@@ -69,6 +81,7 @@ export function SimAlertsChart({
       },
       xaxis: {
         type: 'category',
+        ...valueAxis(counts),
         categories,
         labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
       },
@@ -77,18 +90,19 @@ export function SimAlertsChart({
       legend: { show: false },
       tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
       colors: SIM_DASHBOARD_ALERT_KINDS.map((k) => KIND_COLOR[k]),
+      responsive: barRowsResponsive(counts.length, counts),
     }),
-    [isDark, categories, i18n.language],
+    [isDark, categories, counts, i18n.language],
   );
 
   const series = useMemo(
     () => [
       {
         name: escapeChartText(t('dashboard.sims.alerts')),
-        data: SIM_DASHBOARD_ALERT_KINDS.map((k) => alerts?.byKind[k] ?? 0),
+        data: counts,
       },
     ],
-    [t, alerts],
+    [t, counts],
   );
 
   return (
@@ -108,7 +122,7 @@ export function SimAlertsChart({
           options={options}
           series={series}
           type="bar"
-          height={CHART_HEIGHT}
+          height={barRowsHeight(counts.length)}
         />
       </ChartBody>
     </ChartCard>

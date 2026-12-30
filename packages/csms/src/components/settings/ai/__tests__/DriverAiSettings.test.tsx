@@ -89,6 +89,52 @@ describe('Settings > AI > Driver support (TC-AI-DR-UI-08)', () => {
     });
   });
 
+  it('puts the switch back when its save fails', async () => {
+    apiMock.put.mockRejectedValue(new Error('offline'));
+    wrap();
+    const toggle = screen.getByRole('switch');
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/driverAi.enabled', { value: true });
+    });
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+    });
+  });
+
+  it('marks the lowest-cost model as the default, the one an empty field uses', async () => {
+    const models = [
+      { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', vision: true, pdf: true },
+      { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', vision: true, pdf: true },
+    ];
+    apiMock.get.mockResolvedValue({
+      driver: { prompt: DEFAULT_PROMPT, fixedRules: 'Rules' },
+      providers: [
+        {
+          id: 'anthropic',
+          defaultModel: 'claude-sonnet-5-5',
+          defaultModels: {
+            chatbot: 'claude-sonnet-5-5',
+            support: 'claude-sonnet-5-5',
+            ops: 'claude-haiku-5-5',
+            driver: 'claude-haiku-5-5',
+          },
+          modelsDocsUrl: 'https://example.com/models',
+          models,
+        },
+      ],
+    });
+    wrap();
+    await waitFor(() => {
+      const field = screen.getByLabelText('settings.aiModel');
+      expect(Array.from(field.querySelectorAll('option')).map((o) => o.value)).toEqual([
+        'claude-sonnet-5-5',
+        '',
+        '__custom__',
+      ]);
+    });
+  });
+
   it('TC-AI-DR-UI-08: saves provider, model, effort and the prompt override', async () => {
     wrap();
     change('settings.aiProvider', 'openai');

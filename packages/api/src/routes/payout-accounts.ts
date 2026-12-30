@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import { db, siteAuditLog, sites, writeAudit } from '@evtivity/database';
@@ -94,7 +95,7 @@ const createPayoutAccountBody = z.object({
     .describe("ISO 3166-1 alpha-2 country of the site host's business; default the site's country"),
   contactEmail: z
     .email()
-    .max(255)
+    .max(EMAIL_ADDRESS_MAX)
     .optional()
     .describe(
       "Contact email of the site host's Stripe account; default the site contact email. Stripe requires one.",

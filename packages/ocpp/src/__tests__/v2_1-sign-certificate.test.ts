@@ -27,7 +27,8 @@ vi.mock('../services/pki/index.js', () => ({
   })),
 }));
 
-const { mockIsValidCsr, mockRecordCsr, mockMarkFailed } = vi.hoisted(() => ({
+const { mockIsValidCsr, mockRecordCsr, mockMarkFailed, mockDecide } = vi.hoisted(() => ({
+  mockDecide: vi.fn(),
   mockIsValidCsr: vi.fn(),
   mockRecordCsr: vi.fn(),
   mockMarkFailed: vi.fn(),
@@ -38,6 +39,9 @@ vi.mock('../services/pki/csr-requests.js', () => ({
   recordCsrRequest: mockRecordCsr,
   markCsrFailed: mockMarkFailed,
 }));
+
+// Without a charger certificate authority the decision is null, unless a test says otherwise.
+vi.mock('../services/pki/charger-auto-sign.js', () => ({ decideChargerCsr: mockDecide }));
 
 const logger = pino({ level: 'silent' });
 
@@ -89,6 +93,7 @@ beforeEach(() => {
   vi.mocked(isPncEnabled).mockResolvedValue(true);
   mockIsValidCsr.mockResolvedValue(true);
   mockRecordCsr.mockResolvedValue(31);
+  mockDecide.mockResolvedValue(null);
   mockMarkFailed.mockResolvedValue(undefined);
   vi.mocked(getPkiProvider).mockResolvedValue({
     signCsr: mockSignCsr,
@@ -172,6 +177,7 @@ describe('v2_1 SignCertificate handler - uncovered branches', () => {
       csr: 'csr-data',
       certificateType: 'V2GCertificate',
       requestId: 12,
+      securityProfile: 0,
     });
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -292,5 +298,49 @@ describe('v2_1 SignCertificate handler - uncovered branches', () => {
     const response = await handleSignCertificate(ctx);
 
     expect(response).toEqual({ status: 'Rejected' });
+  });
+});
+
+describe('SignCertificate with a charger certificate authority', () => {
+  const chargerCsr = { csr: 'csr-data', certificateType: 'ChargingStationCertificate' };
+
+  it('hands the recorded request to the authority with how the connection signed in', async () => {
+    mockDecide.mockResolvedValue({ sign: true, commonName: 'CS-001' });
+    const { ctx, publishMock } = makeCtx(chargerCsr);
+    ctx.session.securityProfile = 3;
+    ctx.session.clientCertificate = { id: 7, managed: true, expired: false, use: null };
+    expect(await handleSignCertificate(ctx)).toEqual({ status: 'Accepted' });
+    const connection = { securityProfile: 3, clientCertificateId: 7 };
+    expect(mockDecide).toHaveBeenCalledWith(expect.anything(), 'sta_001', 'csr-data', connection);
+    expect(publishMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        eventType: 'certificate.ChargerRequested',
+        payload: { stationId: 'CS-001', stationDbId: 'sta_001', csrId: 31, ...connection },
+      }),
+    );
+    expect(mockSignCsr).not.toHaveBeenCalled();
+  });
+
+  it('treats a connection without a known profile as security profile 0', async () => {
+    const { ctx } = makeCtx(chargerCsr);
+    await handleSignCertificate(ctx);
+    expect(mockDecide).toHaveBeenCalledWith(expect.anything(), 'sta_001', 'csr-data', {
+      securityProfile: 0,
+      clientCertificateId: null,
+    });
+  });
+
+  it('records a request it leaves to the operator, and hands it to the provider as before', async () => {
+    mockDecide.mockResolvedValue({ sign: false, answer: 'pending', reason: 'no_open_run' });
+    const { ctx } = makeCtx(chargerCsr);
+    expect(await handleSignCertificate(ctx)).toEqual({ status: 'Accepted' });
+    expect(mockRecordCsr).toHaveBeenCalledOnce();
+    expect(mockSignCsr).toHaveBeenCalledOnce();
+  });
+
+  it('never asks the authority for a Plug and Charge certificate', async () => {
+    const { ctx } = makeCtx({ csr: 'csr-data', certificateType: 'V2GCertificate' });
+    await handleSignCertificate(ctx);
+    expect(mockDecide).not.toHaveBeenCalled();
   });
 });

@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ReservationsTable } from '@/components/ReservationsTable';
+import { ReservationsOffNote } from '@/components/reservation/ReservationsOffNote';
 import { api } from '@/lib/api';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { useHasPermission } from '@/lib/auth';
@@ -55,6 +56,7 @@ export function StationReservationsTab({
           }
           disabled={!canWrite || reservationToggleMutation.isPending}
         />
+        <ReservationsOffNote className="mt-3" />
       </TabPanel>
       <ReservationsTable stationId={station.id} timezone={timezone} hideStationName />
     </>

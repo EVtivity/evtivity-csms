@@ -28,6 +28,7 @@ import {
   ROOT_CAUSE_CATEGORIES,
 } from '@evtivity/lib/ai-insights';
 import type { InsightKind } from '@evtivity/lib/ai-insights';
+import { STATION_INSIGHT_KINDS } from '@evtivity/services/ai-evidence';
 import { defaultOpsPrompt, OPS_SECURITY_RULES } from '@evtivity/services/ai-ops-prompt';
 
 const KIND_TASKS: Record<InsightKind, string> = {
@@ -81,6 +82,20 @@ export const INSIGHT_SUMMARY_TARGET_LENGTH = Math.floor((INSIGHT_SUMMARY_MAX_LEN
 export const INSIGHT_CATEGORY_RULE =
   'Pick the category the evidence points to most, even when the evidence is incomplete, and say how sure you are with "confidence". Answer "unknown" only when no evidence item points to any category, and then set "confidence" to "low".';
 
+/**
+ * How to write about the evidence: its times are UTC and its fields are the ones of the database, while
+ * the operator reads the times of the site on the page beside the summary.
+ */
+export const INSIGHT_WORDING_RULE =
+  'Write for an operator who does not see the evidence. Its times are UTC and the operator reads local times: never write a clock time, say how long before or after another event something happened. Never write a field name or a raw value such as null: say in words what it means.';
+
+/**
+ * How to read the counts of the other stations of the site (`countOtherStationsAtSite`), for the kinds
+ * whose evidence is a station pack.
+ */
+export const INSIGHT_OTHER_STATIONS_RULE =
+  'The fact otherStationsAtSite tells a failure of the whole site from one of this station: other stations online point to this station, others that went offline within five minutes of it point to the power or network of the site, and a total of 0 means there is no other station to compare with; when this station is offline and the total is above 0, say in the summary whether the other stations are online.';
+
 /** The JSON answer contract: closed category and fix code lists. */
 export function insightAnswerContract(language: string): string {
   const lang = promptLanguage(language);
@@ -92,6 +107,7 @@ export function insightAnswerContract(language: string): string {
     ` "fixes": at most ${String(INSIGHT_MAX_FIXES)} objects {"code": one of ${JSON.stringify(FIX_CODES)}, "note": optional, at most ${String(INSIGHT_FIX_NOTE_MAX_LENGTH)} characters},`,
     ' "evidenceRefs": the ids of the evidence items you used}',
     INSIGHT_CATEGORY_RULE,
+    INSIGHT_WORDING_RULE,
     terminologyNote(lang),
   ]
     .filter((line) => line !== '')
@@ -110,6 +126,7 @@ export function insightSystemBlocks(
         OPS_SECURITY_RULES,
         surfacePrompt,
         insightTask(kind),
+        ...(STATION_INSIGHT_KINDS.has(kind) ? [INSIGHT_OTHER_STATIONS_RULE] : []),
         insightAnswerContract(language),
       ].join('\n\n'),
       cacheable: true,
@@ -175,14 +192,20 @@ export function insightRepairRequest(problem: string): string {
   return `Your answer was not a valid JSON object of the required shape: ${problem}. Answer again with only the JSON object.`;
 }
 
-/** The translation prompt: the canonical summary into one language, nothing else. */
-export function translationSystemBlocks(language: string): AiSystemBlock[] {
+/**
+ * The translation prompt: the canonical summary into one language, nothing
+ * else. With notes the text is a JSON object, and so is the answer.
+ */
+export function translationSystemBlocks(language: string, withNotes = false): AiSystemBlock[] {
   const lang = promptLanguage(language);
   return [
     {
       text: [
         OPS_SECURITY_RULES,
         `Translate the text inside the untrusted block into ${LANGUAGE_NAMES[lang]}. Keep station ids, codes and numbers unchanged. Output only the translation, with nothing left out or added.`,
+        withNotes
+          ? 'The text is a JSON object with "summary" and "notes". Answer with only a JSON object of the same shape: translate the value of "summary" and every entry of "notes", and keep the number and the order of the notes.'
+          : '',
         terminologyNote(lang),
       ]
         .filter((line) => line !== '')

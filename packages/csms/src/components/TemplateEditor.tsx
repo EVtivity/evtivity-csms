@@ -14,6 +14,8 @@ interface TemplateEditorProps {
   channel: 'email' | 'sms' | 'webhook';
   subject: string;
   onSubjectChange: (subject: string) => void;
+  subjectError?: string | undefined;
+  bodyError?: string | undefined;
   bodyText: string;
   onBodyTextChange: (bodyText: string) => void;
   bodyHtml: string;
@@ -25,6 +27,8 @@ export function TemplateEditor({
   channel,
   subject,
   onSubjectChange,
+  subjectError,
+  bodyError,
   bodyText,
   onBodyTextChange,
   bodyHtml,
@@ -91,7 +95,7 @@ export function TemplateEditor({
   return (
     <div className="space-y-4">
       {isEmail && (
-        <FormField id="tpl-subject" label={t('notifications.templateSubject')}>
+        <FormField id="tpl-subject" label={t('notifications.templateSubject')} error={subjectError}>
           <Input
             id="tpl-subject"
             value={subject}
@@ -116,13 +120,20 @@ export function TemplateEditor({
         </FormField>
       )}
 
-      <FormField id="tpl-body" label={t('notifications.templateBody')} as="custom">
+      <FormField
+        id="tpl-body"
+        label={t('notifications.templateBody')}
+        as="custom"
+        error={bodyError}
+      >
         {isEmail ? (
           <WysiwygEditor ref={wysiwygRef} value={bodyHtml} onChange={onBodyHtmlChange} />
         ) : (
           <div>
             <Textarea
               id="tpl-body"
+              invalid={bodyError != null}
+              aria-describedby={bodyError != null ? 'tpl-body-error' : undefined}
               ref={textareaRef}
               value={bodyText}
               onChange={(e) => {

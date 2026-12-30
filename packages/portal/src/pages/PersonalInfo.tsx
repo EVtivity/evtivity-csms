@@ -11,7 +11,7 @@ export function PersonalInfo(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('account.personalInfo')} />
+      <PageHeader title={t('account.personalInfo')} fallbackTo="/account" />
       <AccountPersonalInfo />
       <AccountBillingAddress />
     </div>

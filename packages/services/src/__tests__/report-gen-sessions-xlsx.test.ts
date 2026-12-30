@@ -83,7 +83,7 @@ describe('sessions report XLSX truncation', () => {
       l.sheets.note,
     ]);
     expect(h.tables[0]!.rows).toHaveLength(10000);
-    expect(h.tables[1]!.rows).toEqual([['PowerLoss', 1]]);
+    expect(h.tables[1]!.rows).toEqual([[expect.objectContaining({ code: 'PowerLoss' }), 1]]);
     expect(h.tables[2]!.headers).toEqual([l.columns.resultTruncated]);
     expect(h.tables[2]!.rows).toEqual([[rl.fill(l.truncated, { limit: rl.number(10000) })]]);
   });

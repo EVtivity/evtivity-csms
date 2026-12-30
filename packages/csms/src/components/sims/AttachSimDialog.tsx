@@ -16,12 +16,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
-import { simErrorMessage } from '@/components/sim/sim-connectivity';
-import { api } from '@/lib/api';
+import { isStaleSimError, simErrorMessage } from '@/components/sim/sim-connectivity';
+import { api, getApiErrorCode } from '@/lib/api';
 import type { SimAttachmentItem } from './sim-detail';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useSimChangeError } from './use-sim-change-error';
+
+/** A refusal that is about the chosen station, not about the SIM of the page. */
+function isStationRefusal(err: unknown): boolean {
+  const code = getApiErrorCode(err);
+  return code === 'STATION_HAS_SIM' || code === 'STATION_NOT_FOUND';
+}
 
 interface AttachSimDialogProps {
   open: boolean;
@@ -48,6 +55,7 @@ function AttachSimForm({ onOpenChange, simId }: AttachSimDialogProps): React.JSX
   const queryClient = useQueryClient();
   const [station, setStation] = useState<StationSelection | null>(null);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const onChangeError = useSimChangeError();
 
   const attach = useMutation({
     mutationFn: (stationId: string) =>
@@ -63,6 +71,18 @@ function AttachSimForm({ onOpenChange, simId }: AttachSimDialogProps): React.JSX
       // The station Connectivity tab shows the SIM's attachment too.
       void queryClient.invalidateQueries({ queryKey: ['station-sim'] });
       onOpenChange(false);
+    },
+    onError: (err) => {
+      // The station was taken or deleted meanwhile: the window stays for another station.
+      if (isStationRefusal(err)) {
+        void queryClient.invalidateQueries({ queryKey: ['stations'] });
+        return;
+      }
+      if (isStaleSimError(err)) {
+        onChangeError(err, () => {
+          onOpenChange(false);
+        });
+      }
     },
   });
 

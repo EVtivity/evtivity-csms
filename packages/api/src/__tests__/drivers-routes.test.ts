@@ -69,6 +69,7 @@ vi.mock('@evtivity/database', () => ({
   connectors: {},
   stationUnits: {},
   ACCOUNT_INVOICE_RECIPIENTS: ['fleet', 'member'],
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
   resolveAccountBilling: mockResolveAccountBilling,
   resolveDriverPricingSource: mockResolveDriverPricingSource,
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
@@ -1105,8 +1106,8 @@ describe('Driver routes (operator)', () => {
     });
 
     it('returns 200 with tokens', async () => {
-      const driverToken = makeToken();
-      setupDbResults([driverToken]);
+      const driverToken = makeToken({ fleetId: 'flt_000000000001' });
+      setupDbResults([{ token: driverToken, fleetName: 'Acme' }]);
 
       const res = await app.inject({
         method: 'GET',
@@ -1116,7 +1117,7 @@ describe('Driver routes (operator)', () => {
 
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(body).toEqual([driverToken]);
+      expect(body).toEqual([{ ...driverToken, fleetName: 'Acme' }]);
     });
   });
 

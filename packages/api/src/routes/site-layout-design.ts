@@ -38,6 +38,7 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith, badRequestWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getUserSiteIds } from '../lib/site-access.js';
+import { announceSiteChanged } from '../lib/site-events.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { visibleUserIds } from '../lib/user-management-scope.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
@@ -410,6 +411,7 @@ export function siteLayoutDesignRoutes(app: FastifyInstance): void {
           request.log,
         );
       }
+      if (change?.changed === true) announceSiteChanged(id);
       return { revision: saved.revision, updatedAt: saved.updatedAt.toISOString() };
     },
   );

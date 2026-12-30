@@ -1066,6 +1066,33 @@ describe('settings routes (cov2)', () => {
       expect(rec.values[0]).toEqual({ key: 'chatbotAi.systemPrompt', value: 'Be brief.' });
     });
 
+    it.each([
+      'chatbotAi.systemPrompt',
+      'supportAi.systemPrompt',
+      'opsAi.systemPrompt',
+      'driverAi.systemPrompt',
+    ])('PUT %s takes 8000 characters as typed and refuses one more', async (key) => {
+      const put = (value: string) =>
+        app.inject({
+          method: 'PUT',
+          url: `/settings/${key}`,
+          headers: auth,
+          payload: { value },
+        });
+      // Spaces at the end count: they are typed too.
+      const tooLong = await put(`${'x'.repeat(7999)}  `);
+      expect(tooLong.statusCode).toBe(400);
+      expect(tooLong.json()).toEqual({
+        error: `${key} must be a text of at most 8000 characters`,
+        code: 'VALIDATION_ERROR',
+      });
+      expect(rec.values).toEqual([]);
+      const longest = 'x'.repeat(8000);
+      setupDbResults([], [{ key, value: longest }]);
+      expect((await put(longest)).statusCode).toBe(200);
+      expect(rec.values[0]).toEqual({ key, value: longest });
+    });
+
     // Case 761: pnc.* is written only through PUT /v1/pnc/settings.
     it.each([
       ['pnc.hubject.tokenUrl', 'https://auth.hubject.example/token'],

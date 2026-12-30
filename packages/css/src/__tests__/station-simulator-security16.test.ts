@@ -21,7 +21,7 @@ function noopSql(): postgres.Sql {
   return fn;
 }
 
-async function rootPem(name: string, ca = true): Promise<string> {
+async function rootPem(name: string, ca = true, keyUsage = true): Promise<string> {
   const keys = (await webcrypto.subtle.generateKey(ALG, true, ['sign', 'verify'])) as CryptoKeyPair;
   const cert = await x509.X509CertificateGenerator.createSelfSigned({
     serialNumber: crypto
@@ -35,10 +35,14 @@ async function rootPem(name: string, ca = true): Promise<string> {
     signingAlgorithm: ALG,
     extensions: [
       new x509.BasicConstraintsExtension(ca, undefined, true),
-      new x509.KeyUsagesExtension(
-        ca ? x509.KeyUsageFlags.keyCertSign : x509.KeyUsageFlags.digitalSignature,
-        true,
-      ),
+      ...(keyUsage
+        ? [
+            new x509.KeyUsagesExtension(
+              ca ? x509.KeyUsageFlags.keyCertSign : x509.KeyUsageFlags.digitalSignature,
+              true,
+            ),
+          ]
+        : []),
     ],
   });
   return cert.toString('pem');
@@ -116,6 +120,20 @@ describe('StationSimulator OCPP 1.6 Security Whitepaper', () => {
         certificateType: 'CentralSystemRootCertificate',
       }),
     ).toEqual({ status: 'NotFound' });
+  });
+
+  it('takes the root of a server that has no keyUsage, installed or provisioned', async () => {
+    const pem = await rootPem('CN=Own Server Root', true, false);
+    const type = { certificateType: 'CentralSystemRootCertificate' };
+    const { sim } = makeSimulator();
+    expect(await command(sim, 'InstallCertificate', { ...type, certificate: pem })).toEqual({
+      status: 'Accepted',
+    });
+    const cert = new crypto.X509Certificate(pem);
+    expect(await command(makeSimulator(pem).sim, 'GetInstalledCertificateIds', type)).toEqual({
+      status: 'Accepted',
+      certificateHashData: [{ ...certificateHashData(cert, cert) }],
+    });
   });
 
   it('rejects a self-signed certificate that is not a CA', async () => {

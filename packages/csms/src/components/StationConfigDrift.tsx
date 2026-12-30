@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PushButton } from '@/components/push-button';
 import { SaveError } from '@/components/ui/field-error';
+import { StatusMessage } from '@/components/saved-message';
 import { EntityLink } from '@/components/entity-link';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
@@ -15,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 
 /** A value can be a long list without spaces: it wraps inside its column. */
@@ -48,6 +49,7 @@ export function StationConfigDrift({
   isOnline,
 }: StationConfigDriftProps): React.JSX.Element | null {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const canRead = useHasPermission('settings.stationConfig:read');
   const {
     data,
@@ -63,8 +65,12 @@ export function StationConfigDrift({
   });
 
   const push = useMutation({
-    mutationFn: (templateId: string) =>
+    mutationFn: ({ templateId }: { templateId: string; name: string }) =>
       api.post<{ pushId: string }>(`/v1/config-templates/${templateId}/push`, { stationId }),
+    onSuccess: ({ pushId }) => {
+      // Nobody took it: the station went offline or changed since the page was read.
+      if (pushId === '') void queryClient.invalidateQueries({ queryKey: ['stations', stationId] });
+    },
   });
 
   if (!canRead) return null;
@@ -102,10 +108,10 @@ export function StationConfigDrift({
             key={templateId}
             access="settings.stationConfig:write"
             label={t('stations.configDrift.send', { template: name })}
-            pending={push.isPending && push.variables === templateId}
+            pending={push.isPending && push.variables.templateId === templateId}
             disabled={!isOnline || push.isPending}
             onClick={() => {
-              push.mutate(templateId);
+              push.mutate({ templateId, name });
             }}
           />
         ))}
@@ -113,7 +119,17 @@ export function StationConfigDrift({
           <p className="text-sm text-muted-foreground">{t('stations.configDrift.sendOffline')}</p>
         )}
       </div>
-      {push.isError && <SaveError error={push.error} />}
+      {push.isError &&
+        (getApiErrorCode(push.error) === 'TEMPLATE_NOT_FOUND' ? (
+          <SaveError>
+            {t('stations.configDrift.templateGone', { template: push.variables.name })}
+          </SaveError>
+        ) : (
+          <SaveError error={push.error} />
+        ))}
+      {push.data?.pushId === '' && (
+        <StatusMessage tone="error">{t('stations.configDrift.notSent')}</StatusMessage>
+      )}
       {push.data?.pushId != null && push.data.pushId !== '' && (
         <p className="text-sm" role="status">
           {t('stations.configDrift.sent')}{' '}

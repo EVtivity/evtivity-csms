@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { hasEmailShape } from '@evtivity/lib/email-address';
+import { MAX_PREPAID_CENTS } from '@evtivity/lib/prepaid-balance';
+import { EMAIL_ADDRESS_MAX, hasEmailShape } from '@evtivity/lib/email-address';
 import { storedTokenValue } from '@evtivity/lib/rfid-card-number';
 import {
   asc,
@@ -16,12 +17,15 @@ import {
   isNull,
   notInArray,
   type SQL,
+  isNotNull,
 } from 'drizzle-orm';
 import {
-  announceAuditChange,
+  insertAudits,
+  reportLostAuditNotes,
   db,
   client,
   getCompanyCurrency,
+  getSystemTimezone,
   pgErrorCode,
   PG_UNIQUE_VIOLATION,
   PG_FOREIGN_KEY_VIOLATION,
@@ -46,7 +50,6 @@ import {
   sites,
   vehicles,
   writeAudit,
-  currentAuditViaAi,
 } from '@evtivity/database';
 import {
   dispatchDriverNotification,
@@ -58,10 +61,21 @@ import {
   ActorValue,
 } from '@evtivity/lib';
 import { centsToMajorInput } from '@evtivity/lib/currency';
+import {
+  importedValue,
+  parseImportExpiry,
+  parseImportStatus,
+  tokenImportRowText,
+  type TokenImportRowCode,
+  type TokenImportRowError,
+} from '../lib/token-import-fields.js';
+import { inFileOrder } from '../lib/import-row-order.js';
+import { noticesAfterReply } from '../lib/notices-after-reply.js';
 import { isFleetUserCardType, isOcppIdTokenType } from '@evtivity/lib/id-token-types';
 import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
 import {
   cardIdMatchKey,
+  isTypedTokenValue,
   isVehicleIdType,
   VEHICLE_ID_TYPES,
   isVehicleShapedTokenValue,
@@ -134,11 +148,20 @@ export interface TokenWriteOptions {
    * Left out, it is not checked (system writes).
    */
   driverCardsWrite?: boolean | undefined;
+  /**
+   * Set by `createToken` when the card is added again: the driver it was added for. The
+   * locked row must still be off and held by this driver, and a fleet card needs a
+   * billable fleet and an active member, all read under the same locks.
+   */
+  addedAgainFor?: string | undefined;
+  /** Called when adding turned on a stored card instead of storing a new one. */
+  onTurnedOn?: (() => void) | undefined;
 }
 
 import {
   FLEET_CARD_MONTHLY_LIMIT_MAX_CENTS,
   FLEET_CARD_RELEASE_REASON,
+  fleetCardStatus,
 } from '@evtivity/lib/fleet-card';
 
 export { FLEET_CARD_RELEASE_REASON };
@@ -309,6 +332,10 @@ export class DuplicateTokenError extends Error {
   constructor(
     public readonly idToken: string,
     public readonly tokenType: string,
+    /** Only for an add through the fleet routes: how the RFID card stands in that same fleet. */
+    public readonly inThisFleet?: 'active' | 'suspended' | 'deactivated',
+    /** With `inThisFleet`: an operator turned it off, so a fleet user cannot turn it on. */
+    public readonly blockedByOperator = false,
   ) {
     super(`Token already registered`);
     this.name = 'DuplicateTokenError';
@@ -806,14 +833,19 @@ type TokenDb = Pick<typeof db, 'select'>;
  * case-insensitive and a 1.6 idTag carries no type, so a card that is not a
  * vehicle id collides with the same value of its type in any letter case and
  * with another spelling of the value in another type. A vehicle id card keeps
- * the exact rule: its values are stored normalized.
+ * the exact rule: its values are stored normalized. With `anyType` the same value
+ * collides in every type that is no vehicle id: a fleet user or a driver never
+ * gets around a blocked card with its other type.
  */
-function sameCardValue(idToken: string, tokenType: string): SQL {
+function sameCardValue(idToken: string, tokenType: string, anyType = false): SQL {
+  const anyCase = sql`lower(${driverTokens.idToken}) = lower(${idToken})`;
+  if (anyType && !isVehicleIdType(tokenType)) {
+    return and(anyCase, notInArray(driverTokens.tokenType, [...VEHICLE_ID_TYPES])) ?? anyCase;
+  }
   const sameType = eq(driverTokens.tokenType, tokenType);
   if (isVehicleIdType(tokenType)) {
     return and(eq(driverTokens.idToken, idToken), sameType) ?? sameType;
   }
-  const anyCase = sql`lower(${driverTokens.idToken}) = lower(${idToken})`;
   return (
     or(
       and(anyCase, sameType),
@@ -831,8 +863,9 @@ async function tokenExists(
   tokenType: string,
   excludeId?: string,
   conn: TokenDb = db,
+  anyType = false,
 ): Promise<boolean> {
-  const conditions = [sameCardValue(idToken, tokenType)];
+  const conditions = [sameCardValue(idToken, tokenType, anyType)];
   if (excludeId != null) conditions.push(ne(driverTokens.id, excludeId));
   const [row] = await conn
     .select({ id: driverTokens.id })
@@ -1171,6 +1204,20 @@ function deactivatedByOf(
   return actor.type === 'api_key' ? 'operator' : actor.type;
 }
 
+/** An operator turns off a fleet card that the fleet, or a member leaving it, turned off before. */
+function isTakenOverByOperator(
+  card: { isActive: boolean; fleetId: string | null; deactivatedBy: string | null },
+  actor: TokenActor,
+  byFleetUser: boolean,
+): boolean {
+  return (
+    !card.isActive &&
+    card.fleetId != null &&
+    card.deactivatedBy !== 'operator' &&
+    deactivatedByOf(actor, byFleetUser) === 'operator'
+  );
+}
+
 /**
  * The fleet must exist and bill on account, read FOR SHARE so its delete or a
  * switch of its account billing cannot slip in before the card write: a fleet
@@ -1258,6 +1305,34 @@ async function assertNotOtherDriversVehicleId(
   if (hit != null) throw new VehicleIdTokenInUseError();
 }
 
+/** What the audit keeps of a new token. */
+function createdSnapshot(
+  token: typeof driverTokens.$inferSelect,
+  chargeSiteIds: string[],
+): TokenSnapshot {
+  return {
+    idToken: token.idToken,
+    tokenType: token.tokenType,
+    driverId: token.driverId,
+    label: token.label,
+    prepaidBalanceCents: token.prepaidBalanceCents,
+    vehicleId: token.vehicleId,
+    fleetId: token.fleetId,
+    monthlyLimitCents: token.monthlyLimitCents,
+    ...cardUsageSnapshot(token, chargeSiteIds),
+  };
+}
+
+/**
+ * Refuses a typed VIN, MAC address or EVCCID that no station can ever send: the
+ * vehicle would not charge and nobody would know why.
+ */
+function assertTypedTokenValue(tokenType: string, idToken: string): void {
+  if (!isTypedTokenValue(tokenType, idToken)) {
+    throw new ValidationError(`The value is not a ${tokenType}`, { field: 'idToken' });
+  }
+}
+
 export async function createToken(
   data: {
     driverId?: string | null | undefined;
@@ -1336,18 +1411,29 @@ export async function createToken(
     .select({
       id: driverTokens.id,
       idToken: driverTokens.idToken,
+      tokenType: driverTokens.tokenType,
       driverId: driverTokens.driverId,
       isActive: driverTokens.isActive,
+      deactivatedBy: driverTokens.deactivatedBy,
+      revokedAt: driverTokens.revokedAt,
       fleetId: driverTokens.fleetId,
     })
     .from(driverTokens)
-    .where(sameCardValue(data.idToken, data.tokenType))
-    .orderBy(desc(sql`${driverTokens.idToken} = ${data.idToken}`), driverTokens.id)
+    .where(sameCardValue(data.idToken, data.tokenType, byFleetUser || actor.type === 'driver'))
+    // The row that can be added again first: this spelling in this type.
+    .orderBy(
+      desc(
+        sql`${driverTokens.idToken} = ${data.idToken} AND ${driverTokens.tokenType} = ${data.tokenType}`,
+      ),
+      desc(sql`${driverTokens.idToken} = ${data.idToken}`),
+      driverTokens.id,
+    )
     .limit(1);
 
   if (existing != null) {
     if (
       existing.idToken === data.idToken &&
+      existing.tokenType === data.tokenType &&
       data.driverId != null &&
       existing.driverId === data.driverId &&
       !existing.isActive &&
@@ -1357,7 +1443,8 @@ export async function createToken(
         existing.id,
         {
           isActive: true,
-          expiresAt: data.expiresAt ?? null,
+          // The fleet routes take no expiry, so an expiry an operator set stays.
+          ...(options.fleet == null ? { expiresAt: data.expiresAt ?? null } : {}),
           // A re-added card keeps its label unless the request names one.
           ...(label != null ? { label } : {}),
           // A reactivated card gets a balance only while it holds none: the
@@ -1384,12 +1471,25 @@ export async function createToken(
             : {}),
         },
         actor,
-        options,
+        { ...options, addedAgainFor: data.driverId },
       );
+      if (reactivated != null) options.onTurnedOn?.();
       return reactivated;
     }
-    throw new DuplicateTokenError(data.idToken, data.tokenType);
+    // Whether the number belongs to another fleet or driver is never said.
+    const inThisFleet =
+      options.fleet == null || existing.fleetId !== options.fleet.fleetId
+        ? undefined
+        : fleetCardStatus(existing);
+    throw new DuplicateTokenError(
+      data.idToken,
+      data.tokenType,
+      inThisFleet,
+      !existing.isActive && existing.deactivatedBy === 'operator',
+    );
   }
+  // After the stored tokens: one stored before this check can still be added again.
+  assertTypedTokenValue(data.tokenType, data.idToken);
 
   assertNoFleetCardBalance(fleetId, data.prepaidBalanceCents ?? null);
   // A fleet card's member is checked with the fleet below, under the lock.
@@ -1460,17 +1560,7 @@ export async function createToken(
     entityIdSnapshot: token.id,
     action: 'created',
     actor,
-    after: {
-      idToken: token.idToken,
-      tokenType: token.tokenType,
-      driverId: token.driverId,
-      label: token.label,
-      prepaidBalanceCents: token.prepaidBalanceCents,
-      vehicleId: token.vehicleId,
-      fleetId: token.fleetId,
-      monthlyLimitCents: token.monthlyLimitCents,
-      ...cardUsageSnapshot(token, chargeSiteIds),
-    },
+    after: createdSnapshot(token, chargeSiteIds),
   });
   if (token.fleetId != null) {
     await notifyFleetCardMember(token.driverId, 'token.FleetCardAssigned', token);
@@ -1489,11 +1579,260 @@ export async function createToken(
   return token;
 }
 
+type TokenTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type NewToken = typeof driverTokens.$inferInsert;
+
+/** Rows in one INSERT, far below the 65,534 values PostgreSQL takes in one statement. */
+const TOKENS_PER_INSERT = 1000;
+
+/**
+ * Inserts tokens in sets of rows; one a concurrent write took meanwhile is left out of the answer.
+ * Always in the order of their values: two files with the same values in another order would wait
+ * for each other's rows (deadlock).
+ */
+async function insertTokens(
+  tx: TokenTx,
+  rows: readonly NewToken[],
+): Promise<(typeof driverTokens.$inferSelect)[]> {
+  const inserted: (typeof driverTokens.$inferSelect)[] = [];
+  const valueOf = (row: NewToken): string => `${row.idToken}\x00${row.tokenType}`;
+  const ordered = [...rows].sort((a, b) => (valueOf(a) < valueOf(b) ? -1 : 1));
+  for (let i = 0; i < ordered.length; i += TOKENS_PER_INSERT) {
+    const part = ordered.slice(i, i + TOKENS_PER_INSERT);
+    inserted.push(
+      ...(await tx.insert(driverTokens).values(part).onConflictDoNothing().returning()),
+    );
+  }
+  return inserted;
+}
+
+interface CardValue {
+  idToken: string;
+  tokenType: string;
+  driverId: string | null;
+}
+interface StoredValue extends CardValue {
+  id: string;
+  isActive: boolean;
+  fleetId: string | null;
+}
+
+/**
+ * What `createToken` checks about the value of one card, read in two queries for a whole file:
+ * whether the value is stored in any letter case (`sameCardValue`), or is the VIN or EVCCID of
+ * another driver's vehicle (`assertNotOtherDriversVehicleId`).
+ */
+async function readTakenValues(
+  tx: TokenDb,
+  cards: readonly CardValue[],
+  /** Of a fleet user: the same value of another type is taken too (`sameCardValue`). */
+  anyType = false,
+): Promise<{
+  problemOf: (card: CardValue) => 'token_exists' | 'vehicle_id_in_use' | null;
+  /** The stored token with exactly this value and type. */
+  storedAs: (card: CardValue) => StoredValue | undefined;
+  /** The card is accepted: a later row with its value is a duplicate. */
+  take: (card: CardValue) => void;
+}> {
+  // Card ids collide in any letter case (`cardIdMatchKey`).
+  const existing = await tx
+    .select({
+      id: driverTokens.id,
+      idToken: driverTokens.idToken,
+      tokenType: driverTokens.tokenType,
+      driverId: driverTokens.driverId,
+      isActive: driverTokens.isActive,
+      fleetId: driverTokens.fleetId,
+    })
+    .from(driverTokens)
+    .where(
+      inArray(sql`lower(${driverTokens.idToken})`, [
+        ...new Set(cards.map((card) => card.idToken.toLowerCase())),
+      ]),
+    );
+  const exactKey = (card: CardValue): string => `${card.idToken}\x00${card.tokenType}`;
+  const matchKey = (card: CardValue): string => {
+    const type = anyType && !isVehicleIdType(card.tokenType) ? '' : card.tokenType;
+    return `${cardIdMatchKey(card.idToken, card.tokenType)}\x00${type}`;
+  };
+  const exact = new Map(existing.map((stored) => [exactKey(stored), stored]));
+  const taken = new Set<string>();
+  // The spellings each value has among cards that are not vehicle ids: another
+  // spelling collides in any type (`sameCardValue`).
+  const spellings = new Map<string, Set<string>>();
+  const take = (card: CardValue): void => {
+    taken.add(matchKey(card));
+    if (isVehicleIdType(card.tokenType)) return;
+    const lower = card.idToken.toLowerCase();
+    spellings.set(lower, (spellings.get(lower) ?? new Set<string>()).add(card.idToken));
+  };
+  for (const stored of existing) take(stored);
+  const otherSpelling = (card: CardValue): boolean =>
+    !isVehicleIdType(card.tokenType) &&
+    [...(spellings.get(card.idToken.toLowerCase()) ?? [])].some((v) => v !== card.idToken);
+
+  // A card holding another driver's vehicle id (any spelling) is refused
+  // like a single create.
+  const candidates = [...new Set(cards.flatMap((card) => tokenVehicleIdCandidates(card.idToken)))];
+  const owners =
+    candidates.length === 0
+      ? []
+      : await tx
+          .select({ vin: vehicles.vin, evccid: vehicles.evccid, driverId: vehicles.driverId })
+          .from(vehicles)
+          .where(or(inArray(vehicles.vin, candidates), inArray(vehicles.evccid, candidates)));
+  const ownersOf = new Map<string, Set<string | null>>();
+  for (const { vin, evccid, driverId } of owners) {
+    for (const value of [vin, evccid]) {
+      if (value == null) continue;
+      ownersOf.set(value, (ownersOf.get(value) ?? new Set<string | null>()).add(driverId));
+    }
+  }
+  const othersVehicle = (card: CardValue): boolean =>
+    tokenVehicleIdCandidates(card.idToken).some((value) =>
+      [...(ownersOf.get(value) ?? [])].some((owner) => owner !== card.driverId),
+    );
+  return {
+    problemOf: (card) => {
+      if (taken.has(matchKey(card)) || otherSpelling(card)) return 'token_exists';
+      return othersVehicle(card) ? 'vehicle_id_in_use' : null;
+    },
+    storedAs: (card) => exact.get(exactKey(card)),
+    take,
+  };
+}
+
+/** One RFID card of a file for a fleet; `driverId` is the member it is given to. */
+export interface NewFleetCard extends CardValue {
+  label: string | null;
+}
+/**
+ * What became of it. `stored_off`: the member already holds it and it is off, so adding it turns it
+ * on again (`createToken` does that, with the checks of a change).
+ */
+export type NewFleetCardOutcome =
+  | 'created'
+  | 'stored_off'
+  | 'token_exists'
+  | 'vehicle_id_in_use'
+  | 'not_member';
+
+/**
+ * Adds many RFID cards to a fleet with the checks of `createToken`, but in sets of rows: one
+ * transaction, a fixed number of queries whatever the number of cards, one `token.changed`. The
+ * audit keeps one row per card, which is the history of the card. The members are told after the
+ * answer. The outcomes stand in the order of `cards`.
+ */
+export async function createFleetCards(
+  cards: readonly NewFleetCard[],
+  actor: TokenActor,
+  { fleetId, byFleetUser }: FleetCardScope,
+): Promise<NewFleetCardOutcome[]> {
+  if (cards.length === 0) return [];
+  if (!byFleetUser && !(await mayWriteFleetCardsAsOperator(actor))) {
+    throw new FleetCardSiteScopeError();
+  }
+  const { outcomes, inserted } = await db.transaction(async (tx) => {
+    await assertFleetCanHoldCards(fleetId, tx);
+    const members = await lockFleetMembers(fleetId, cards, tx);
+    const values = await readTakenValues(tx, cards, byFleetUser);
+    const toInsert: NewFleetCard[] = [];
+    const checked = cards.map((card): NewFleetCardOutcome => {
+      const problem = values.problemOf(card);
+      if (problem != null) {
+        const stored = values.storedAs(card);
+        const again =
+          stored != null &&
+          card.driverId != null &&
+          stored.driverId === card.driverId &&
+          stored.fleetId === fleetId &&
+          !stored.isActive;
+        return again ? 'stored_off' : problem;
+      }
+      if (card.driverId != null && !members.has(card.driverId)) return 'not_member';
+      values.take(card);
+      toInsert.push(card);
+      return 'created';
+    });
+    const rows = await insertTokens(
+      tx,
+      toInsert.map((card) => ({ ...card, fleetId, chargeScope: 'network' })),
+    );
+    await insertAudits(
+      tx,
+      { table: tokenAuditLog, idColumn: 'token_id' },
+      rows.map((token) => ({
+        entityId: token.id,
+        entityIdSnapshot: token.id,
+        action: 'created' as const,
+        ...actorColumns(actor),
+        after: createdSnapshot(token, []),
+      })),
+    );
+    // Another request added the value between the read and the insert.
+    const written = new Set(rows.map((token) => `${token.idToken}\x00${token.tokenType}`));
+    return {
+      inserted: rows,
+      outcomes: checked.map((outcome, i) => {
+        const card = cards[i];
+        const lost =
+          outcome === 'created' &&
+          card != null &&
+          !written.has(`${card.idToken}\x00${card.tokenType}`);
+        return lost ? 'token_exists' : outcome;
+      }),
+    };
+  });
+  if (inserted.length > 0) {
+    noticesAfterReply(
+      inserted
+        .filter((token) => token.driverId != null)
+        .map(
+          (token) => () => notifyFleetCardMember(token.driverId, 'token.FleetCardAssigned', token),
+        ),
+    );
+    await publishTokenChanged(null);
+  }
+  return outcomes;
+}
+
+/** The active, not erased members among the drivers of the cards, read FOR SHARE (`assertFleetCardMember`). */
+async function lockFleetMembers(
+  fleetId: string,
+  cards: readonly CardValue[],
+  tx: TokenDb,
+): Promise<Set<string>> {
+  const ids = [...new Set(cards.map((card) => card.driverId).filter((id) => id != null))];
+  if (ids.length === 0) return new Set();
+  const rows = await tx
+    .select({ id: drivers.id })
+    .from(drivers)
+    .innerJoin(fleetDrivers, eq(fleetDrivers.driverId, drivers.id))
+    .where(
+      and(
+        eq(fleetDrivers.fleetId, fleetId),
+        inArray(drivers.id, ids),
+        eq(drivers.isActive, true),
+        isNull(drivers.erasedAt),
+      ),
+    )
+    .for('share');
+  return new Set(rows.map((row) => row.id));
+}
+
 /** The RFID card holds no prepaid balance to add money to. */
 export class TokenNotPrepaidError extends Error {
   constructor() {
     super('The RFID card has no prepaid balance');
     this.name = 'TokenNotPrepaidError';
+  }
+}
+
+/** The amount would raise the balance above MAX_PREPAID_CENTS. */
+export class PrepaidBalanceLimitError extends Error {
+  constructor() {
+    super('The prepaid balance would be above the largest balance');
+    this.name = 'PrepaidBalanceLimitError';
   }
 }
 
@@ -1510,14 +1849,18 @@ export class PrepaidRequestReusedError extends Error {
  * so a session debit at the same moment is never lost. `requestId` makes a
  * repeated request (a lost answer) add it once: it is stored with the audit
  * row, in the same transaction, and looked up on the locked token. It belongs
- * to its amount: with another one the request is refused. Null when
- * the token does not exist.
+ * to its amount: with another one the request is refused. A repeated request is
+ * answered before anything else is checked: its money is in, whatever became of
+ * the RFID card since (the balance is null when it is not prepaid any more).
+ * The balance never passes MAX_PREPAID_CENTS this way. A refund to the balance
+ * (`creditPrepaidRefund`) knows no such limit: that money is the driver's.
+ * Null when the token does not exist.
  */
 export async function addPrepaidMoney(
   id: string,
   input: { amountCents: number; requestId: string },
   actor: TokenActor,
-): Promise<{ prepaidBalanceCents: number } | null> {
+): Promise<{ prepaidBalanceCents: number | null } | null> {
   return db.transaction(async (tx) => {
     const [current] = await tx
       .select({ balance: driverTokens.prepaidBalanceCents, fleetId: driverTokens.fleetId })
@@ -1525,8 +1868,6 @@ export async function addPrepaidMoney(
       .where(eq(driverTokens.id, id))
       .for('update');
     if (current == null) return null;
-    // The RFID card of a fleet never holds a balance, whatever its row says.
-    if (current.balance == null || current.fleetId != null) throw new TokenNotPrepaidError();
     const [repeated] = await tx
       .select({ amountCents: sql<string | null>`${tokenAuditLog.after}->>'amountCents'` })
       .from(tokenAuditLog)
@@ -1541,6 +1882,11 @@ export async function addPrepaidMoney(
       if (Number(repeated.amountCents) !== input.amountCents) throw new PrepaidRequestReusedError();
       return { prepaidBalanceCents: current.balance };
     }
+    // The RFID card of a fleet never holds a balance, whatever its row says.
+    if (current.balance == null || current.fleetId != null) throw new TokenNotPrepaidError();
+    if (current.balance + input.amountCents > MAX_PREPAID_CENTS) {
+      throw new PrepaidBalanceLimitError();
+    }
     const [updated] = await tx
       .update(driverTokens)
       .set({
@@ -1550,8 +1896,7 @@ export async function addPrepaidMoney(
       .where(eq(driverTokens.id, id))
       .returning({ balance: driverTokens.prepaidBalanceCents });
     if (updated?.balance == null) return null;
-    await writeAudit(
-      { table: tokenAuditLog, idColumn: 'token_id' },
+    await insertAudits(tx, { table: tokenAuditLog, idColumn: 'token_id' }, [
       {
         entityId: id,
         entityIdSnapshot: id,
@@ -1562,9 +1907,7 @@ export async function addPrepaidMoney(
         facts: { requestId: input.requestId, amountCents: input.amountCents },
         notes: `Prepaid money added: ${centsToMajorInput(input.amountCents)} ${await getCompanyCurrency()}`,
       },
-      tx,
-      logger,
-    );
+    ]);
     return { prepaidBalanceCents: updated.balance };
   });
 }
@@ -1668,9 +2011,19 @@ export async function updateToken(
       if (
         data.fleetId !== undefined ||
         data.monthlyLimitCents !== undefined ||
-        data.monthlyEnergyLimitKwh !== undefined
+        data.monthlyEnergyLimitKwh !== undefined ||
+        options.addedAgainFor != null
       ) {
         await lockCardFleets(tx, id, data.fleetId ?? null);
+      }
+      // The membership before the card, in the order of `removeDriverFromFleet`: the other
+      // way round a member who leaves and an add at the same moment wait for each other.
+      if (options.addedAgainFor != null) {
+        await tx
+          .select({ id: fleetDrivers.id })
+          .from(fleetDrivers)
+          .where(eq(fleetDrivers.driverId, options.addedAgainFor))
+          .for('share');
       }
       const [current] = await tx
         .select({
@@ -1695,9 +2048,24 @@ export async function updateToken(
         .from(driverTokens)
         .where(eq(driverTokens.id, id))
         .for('update');
+      const addedAgainFor = options.addedAgainFor;
+      const outsideScope = current == null || (scope != null && current.fleetId !== scope.fleetId);
+      // Somebody moved or deleted the card since it was found: the number cannot be added now.
+      if (outsideScope && addedAgainFor != null) {
+        throw new DuplicateTokenError(current?.idToken ?? '', current?.tokenType ?? '');
+      }
       if (current == null) return null;
       // The fleet routes reach only the cards of their fleet.
-      if (scope != null && current.fleetId !== scope.fleetId) return null;
+      if (outsideScope) return null;
+      // Adding again turns on a card that is off, for the driver who holds it now.
+      if (addedAgainFor != null && (current.isActive || current.driverId !== addedAgainFor)) {
+        throw new DuplicateTokenError(
+          current.idToken,
+          current.tokenType,
+          scope == null ? undefined : fleetCardStatus(current),
+          !current.isActive && current.deactivatedBy === 'operator',
+        );
+      }
       // An unchanged number stays as it is stored, also one of before with spaces.
       const typeChanges = data.tokenType != null && data.tokenType !== current.tokenType;
       if (typeChanges || (data.idToken != null && data.idToken !== current.idToken)) {
@@ -1706,6 +2074,8 @@ export async function updateToken(
           data.tokenType ?? current.tokenType,
         );
         if (idToken === '') throw new ValidationError('A number is needed', { field: 'idToken' });
+        // Only a new value or type: a stored one stays usable and its other fields editable.
+        assertTypedTokenValue(data.tokenType ?? current.tokenType, idToken);
         data = { ...data, idToken };
       }
       if (fleetWriteRefused && (data.fleetId != null || current.fleetId != null)) {
@@ -1840,10 +2210,15 @@ export async function updateToken(
       // A card moved into a fleet or given to a member needs a fleet that bills
       // on account; taking a card back or moving it out of its fleet does not.
       const givenToMember = nextFleetId != null && nextDriverId != null && reassigned;
-      if (nextFleetId != null && (fleetChanged || givenToMember)) {
+      const addedAgain = addedAgainFor != null;
+      if (nextFleetId != null && (fleetChanged || givenToMember || addedAgain)) {
         await assertFleetCanHoldCards(nextFleetId, tx);
       }
-      if (nextFleetId != null && nextDriverId != null && (fleetChanged || reassigned)) {
+      if (
+        nextFleetId != null &&
+        nextDriverId != null &&
+        (fleetChanged || reassigned || addedAgain)
+      ) {
         await assertFleetCardMember(nextFleetId, nextDriverId, tx);
       }
       if (nextActive && nextDriverId != null && (reactivating || reassigned)) {
@@ -1855,7 +2230,7 @@ export async function updateToken(
         const nextTokenType = data.tokenType ?? current.tokenType;
         if (
           (nextIdToken !== current.idToken || nextTokenType !== current.tokenType) &&
-          (await tokenExists(nextIdToken, nextTokenType, id, tx))
+          (await tokenExists(nextIdToken, nextTokenType, id, tx, actor.type === 'driver'))
         ) {
           throw new DuplicateTokenError(nextIdToken, nextTokenType);
         }
@@ -1919,6 +2294,10 @@ export async function updateToken(
       } else if (scope?.revoke === true && !current.isActive && current.revokedAt == null) {
         setValues['revokedAt'] = new Date();
         setValues['deactivatedBy'] = deactivatedByOf(actor, byFleetUser);
+      } else if (data.isActive === false && isTakenOverByOperator(current, actor, byFleetUser)) {
+        // The operator turns it off too: the fleet cannot turn it on any more.
+        setValues['revokedAt'] = current.revokedAt ?? (scope == null ? new Date() : null);
+        setValues['deactivatedBy'] = 'operator';
       } else if (data.isActive === true && !current.isActive) {
         setValues['revokedAt'] = null;
         setValues['revokedReason'] = null;
@@ -2340,10 +2719,33 @@ export async function bulkSetActive(
     updates.deactivatedBy = deactivatedByOf(actor);
     if (options.revokedReason != null) updates.revokedReason = options.revokedReason;
   }
+  // Fleet cards the fleet had turned off are the operator's to turn on again from now
+  // on. Not on a driver deactivation, whose tokens come back with the driver.
+  const takenOver =
+    !isActive &&
+    !restricted &&
+    options.revokedReason == null &&
+    deactivatedByOf(actor) === 'operator'
+      ? await db
+          .update(driverTokens)
+          .set({
+            ...updates,
+            revokedAt: sql`COALESCE(${driverTokens.revokedAt}, now())`,
+          })
+          .where(
+            and(
+              inArray(driverTokens.id, ids),
+              eq(driverTokens.isActive, false),
+              isNotNull(driverTokens.fleetId),
+              sql`${driverTokens.deactivatedBy} IS DISTINCT FROM 'operator'`,
+            ),
+          )
+          .returning()
+      : [];
   // Only tokens not already in the target state: a token already inactive
   // keeps its original revokedAt and who deactivated it, and its driver gets
   // no notification for a change that did not happen.
-  const updated = await db
+  const switched = await db
     .update(driverTokens)
     .set(updates)
     .where(
@@ -2357,6 +2759,7 @@ export async function bulkSetActive(
       ),
     )
     .returning();
+  const updated = [...switched, ...takenOver];
   if (updated.length === 0) return { updated: 0 };
 
   // Single bulk audit insert instead of N sequential. For 500-token deactivate
@@ -2364,29 +2767,26 @@ export async function bulkSetActive(
   // tokens are already changed.
   const { actor: actorKind, actorUserId, actorDriverId, actorApiKeyId } = actorColumns(actor);
   const action: 'activated' | 'deactivated' = isActive ? 'activated' : 'deactivated';
+  const auditTable = { table: tokenAuditLog, idColumn: 'token_id' };
+  const auditRows = updated.map((t) => ({
+    entityId: t.id,
+    entityIdSnapshot: t.id,
+    action,
+    actor: actorKind,
+    actorUserId,
+    actorDriverId,
+    actorApiKeyId,
+    after: {
+      idToken: t.idToken,
+      tokenType: t.tokenType,
+      driverId: t.driverId,
+      isActive,
+    },
+  }));
   try {
-    await db.insert(tokenAuditLog).values(
-      updated.map((t) => ({
-        tokenId: t.id,
-        tokenIdSnapshot: t.id,
-        action,
-        actor: actorKind,
-        actorUserId,
-        actorDriverId,
-        actorApiKeyId,
-        viaAi: currentAuditViaAi() ?? null,
-        after: {
-          idToken: t.idToken,
-          tokenType: t.tokenType,
-          driverId: t.driverId,
-          isActive,
-        },
-        notes: null,
-      })),
-    );
-    announceAuditChange();
+    await insertAudits(db, auditTable, auditRows);
   } catch (err) {
-    logger.warn({ err, count: updated.length, action }, 'Bulk token audit insert failed');
+    reportLostAuditNotes(err, auditTable, auditRows, logger);
   }
 
   // One batched bump for every station holding any of the affected tokens.
@@ -2404,7 +2804,7 @@ export async function bulkSetActive(
     : 'token.Deactivated';
   const actorString = actorLabel(actor);
   await Promise.allSettled(
-    updated.map((token) =>
+    switched.map((token) =>
       notifyDriver(token.driverId, notifyEvent, {
         idToken: token.idToken,
         tokenType: token.tokenType,
@@ -2551,7 +2951,7 @@ export interface TokenImportRow {
   idToken: string;
   tokenType: string;
   driverEmail?: string | undefined;
-  isActive?: boolean | undefined;
+  isActive?: string | boolean | undefined;
   expiresAt?: string | undefined;
   label?: string | undefined;
 }
@@ -2573,13 +2973,35 @@ export async function importTokensCsv(
   rows: TokenImportRow[],
   actor: TokenActor = { type: 'system' },
   access: TokenImportAccess = { canBindDrivers: false },
-): Promise<{ imported: number; errors: string[] }> {
+): Promise<{ imported: number; errors: string[]; rowErrors: TokenImportRowError[] }> {
   // Format check + intra-batch dedup happens up front so we can present every
   // row's parse error in one response. Driver email resolution and the
   // duplicate-vs-existing check both live inside the transaction so a
   // concurrent driver delete or token insert cannot leak past us.
-  const errors: string[] = [];
-  const seenInBatch = new Set<string>();
+  const rowErrors: TokenImportRowError[] = [];
+  const refuse = (
+    row: number,
+    code: TokenImportRowCode,
+    details: TokenImportRowError['details'] = null,
+  ): void => {
+    rowErrors.push({ row, code, details });
+  };
+  const outcome = (imported: number) => {
+    const refused = inFileOrder(rowErrors);
+    return { imported, errors: refused.map(tokenImportRowText), rowErrors: refused };
+  };
+  // The row of each card of the file, to name it in the checks of the transaction.
+  const rowOf = new Map<string, number>();
+  const cardKey = (card: { idToken: string; tokenType: string }): string =>
+    `${card.idToken}\x00${card.tokenType}`;
+  const refuseCard = (
+    card: { idToken: string; tokenType: string },
+    code: TokenImportRowCode,
+    details: Record<string, string> = {},
+  ): void => {
+    const { idToken, tokenType } = card;
+    refuse(rowOf.get(cardKey(card)) ?? 0, code, { idToken, tokenType, ...details });
+  };
   type Parsed = {
     idToken: string;
     tokenType: string;
@@ -2589,11 +3011,15 @@ export async function importTokensCsv(
     label: string | null;
   };
   const parsed: Parsed[] = [];
+  // A day or a time without an offset counts in the company time zone.
+  const timeZone = rows.some((row) => (row.expiresAt ?? '').trim() !== '')
+    ? await getSystemTimezone()
+    : 'UTC';
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (row == null) continue;
-    const rowLabel = `Row ${String(i + 1)}`;
+    const line = i + 1;
     const tokenType = row.tokenType.trim();
     const idToken = storedTokenValue(row.idToken, tokenType);
     if (idToken === '' && tokenType === '' && (row.driverEmail ?? '').trim() === '') {
@@ -2601,65 +3027,75 @@ export async function importTokensCsv(
       continue;
     }
     if (idToken === '' || tokenType === '') {
-      errors.push(`${rowLabel}: missing idToken or tokenType`);
+      refuse(line, 'missing_id_or_type');
       continue;
     }
     if (idToken.length > MAX_ID_TOKEN_LENGTH) {
-      errors.push(`${rowLabel}: idToken is longer than ${String(MAX_ID_TOKEN_LENGTH)} characters`);
+      refuse(line, 'id_token_too_long', { max: MAX_ID_TOKEN_LENGTH });
       continue;
     }
     if (!isOcppIdTokenType(tokenType)) {
-      errors.push(`${rowLabel}: unknown tokenType ${tokenType}`);
+      refuse(line, 'unknown_token_type', { value: importedValue(tokenType) });
+      continue;
+    }
+    if (!isTypedTokenValue(tokenType, idToken)) {
+      refuse(line, 'invalid_vehicle_id', { value: importedValue(idToken), tokenType });
       continue;
     }
     const driverEmail = (row.driverEmail ?? '').trim();
     if (driverEmail !== '' && !access.canBindDrivers) {
-      errors.push(`${rowLabel}: linking a card to a driver needs the drivers:write permission`);
+      refuse(line, 'drivers_write_required');
+      continue;
+    }
+    if (driverEmail.length > EMAIL_ADDRESS_MAX) {
+      refuse(line, 'driver_email_too_long', { max: EMAIL_ADDRESS_MAX });
       continue;
     }
     if (driverEmail !== '' && !hasEmailShape(driverEmail)) {
-      errors.push(`${rowLabel}: invalid driverEmail`);
+      refuse(line, 'invalid_driver_email');
       continue;
     }
-    const key = `${idToken}\x00${tokenType}`;
-    if (seenInBatch.has(key)) {
-      errors.push(
-        `${rowLabel}: duplicate of an earlier row in this import (${idToken}, ${tokenType})`,
-      );
+    const isActive = parseImportStatus(row.isActive);
+    if (isActive == null) {
+      refuse(line, 'invalid_status', { value: importedValue(String(row.isActive)) });
+      continue;
+    }
+    const key = cardKey({ idToken, tokenType });
+    if (rowOf.has(key)) {
+      refuse(line, 'duplicate_row', { idToken, tokenType });
       continue;
     }
     let expiresAt: Date | null = null;
     if (row.expiresAt && row.expiresAt.trim() !== '') {
-      const d = new Date(row.expiresAt.trim());
-      if (Number.isNaN(d.getTime())) {
-        errors.push(`${rowLabel}: invalid expiresAt`);
+      expiresAt = parseImportExpiry(row.expiresAt, timeZone);
+      if (expiresAt == null) {
+        refuse(line, 'invalid_expiry', { value: importedValue(row.expiresAt) });
         continue;
       }
-      expiresAt = d;
     }
     const labelProblem = row.label == null ? null : tokenLabelProblem(row.label);
     if (labelProblem === 'too_long') {
-      errors.push(`${rowLabel}: label is longer than ${String(TOKEN_LABEL_MAX_LENGTH)} characters`);
+      refuse(line, 'label_too_long', { max: TOKEN_LABEL_MAX_LENGTH });
       continue;
     }
     if (labelProblem === 'control_characters') {
-      errors.push(`${rowLabel}: label contains control or invisible format characters`);
+      refuse(line, 'label_characters');
       continue;
     }
     const label = normalizeTokenLabel(row.label) ?? null;
-    seenInBatch.add(key);
+    rowOf.set(key, line);
     parsed.push({
       idToken,
       tokenType,
       driverEmail: driverEmail === '' ? null : driverEmail,
-      isActive: row.isActive !== false,
+      isActive,
       expiresAt,
       label,
     });
   }
 
   if (parsed.length === 0) {
-    return { imported: 0, errors };
+    return outcome(0);
   }
 
   const deactivatedBy = deactivatedByOf(actor);
@@ -2716,13 +3152,11 @@ export async function importTokensCsv(
       if (p.driverEmail != null) {
         const found = emailToDriverId.get(p.driverEmail.toLowerCase());
         if (found == null) {
-          errors.push(
-            `Row for ${p.idToken} (${p.tokenType}): driver not found for email ${p.driverEmail}`,
-          );
+          refuseCard(p, 'driver_not_found', { email: p.driverEmail });
           continue;
         }
         if (p.isActive && inactiveDriverIds.has(found)) {
-          errors.push(`Row for ${p.idToken} (${p.tokenType}): driver ${p.driverEmail} is inactive`);
+          refuseCard(p, 'driver_inactive', { email: p.driverEmail });
           continue;
         }
         driverId = found;
@@ -2742,85 +3176,25 @@ export async function importTokensCsv(
 
     if (prepared.length === 0) return [];
 
-    // Card ids collide in any letter case (`cardIdMatchKey`).
-    const existing = await tx
-      .select({ idToken: driverTokens.idToken, tokenType: driverTokens.tokenType })
-      .from(driverTokens)
-      .where(
-        inArray(sql`lower(${driverTokens.idToken})`, [
-          ...new Set(prepared.map((p) => p.idToken.toLowerCase())),
-        ]),
-      );
-    const matchKey = (idToken: string, tokenType: string): string =>
-      `${cardIdMatchKey(idToken, tokenType)}\x00${tokenType}`;
-    const existsKey = new Set(existing.map((e) => matchKey(e.idToken, e.tokenType)));
-    // The spellings each value has among cards that are not vehicle ids: another
-    // spelling collides in any type (`sameCardValue`).
-    const spellings = new Map<string, Set<string>>();
-    const addSpelling = (idToken: string, tokenType: string): void => {
-      if (isVehicleIdType(tokenType)) return;
-      const lower = idToken.toLowerCase();
-      const set = spellings.get(lower) ?? new Set<string>();
-      set.add(idToken);
-      spellings.set(lower, set);
-    };
-    for (const e of existing) addSpelling(e.idToken, e.tokenType);
-    const otherSpelling = (idToken: string, tokenType: string): boolean =>
-      !isVehicleIdType(tokenType) &&
-      [...(spellings.get(idToken.toLowerCase()) ?? [])].some((v) => v !== idToken);
-    // A card holding another driver's vehicle id (any spelling) is refused
-    // like a single create.
-    const candidatesOf = new Map(prepared.map((p) => [p, tokenVehicleIdCandidates(p.idToken)]));
-    const allCandidates = [...new Set([...candidatesOf.values()].flat())];
-    const vehicleIdOwners =
-      allCandidates.length === 0
-        ? []
-        : await tx
-            .select({ vin: vehicles.vin, evccid: vehicles.evccid, driverId: vehicles.driverId })
-            .from(vehicles)
-            .where(
-              or(inArray(vehicles.vin, allCandidates), inArray(vehicles.evccid, allCandidates)),
-            );
+    const values = await readTakenValues(tx, prepared);
     const toInsert: Prepared[] = [];
     for (const p of prepared) {
-      const key = matchKey(p.idToken, p.tokenType);
-      if (existsKey.has(key) || otherSpelling(p.idToken, p.tokenType)) {
-        errors.push(`Row for ${p.idToken} (${p.tokenType}): token already exists`);
-        continue;
-      }
-      const candidates = candidatesOf.get(p) ?? [];
-      const collides = vehicleIdOwners.some(
-        (v) =>
-          v.driverId !== p.driverId &&
-          ((v.vin != null && candidates.includes(v.vin)) ||
-            (v.evccid != null && candidates.includes(v.evccid))),
-      );
-      if (collides) {
-        errors.push(`Row for ${p.idToken} (${p.tokenType}): another driver's vehicle uses this id`);
+      const problem = values.problemOf(p);
+      if (problem != null) {
+        refuseCard(p, problem);
         continue;
       }
       // A later row of the same card in another letter case is a duplicate.
-      existsKey.add(key);
-      addSpelling(p.idToken, p.tokenType);
+      values.take(p);
       toInsert.push(p);
     }
     if (toInsert.length === 0) return [];
 
-    const insertedRows = await tx
-      .insert(driverTokens)
-      .values(toInsert)
-      .onConflictDoNothing()
-      .returning({
-        id: driverTokens.id,
-        idToken: driverTokens.idToken,
-        tokenType: driverTokens.tokenType,
-        driverId: driverTokens.driverId,
-        label: driverTokens.label,
-      });
+    const insertedRows = await insertTokens(tx, toInsert);
     const insertedKeys = new Set(insertedRows.map((t) => `${t.idToken}\x00${t.tokenType}`));
     for (const p of toInsert) {
       if (!insertedKeys.has(`${p.idToken}\x00${p.tokenType}`)) {
-        errors.push(`Row for ${p.idToken} (${p.tokenType}): token already exists`);
+        refuseCard(p, 'token_exists');
       }
     }
 
@@ -2829,27 +3203,25 @@ export async function importTokensCsv(
     // audit trail for the actual inserted tokens.
     if (insertedRows.length > 0) {
       const { actor: actorKind, actorUserId, actorDriverId, actorApiKeyId } = actorColumns(actor);
-      await tx.insert(tokenAuditLog).values(
+      await insertAudits(
+        tx,
+        { table: tokenAuditLog, idColumn: 'token_id' },
         insertedRows.map((t) => ({
-          tokenId: t.id,
-          tokenIdSnapshot: t.id,
+          entityId: t.id,
+          entityIdSnapshot: t.id,
           action: 'imported' as const,
           actor: actorKind,
           actorUserId,
           actorDriverId,
           actorApiKeyId,
-          viaAi: currentAuditViaAi() ?? null,
           after: {
             idToken: t.idToken,
             tokenType: t.tokenType,
             driverId: t.driverId,
             label: t.label,
           },
-          notes: null,
         })),
       );
-      // Inside the import transaction: the notice waits for the window end.
-      announceAuditChange();
     }
 
     return insertedRows;
@@ -2859,18 +3231,24 @@ export async function importTokensCsv(
   // make outbound HTTP/SMTP calls that we don't want to hold a DB transaction
   // open across. The audit trail above covers the case where the process
   // crashes here.
-  for (const token of inserted) {
-    await notifyDriver(token.driverId, 'token.Added', {
-      idToken: token.idToken,
-      tokenType: token.tokenType,
-      addedBy: actorLabel(actor),
-    });
-  }
+  // They go out after the answer: thousands of emails would hold it back until the proxy gives up.
+  noticesAfterReply(
+    inserted
+      .filter((token) => token.driverId != null)
+      .map(
+        (token) => () =>
+          notifyDriver(token.driverId, 'token.Added', {
+            idToken: token.idToken,
+            tokenType: token.tokenType,
+            addedBy: actorLabel(actor),
+          }),
+      ),
+  );
 
   if (inserted.length > 0) {
     await publishTokenChanged(null);
     await publishOcpiTokenPush({ tokenIds: inserted.map((t) => t.id) });
   }
 
-  return { imported: inserted.length, errors };
+  return outcome(inserted.length);
 }

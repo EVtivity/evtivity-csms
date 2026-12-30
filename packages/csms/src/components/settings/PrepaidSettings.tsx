@@ -8,7 +8,8 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
+import { getErrorMessage } from '@/lib/error-message';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { SavedMessage } from '@/components/saved-message';
 import {
@@ -18,7 +19,7 @@ import {
 } from '@evtivity/lib/currency';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
-import { useHasCompanyWidePermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasCompanyWidePermission } from '@/lib/auth';
 
 const THRESHOLD_KEY = 'prepaid.lowCreditThresholdCents';
 const DEFAULT_THRESHOLD_CENTS = 500;
@@ -37,6 +38,7 @@ interface Props {
  */
 export function PrepaidSettings({ settings, readOnly = false }: Props): React.JSX.Element {
   const { t, i18n } = useTranslation();
+  const hasAllSiteAccess = useHasAllSiteAccess();
   const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const { currency } = useCompanyCurrency();
@@ -52,7 +54,7 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
   );
   const [error, setError] = useState<string | null>(null);
   // A settings reload replaces the value only while it is unedited.
-  const [values, setValues, takeNextLoad] = useLoadedValues(loaded, () => {
+  const [values, setValues, takeNextLoad, base] = useLoadedValues(loaded, () => {
     setError(null);
   });
   const { threshold } = values;
@@ -60,8 +62,10 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
     setValues({ threshold: value });
   };
 
+  const saveSettings = useSettingsSave(base);
   const mutation = useMutation({
-    mutationFn: (value: number) => api.put(`/v1/settings/${THRESHOLD_KEY}`, { value }),
+    mutationFn: ({ next, previous }: { next: SettingEntries; previous: SettingEntries }) =>
+      saveSettings(next, previous),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -86,11 +90,17 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
     }
     setError(null);
     const sent = { threshold };
-    mutation.mutate(cents, {
-      onSuccess: () => {
-        takeNextLoad(sent);
+    mutation.mutate(
+      {
+        next: { [THRESHOLD_KEY]: cents },
+        previous: { [THRESHOLD_KEY]: parseMajorInputToCents(base.threshold) },
       },
-    });
+      {
+        onSuccess: () => {
+          takeNextLoad(sent);
+        },
+      },
+    );
   }
 
   return (
@@ -125,14 +135,20 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
 
           {readOnly ? (
             <p className="text-sm text-muted-foreground">
-              {t('settings.companyWideSettingsReadOnly')}
+              {hasAllSiteAccess
+                ? t('settings.systemSettingsReadOnly')
+                : t('settings.companyWideSettingsReadOnly')}
             </p>
           ) : (
             <SaveButton access={canWriteSystem} isPending={mutation.isPending} />
           )}
 
           {mutation.isSuccess && <SavedMessage>{t('settings.prepaidSettingsSaved')}</SavedMessage>}
-          {mutation.isError && <SaveError>{t('settings.prepaidSettingsSaveFailed')}</SaveError>}
+          {mutation.isError && (
+            <SaveError>
+              {t('settings.prepaidSettingsSaveFailed')} {getErrorMessage(mutation.error, t)}
+            </SaveError>
+          )}
         </form>
       </CardContent>
     </Card>

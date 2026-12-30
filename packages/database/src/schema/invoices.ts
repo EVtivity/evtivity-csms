@@ -9,6 +9,7 @@ import {
   serial,
   varchar,
   integer,
+  smallint,
   numeric,
   timestamp,
   index,
@@ -60,12 +61,16 @@ export const invoices = pgTable(
     billTo: jsonb('bill_to'),
     // Language of the fleet invoice PDF and email at issue (INVOICE_LANGUAGES).
     language: varchar('language', { length: 10 }),
-    // When the invoice email last went to the fleet billing contacts; the
-    // marker that sends it once per issue (a resend sets it again).
+    // When a mail server last accepted the invoice email; an issue is emailed
+    // on its own only while this is null.
     sentAt: timestamp('sent_at', { withTimezone: true }),
-    // When invoice.FleetOverdue went to the fleet billing contacts (an issued
-    // fleet invoice past its due date). The claim that sends it once (S9 run).
+    // Who emails the issue right now: taken before the send, given back when no
+    // email went out, void after 15 minutes (a process that stopped).
+    emailClaimedAt: timestamp('email_claimed_at', { withTimezone: true }),
+    // When a mail server accepted the overdue notice (sent once per invoice).
     overdueNoticeSentAt: timestamp('overdue_notice_sent_at', { withTimezone: true }),
+    // The last try of the overdue notice; the next one comes a day later.
+    overdueNoticeClaimedAt: timestamp('overdue_notice_claimed_at', { withTimezone: true }),
     // When fleet.ManagerInvoiceIssued went to the fleet's fleet users: the claim
     // that tells them of a new fleet invoice once.
     fleetManagersNotifiedAt: timestamp('fleet_managers_notified_at', { withTimezone: true }),
@@ -291,6 +296,8 @@ export const invoiceSnapshots = pgTable(
     einvoice: jsonb('einvoice'),
     // The company timezone its dates print in; null (before v0.1.57) prints them in UTC.
     timeZone: varchar('time_zone', { length: 64 }),
+    // The layout of its line table; null (before v0.1.57) is the first one.
+    tableLayout: smallint('table_layout'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

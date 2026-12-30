@@ -1,10 +1,25 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@evtivity/database', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/database')>()),
+  getOcppFleetHealth: () =>
+    Promise.resolve({
+      instances: [
+        { config: { servedHosts: ['ocpp-tls.chargers.example'] } },
+        { config: { servedHosts: ['ocpp-tls.chargers.example', 'ocpp.chargers.example'] } },
+        { config: null },
+      ],
+    }),
+}));
+
 import {
+  allServedHosts,
   controllerDnsNameProblem,
   controllerDnsSuffixProblem,
+  csmsServedHosts,
   memberUrlProblem,
 } from '../lib/local-controller-dns.js';
 
@@ -33,6 +48,9 @@ describe('controllerDnsNameProblem', () => {
       expect(controllerDnsNameProblem(host, SERVED)).toMatch(/host the CSMS serves/);
     }
     expect(controllerDnsNameProblem('CSMS.example.com', SERVED)).toMatch(/host the CSMS serves/);
+    expect(controllerDnsNameProblem('lc1.chargers.example', ['*.chargers.example'])).toMatch(
+      /host the CSMS serves/,
+    );
   });
 });
 
@@ -69,6 +87,22 @@ describe('servedHostsOf (CSMS review I2)', () => {
     expect(
       controllerDnsSuffixProblem('example.com', servedHostsOf(['https://csms.example.com./'])),
     ).not.toBeNull();
+  });
+});
+
+describe('allServedHosts', () => {
+  it('holds the names the running OCPP processes report beside the configured ones', async () => {
+    const hosts = await allServedHosts();
+    expect(hosts).toEqual(
+      expect.arrayContaining([
+        ...csmsServedHosts(),
+        'ocpp-tls.chargers.example',
+        'ocpp.chargers.example',
+      ]),
+    );
+    expect(new Set(hosts).size).toBe(hosts.length);
+    expect(controllerDnsNameProblem('ocpp-tls.chargers.example', hosts)).toMatch(/host the CSMS/);
+    expect(controllerDnsSuffixProblem('chargers.example', hosts)).toMatch(/host the CSMS/);
   });
 });
 

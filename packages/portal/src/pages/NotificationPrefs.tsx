@@ -10,7 +10,7 @@ export function NotificationPrefs(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('account.notificationPrefs')} />
+      <PageHeader title={t('account.notificationPrefs')} fallbackTo="/account" />
       <AccountNotificationPrefs />
     </div>
   );

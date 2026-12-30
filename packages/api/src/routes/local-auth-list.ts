@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   eq,
   and,
+  asc,
   count,
   notInArray,
   ilike,
@@ -565,6 +566,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
           .from(driverTokens)
           .leftJoin(drivers, eq(driverTokens.driverId, drivers.id))
           .where(where)
+          .orderBy(asc(driverTokens.idToken), asc(driverTokens.id))
           .limit(query.limit)
           .offset(offset),
         db
@@ -733,6 +735,16 @@ export function localAuthListRoutes(app: FastifyInstance): void {
           return;
         }
 
+        // The station answered with an error: a refusal, with its reason.
+        if (result.callError === true && result.error != null) {
+          await reply.status(502).send({
+            error: `Station rejected push: ${result.error}`,
+            code: 'PUSH_REJECTED',
+            details: { stationAnswer: result.error },
+          });
+          return;
+        }
+
         if (result.error != null) {
           const isTimeout = result.timedOut === true;
           await reply.status(isTimeout ? 504 : 502).send({
@@ -747,6 +759,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
           await reply.status(502).send({
             error: `Station rejected push: ${responseStatus ?? 'Unknown'}`,
             code: 'PUSH_REJECTED',
+            details: { stationAnswer: responseStatus ?? 'Unknown' },
           });
           return;
         }

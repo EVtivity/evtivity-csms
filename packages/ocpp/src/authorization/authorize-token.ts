@@ -57,6 +57,7 @@ import type { OcpiTokenOwnerResult } from '@evtivity/database';
 import {
   PAYMENT_SYSTEM_ACTOR,
   dispatchTooLittleLeftNotice,
+  sendReachedLimitNotices,
   startPaymentProblem,
   tooLittleLeft,
 } from '@evtivity/payments';
@@ -261,6 +262,23 @@ export function recordAuthorizeDecision(
       { sql: client, logger },
       decision.matchedTokenId,
       input.stationId,
+    );
+  }
+  const limitFleetId = decision.usageLimitFleetId ?? decision.startRefusal?.fleetId;
+  if (
+    limitFleetId != null &&
+    (decision.reason === USAGE_LIMIT_REASON || decision.reason === ACCOUNT_CREDIT_LIMIT_REASON)
+  ) {
+    // Also when the named limit has a little left: another one may be used up.
+
+    void sendReachedLimitNotices(
+      { sql: client, logger, templatesDirs: ALL_TEMPLATES_DIRS },
+      {
+        tokenId: decision.fleetCardFleetId != null ? decision.matchedTokenId : null,
+        fleetId: limitFleetId,
+        driverId: decision.matchedDriverId,
+        cardFleetId: decision.fleetCardFleetId ?? null,
+      },
     );
   }
   if (decision.startRefusal != null) {
@@ -1255,7 +1273,14 @@ async function checkUsageLimitsStep(
     }
     if (usage.reached == null) return decision;
     const status = usageLimitAuthorizeStatus(usage.reached.kind);
-    return { ...decision, status, outcome: status, reason: USAGE_LIMIT_REASON, echoGroupId: false };
+    return {
+      ...decision,
+      status,
+      outcome: status,
+      reason: USAGE_LIMIT_REASON,
+      echoGroupId: false,
+      ...(fleetId != null ? { usageLimitFleetId: fleetId } : {}),
+    };
   } catch (err) {
     logger.warn(
       { err, stationId: input.stationId, idToken: input.token.value },

@@ -6,6 +6,7 @@ import type postgres from 'postgres';
 import { and, eq } from 'drizzle-orm';
 import {
   AppError,
+  RefusedError,
   STATION_PASSWORD_HASH_OPTIONS,
   ValidationError,
   createLogger,
@@ -46,6 +47,7 @@ import {
   chargingStations,
   localControllers,
   pkiCsrRequests,
+  assertMayDeleteSimHolder,
   raiseStationSimHistoryFloor,
   firmwareUpdates,
   newFirmwareRequestId,
@@ -54,6 +56,17 @@ import {
   stationAuditLog,
   writeAudit,
 } from '@evtivity/database';
+import { revokeWithin } from '@evtivity/services/certificate-install';
+import { endFormerHost } from '@evtivity/services/controller-setup';
+import {
+  SECURITY_CHANGE_DEADLINE_MS,
+  replaceStationSecurity,
+} from '@evtivity/services/station-security-state';
+import {
+  LOCAL_CONTROLLER_SETUP_CODE_USED_EVENT,
+  notifyLocalControllerOperators,
+} from '@evtivity/services/local-controller-alerts';
+import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { forgetStoredLimits } from '@evtivity/services/local-controller-zone';
 import {
@@ -87,9 +100,9 @@ import {
 } from '@evtivity/lib/local-controller-update';
 import { config as apiConfig } from '../lib/config.js';
 import {
+  allServedHosts,
   controllerDnsNameProblem,
   controllerDnsSuffixProblem,
-  csmsServedHosts,
   memberUrlProblem,
 } from '../lib/local-controller-dns.js';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
@@ -120,6 +133,8 @@ interface Logger {
 export interface LocalControllerContext {
   actor: AuditActorInfo;
   log: Logger;
+  /** When the changes of the station itself must have ended (SecurityChangeContext). */
+  deadline?: number;
 }
 
 const send: SendCommand = (stationOcppId, action, payload) =>
@@ -131,6 +146,15 @@ function notFound(): AppError {
 
 function memberInvalid(message: string): AppError {
   return new AppError(message, 409, 'LOCAL_CONTROLLER_MEMBER_INVALID');
+}
+
+function memberTaken(message: string): AppError {
+  return new AppError(message, 409, 'LOCAL_CONTROLLER_MEMBER_TAKEN');
+}
+
+/** The controller's address for its stations is missing or not one a station may be sent to. */
+function memberAddressInvalid(message: string): AppError {
+  return new AppError(message, 409, 'LOCAL_CONTROLLER_ADDRESS_INVALID');
 }
 
 function delegationInvalid(message: string): AppError {
@@ -190,15 +214,16 @@ export async function loadLocalController(id: string): Promise<LocalControllerRo
   return { ...row, siteId: row.siteId };
 }
 
-function normalizeDnsName(dnsName: string): string {
+async function normalizeDnsName(dnsName: string): Promise<string> {
   const value = dnsName.trim().toLowerCase();
-  if (!LOCAL_CONTROLLER_DNS_NAME.test(value)) {
-    throw new ValidationError('dnsName must be a hostname such as lc01.site.example', {
+  const problem = LOCAL_CONTROLLER_DNS_NAME.test(value)
+    ? controllerDnsNameProblem(value, await allServedHosts())
+    : 'dnsName must be a hostname such as lc01.site.example';
+  if (problem != null) {
+    throw new RefusedError(problem, 400, 'LOCAL_CONTROLLER_DNS_NAME_INVALID', {
       field: 'dnsName',
     });
   }
-  const problem = controllerDnsNameProblem(value);
-  if (problem != null) throw new ValidationError(problem, { field: 'dnsName' });
   return value;
 }
 
@@ -244,7 +269,7 @@ export async function registerLocalController(
   input: RegisterInput,
   ctx: LocalControllerContext,
 ): Promise<string> {
-  const dnsName = normalizeDnsName(input.dnsName);
+  const dnsName = await normalizeDnsName(input.dnsName);
   let passwordHash: string | null = null;
   if (input.securityProfile === 2) {
     if (input.password == null) {
@@ -312,7 +337,7 @@ export async function updateLocalController(
 ): Promise<void> {
   const controller = await loadLocalController(id);
   if (input.dnsName == null) return;
-  const dnsName = normalizeDnsName(input.dnsName);
+  const dnsName = await normalizeDnsName(input.dnsName);
   if (dnsName === controller.dnsName) return;
   await assertDnsNameFree(dnsName, id);
   // A renamed controller's next certificate waits for one manual signature.
@@ -336,7 +361,7 @@ export async function updateLocalController(
 async function readCheckedLcOperatorCa(): Promise<LcOperatorCa | null> {
   const ca = await readLcOperatorCa(apiConfig.SETTINGS_ENCRYPTION_KEY);
   if (ca?.dnsSuffix == null) return ca;
-  const problem = controllerDnsSuffixProblem(ca.dnsSuffix);
+  const problem = controllerDnsSuffixProblem(ca.dnsSuffix, await allServedHosts());
   if (problem != null) {
     logger.error({ problem }, 'The stored Local Controller CA suffix is refused');
     return null;
@@ -344,17 +369,31 @@ async function readCheckedLcOperatorCa(): Promise<LcOperatorCa | null> {
   return ca;
 }
 
-/** Deletes a controller without members or a delegated panel. */
+/**
+ * Deletes a controller without members or a delegated panel. A confirmed SIM
+ * goes only with the right to SIMs (`canChangeSims`): checked on the locked
+ * attachment in the transaction of the delete, so a SIM attached or confirmed
+ * meanwhile counts (security case 1033).
+ */
 export async function deleteLocalController(
   id: string,
-  ctx: LocalControllerContext,
+  ctx: LocalControllerContext & { canChangeSims: boolean },
 ): Promise<void> {
   const controller = await loadLocalController(id);
-  await assertLocalControllerNotInUse(id);
-  // The delete cascades its SIM attachments away: raise the SIM history floor first.
-  await raiseStationSimHistoryFloor([id]);
-  // Cascades to its local_controllers row, certificates and logs.
-  await db.delete(chargingStations).where(eq(chargingStations.id, id));
+  await db.transaction(async (tx) => {
+    // Locked: no SIM is attached to it and no member joins until the delete is done.
+    await tx
+      .select({ id: chargingStations.id })
+      .from(chargingStations)
+      .where(eq(chargingStations.id, id))
+      .for('update');
+    await assertLocalControllerNotInUse(id, tx);
+    // The delete cascades its SIM attachments away: raise the SIM history floor first.
+    await raiseStationSimHistoryFloor([id], tx);
+    await assertMayDeleteSimHolder({ stationId: id }, ctx.canChangeSims, tx);
+    // Cascades to its local_controllers row, certificates and logs.
+    await tx.delete(chargingStations).where(eq(chargingStations.id, id));
+  });
   // Its next connection is refused; end the one it holds.
   await publishStationDisconnect(getPubSub(), controller.stationId, ctx.log);
   await audit(id, 'deleted', ctx, {
@@ -429,6 +468,8 @@ export async function addMember(
   ctx: LocalControllerContext,
   options: { ocppInterface?: Ocpp201NetworkInterface | undefined } = {},
 ): Promise<MemberJoinResult> {
+  // The commands to the controller count too: one request, one deadline.
+  const changeCtx = { ...ctx, deadline: Date.now() + SECURITY_CHANGE_DEADLINE_MS };
   const controller = await loadLocalController(localControllerId);
   const [station] = await db
     .select({
@@ -452,7 +493,14 @@ export async function addMember(
     // connected directly moves (Connect Through Local Controller once more).
     const report = await readControllerReport(controller, ctx);
     const memberList = await pushJoinMemberList(localControllerId, report, ctx);
-    const moved = await sendMemberEndpoint(controller, station, memberList, report, ctx, options);
+    const moved = await sendMemberEndpoint(
+      controller,
+      station,
+      memberList,
+      report,
+      changeCtx,
+      options,
+    );
     if (moved.endpoint === 'sent') {
       await audit(station.id, 'updated', ctx, {
         notes: `Controller URL of local controller ${controller.stationId} sent again (member list ${memberList})`,
@@ -461,7 +509,7 @@ export async function addMember(
     return { ...moved, memberList };
   }
   if (station.localControllerId != null) {
-    throw memberInvalid('The station is a member of another local controller');
+    throw memberTaken('The station is a member of another local controller');
   }
   if (station.siteId !== controller.siteId) {
     throw memberInvalid('The station is not at the site of the local controller');
@@ -474,12 +522,23 @@ export async function addMember(
     await lockSiteAndController(tx, controller.siteId, localControllerId);
     const delegated = await delegatedPanelOf(localControllerId, tx);
     if (delegated != null && !(await stationsUnderPanel(delegated, tx)).includes(station.id)) {
-      throw memberInvalid('The station is not under the panel delegated to this local controller');
+      throw new AppError(
+        'The station is not under the panel delegated to this local controller',
+        409,
+        'LOCAL_CONTROLLER_MEMBER_OUTSIDE_PANEL',
+      );
     }
     const [count] = await tx<{ n: number }[]>`
       SELECT count(*)::int AS n FROM charging_stations WHERE local_controller_id = ${localControllerId}
     `;
-    if ((count?.n ?? 0) >= MAX_LOCAL_CONTROLLER_MEMBERS) return false;
+    if ((count?.n ?? 0) >= MAX_LOCAL_CONTROLLER_MEMBERS) {
+      throw new RefusedError(
+        `The local controller already has ${String(MAX_LOCAL_CONTROLLER_MEMBERS)} members`,
+        409,
+        'LOCAL_CONTROLLER_FULL',
+        { details: { max: MAX_LOCAL_CONTROLLER_MEMBERS } },
+      );
+    }
     const updated = await tx`
       UPDATE charging_stations SET local_controller_id = ${localControllerId}, updated_at = now()
       WHERE id = ${station.id} AND local_controller_id IS NULL AND kind = 'station'
@@ -487,9 +546,7 @@ export async function addMember(
     return updated.count === 1;
   });
   if (!joined) {
-    throw memberInvalid(
-      `The station could not join: it joined another controller, or the controller has ${String(MAX_LOCAL_CONTROLLER_MEMBERS)} members`,
-    );
+    throw memberTaken('The station joined another local controller meanwhile');
   }
   let endpoint: 'sent' | 'manual';
   let lcUrl: string | null;
@@ -502,7 +559,7 @@ export async function addMember(
       station,
       memberList,
       report,
-      ctx,
+      changeCtx,
       options,
     ));
   } catch (err) {
@@ -579,10 +636,10 @@ async function sendMemberEndpoint(
       : new AppError('The local controller is offline', 409, 'LOCAL_CONTROLLER_OFFLINE');
   }
   if (lcUrl == null) {
-    throw memberInvalid('The local controller has not reported its station URL (OcppLcUrl)');
+    throw memberAddressInvalid('The local controller has not reported its station URL (OcppLcUrl)');
   }
   const urlProblem = memberUrlProblem(lcUrl, controller.dnsName, stored.lcTlsPort);
-  if (urlProblem != null) throw memberInvalid(urlProblem);
+  if (urlProblem != null) throw memberAddressInvalid(urlProblem);
   const endpoint = (await moveStationEndpoint(station.id, lcUrl, ctx, options)).status;
   return { endpoint, lcUrl };
 }
@@ -615,11 +672,12 @@ export interface MemberLeaveResult {
   memberList: MemberListDelivery;
   /**
    * The station password after the leave: rotated
-   * on a connected profile 1 or 2 station, change_required when the station
+   * on a connected profile 1 or 2 station, restart_required when it stored the
+   * new one and uses it after its next restart, change_required when the station
    * could not take a new one (offline, or it refused), not_applicable on
    * profile 3.
    */
-  password: 'rotated' | 'change_required' | 'not_applicable';
+  password: 'rotated' | 'restart_required' | 'change_required' | 'not_applicable';
 }
 
 /**
@@ -636,8 +694,9 @@ async function rotateLeavingMemberPassword(
 ): Promise<MemberLeaveResult['password']> {
   if (securityProfile !== 1 && securityProfile !== 2) return 'not_applicable';
   try {
-    await rotateStationPassword(stationDbId, ctx);
-    return 'rotated';
+    const { restartNeeded } = await rotateStationPassword(stationDbId, ctx);
+    // The controller relayed the old one, which counts until the station has restarted.
+    return restartNeeded ? 'restart_required' : 'rotated';
   } catch (err: unknown) {
     ctx.log.warn(
       { err, stationDbId },
@@ -660,6 +719,8 @@ export async function removeMember(
   ctx: LocalControllerContext,
   options: { ocppInterface?: Ocpp201NetworkInterface | undefined } = {},
 ): Promise<MemberLeaveResult> {
+  // The address and the password are two changes of one request.
+  const changeCtx = { ...ctx, deadline: Date.now() + SECURITY_CHANGE_DEADLINE_MS };
   const controller = await loadLocalController(localControllerId);
   const [station] = await db
     .select({
@@ -682,22 +743,26 @@ export async function removeMember(
     return delegated != null && (await stationsUnderPanel(delegated, sql)).includes(station.id);
   };
   const stillDelegated = (): AppError =>
-    delegationInvalid(
+    new AppError(
       'The station is under the panel delegated to this local controller; end the delegation first',
+      409,
+      'LOCAL_CONTROLLER_MEMBER_DELEGATED',
     );
   if (await underDelegation(client)) throw stillDelegated();
   // Events the controller stored for the station reach the CSMS only through
   // the controller: the station stays until they are delivered.
   const queuedCount = await queuedEventsOf(localControllerId, station.stationId);
   if (queuedCount > 0) {
-    throw memberInvalid(
+    throw new AppError(
       `The local controller still holds ${String(queuedCount)} transaction events of this station; remove it after they reach the CSMS`,
+      409,
+      'LOCAL_CONTROLLER_MEMBER_EVENTS',
     );
   }
   const csmsUrl = csmsStationTlsUrl();
   let endpoint: 'sent' | 'manual' = 'manual';
   if (station.isOnline && station.ocppProtocol !== 'ocpp1.6' && csmsUrl != null) {
-    endpoint = (await moveStationEndpoint(station.id, csmsUrl, ctx, options)).status;
+    endpoint = (await moveStationEndpoint(station.id, csmsUrl, changeCtx, options)).status;
   }
   // Rechecked under the site lock: a delegation made while the endpoint moved
   // keeps the station a member (it stays under the controller's limits).
@@ -719,7 +784,11 @@ export async function removeMember(
   // Rotated before the controller drops the station from its list, while the
   // station is still reachable; the controller never caches a relayed command,
   // only the credentials of a connection it opens (AUTH-L1).
-  const password = await rotateLeavingMemberPassword(station.id, station.securityProfile, ctx);
+  const password = await rotateLeavingMemberPassword(
+    station.id,
+    station.securityProfile,
+    changeCtx,
+  );
   const memberList = await pushMemberList(localControllerId, ctx);
   // Membership is checked when a connection opens: a controller of another vendor
   // gets no member list and would go on acting for the station on the open one.
@@ -935,7 +1004,7 @@ export async function signLcCertificate(
         csr.csr,
         controller.dnsName,
         new Date(),
-        csmsServedHosts(),
+        await allServedHosts(),
       );
     } catch (err: unknown) {
       throw new ValidationError(
@@ -1144,6 +1213,21 @@ export interface StationCertificateOrganizationChange {
   delivery: FunctionsDelivery | null;
 }
 
+/** Another person changed the organization after the caller loaded it. */
+export class OrganizationChangedError extends AppError {
+  constructor(
+    /** The stored organization now; empty for no check. */
+    readonly csoName: string,
+  ) {
+    super(
+      'Another person changed the organization meanwhile, so yours was not saved',
+      409,
+      'LOCAL_CONTROLLER_ORGANIZATION_CHANGED',
+    );
+    this.name = 'OrganizationChangedError';
+  }
+}
+
 /**
  * Sets the station certificate organization the controller checks a
  * security profile 3 member's client certificate against (OCPP A00.FR.404 in
@@ -1151,12 +1235,15 @@ export interface StationCertificateOrganizationChange {
  * controller gets it at its next boot, then sent with SetVariables while it is
  * online. Only an Accepted answer stores it as reported; a refusal (an older
  * build answers UnknownVariable) keeps the reported value, so the controller
- * page never claims a check the controller does not run.
+ * page never claims a check the controller does not run. With `base`, the
+ * organization the caller loaded, a value another person stored meanwhile is
+ * never overwritten: nothing is stored or sent (`OrganizationChangedError`).
  */
 export async function setStationCertificateOrganization(
   localControllerId: string,
   csoName: string,
   ctx: LocalControllerContext,
+  base?: string,
 ): Promise<StationCertificateOrganizationChange> {
   const value = normalizeStationCertificateOrganization(csoName);
   if (value == null) {
@@ -1164,14 +1251,23 @@ export async function setStationCertificateOrganization(
   }
   const controller = await loadLocalController(localControllerId);
   const stored = value === '' ? null : value;
-  const [before] = await db
-    .select({ configuredCsoName: localControllers.configuredCsoName })
-    .from(localControllers)
-    .where(eq(localControllers.stationId, localControllerId));
-  await db
-    .update(localControllers)
-    .set({ configuredCsoName: stored, updatedAt: new Date() })
-    .where(eq(localControllers.stationId, localControllerId));
+  const before = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ configuredCsoName: localControllers.configuredCsoName })
+      .from(localControllers)
+      .where(eq(localControllers.stationId, localControllerId))
+      .for('update');
+    const current = row?.configuredCsoName ?? '';
+    // The same value stored by two people overwrites nothing.
+    if (base != null && current !== base.trim() && current !== value) {
+      throw new OrganizationChangedError(current);
+    }
+    await tx
+      .update(localControllers)
+      .set({ configuredCsoName: stored, updatedAt: new Date() })
+      .where(eq(localControllers.stationId, localControllerId));
+    return row;
+  });
   const delivery = controller.isOnline
     ? await sendStationCertificateOrganization(
         send,
@@ -1215,12 +1311,12 @@ export async function retryHeldMessages(
 }
 
 /**
- * What a setup code is bound to: the password hash stored when it was made.
- * Every writer of the password and the security profile changes that hash, so
- * the code ends in the same statement, whichever route or process writes it.
+ * What a setup code is bound to: the password hash and the security profile
+ * stored when it was made. The code ends in the statement that changes either,
+ * whichever route or process writes it.
  */
-const PASSWORD_REF = `encode(sha256(convert_to(COALESCE(cs.basic_auth_password_hash, ''), 'UTF8')), 'hex')`;
-const OPEN_SETUP_CODE = `lc.setup_code_expires_at > now() AND cs.security_profile = 2
+const PASSWORD_REF = `encode(sha256(convert_to(COALESCE(cs.basic_auth_password_hash, '') || ':' || cs.security_profile, 'UTF8')), 'hex')`;
+const OPEN_SETUP_CODE = `lc.setup_code_expires_at > now() AND cs.security_profile IN (2, 3)
   AND lc.setup_code_password_ref = ${PASSWORD_REF}`;
 
 /** When the open setup code of a controller expires; null without one that still works. */
@@ -1246,15 +1342,18 @@ async function csmsRootCa(): Promise<string> {
   return typeof row?.value === 'string' ? row.value.trim() : '';
 }
 
-/** What setup codes need: profile 2, the public OCPP address and the CSMS root CA. */
+/**
+ * What setup codes need: profile 2, or 3 (a replaced host, which begins with a password again), the public OCPP
+ * address and the CSMS root CA.
+ */
 export async function setupCodeProblem(securityProfile: number): Promise<SetupCodeProblem | null> {
-  if (securityProfile !== 2) return 'securityProfile';
+  if (securityProfile !== 2 && securityProfile !== 3) return 'securityProfile';
   if (csmsStationTlsUrl() == null) return 'stationUrl';
   return (await csmsRootCa()) === '' ? 'rootCa' : null;
 }
 
 const SETUP_CODE_PROBLEMS: Record<SetupCodeProblem, string> = {
-  securityProfile: 'Setup codes need a controller with security profile 2',
+  securityProfile: 'Setup codes need a controller with security profile 2 or 3',
   stationUrl: 'Set OCPP_STATION_TLS_URL, the public OCPP address of the CSMS',
   rootCa: 'Set the CSMS Root CA under Settings > Integrations & Features > Station',
 };
@@ -1323,7 +1422,9 @@ export interface SetupBundle {
  * a code up (safety spec I7). The code goes and the new password comes in one
  * transaction, so two requests with one code cannot both get an answer, and a
  * failure leaves the code usable. Unknown, used, revoked and expired codes look
- * the same. The password it had before stops working.
+ * the same. The password and the certificates it had before stop working: another
+ * host may stand there now. The new one starts on profile 2, and the worker installs
+ * its certificate (services controller-setup.ts).
  */
 export async function redeemSetupCode(
   typed: string,
@@ -1348,27 +1449,43 @@ export async function redeemSetupCode(
   const passwordHash = await hash(password, { ...STATION_PASSWORD_HASH_OPTIONS });
 
   const used = await client.begin(async (tx) => {
+    // First, in the order of an installation step (its run, then the station), so that neither waits
+    // for the other. A code that is no good any more takes this back with the rest.
+    const revocation = await revokeWithin(tx, known.id);
     const [row] = await tx<
-      { id: string; station_id: string; dns_name: string; lc_tls_port: number | null }[]
+      {
+        id: string;
+        station_id: string;
+        dns_name: string;
+        lc_tls_port: number | null;
+        security_profile: number;
+      }[]
     >`
       UPDATE local_controllers lc
       SET setup_code_hash = NULL, setup_code_expires_at = NULL, setup_code_password_ref = NULL,
-          updated_at = now()
+          setup_redeemed_at = now(), updated_at = now()
       FROM charging_stations cs
-      WHERE cs.id = lc.station_id AND cs.kind = 'local_controller' AND cs.security_profile = 2
+      WHERE cs.id = lc.station_id AND cs.kind = 'local_controller'
         AND lc.setup_code_hash = ${codeHash} AND ${tx.unsafe(OPEN_SETUP_CODE)}
-      RETURNING cs.id, cs.station_id, lc.dns_name, lc.lc_tls_port
+      RETURNING cs.id, cs.station_id, lc.dns_name, lc.lc_tls_port, cs.security_profile
     `;
     if (row == null) throw invalid();
-    await tx`
-      UPDATE charging_stations SET basic_auth_password_hash = ${passwordHash}, updated_at = now()
-      WHERE id = ${row.id}
-    `;
-    return row;
+    // A change that runs, and every password it sent, ends with the former host.
+    await replaceStationSecurity(tx, row.id, { passwordHash, securityProfile: 2 });
+    return { ...row, revocation };
   });
   await publishStationAuthInvalidation(getPubSub(), used.id, log);
-  // A controller still connected with the old password is another host: end it.
-  await publishStationDisconnect(getPubSub(), used.station_id, log);
+  await endFormerHost(client, getPubSub(), used.id, used.revocation, logger);
+  // Its former host signed in with a certificate: whoever used the code runs the site now.
+  if (used.security_profile === 3) {
+    void notifyLocalControllerOperators(
+      LOCAL_CONTROLLER_SETUP_CODE_USED_EVENT,
+      used.id,
+      { fromAddress: from, controllerUrl: `${apiConfig.CSMS_URL}/local-controllers/${used.id}` },
+      logger,
+      ALL_TEMPLATES_DIRS,
+    );
+  }
   await audit(
     used.id,
     'updated',
@@ -1382,7 +1499,9 @@ export async function redeemSetupCode(
       },
       log,
     },
-    { notes: `Setup code used from ${from}: the controller got its settings and a new password` },
+    {
+      notes: `Setup code used from ${from}: the controller got its settings and a new password, and its certificates ended`,
+    },
   );
   return {
     identity: used.station_id,
@@ -1432,10 +1551,11 @@ async function updateLocation(
     );
   }
   if (!isControllerReleasePlatform(installed.platform)) {
-    throw new AppError(
+    throw new RefusedError(
       `The controller releases have no package for ${installed.platform ?? 'its platform'}`,
       409,
-      'LOCAL_CONTROLLER_VERSION_UNSUPPORTED',
+      'LOCAL_CONTROLLER_PACKAGE_MISSING',
+      { details: { platform: installed.platform ?? '-' } },
     );
   }
   return buildNativeReleaseLocation({

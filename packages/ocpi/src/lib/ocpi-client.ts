@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createLogger, readCappedBody, safeFetch, tryParseJson } from '@evtivity/lib';
+import { webAddressHost } from '@evtivity/lib/recipient-address';
 import type { SafeFetchInit, SafeFetchResponse } from '@evtivity/lib';
 import { buildRoutingHeaders } from './ocpi-headers.js';
 import { OcpiStatusCode } from './ocpi-response.js';
@@ -63,7 +64,7 @@ async function readBodyCapped(res: SafeFetchResponse, url: string): Promise<stri
     return (await readCappedBody(res, MAX_OCPI_RESPONSE_BYTES)).toString('utf8');
   } catch (err) {
     throw new Error(
-      `OCPI response from ${url} unreadable: ${err instanceof Error ? err.message : String(err)}`,
+      `OCPI response from ${webAddressHost(url)} unreadable: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
     );
   }
@@ -86,7 +87,10 @@ async function requestOcpi(
     controller.abort();
   }, REQUEST_TIMEOUT_MS);
   try {
-    const origin = new URL(url).origin;
+    // `new URL` would throw an error that holds the whole address.
+    const first = URL.parse(url);
+    if (first == null) throw new Error('The OCPI target is not a web address');
+    const origin = first.origin;
     let target = url;
     for (let hop = 0; hop <= MAX_OUTBOUND_REDIRECTS; hop++) {
       const headers =
@@ -109,9 +113,11 @@ async function requestOcpi(
         };
       }
       await res.body?.cancel();
-      target = new URL(location, target).toString();
+      const next = URL.parse(location, target);
+      if (next == null) throw new Error('OCPI redirect to a text that is not a web address');
+      target = next.toString();
     }
-    throw new Error(`Too many redirects for OCPI target: ${url}`);
+    throw new Error(`Too many redirects for OCPI target: ${webAddressHost(url)}`);
   } finally {
     clearTimeout(timer);
   }
@@ -173,7 +179,7 @@ export class OcpiClient {
   }
 
   async get<T>(url: string, correlationId?: string): Promise<OcpiResponseEnvelope<T>> {
-    logger.debug({ url }, 'OCPI GET');
+    logger.debug({ host: webAddressHost(url) }, 'OCPI GET');
     const response = await requestOcpi(
       url,
       {
@@ -190,7 +196,7 @@ export class OcpiClient {
     body: unknown,
     correlationId?: string,
   ): Promise<OcpiResponseEnvelope<T>> {
-    logger.debug({ url }, 'OCPI POST');
+    logger.debug({ host: webAddressHost(url) }, 'OCPI POST');
     const response = await requestOcpi(
       url,
       {
@@ -208,7 +214,7 @@ export class OcpiClient {
     body: unknown,
     correlationId?: string,
   ): Promise<OcpiResponseEnvelope<T>> {
-    logger.debug({ url }, 'OCPI PUT');
+    logger.debug({ host: webAddressHost(url) }, 'OCPI PUT');
     const response = await requestOcpi(
       url,
       {
@@ -226,7 +232,7 @@ export class OcpiClient {
     body: unknown,
     correlationId?: string,
   ): Promise<OcpiResponseEnvelope<T>> {
-    logger.debug({ url }, 'OCPI PATCH');
+    logger.debug({ host: webAddressHost(url) }, 'OCPI PATCH');
     const response = await requestOcpi(
       url,
       {
@@ -240,7 +246,7 @@ export class OcpiClient {
   }
 
   async delete<T>(url: string, correlationId?: string): Promise<OcpiResponseEnvelope<T>> {
-    logger.debug({ url }, 'OCPI DELETE');
+    logger.debug({ host: webAddressHost(url) }, 'OCPI DELETE');
     const response = await requestOcpi(
       url,
       {
@@ -268,7 +274,7 @@ export class OcpiClient {
         'Failed to parse OCPI response',
       );
       throw new OcpiHttpError(
-        `Failed to parse OCPI response from ${url}: ${String(response.status)}`,
+        `Failed to parse OCPI response from ${webAddressHost(url)}: ${String(response.status)}`,
         response.status,
       );
     }
@@ -281,7 +287,7 @@ export class OcpiClient {
       // without an OCPI error code is an error of the HTTP status.
       if (typeof parsed.status_code !== 'number' || parsed.status_code === OcpiStatusCode.SUCCESS) {
         throw new OcpiHttpError(
-          `OCPI request to ${url} failed with HTTP ${String(response.status)}`,
+          `OCPI request to ${webAddressHost(url)} failed with HTTP ${String(response.status)}`,
           response.status,
         );
       }

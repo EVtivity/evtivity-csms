@@ -5,9 +5,10 @@ import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useNavigate } from 'react-router';
-import { Badge } from '@/components/ui/badge';
+import { CampaignStatusBadge } from '@/components/firmware-campaign/CampaignStatusBadge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
@@ -31,22 +32,14 @@ interface Campaign {
   createdAt: string;
 }
 
-const STATUS_VARIANT: Record<
-  string,
-  'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning'
-> = {
-  draft: 'outline',
-  active: 'warning',
-  completed: 'success',
-  cancelled: 'secondary',
-};
-
 export function FirmwareCampaigns({ embedded }: { embedded?: boolean } = {}): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const listSort = useListSort(FIRMWARE_CAMPAIGN_SORT_KEYS);
+  const listSort = useListSort(FIRMWARE_CAMPAIGN_SORT_KEYS, {
+    status: textsAt(t, 'firmwareCampaigns.statuses'),
+  });
   // A new sort starts again at page 1.
   const sort = {
     ...listSort,
@@ -142,11 +135,7 @@ export function FirmwareCampaigns({ embedded }: { embedded?: boolean } = {}): Re
                           {campaign.version ?? t('common.na')}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={STATUS_VARIANT[campaign.status] ?? 'outline'}>
-                            {t(`firmwareCampaigns.statuses.${campaign.status}`, {
-                              defaultValue: campaign.status,
-                            })}
-                          </Badge>
+                          <CampaignStatusBadge status={campaign.status} />
                         </TableCell>
                         <TableCell className="text-xs">
                           {formatDateTime(campaign.createdAt, timezone)}

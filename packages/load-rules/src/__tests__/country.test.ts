@@ -33,7 +33,7 @@ describe('toIso3166Alpha3', () => {
     ['Netherlands', 'NLD'],
     ['Côte d’Ivoire', 'CIV'],
     ['South Korea', 'KOR'],
-  ])('%j -> %s', (input, expected) => {
+  ])('the country %j is %s', (input, expected) => {
     expect(toIso3166Alpha3(input)).toBe(expected);
   });
 
@@ -65,7 +65,7 @@ describe('toIso3166Alpha2', () => {
     ['EL', 'GR'],
     ['XI', 'GB'],
     ['el', 'GR'],
-  ])('%j -> %s', (input, expected) => {
+  ])('the country %j is %s', (input, expected) => {
     expect(toIso3166Alpha2(input)).toBe(expected);
   });
 

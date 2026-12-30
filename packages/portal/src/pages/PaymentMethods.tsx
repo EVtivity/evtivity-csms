@@ -89,7 +89,7 @@ export function PaymentMethods(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('payments.title')} />
+      <PageHeader title={t('payments.title')} fallbackTo="/account" />
 
       {billing?.mode === 'account' && billing.fleetName != null && (
         <InfoNote>

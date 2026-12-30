@@ -25,7 +25,7 @@ import { SaveButton } from '@/components/save-button';
 import { LoadingLogo } from '@/components/loading-logo';
 import { simErrorMessage } from '@/components/sim/sim-connectivity';
 import { api } from '@/lib/api';
-import { useHasAllSiteAccess, useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
+import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
 import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
@@ -34,7 +34,7 @@ import { StoredSecretInput } from './StoredSecretInput';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
-import { ErrorState } from '@/components/ui/content-state';
+import { SettingsLoadError } from './LoadedSettings';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
@@ -762,36 +762,25 @@ function StationSignalCard({
 /** Settings > Integrations & Features > SIM Providers: one card per provider, the session history and the station signal. */
 export function SimProvidersSettings(): React.JSX.Element {
   const { t } = useTranslation();
-  const allSites = useHasAllSiteAccess();
   const canReadSims = useHasPermission('sims:read');
   const canWrite = useHasCompanyWidePermission('settings.integrations:write');
   const {
     data,
     isLoading,
     isLoadingError: isError,
+    error,
     refetch,
   } = useQuery({
     queryKey: SIM_PROVIDER_SETTINGS_KEY,
     queryFn: () => api.get<SimProviderSettingsResponse>('/v1/settings/sim-providers'),
-    enabled: allSites,
     staleTime: 30_000,
   });
 
-  if (!allSites) {
-    return (
-      <Card>
-        <CardContent className="pt-6">
-          <p className="text-center text-sm text-muted-foreground">
-            {t('settings.sim.allSitesOnly')}
-          </p>
-        </CardContent>
-      </Card>
-    );
-  }
   if (isLoading) return <LoadingLogo size="inline" />;
   if (isError || data == null) {
     return (
-      <ErrorState
+      <SettingsLoadError
+        error={error}
         onRetry={() => {
           void refetch();
         }}

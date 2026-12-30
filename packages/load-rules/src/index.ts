@@ -170,7 +170,11 @@ export {
   evseDefaultsCountAfterSendKw,
   defaultWithRecord,
 } from './load-limit-evse-records.js';
-export { entriesAfterFailures, entriesAfterConfigSave } from './load-limit-failures.js';
+export {
+  entriesAfterFailures,
+  entriesAfterNothingSent,
+  entriesAfterConfigSave,
+} from './load-limit-failures.js';
 export {
   stationLimitRecord,
   stationCredit,

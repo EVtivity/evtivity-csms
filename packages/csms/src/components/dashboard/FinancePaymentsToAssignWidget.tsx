@@ -8,7 +8,7 @@ import {
   type PaymentsToAssignData,
 } from '@/components/dashboard/FinancePaymentsToAssignCard';
 import { api } from '@/lib/api';
-import { FINANCE_OPEN_LINKS } from '@/lib/finance-dashboard';
+import { financeOpenLinks } from '@/lib/finance-dashboard';
 import { FINANCE_TABLE_ROWS } from '@/components/dashboard/finance-panels';
 
 export const PAYMENTS_TO_ASSIGN_URL = `/v1/finance/payments-to-assign?page=1&limit=${String(FINANCE_TABLE_ROWS)}`;
@@ -23,7 +23,7 @@ export function FinancePaymentsToAssignWidget(): React.JSX.Element {
     <FinancePaymentsToAssignCard
       data={toAssign.data}
       state={queryState(toAssign)}
-      viewAllTo={FINANCE_OPEN_LINKS.paymentsToAssign}
+      viewAllTo={financeOpenLinks(toAssign.data?.currency).paymentsToAssign}
     />
   );
 }

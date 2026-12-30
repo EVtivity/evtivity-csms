@@ -82,6 +82,7 @@ vi.mock('@/components/EntityHistoryTab', () => ({
 
 import { SimDetail } from '@/pages/SimDetail';
 import { permissionCatalog } from '@evtivity/lib/permissions';
+import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
 // Every list permission, so the shared pickers render (they check the source list).
@@ -272,14 +273,13 @@ describe('SimDetail page states', () => {
   });
 
   it('says the SIM was not found on a 404', async () => {
-    const { ApiError } = await import('@/lib/api');
     apiMock.get.mockImplementation((url: string) =>
       url === '/v1/sims/sim_1'
         ? Promise.reject(new ApiError(404, { error: 'SIM not found', code: 'SIM_NOT_FOUND' }))
         : routeGet(url),
     );
     renderPage();
-    expect(await screen.findByText('sims.detail.notFound')).toBeDefined();
+    expect(await screen.findByText('SIM not found')).toBeDefined();
   });
 });
 
@@ -410,6 +410,33 @@ describe('SimDetail Details tab', () => {
     });
   });
 
+  it('names the provider that takes no network reset', async () => {
+    apiMock.post.mockRejectedValue(
+      new ApiError(409, { error: 'unsupported', code: 'SIM_ACTION_UNSUPPORTED' }),
+    );
+    renderPage(PROVIDER_TAB);
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    fireEvent.click(screen.getByRole('button', { name: 'stations.sim.resetNetwork' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'stations.sim.resetNetwork' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        variant: 'destructive',
+        title: 'stations.sim.resetUnsupported:{"provider":"Hologram"}',
+      });
+    });
+  });
+
+  it.each([
+    [['sims:read', 'sims:write'], true],
+    [['sims:read'], false],
+  ])('speaks of Deactivate only to a person who has it (%j)', async (permissions, shown) => {
+    authState.permissions = permissions;
+    renderPage();
+    const hint = await screen.findByText(/sims\.detail\.csmsStatusHint/);
+    expect(hint.textContent.includes('sims.detail.csmsStatusSetHere')).toBe(shown);
+  });
+
   it('deactivates the SIM after the confirmation', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
@@ -464,6 +491,56 @@ describe('SimDetail Details tab', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location').textContent).toBe('/sims');
     });
+  });
+
+  it.each([
+    ['sims.detail.actions.deactivate', 'sims.detail.deactivate', 404, 'SIM_NOT_FOUND'],
+    ['common.delete', 'sims.detail.delete', 409, 'SIM_ATTACHED'],
+  ])(
+    '%s refused because the SIM changed: says why, closes the window and shows the SIM of now',
+    async (button, confirm, status, code) => {
+      detail = simDetail({ attachment: null });
+      renderPage();
+      await screen.findByRole('heading', { name: 'Depot spare' });
+      const refusal = new ApiError(status, { error: `refused ${code}`, code });
+      // Only the request of this case: a refusal left over would answer the next test.
+      (code === 'SIM_NOT_FOUND' ? apiMock.post : apiMock.delete).mockRejectedValueOnce(refusal);
+      // What another person did meanwhile.
+      if (code === 'SIM_NOT_FOUND') {
+        apiMock.get.mockImplementation((url: string) =>
+          url === '/v1/sims/sim_1' ? Promise.reject(refusal) : routeGet(url),
+        );
+      } else detail = simDetail();
+      fireEvent.click(screen.getByRole('button', { name: button }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: confirm }));
+      await waitFor(() => {
+        expect(toastMock).toHaveBeenCalledWith({
+          variant: 'destructive',
+          title: `refused ${code}`,
+        });
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+      if (code === 'SIM_NOT_FOUND') {
+        expect(await screen.findByText('refused SIM_NOT_FOUND')).toBeDefined();
+      } else {
+        expect(await screen.findByTestId('sim-delete-disabled')).toBeDefined();
+      }
+    },
+  );
+
+  it('keeps the window open after a failure that says nothing about the SIM', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    apiMock.post.mockRejectedValueOnce(new ApiError(500, { error: 'x', code: 'INTERNAL_ERROR' }));
+    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.actions.deactivate' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sims.detail.deactivate' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalled();
+    });
+    expect(screen.queryByRole('dialog')).not.toBeNull();
   });
 
   it('hides every write without sims:write', async () => {
@@ -572,6 +649,18 @@ describe('SimDetail Edit dialog', () => {
     });
     const save = within(dialog).getByRole('button', { name: 'common.save' });
     expect((save as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('counts the notes as it saves them, without the spaces around them', async () => {
+    const dialog = await openEdit();
+    const notes = 'n'.repeat(2000);
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.notes'), {
+      target: { value: `  ${notes}  ` },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/sims/sim_1', { notes });
+    });
   });
 
   it('drops unsaved changes on Cancel and loads the SIM again on the next open', async () => {
@@ -694,6 +783,39 @@ describe('SimDetail Attachments tab', () => {
         stationId: 'sta_9',
       });
     });
+  });
+
+  it.each([
+    ['STATION_HAS_SIM', true],
+    ['SIM_ATTACHED_ELSEWHERE', false],
+    ['SIM_INACTIVE', false],
+  ])('after the refusal %s of an attach the window stays open: %s', async (code, stays) => {
+    detail = simDetail({ attachment: null });
+    renderPage('/sims/sim_1?tab=attachments');
+    fireEvent.click(await screen.findByRole('button', { name: 'sims.detail.attachments.attach' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.attachments.station'), {
+      target: { value: 'CS' },
+    });
+    fireEvent.click(await within(dialog).findByText('CS-009'));
+    apiMock.post.mockRejectedValueOnce(new ApiError(409, { error: `refused ${code}`, code }));
+    if (!stays) detail = simDetail();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sims.detail.attachments.attach' }));
+    if (stays) {
+      // The person can choose another station.
+      expect(await within(dialog).findByText(`refused ${code}`)).toBeDefined();
+      expect(toastMock).not.toHaveBeenCalled();
+      return;
+    }
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({ variant: 'destructive', title: `refused ${code}` });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    // The page shows where the SIM is now.
+    expect(await screen.findByTestId('sim-current-attachment')).toBeDefined();
+    expect(await screen.findByText('Depot', { selector: 'span' })).toBeDefined();
   });
 
   it('hides Attach and Confirm without stations:write, keeping Detach', async () => {

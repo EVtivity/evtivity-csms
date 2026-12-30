@@ -73,6 +73,24 @@ describe('Station settings: Enable Local Controllers', () => {
     });
   });
 
+  it('installs certificates on new controllers unless it is turned off, and only while they are on', async () => {
+    const name = 'settings.localController.installCertificates';
+    setup({ 'localController.enabled': false });
+    expect(screen.queryByRole('switch', { name })).toBeNull();
+    cleanup();
+    setup({ 'localController.enabled': true });
+    expect(screen.getByRole('switch', { name }).getAttribute('aria-checked')).toBe('true');
+    cleanup();
+    setup({ 'localController.enabled': true, 'localController.installCertificates': false });
+    fireEvent.click(screen.getByRole('switch', { name }));
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/localController.installCertificates', {
+        value: true,
+      });
+    });
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+  });
+
   it('asks before turning it off, naming what stops, then saves false', async () => {
     setup({ 'localController.enabled': true });
     fireEvent.click(toggle());

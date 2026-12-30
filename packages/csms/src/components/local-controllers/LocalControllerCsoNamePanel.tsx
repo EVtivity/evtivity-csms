@@ -18,10 +18,17 @@ import { InfoNote } from '@/components/ui/info-note';
 import { SaveError } from '@/components/ui/field-error';
 import { EditButton } from '@/components/edit-button';
 import { useToast } from '@/components/ui/toast';
-import { api } from '@/lib/api';
+import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { LOCAL_CONTROLLERS_KEY, type LocalControllerDetail } from './local-controller-types';
 
 type CsoNameDelivery = 'accepted' | 'rejected' | 'unreachable';
+
+/** The stored organization a refused save names; empty for no check. */
+function organizationNow(error: unknown): string {
+  const body = error instanceof ApiError ? error.body : null;
+  const { details } = (body ?? {}) as { details?: { csoName?: unknown } };
+  return typeof details?.csoName === 'string' ? details.csoName : '';
+}
 
 /**
  * The station certificate organization the CSMS sets on the controller and
@@ -38,6 +45,8 @@ export function LocalControllerCsoNamePanel({
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
+  // The organization the person has seen: the server refuses to replace another one.
+  const [base, setBase] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const configured = stationCertificateOrganizationOf(controller.configuredCsoName);
   const reported = controller.csoName;
@@ -50,7 +59,7 @@ export function LocalControllerCsoNamePanel({
     mutationFn: (csoName: string) =>
       api.put<{ csoName: string | null; delivery: CsoNameDelivery | null }>(
         `/v1/local-controllers/${controller.id}/station-certificate-organization`,
-        { csoName },
+        { csoName, base: { csoName: base } },
       ),
     onSuccess: (result) => {
       setEditing(false);
@@ -61,12 +70,18 @@ export function LocalControllerCsoNamePanel({
           result.delivery == null || result.delivery === 'accepted' ? 'success' : 'destructive',
       });
     },
+    onError: (error) => {
+      if (getApiErrorCode(error) !== 'LOCAL_CONTROLLER_ORGANIZATION_CHANGED') return;
+      // The page shows the value of the other person, and the next save replaces that one.
+      setBase(organizationNow(error));
+      void queryClient.invalidateQueries({ queryKey: LOCAL_CONTROLLERS_KEY });
+    },
   });
 
   return (
     <TabPanel
       title={t('localControllers.csoName.title')}
-      description={t('localControllers.csoName.description')}
+      description={`${t('localControllers.csoName.description')} ${t('localControllers.csoName.signedByCsms')}`}
       actions={
         <EditButton
           access={['stations:write', 'settings.stationConfig:write']}
@@ -75,6 +90,7 @@ export function LocalControllerCsoNamePanel({
             save.reset();
             setSubmitted(false);
             setValue(configured);
+            setBase(configured);
             setEditing(true);
           }}
         />

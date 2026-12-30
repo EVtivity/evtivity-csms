@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { db, invoiceAssets } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
+import type { LetterheadRemovedKind } from '@evtivity/lib/invoice-template-document';
 import { LETTERHEAD_MAX_BYTES, sanitizeLetterheadPdf } from '@evtivity/services/invoice-letterhead';
 import { QUARANTINE_PREFIX } from './storage.service.js';
 import type { ObjectStorage } from './storage.service.js';
@@ -65,13 +66,13 @@ export function letterheadTooLarge(): AppError {
 
 /**
  * Reads, sanitizes and stores a quarantined letterhead; returns the SHA-256
- * of the clean PDF. Deletes the quarantine object whatever the outcome.
+ * of the clean PDF and the kinds of content the cleaning removed. Deletes the quarantine object whatever the outcome.
  */
 export async function confirmLetterheadUpload(
   storage: ObjectStorage,
   s3Key: string,
   log: FastifyBaseLogger,
-): Promise<{ sha256: string; byteSize: number }> {
+): Promise<{ sha256: string; byteSize: number; removed: LetterheadRemovedKind[] }> {
   try {
     const read = await storage.readObject(storage.bucket, s3Key, LETTERHEAD_MAX_BYTES);
     if (read.status === 'missing') throw letterheadRejected('not_uploaded');
@@ -95,7 +96,7 @@ export async function confirmLetterheadUpload(
         bytes: clean.pdf,
       })
       .onConflictDoNothing();
-    return { sha256, byteSize: clean.pdf.length };
+    return { sha256, byteSize: clean.pdf.length, removed: clean.removed };
   } finally {
     try {
       await storage.deleteObject(storage.bucket, s3Key);

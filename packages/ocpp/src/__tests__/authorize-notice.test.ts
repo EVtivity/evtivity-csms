@@ -11,7 +11,6 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/lib')>()),
   getNotificationSettings: () =>
     Promise.resolve({ smtp: null, twilio: null, emailWrapperTemplate: null }),
-  logNotification: vi.fn(),
   recordNotificationAttempt: vi.fn(),
   renderTemplate,
 }));

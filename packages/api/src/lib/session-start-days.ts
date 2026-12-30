@@ -12,6 +12,7 @@ import { isValidTimezone, ValidationError } from '@evtivity/lib';
 import { isIsoDay } from '@evtivity/lib/calendar-date';
 import { parseLogTimeRange } from './date-range.js';
 import {
+  exportRangeTooLong,
   FLEET_SESSION_EXPORT_MAX_DAYS,
   fleetSessionExportRange,
   type SessionExportRange,
@@ -111,9 +112,7 @@ export function sessionExportRange(
   const end = days.toDay != null ? utcStart(days.toDay) + DAY_MS : now.getTime();
   const longestMs = FLEET_SESSION_EXPORT_MAX_DAYS * DAY_MS;
   if (days.fromDay != null && end - utcStart(days.fromDay) > longestMs) {
-    throw new ValidationError(
-      `The export covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days`,
-    );
+    throw exportRangeTooLong();
   }
   return {
     from: new Date(

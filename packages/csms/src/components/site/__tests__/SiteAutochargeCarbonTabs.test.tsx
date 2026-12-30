@@ -13,7 +13,13 @@ const { apiMock, toastMock } = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+const denied = vi.hoisted(() => new Set<string>());
+vi.mock('@/lib/auth', () => ({ useHasPermission: (p: string) => !denied.has(p) }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('react-router', () => ({
+  useNavigate: () => navigate,
+  useLocation: () => ({ pathname: '/sites/s1' }),
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
@@ -46,6 +52,7 @@ const FACTOR = {
 
 afterEach(() => {
   cleanup();
+  denied.clear();
   vi.clearAllMocks();
 });
 
@@ -85,6 +92,18 @@ describe('SiteCarbonRegionTab', () => {
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLSelectElement>('sites.carbonRegion').value).toBe('US-CAL');
     });
+  });
+
+  it('says No Access without the permission to read the regions, and asks for none', () => {
+    denied.add('sustainability:read');
+    renderIn(
+      'carbon-region',
+      <SiteCarbonRegionTab site={{ id: 's1', carbonRegionCode: 'US-CAL' }} siteId="s1" />,
+    );
+    expect(screen.getByTestId('access-refused')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(apiMock.get).not.toHaveBeenCalled();
   });
 
   it('says the change was saved', async () => {

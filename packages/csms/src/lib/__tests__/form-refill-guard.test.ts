@@ -42,8 +42,8 @@ const SOURCES = import.meta.glob<string>(
 const ALLOWED: Record<string, string> = {
   'csms/components/SiteMaintenanceTab.tsx [live]':
     'the window being edited, for its state; the fields of its form are filled once per window id',
-  'csms/components/ai/AiConfigFields.tsx [config]':
-    'the own AI settings of the user: nobody else writes them, and an equal read keeps the object',
+  'csms/components/StationImages.tsx [selectedImage]':
+    'the picture on screen by its id, no field; the caption is held by useLoadedValues',
   'csms/components/ai/AiPanel.tsx [request]': 'a new question asked from a page, no stored record',
   'csms/components/settings/AutochargeSettings.tsx [settings]':
     'a switch that saves at once, nothing is typed',
@@ -57,31 +57,33 @@ const ALLOWED: Record<string, string> = {
  * another person's change replaced what was being typed.
  */
 const RESETS: Record<string, string> = {
+  'csms/components/StationImages.tsx [selectedIndex]':
+    'the place of the picture on screen, no field',
   'csms/components/load-management/LoadManagement.tsx [deepLinkStationId]':
     'the station a link opens, no field',
   'csms/components/settings/AiOpsSettings.tsx [opsEnabledStored]':
-    'a switch that saves at once, nothing is typed',
-  'csms/components/settings/AiSettings.tsx [enabledStored]':
-    'a switch that saves at once, nothing is typed',
-  'csms/components/settings/ai/DriverAiSettings.tsx [enabledStored]':
     'a switch that saves at once, nothing is typed',
 };
 
 /** Files that save a record and keep values of it in plain state on purpose: file, values, reason. */
 const COPIES: Record<string, readonly [values: string, reason: string]> = {
+  'csms/components/support/CaseInfoSidebar.tsx': [
+    'caseDetail.status stored.status',
+    'the status the user saw when choosing, sent only as expectedStatus for the server to compare',
+  ],
+  'csms/components/StationImages.tsx': [
+    'selectedImage.fileName image.fileName file.name',
+    'the names in the upload progress and in the note about a deleted picture, never saved',
+  ],
   'csms/components/TemplateEditPanel.tsx': [
     'template.subject template.bodyHtml',
     'the save names what was loaded (`base`), and the API keeps what this user did not edit',
   ],
   'csms/components/ai/AiConfigFields.tsx': [
-    'config.provider config.apiKey config.model config.effort config.tone config.systemPrompt',
+    'stored.provider stored.model stored.effort stored.tone stored.systemPrompt',
     'the own AI settings of the user: nobody else writes them',
   ],
   'csms/components/ai/ConversationList.tsx': ['c.title', 'the only field of its save'],
-  'csms/components/driver/DriverDetailsTab.tsx': [
-    'driver.isActive driver.tokensRevokedWithDriver',
-    'the tokens offered for a reactivation, no field of the driver',
-  ],
   'csms/components/fleet/DepartureDialog.tsx': [
     'site.timezone',
     'the time zone of the depot picked, which the save does not send',
@@ -89,6 +91,10 @@ const COPIES: Record<string, readonly [values: string, reason: string]> = {
   'csms/components/fleet/FleetCardsTab.tsx': [
     'card.label card.isActive card.monthlyLimitCents card.chargeScope card.chargeSiteIds cardMember(card) cardUsageInputs(card)',
     'the card is a copy of the click on Edit, and the save sends what differs from that copy',
+  ],
+  'csms/components/reservation/ReservationDetailsTab.tsx': [
+    'feeNow.grossCents feeNow.currency',
+    'the fee as it was shown when the operator agreed to it: the API refuses another one',
   ],
   'csms/components/profile/ProfilePasskeys.tsx': [
     'credential.name c.name',
@@ -111,11 +117,6 @@ const COPIES: Record<string, readonly [values: string, reason: string]> = {
     'a changed balance is sent with the balance the form was opened with (409 when a session debited it meanwhile)',
   ],
   'csms/components/settings/AiOpsSettings.tsx': ['opsEnabledStored', 'a switch that saves at once'],
-  'csms/components/settings/AiSettings.tsx': ['enabledStored', 'a switch that saves at once'],
-  'csms/components/settings/ai/DriverAiSettings.tsx': [
-    'enabledStored',
-    'a switch that saves at once',
-  ],
   'csms/hooks/use-settings-save.ts': [
     'holdsOlderValue(base) seen.stored',
     'the stored value of a settings conflict',

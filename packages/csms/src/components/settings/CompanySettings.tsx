@@ -27,6 +27,7 @@ import {
   isDistanceUnit,
   type DistanceUnit,
 } from '@evtivity/lib/driver-defaults';
+import { normalizeChargerPlateColor, resolveBrandColor } from '@evtivity/lib/charger-plate-colors';
 import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { isUiLanguage } from '@evtivity/lib/languages';
 import { normalizePortalUrl } from '@evtivity/lib/portal-url';
@@ -176,7 +177,7 @@ function companySettingEntries(vals: CompanyValues): SettingEntries {
     'company.state': vals.state,
     'company.zip': vals.zip,
     'company.country': vals.country,
-    'company.themeColor': vals.themeColor,
+    'company.themeColor': vals.themeColor.trim(),
     'company.chargerColorAc': vals.chargerColorAc.trim(),
     'company.chargerColorDc': vals.chargerColorDc.trim(),
     'company.metaDescription': vals.metaDescription,
@@ -279,6 +280,13 @@ export function CompanySettings({
   const savedTaxBasis = resolveTaxBasis(settings?.['company.taxBasis']);
   const contactEmailError = optionalEmailError(t, companyContactEmail);
   const supportEmailError = optionalEmailError(t, companySupportEmail);
+  // A color an earlier version stored in another form stays until it is changed, so it never
+  // blocks a save of the other fields.
+  const themeColorError =
+    companyThemeColor !== companyBase.themeColor &&
+    normalizeChargerPlateColor(companyThemeColor) == null
+      ? t('validation.hexColor')
+      : undefined;
   const portalUrlError =
     normalizePortalUrl(companyPortalUrl) == null
       ? t('settings.companyPortalUrlInvalid')
@@ -485,12 +493,13 @@ export function CompanySettings({
             label={t('settings.themeColor')}
             as="custom"
             help={t('settings.themeColorDescription')}
+            error={hasSubmitted ? themeColorError : undefined}
           >
             <div className="flex items-center gap-3">
               <input
                 type="color"
                 aria-label={t('settings.themeColorPicker')}
-                value={companyThemeColor}
+                value={resolveBrandColor(companyThemeColor)}
                 onChange={(e) => {
                   setCompanyThemeColor(e.target.value);
                 }}
@@ -502,6 +511,12 @@ export function CompanySettings({
                 onChange={(e) => {
                   setCompanyThemeColor(e.target.value);
                 }}
+                invalid={hasSubmitted && themeColorError != null}
+                aria-describedby={
+                  hasSubmitted && themeColorError != null
+                    ? 'company-theme-color-error company-theme-color-help'
+                    : 'company-theme-color-help'
+                }
                 className="w-32"
                 placeholder="#2563eb"
               />
@@ -567,6 +582,7 @@ export function CompanySettings({
               e.preventDefault();
               setHasSubmitted(true);
               if (Object.keys(chargerPlateColorErrors(companyValues)).length > 0) return;
+              if (themeColorError != null) return;
               if (portalUrlError != null || contactEmailError != null || supportEmailError != null)
                 return;
               if (portalNeedsProof && portalProof == null) {

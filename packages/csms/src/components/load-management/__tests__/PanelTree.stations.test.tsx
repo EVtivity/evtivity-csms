@@ -140,8 +140,29 @@ describe('PanelTree stations on a circuit', () => {
     ] as Parameters<typeof PanelTree>[0]['hierarchy'];
     renderTree({ hierarchy });
     const row = screen.getByText('HVAC').closest('button')?.parentElement;
-    expect(row?.firstElementChild?.className).toContain('w-5');
+    // The chevron of a row with parts: an icon of 16 px with 4 px around it.
+    const chevron = screen.getAllByRole('button', { name: 'loadManagement.collapse' })[0];
+    expect(chevron?.className).toContain('p-1');
+    expect(chevron?.firstElementChild?.getAttribute('class')).toContain('w-4');
+    expect(row?.firstElementChild?.className).toContain('w-6 shrink-0');
     expect(screen.getByText('Main Panel').parentElement?.className).not.toContain('flex-wrap');
+  });
+
+  it('starts a panel and a circuit without parts where the ones with parts start', () => {
+    const [panel] = HIERARCHY;
+    const hierarchy = [
+      {
+        ...panel,
+        circuits: [{ ...panel?.circuits[0], id: 'c_bare', name: 'Bare', stations: [] }],
+      },
+      { ...panel, id: 'p_bare', name: 'Bare Panel', circuits: [], childPanels: [] },
+    ] as unknown as Parameters<typeof PanelTree>[0]['hierarchy'];
+    renderTree({ hierarchy });
+    for (const name of ['Bare', 'Bare Panel']) {
+      const row = screen.getByText(name).closest('button')?.parentElement;
+      expect(row?.firstElementChild?.getAttribute('aria-hidden'), name).toBe('true');
+      expect(row?.firstElementChild?.className, name).toContain('w-6 shrink-0');
+    }
   });
 
   it('filters the tree with the search bar', async () => {
@@ -303,12 +324,12 @@ describe('PanelTree stations on a circuit', () => {
       });
       expect(await screen.findByText('Box North')).toBeTruthy();
       search('nowhere');
-      expect(await screen.findByText('loadManagement.noSearchMatches')).toBeTruthy();
+      expect(await screen.findByText('common.noSearchMatches')).toBeTruthy();
       expect(screen.queryByText('Main Panel')).toBeNull();
       search('north');
       expect(await screen.findByText('Box North')).toBeTruthy();
       expect(screen.queryByText('Box South')).toBeNull();
-      expect(screen.queryByText('loadManagement.noSearchMatches')).toBeNull();
+      expect(screen.queryByText('common.noSearchMatches')).toBeNull();
       // A station found by its own name keeps its units.
       search('cs-on');
       expect(await screen.findByText('Box South')).toBeTruthy();
@@ -330,7 +351,7 @@ describe('PanelTree stations on a circuit', () => {
       renderTree();
       unmanaged();
       search('nowhere');
-      expect(await screen.findByText('loadManagement.noSearchMatches')).toBeTruthy();
+      expect(await screen.findByText('common.noSearchMatches')).toBeTruthy();
     });
   });
 });

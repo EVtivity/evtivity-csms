@@ -48,9 +48,15 @@ export interface LocalCaStatus {
   }>;
 }
 
+/** Whether the eMAID fields take these values, as the API does. Empty is not set yet. */
+export const isEmaidCountry = (text: string): boolean => /^([A-Z]{2})?$/.test(text);
+export const isEmaidProviderId = (text: string): boolean => /^([A-Z0-9]{3})?$/.test(text);
+
 export interface PncLocalCaSectionProps {
   emaidCountry: string;
   emaidProviderId: string;
+  /** Save was pressed: a value the fields do not take shows its message. */
+  submitted: boolean;
   onEmaidCountryChange: (value: string) => void;
   onEmaidProviderIdChange: (value: string) => void;
 }
@@ -62,6 +68,7 @@ export interface PncLocalCaSectionProps {
 export function PncLocalCaSection({
   emaidCountry,
   emaidProviderId,
+  submitted,
   onEmaidCountryChange,
   onEmaidProviderIdChange,
 }: PncLocalCaSectionProps): React.JSX.Element {
@@ -120,7 +127,11 @@ export function PncLocalCaSection({
         <p className="text-xs text-muted-foreground">{t('settings.pncLocalCaDescription')}</p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 items-start">
-        <FormField id="pnc-emaid-country" label={t('settings.pncEmaidCountry')}>
+        <FormField
+          id="pnc-emaid-country"
+          label={t('settings.pncEmaidCountry')}
+          error={submitted && !isEmaidCountry(emaidCountry) && t('settings.pncEmaidCountryInvalid')}
+        >
           <Input
             id="pnc-emaid-country"
             value={emaidCountry}
@@ -131,7 +142,15 @@ export function PncLocalCaSection({
             placeholder="US"
           />
         </FormField>
-        <FormField id="pnc-emaid-provider" label={t('settings.pncEmaidProviderId')}>
+        <FormField
+          id="pnc-emaid-provider"
+          label={t('settings.pncEmaidProviderId')}
+          error={
+            submitted &&
+            !isEmaidProviderId(emaidProviderId) &&
+            t('settings.pncEmaidProviderIdInvalid')
+          }
+        >
           <Input
             id="pnc-emaid-provider"
             value={emaidProviderId}

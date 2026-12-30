@@ -15,6 +15,7 @@ import {
   uniqueIndex,
   check,
   primaryKey,
+  uuid,
 } from 'drizzle-orm/pg-core';
 import { jsonb } from './jsonb.js';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
@@ -260,6 +261,15 @@ export interface OpenCancelCall extends OpenPaymentCallBase {
   onRefusal: 'fail' | 'keep';
 }
 
+/** The part of a refund that one charge gives back. */
+export interface RefundPart {
+  paymentId: string;
+  kind: 'hold' | 'top_up';
+  amountCents: number;
+  /** Our idempotency key. The refund id for the balance of an RFID card. */
+  key: string;
+}
+
 /** A refund an operator asked for, as the provider refunds it: one piece per charge. */
 export interface OpenRefundCall extends OpenPaymentCallBase {
   operation: 'refund';
@@ -267,12 +277,7 @@ export interface OpenRefundCall extends OpenPaymentCallBase {
     /** The amount the operator asked for. */
     amountCents: number;
     merchantReference: string;
-    pieces: Array<{
-      paymentId: string;
-      kind: 'hold' | 'top_up';
-      amountCents: number;
-      key: string;
-    }>;
+    pieces: RefundPart[];
     actorUserId: string | null;
     actionReason: string | null;
   };
@@ -407,6 +412,23 @@ export const paymentRecords = pgTable(
     // cannot express an expression index with an operator class). It serves
     // the top-up lookup metadata -> 'topUps' @> '[{"paymentId": ...}]'.
   ],
+);
+
+// The request ids of refunds: a repeated request answers with the refund it made instead of making
+// another. What became of the refund is read from the payment record by the keys of its parts.
+export const paymentRefundRequests = pgTable(
+  'payment_refund_requests',
+  {
+    requestId: uuid('request_id').primaryKey(),
+    paymentRecordId: integer('payment_record_id')
+      .notNull()
+      .references(() => paymentRecords.id, { onDelete: 'cascade' }),
+    // SHA-256 of the amount and the reason: the id with other values is refused.
+    contentHash: varchar('content_hash', { length: 64 }).notNull(),
+    parts: jsonb('parts').$type<RefundPart[]>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_payment_refund_requests_payment_record_id').on(table.paymentRecordId)],
 );
 
 // Dynamic QR code ad hoc payments (OCPP 2.1 C25). One row per station that the

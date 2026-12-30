@@ -91,6 +91,11 @@ describe('CsvImportDialog', () => {
     expect(screen.getByText(/VALIDATION_ERROR|Too many rows|errors\./)).toBeDefined();
   });
 
+  it('says that the result is not known when the answer was lost', () => {
+    renderDialog({ error: new ApiError(504, null) });
+    expect(screen.getByText('common.importUnknown')).toBeDefined();
+  });
+
   it('closes on Cancel', () => {
     const { onOpenChange, onConfirm } = renderDialog();
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));

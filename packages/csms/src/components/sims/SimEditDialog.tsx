@@ -24,6 +24,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import type { SimDetailData } from './sim-detail';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useSimChangeError } from './use-sim-change-error';
+import { isStaleSimError } from '@/components/sim/sim-connectivity';
 
 const LABEL_MAX = 100;
 const NOTES_MAX = 2000;
@@ -67,6 +69,7 @@ function SimEditFields({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const savedToast = useSavedToast();
+  const onChangeError = useSimChangeError();
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const loaded = { label: sim.label ?? '', notes: sim.notes ?? '', imsi: sim.imsi ?? '' };
   const [form, setForm, , base] = useLoadedValues(loaded, undefined, { recordId: sim.id });
@@ -84,13 +87,17 @@ function SimEditFields({
       void queryClient.invalidateQueries({ queryKey: ['sims'] });
       onClose();
     },
+    onError: (err) => {
+      // The SIM was deleted or left the sites of this person meanwhile.
+      if (isStaleSimError(err)) onChangeError(err, onClose);
+    },
   });
 
   const errors: Partial<Record<keyof typeof form, string>> = {};
   if (form.label.trim().length > LABEL_MAX) {
     errors.label = t('validation.maxLength', { max: LABEL_MAX });
   }
-  if (form.notes.length > NOTES_MAX) {
+  if (form.notes.trim().length > NOTES_MAX) {
     errors.notes = t('validation.maxLength', { max: NOTES_MAX });
   }
   if (form.imsi.trim() !== '' && !/^\d{1,15}$/.test(form.imsi.trim())) {

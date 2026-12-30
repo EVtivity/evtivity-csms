@@ -23,7 +23,7 @@ const ROOT_CERTIFICATE_TYPE = 'V2GRootCertificate';
 const REFRESH_LOCK_KEY = 'pki_root_certificate_refresh';
 
 export interface RootRefreshResult {
-  /** Certificates the provider returned. */
+  /** Certificates the provider published: 0 with Manual and Local Contract CA. */
   fetched: number;
   /** Root certificates not stored before. */
   added: number;
@@ -56,8 +56,9 @@ function toDate(value: string): Date | null {
  */
 export async function refreshRootCertificates(): Promise<RootRefreshResult> {
   const provider = await getPkiProvider();
+  // Manual and Local Contract CA publish nothing: they would give back what the table holds.
+  if (!(provider instanceof HubjectProvider)) return { fetched: 0, added: 0 };
   const pems = await provider.getRootCertificates(ROOT_CERTIFICATE_TYPE);
-  const source = provider instanceof HubjectProvider ? 'hubject' : 'manual_upload';
 
   const roots: Array<{ pem: string; cert: X509Certificate }> = [];
   for (const pem of pems) {
@@ -92,7 +93,7 @@ export async function refreshRootCertificates(): Promise<RootRefreshResult> {
       await tx.insert(pkiCaCertificates).values({
         certificateType: ROOT_CERTIFICATE_TYPE,
         certificate: pem,
-        source,
+        source: 'hubject',
         serialNumber: cert.serialNumber,
         issuer: cert.issuer,
         subject: cert.subject,
@@ -104,7 +105,7 @@ export async function refreshRootCertificates(): Promise<RootRefreshResult> {
     return inserted;
   });
 
-  logger.info({ fetched: pems.length, added, source }, 'Root certificates refreshed');
+  logger.info({ fetched: pems.length, added }, 'Root certificates refreshed');
   return { fetched: pems.length, added };
 }
 

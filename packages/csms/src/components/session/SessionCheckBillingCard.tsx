@@ -72,9 +72,11 @@ export function SessionCheckBillingCard({
   const { implausible } = session;
   const details = session.implausibleDetails ?? {};
   const number = (value: number): string => formatNumber(value, 1);
+  // As the Energy of the session on the same page.
+  const kwh = (wh: number): string => formatNumber(wh / 1000, 2);
   const time = (value: string | null): string =>
     value == null ? '-' : formatDateTime(value, timezone);
-  const billed = number((session.energyDeliveredWh ?? 0) / 1000);
+  const billed = kwh(session.energyDeliveredWh ?? 0);
   const checked = session.implausibleCheckedAt != null;
 
   return (
@@ -102,14 +104,14 @@ export function SessionCheckBillingCard({
         <p>
           {details.readingWh != null
             ? t('sessions.checkBilling.energy', {
-                reading: number(details.readingWh / 1000),
+                reading: kwh(details.readingWh),
                 billed,
               })
             : details.endReadingsFailed === true
               ? t('sessions.checkBilling.endReadings', { billed })
               : details.stopEnergyWh != null
                 ? t('sessions.checkBilling.stopEnergy', {
-                    counted: number(details.stopEnergyWh / 1000),
+                    counted: kwh(details.stopEnergyWh),
                     billed,
                   })
                 : details.clockTooShort === true

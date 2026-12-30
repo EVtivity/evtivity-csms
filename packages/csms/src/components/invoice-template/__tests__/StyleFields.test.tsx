@@ -49,9 +49,11 @@ afterEach(() => {
 function renderFields(
   overrides: Partial<InvoiceTemplateDocument> = {},
   letterhead: string | null = null,
-): { onChange: ReturnType<typeof vi.fn>; onLetterhead: ReturnType<typeof vi.fn> } {
+  refused: Record<string, string> = {},
+): Record<'onChange' | 'onLetterhead' | 'onRefused', ReturnType<typeof vi.fn>> {
   const onChange = vi.fn();
   const onLetterhead = vi.fn();
+  const onRefused = vi.fn();
   render(
     <StyleFields
       document={{ ...structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic), ...overrides }}
@@ -60,9 +62,11 @@ function renderFields(
       onLetterheadChange={onLetterhead}
       language="de"
       currency="EUR"
+      refused={refused}
+      onRefused={onRefused}
     />,
   );
-  return { onChange, onLetterhead };
+  return { onChange, onLetterhead, onRefused };
 }
 
 describe('StyleFields', () => {
@@ -147,6 +151,38 @@ describe('StyleFields', () => {
     expect(enabled).toHaveProperty('disabled', false);
   });
 
+  it('hands a margin the document cannot hold to the editor and shows it with its error', () => {
+    const top = 'letterhead_margin_invalid:letterheadTopMm';
+    const { onChange, onRefused } = renderFields({ letterheadTopMm: 12 }, 'a'.repeat(64));
+    const field = screen.getByLabelText('invoiceTemplates.letterheadTopMm');
+    expect(field).toHaveProperty('value', '12');
+    for (const text of ['101', '-1', '1.5', '']) {
+      fireEvent.change(field, { target: { value: text } });
+      expect(onRefused).toHaveBeenLastCalledWith(top, text);
+    }
+    expect(onChange).not.toHaveBeenCalled();
+    cleanup();
+    const refused = renderFields({ letterheadTopMm: 12 }, 'a'.repeat(64), { [top]: '101' });
+    const shown = screen.getByLabelText('invoiceTemplates.letterheadTopMm');
+    expect(shown).toHaveProperty('value', '101');
+    expect(shown.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('invoiceTemplates.letterheadMarginInvalid')).toBeTruthy();
+    fireEvent.change(shown, { target: { value: '100' } });
+    expect(refused.onRefused).toHaveBeenLastCalledWith(top, null);
+    expect(refused.onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ letterheadTopMm: 100 }),
+    );
+  });
+
+  it('forgets refused margins when the letterhead is removed', () => {
+    const { onRefused } = renderFields({}, 'a'.repeat(64));
+    fireEvent.click(screen.getByRole('button', { name: 'invoiceTemplates.letterheadRemove' }));
+    expect(onRefused.mock.calls).toEqual([
+      ['letterhead_margin_invalid:letterheadTopMm', null],
+      ['letterhead_margin_invalid:letterheadBottomMm', null],
+    ]);
+  });
+
   it('turns seller details off when the letterhead is removed', () => {
     const { onChange, onLetterhead } = renderFields(
       { letterheadCarriesSellerDetails: true },
@@ -172,7 +208,7 @@ describe('LetterheadField upload', () => {
         uploadHeaders: {},
         s3Key: 'k',
       })
-      .mockResolvedValueOnce({ sha256: 'b'.repeat(64), byteSize: 8 });
+      .mockResolvedValueOnce({ sha256: 'b'.repeat(64), byteSize: 8, removed: [] });
     sendMock.mockResolvedValue({ ok: true });
     const { onLetterhead } = renderFields();
     fireEvent.change(document.getElementById('invoice-letterhead-file') as HTMLInputElement, {
@@ -185,6 +221,52 @@ describe('LetterheadField upload', () => {
       '/v1/invoice-templates/letterheads/confirm',
       { s3Key: 'k' },
     ]);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  const ticket = { uploadUrl: 'u', uploadMethod: 'PUT', fields: {}, uploadHeaders: {}, s3Key: 'k' };
+  const choose = (): void => {
+    fireEvent.change(document.getElementById('invoice-letterhead-file') as HTMLInputElement, {
+      target: { files: [pdf()] },
+    });
+  };
+
+  it('says what the cleaning took out of the file, until the next upload', async () => {
+    postMock.mockResolvedValueOnce(ticket).mockResolvedValueOnce({
+      sha256: 'b'.repeat(64),
+      byteSize: 8,
+      removed: ['links', 'scripts'],
+    });
+    sendMock.mockResolvedValue({ ok: true });
+    renderFields();
+    choose();
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'invoiceTemplates.letterheadRemoved.note:{"kinds":"invoiceTemplates.letterheadRemoved.kinds.links, invoiceTemplates.letterheadRemoved.kinds.scripts"}',
+    );
+    postMock.mockReturnValueOnce(new Promise(() => undefined));
+    choose();
+    await waitFor(() => {
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+  });
+
+  it.each([
+    ['storage refuses the file', () => sendMock.mockResolvedValue({ ok: false })],
+    [
+      'storage cannot be reached',
+      () => sendMock.mockRejectedValue(new TypeError('Failed to fetch')),
+    ],
+  ])('says in one whole sentence that the upload did not arrive when %s', async (_name, fail) => {
+    postMock.mockResolvedValueOnce(ticket);
+    fail();
+    const { onLetterhead } = renderFields();
+    choose();
+    expect(
+      await screen.findByText(
+        'invoiceTemplates.letterheadRefused:{"reason":"invoiceTemplates.letterheadReasons.not_uploaded"}',
+      ),
+    ).toBeTruthy();
+    expect(onLetterhead).not.toHaveBeenCalled();
   });
 
   it('names the reason of a refused letterhead', async () => {

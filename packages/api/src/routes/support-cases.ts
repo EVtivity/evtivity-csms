@@ -9,7 +9,7 @@ import {
 import { supportSystemMessageText } from '@evtivity/lib/support-system-message';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, sql, count, ilike, or, inArray, isNull, desc } from 'drizzle-orm';
+import { eq, and, exists, sql, count, ilike, or, inArray, isNull, desc } from 'drizzle-orm';
 import { db, client } from '@evtivity/database';
 import {
   supportCases,
@@ -41,8 +41,8 @@ import {
   streamTurn,
   surfaceConfigOrReply,
 } from '../services/ai/engine/route-support.js';
-import { sendRefundFailure } from '../lib/provider-failure.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { refundRequestId, sendRefundFailure, sendRefundIdReused } from '../lib/provider-failure.js';
+import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
@@ -54,6 +54,7 @@ import {
   markSupportCaseRead,
   recordSupportCaseAttachmentAdded,
   recordSupportCaseRefund,
+  SupportCaseLastSessionError,
   SupportCaseStatusChangedError,
   updateSupportCase,
 } from '@evtivity/services/support-case.service';
@@ -275,6 +276,7 @@ import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { uploadTargetResponseFields } from '../lib/upload-target.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { fullNameMatches } from '../lib/person-search.js';
 
 const caseIdParams = z.object({ id: ID_PARAMS.supportCaseId.describe('Support case ID') });
 const messageIdParams = z.object({
@@ -309,8 +311,8 @@ const listCasesQuery = paginationQuery.extend({
 });
 
 const createCaseBody = z.object({
-  subject: z.string().min(1).max(255),
-  description: z.string().min(1).max(5000),
+  subject: z.string().trim().min(1).max(255),
+  description: z.string().trim().min(1).max(5000),
   category: z.enum(SUPPORT_CASE_CATEGORIES).describe('Support case category'),
   priority: z
     .enum(SUPPORT_CASE_PRIORITIES)
@@ -324,6 +326,12 @@ const createCaseBody = z.object({
 
 const updateCaseBody = z.object({
   status: z.enum(SUPPORT_CASE_STATUSES).optional().describe('New case status'),
+  expectedStatus: z
+    .enum([...SUPPORT_CASE_STATUSES, 'ai_assist'])
+    .optional()
+    .describe(
+      'The status the case had when the new one was chosen. When the case has another one by now, nothing is written: 409 SUPPORT_CASE_CHANGED',
+    ),
   priority: z.enum(SUPPORT_CASE_PRIORITIES).optional().describe('New priority level'),
   category: z.enum(SUPPORT_CASE_CATEGORIES).optional().describe('New case category'),
   assignedTo: ID_PARAMS.userId
@@ -389,6 +397,7 @@ const confirmAttachmentBody = z.object({
 });
 
 const refundBody = z.object({
+  requestId: refundRequestId,
   sessionId: ID_PARAMS.sessionId.describe(
     'Charging session ID (ses_ prefixed nanoid) to refund. Must be linked to this case via support_case_sessions.',
   ),
@@ -427,6 +436,21 @@ function unreadCondition(userId: string) {
       )
     )
   )`;
+}
+
+/** The driver of the case has this in the first, last or full name. */
+function driverNamed(pattern: string) {
+  return exists(
+    db
+      .select({ id: drivers.id })
+      .from(drivers)
+      .where(
+        and(
+          eq(drivers.id, supportCases.driverId),
+          fullNameMatches(drivers.firstName, drivers.lastName, pattern),
+        ),
+      ),
+  );
 }
 
 /** True when the support case is visible to the user (see supportCaseSiteCondition). */
@@ -510,6 +534,20 @@ async function findVisibleAssignee(
 
 const USER_NOT_FOUND = { error: 'User not found', code: 'USER_NOT_FOUND' };
 
+/** A case of no site is visible to all-site users only (`supportCaseSiteCondition`). */
+const SITE_REQUIRED = {
+  error:
+    'Choose a station of your sites or link a session. Without one of them the case belongs to no site, and you could not open it.',
+  code: 'SUPPORT_CASE_SITE_REQUIRED',
+  field: 'stationId',
+} as const;
+
+const LAST_SESSION = {
+  error:
+    'This is the last session of the case. Without it the case belongs to no site, and you could not open it any more.',
+  code: 'SUPPORT_CASE_LAST_SESSION',
+} as const;
+
 export function supportCaseRoutes(app: FastifyInstance): void {
   // List support cases
   app.get(
@@ -564,6 +602,8 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             ilike(supportCases.id, containsPattern(search)),
             ilike(supportCases.subject, containsPattern(search)),
             ilike(supportCases.caseNumber, containsPattern(search)),
+            // The list shows the name of the driver, so the search finds it.
+            driverNamed(containsPattern(search)),
           ),
         );
       }
@@ -1034,14 +1074,18 @@ export function supportCaseRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Support Cases'],
         summary: 'Create a support case',
+        description:
+          'An operator with access to some sites links a session or a station of these sites (400 SUPPORT_CASE_SITE_REQUIRED without one): a case with neither belongs to no site, and only operators with access to every site see it.',
         operationId: 'createSupportCase',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createCaseBody),
         response: {
           200: itemResponse(supportCaseItem),
-          400: errorWith('A linked session belongs to another driver', [
-            ERROR_CODES.VALIDATION_ERROR,
-          ]),
+          400: errorWith(
+            'A linked session belongs to another driver, or no session or station of the own sites is linked',
+            [ERROR_CODES.VALIDATION_ERROR, ERROR_CODES.SUPPORT_CASE_SITE_REQUIRED],
+            { field: z.string().optional().describe('The refused field (stationId)') },
+          ),
           404: errorWith('Not found', [
             ERROR_CODES.STATION_NOT_FOUND,
             ERROR_CODES.SESSION_NOT_FOUND,
@@ -1051,9 +1095,19 @@ export function supportCaseRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      const body = request.body as z.infer<typeof createCaseBody>;
+      const body = parseZodRequest(createCaseBody, request.body);
       const { userId } = request.user as JwtPayload;
       const createSiteIds = await getUserSiteIds(userId);
+
+      // Checked before any write: a restricted operator never makes a case it cannot open.
+      if (
+        createSiteIds != null &&
+        body.stationId == null &&
+        (body.sessionIds == null || body.sessionIds.length === 0)
+      ) {
+        await reply.status(400).send(SITE_REQUIRED);
+        return;
+      }
 
       if (body.stationId != null) {
         if (!(await isStationInScope(body.stationId, createSiteIds))) {
@@ -1097,7 +1151,6 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         sessionIds: body.sessionIds ?? [],
         openedBy: { type: 'operator', userId },
         actor: getAuditActor(request),
-        log: request.log,
       });
     },
   );
@@ -1110,6 +1163,8 @@ export function supportCaseRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Support Cases'],
         summary: 'Update a support case',
+        description:
+          'An operator with access to some sites cannot unlink the last session of a case without a station (409 SUPPORT_CASE_LAST_SESSION, nothing is written): the case would belong to no site.',
         operationId: 'updateSupportCase',
         security: [{ bearerAuth: [] }],
         params: zodSchema(caseIdParams),
@@ -1124,8 +1179,9 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             ERROR_CODES.SESSION_NOT_FOUND,
             ERROR_CODES.USER_NOT_FOUND,
           ]),
-          409: errorWith('The case status changed since it was read', [
+          409: errorWith('The case status changed since it was read, or its last session stays', [
             ERROR_CODES.SUPPORT_CASE_CHANGED,
+            ERROR_CODES.SUPPORT_CASE_LAST_SESSION,
           ]),
         },
       },
@@ -1187,6 +1243,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         return await updateSupportCase({
           existing,
           status: body.status,
+          expectedStatus: body.expectedStatus,
           priority: body.priority,
           category: body.category,
           assignedTo: body.assignedTo,
@@ -1196,11 +1253,15 @@ export function supportCaseRoutes(app: FastifyInstance): void {
               : undefined,
           addSessionIds: body.addSessionIds,
           removeSessionIds: body.removeSessionIds,
+          keepsSite: siteIds != null,
           userId,
           actor: getAuditActor(request),
-          log: request.log,
         });
       } catch (err: unknown) {
+        if (err instanceof SupportCaseLastSessionError) {
+          await reply.status(409).send(LAST_SESSION);
+          return;
+        }
         if (!(err instanceof SupportCaseStatusChangedError)) throw err;
         await reply.status(409).send({
           error: 'The case status changed since it was read. Reload the case.',
@@ -1700,11 +1761,13 @@ export function supportCaseRoutes(app: FastifyInstance): void {
     {
       // A refund moves money: payments:write as on the session refund route.
       onRequest: [authorize('support:write', 'payments:write')],
+      // The refund shows on the session and in the revenue of its site and station.
+      config: { invalidatesCacheTags: ['sessions', 'dashboard', 'sites', 'stations'] },
       schema: {
         tags: ['Support Cases'],
         summary: 'Issue a refund for a session linked to a support case',
         description:
-          'Refunds the payment of the supplied sessionId through the provider it was made with; needs support:write and payments:write. The session must be linked to this case via the support_case_sessions junction table and belong to a site of the caller (the site stored on the session, not the current site of its station). Supports partial refunds via amountCents. Allowed against captured or partially_refunded payments; 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed the capture. refundStatus is pending when an asynchronous provider (Adyen) confirms the refund later by webhook. Posts an audit message to the case timeline on success.',
+          'Refunds the payment of the supplied sessionId through the provider it was made with; needs support:write and payments:write. The session must be linked to this case via the support_case_sessions junction table and belong to a site of the caller (the site stored on the session, not the current site of its station). Supports partial refunds via amountCents. Allowed against captured or partially_refunded payments; 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed the capture. refundStatus is pending when an asynchronous provider (Adyen) confirms the refund later by webhook. Posts an audit message to the case timeline on success. Send a requestId so that a request sent again after a lost answer is not a second refund.',
         operationId: 'refundSupportCaseSession',
         security: [{ bearerAuth: [] }],
         params: zodSchema(caseIdParams),
@@ -1727,6 +1790,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             [
               ERROR_CODES.REFUND_TOP_UP_UNKNOWN,
               ERROR_CODES.PAYMENT_OPERATION_PENDING,
+              ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
               ERROR_CODES.PREPAID_BALANCE_GONE,
               ERROR_CODES.PREPAID_CARD_MOVED,
               ERROR_CODES.PREPAID_CARD_UNUSABLE,
@@ -1817,6 +1881,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
           ...(body.amountCents != null ? { amountCents: body.amountCents } : {}),
           ...(body.acceptUnusableCard === true ? { acceptUnusableCard: true } : {}),
           actorUserId: userId,
+          ...(body.requestId != null ? { requestId: body.requestId } : {}),
         },
         paymentContext(request.log, getAuditActor(request)),
       );
@@ -1828,6 +1893,9 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             error: 'No captured payment to refund',
             code: 'NO_CAPTURED_PAYMENT',
           });
+          return;
+        case 'request_id_reused':
+          await sendRefundIdReused(reply);
           return;
         case 'missing_payment_id':
           await reply.status(400).send({
@@ -1898,22 +1966,24 @@ export function supportCaseRoutes(app: FastifyInstance): void {
       const updatedPayment = outcome.record;
       const record = outcome.record;
       const pending = outcome.refundStatus === 'pending';
-      const refundAmount = outcome.refundedNowCents + outcome.pendingCents;
+      // The whole refund, also what an earlier try of the request refunded.
+      const refundAmount = outcome.refunds.reduce((sum, r) => sum + r.amountCents, 0);
 
       // Create system message documenting the refund. Best-effort: don't
       // 500 the request after the refund already cleared the provider and
       // the payment record was updated.
       const amountDisplay = formatCurrencyAmount(refundAmount, record.currency);
       const txLabel = sessionStation?.transactionId ?? body.sessionId;
-      // Notify driver (a pending refund notifies when the provider confirms it)
-      if (record.driverId != null && !pending) {
+      // Notify driver (a pending refund notifies when the provider confirms it, and a refund that
+      // was recorded before this request was told then)
+      if (record.driverId != null && !pending && outcome.repeated !== true) {
         void dispatchDriverNotification(
           client,
           'payment.Refunded',
           record.driverId,
           {
-            amountCents: refundAmount,
-            amountFormatted: notificationMoney(refundAmount, record.currency),
+            amountCents: outcome.refundedNowCents,
+            amountFormatted: notificationMoney(outcome.refundedNowCents, record.currency),
             currency: record.currency,
             transactionId: record.sessionId,
           },
@@ -1930,6 +2000,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
           amount: amountDisplay,
           session: txLabel,
         }),
+        refundId: outcome.refunds.at(-1)?.refundId ?? '',
         audit: { sessionId: body.sessionId, amountCents: refundAmount, currency: record.currency },
         actor: getAuditActor(request),
         log: request.log,

@@ -47,6 +47,8 @@ interface AiUsageNoticeState {
   notices: AiUsageNotice[];
   record: (event: unknown) => void;
   dismiss: (notice: AiUsageNotice) => void;
+  /** At sign-out: the next person on this browser reads none of them. */
+  clear: () => void;
 }
 
 /**
@@ -65,5 +67,8 @@ export const useAiUsageNotices = create<AiUsageNoticeState>((set) => ({
   },
   dismiss: (notice) => {
     set((s) => ({ notices: s.notices.filter((n) => noticeKey(n) !== noticeKey(notice)) }));
+  },
+  clear: () => {
+    set({ notices: [] });
   },
 }));

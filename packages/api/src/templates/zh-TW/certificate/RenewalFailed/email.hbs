@@ -1,0 +1,28 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>充電樁憑證未續期</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>您有 {{chargerCount}} 個充電樁尚未取得新憑證。超過所示日期後，充電樁將無法登入。最早的一個將於 {{expiresAt}} 到期。</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0 0 4px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>充電樁：可登入的最後一天，原因</p>
+<p
+  style="color:#1a1a1a;line-height:1.8;margin:0 0 16px 0;font-size:15px;white-space:pre-line;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{chargers}}</p>
+{{#if moreCount}}
+<p
+  style="color:#1a1a1a;line-height:1.6;margin:0 0 16px 0;font-size:15px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>另有 {{moreCount}} 個</p>
+{{/if}}
+<p style="margin:0 0 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+><a
+    href="{{chargersUrl}}"
+    style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:16px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+  >顯示充電樁</a></p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>只要充電樁在線，CSMS 就會繼續嘗試。請讓離線的充電樁重新上線，並在其他充電樁的頁面上查看處理方法。</p>

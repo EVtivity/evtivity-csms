@@ -5,6 +5,7 @@ import type { Queue } from 'bullmq';
 import { sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { db, remoteStartTimeoutDelayMs } from '@evtivity/database';
+import { scheduleCertificateInstalls } from './certificate-install-worker.js';
 import {
   findMissingSchedulers,
   scheduleCronJobs,
@@ -55,6 +56,7 @@ export interface RecoveryQueues {
   reservationQueue: Queue;
   remoteStartTimeoutQueue: Queue;
   guestSessionQueue: Queue;
+  certificateInstallQueue: Queue;
 }
 
 export interface RebuiltJobs {
@@ -209,6 +211,7 @@ export async function recoverLostRedisState(
   );
   await scheduleCronJobs(queues.cronQueue);
   await scheduleLoadManagementCoordinator(queues.loadQueue);
+  await scheduleCertificateInstalls(queues.certificateInstallQueue);
   const rebuilt = await rebuildDelayedJobs(queues);
   log.warn(
     { ...rebuilt },

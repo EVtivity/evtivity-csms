@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 import { Registry, collectDefaultMetrics, Histogram, Counter, Gauge } from 'prom-client';
 import type { FastifyInstance } from 'fastify';
 import { createLogger } from '@evtivity/lib';
+import { AUDIT_NOTES_LOST_METRIC, lostAuditNotes } from '@evtivity/lib/audit-metrics';
 
 // Created with the server: modules that count (storage, the depot interface) import this file,
 // and their tests mock @evtivity/lib without a logger.
@@ -149,14 +150,14 @@ export const driversActive = new Gauge({
 
 export const stationsTotal = new Gauge({
   name: 'stations_total',
-  help: 'Total charging stations, conformance test stations excluded',
+  help: 'Accepted charging stations, conformance test stations excluded',
   labelNames: ['is_online'] as const,
   registers: [register],
 });
 
 export const connectorsTotal = new Gauge({
   name: 'connectors_total',
-  help: 'Total connectors by status',
+  help: 'Connectors in service at accepted charging stations by status, offline while the station is offline',
   labelNames: ['status'] as const,
   registers: [register],
 });
@@ -558,6 +559,19 @@ export const storageOperationsTotal = new Counter({
   help: 'Object storage calls on this API process by operation, provider and result',
   labelNames: ['operation', 'provider', 'result'] as const,
   registers: [register],
+});
+
+// --- Audit history ---
+
+export const auditNotesLostTotal = new Counter({
+  name: AUDIT_NOTES_LOST_METRIC,
+  help: 'Audit notes this API process could not store, by audit table',
+  labelNames: ['table'] as const,
+  registers: [register],
+  collect() {
+    this.reset();
+    for (const [table, count] of lostAuditNotes()) this.inc({ table }, count);
+  },
 });
 
 export { register };

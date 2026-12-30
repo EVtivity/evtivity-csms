@@ -8,9 +8,16 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
   CHART_COLORS,
+  COMPACT_CHART_HEIGHT,
+  PHONE_TWO_AXES_MAX_LABELS,
+  blueLineColor,
   formatChartDateLabel,
   getGridColor,
   categoryChartResponsive,
+  axisTitle,
+  categoryAxis,
+  lineMarkers,
+  valueAxis,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { ChartBody, type QueryState } from './ChartBody';
@@ -48,6 +55,7 @@ export function SessionActivityChart({
   const isDark = useAuth((s) => s.theme) === 'dark';
   const days = useMemo(() => data?.days ?? [], [data]);
 
+  const sessionAxis = useMemo(() => valueAxis(days.map((d) => d.sessionCount)), [days]);
   const options = useMemo<ApexOptions>(
     () => ({
       chart: {
@@ -60,21 +68,25 @@ export function SessionActivityChart({
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
       stroke: { width: [0, 2], curve: 'smooth' },
+      markers: lineMarkers(days.length),
       plotOptions: { bar: { borderRadius: 4, columnWidth: '60%' } },
       xaxis: {
-        type: 'category',
-        categories: days.map((d) => d.date),
+        ...categoryAxis(days.map((d) => d.date)),
         labels: { formatter: formatChartDateLabel },
       },
       yaxis: [
         {
-          title: { text: t('charts.sessions') },
-          labels: { formatter: (val: number) => formatNumber(val, 0) },
+          ...sessionAxis,
+          ...axisTitle(t('charts.sessions'), (val) => formatNumber(val, 0)),
         },
         {
           opposite: true,
-          title: { text: t('charts.kWh') },
-          labels: { formatter: (val: number) => formatNumber(val, 1) },
+          // The same number of steps as the sessions, whose grid lines it shares.
+          ...valueAxis(
+            days.map((d) => d.energyWh / 1000),
+            { smallestStep: 0.1, ticks: sessionAxis.tickAmount },
+          ),
+          ...axisTitle(t('charts.kWh'), (val) => formatNumber(val, 1)),
         },
       ],
       tooltip: {
@@ -85,10 +97,14 @@ export function SessionActivityChart({
         ],
       },
       dataLabels: { enabled: false },
-      colors: [CHART_COLORS.primary, CHART_COLORS.success],
-      responsive: categoryChartResponsive(days.length),
+      colors: [blueLineColor(isDark), CHART_COLORS.success],
+      responsive: categoryChartResponsive(
+        days.length,
+        COMPACT_CHART_HEIGHT,
+        PHONE_TWO_AXES_MAX_LABELS,
+      ),
     }),
-    [isDark, days, t, i18n.language],
+    [isDark, days, sessionAxis, t, i18n.language],
   );
 
   const series = useMemo(

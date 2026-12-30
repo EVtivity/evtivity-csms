@@ -4,13 +4,14 @@
 import { useNavigate, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
+import { FeatureGate } from '@/components/FeatureGate';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
-import { ErrorState } from '@/components/ui/content-state';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { LocalControllerDetailsTab } from '@/components/local-controllers/LocalControllerDetailsTab';
 import { LocalControllerMembersTab } from '@/components/local-controllers/LocalControllerMembersTab';
@@ -21,11 +22,19 @@ import {
   type LocalControllerDetail as Detail,
 } from '@/components/local-controllers/local-controller-types';
 import { useTab } from '@/hooks/use-tab';
-import { api, ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 
 /** One Local Controller: Details, Members, Load Management, Local Auth List and History tabs. */
 export function LocalControllerDetail(): React.JSX.Element {
+  return (
+    <FeatureGate feature="localControllers">
+      <LocalControllerLoader />
+    </FeatureGate>
+  );
+}
+
+function LocalControllerLoader(): React.JSX.Element {
   const { t } = useTranslation();
   const { id = '' } = useParams<{ id: string }>();
   const controller = useQuery({
@@ -37,21 +46,13 @@ export function LocalControllerDetail(): React.JSX.Element {
 
   if (controller.isLoading) return <LoadingLogo />;
   if (controller.data == null) {
-    const notFound = controller.error instanceof ApiError && controller.error.status === 404;
     return (
-      <DetailPage backTo="/local-controllers" title={t('localControllers.title')}>
-        {notFound ? (
-          <p className="text-center text-sm text-muted-foreground">
-            {t('localControllers.detail.notFound')}
-          </p>
-        ) : (
-          <ErrorState
-            onRetry={() => {
-              void controller.refetch();
-            }}
-          />
-        )}
-      </DetailPage>
+      <DetailLoadError
+        backTo="/local-controllers"
+        title={t('localControllers.title')}
+        error={controller.error}
+        onRetry={controller.refetch}
+      />
     );
   }
   return <LocalControllerDetailView controller={controller.data} />;

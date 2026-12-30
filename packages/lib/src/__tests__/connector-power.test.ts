@@ -4,10 +4,19 @@
 import { describe, it, expect } from 'vitest';
 import {
   CONNECTOR_TYPES,
+  OPERATOR_CONNECTOR_TYPES,
   hasAtMostDecimals,
+  hasNoRating,
   isDcConnector,
+  missesUnitRatingValue,
   stationChargingKind,
 } from '../connector-power.js';
+
+describe('OPERATOR_CONNECTOR_TYPES', () => {
+  it('takes every stored type and Unknown, the choice Other', () => {
+    expect(OPERATOR_CONNECTOR_TYPES).toEqual([...CONNECTOR_TYPES, 'Unknown']);
+  });
+});
 
 describe('isDcConnector', () => {
   it('classifies every connector type at low and high power', () => {
@@ -67,6 +76,23 @@ describe('stationChargingKind', () => {
     ).toBe('dc');
     expect(stationChargingKind([{ connectorType: 'Type2', maxPowerKw: 22 }])).toBe('ac');
     expect(stationChargingKind([])).toBe('ac');
+  });
+});
+
+describe('missesUnitRatingValue', () => {
+  it('takes the current or the power for an AC rating, the power alone for a DC rating', () => {
+    for (const [maxPowerKw, maxCurrentAmps, ac, dc] of [
+      [null, null, true, true],
+      ['0', 0, true, true],
+      ['22', null, false, false],
+      [null, 32, false, true],
+      [7.4, 32, false, false],
+    ] as const) {
+      const connector = { maxPowerKw, maxCurrentAmps };
+      expect(missesUnitRatingValue('ac', connector), JSON.stringify(connector)).toBe(ac);
+      expect(missesUnitRatingValue('dc', connector), JSON.stringify(connector)).toBe(dc);
+      expect(hasNoRating(connector)).toBe(ac);
+    }
   });
 });
 

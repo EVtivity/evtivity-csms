@@ -39,9 +39,11 @@
  *   destination-shaped (by name or an email or URI format), contact-shaped or
  *   money-shaped request field that is not omitted, except the reviewed
  *   OCPP price schedules (`MONEY_FIELDS_REVIEWED`).
- * - `redactedFields`: secret response fields of an exposed tool, listed so
- *   the schema gate accepts them. The redactor drops every secret-shaped
- *   field at run time; listing one here records that it was reviewed.
+ * - `redactedFields`: response fields that never reach the model, an MCP client
+ *   or a stored conversation. `injectToolCall` (`execute.ts`) drops them at any
+ *   depth, whatever their name. The schema gate accepts a secret-shaped field
+ *   only when it is listed. No exposed tool may need a listed field as an
+ *   argument, so no next step breaks (`redactedFieldProblems`).
  *
  * The tool codegen (`generate-ai-tools.ts`) fails when an operation has no
  * entry, an entry names no operation, an exposure does not match the HTTP
@@ -68,7 +70,7 @@ export interface ToolPolicy {
   support: { pins: Readonly<Record<string, CasePin>> } | null;
   /** Arguments removed from the tool: the model never sees or sends them. */
   omit: readonly string[];
-  /** Secret response fields the redactor drops, reviewed (see above). */
+  /** Response fields dropped from every result of the tool (see above). */
   redactedFields: readonly string[];
 }
 
@@ -330,10 +332,17 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   unblockDriverVehicle: N,
   updateDriverVehicle: write({ omit: ['vin', 'evccid', 'autochargeEnabled'] }),
   // Event Alert Rules
-  createEventAlertRule: write({ omit: ['notifyRecipient'] }),
+  // The address of a web call can hold a secret: no recipient goes to an AI provider.
+  createEventAlertRule: {
+    ...write({ omit: ['notifyRecipient'] }),
+    redactedFields: ['notifyRecipient'],
+  },
   deleteEventAlertRule: W,
-  listEventAlertRules: R,
-  updateEventAlertRule: write({ omit: ['notifyRecipient'] }),
+  listEventAlertRules: { ...R, redactedFields: ['notifyRecipient'] },
+  updateEventAlertRule: {
+    ...write({ omit: ['notifyRecipient'] }),
+    redactedFields: ['notifyRecipient'],
+  },
   // Events
   streamEvents: N,
   // Fleet Operations
@@ -539,6 +548,39 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getLocalControllerCa: N,
   generateLocalControllerCa: N,
   uploadLocalControllerCa: N,
+  // The authority of the charger certificates and its private key: a person only.
+  listChargerCertificateAuthorities: N,
+  createChargerCertificateAuthority: N,
+  checkChargerCertificateAuthority: N,
+  importChargerCertificateAuthority: N,
+  stopTrustingChargerCertificateAuthority: N,
+  listChargerServerRoots: N,
+  addChargerServerRoot: N,
+  removeChargerServerRoot: N,
+  checkChargerServerRootOnSite: N,
+  listChargerServerRootChargers: N,
+  setChargerServerRootServerCertificate: N,
+  getChargerCertificateReadiness: N,
+  // They change how a charger signs in and can shut it out: a person on its page only.
+  getStationCertificateInstall: N,
+  installStationClientCertificate: N,
+  cancelStationCertificateInstall: N,
+  checkStationCertificateSupport: N,
+  revokeStationClientCertificate: N,
+  previewCertificateBatch: N,
+  startCertificateBatch: N,
+  listCertificateBatches: N,
+  getCertificateBatch: N,
+  listCertificateBatchChargers: N,
+  pauseCertificateBatch: N,
+  resumeCertificateBatch: N,
+  continueWithoutLostChargers: N,
+  cancelCertificateBatch: N,
+  listCertificateDevices: N,
+  getCertificateSummary: N,
+  getLostChargers: N,
+  allowExpiredStationCertificate: N,
+  getNotRenewedChargers: N,
   getLocalControllerCsmsRootCa: N,
   setLocalControllerCsmsRootCa: N,
   updateTransformer: N,
@@ -603,7 +645,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getDriverEventSettings: R,
   getDriverNotificationChannels: R,
   getNotificationTemplate: R,
-  getOcppEventSettings: R,
+  getOcppEventSettings: { ...R, redactedFields: ['recipient'] },
   getOcppEventTemplate: R,
   listEventTypes: R,
   listNotifications: R,
@@ -1050,7 +1092,16 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   runReportScheduleNow: W,
   updateReportSchedule: write({ omit: ['recipientEmails'] }),
   // Reservations
-  cancelReservation: W,
+  // Never charges: the operator agrees to the fee on the page of the reservation.
+  cancelReservation: write({
+    omit: [
+      'chargeCancellationFee',
+      'agreedFeeCents',
+      'agreedCurrency',
+      'agreedDriverId',
+      'agreedStationId',
+    ],
+  }),
   createReservation: W,
   getReservation: R,
   getReservationNeighbors: N,
@@ -1118,6 +1169,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   updatePasswordPolicySettings: N,
   updateRecaptchaSettings: N,
   updateS3Settings: N,
+  updateEinvoiceEndpoint: N,
   updateSmtpSettings: N,
   updateSessionLifetimeSettings: N,
   updateSetting: N,
@@ -1306,6 +1358,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   removeStationPricingGroup: N,
   reorderStationImages: W,
   rotateStationCredentials: N,
+  dropUnconfirmedStationPasswords: N,
   setMainStationImage: W,
   setStationCredentials: N,
   stopActiveEvseSession: W,
@@ -1319,7 +1372,16 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Hiding a station from the driver portal listings is an operator choice: a
   // prompt injection could hide every station from drivers with one confirm.
   updateStation: write({
-    omit: ['password', 'securityProfile', 'dataPlan', 'portalListed', 'usesUnits'],
+    // The two confirmations belong to a change of the security profile: a person gives them.
+    omit: [
+      'password',
+      'securityProfile',
+      'confirmMayStillSwitch',
+      'confirmCertificateUnknown',
+      'dataPlan',
+      'portalListed',
+      'usesUnits',
+    ],
   }),
   updateStationEvse: W,
   // `base` is what a page had loaded; the assistant's `tags` replace the stored ones, as shown.

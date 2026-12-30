@@ -16,6 +16,7 @@ import { Layout } from '@/components/Layout';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { AdminRoute } from '@/components/AdminRoute';
 import { AllSiteRoute } from '@/components/AllSiteRoute';
+import { FeatureGate } from '@/components/FeatureGate';
 import { Login } from '@/pages/Login';
 import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
@@ -239,6 +240,12 @@ const RoamingTariffMappingDetail = lazy(() =>
   import('@/pages/RoamingTariffMappingDetail').then((m) => ({
     default: m.RoamingTariffMappingDetail,
   })),
+);
+const CertificateBatchCreate = lazy(() =>
+  import('@/pages/CertificateBatchCreate').then((m) => ({ default: m.CertificateBatchCreate })),
+);
+const CertificateBatchDetail = lazy(() =>
+  import('@/pages/CertificateBatchDetail').then((m) => ({ default: m.CertificateBatchDetail })),
 );
 const FirmwareCampaignCreate = lazy(() =>
   import('@/pages/FirmwareCampaignCreate').then((m) => ({
@@ -593,48 +600,50 @@ function AppRoutes(): React.JSX.Element {
                 </RecordPage>
               }
             />
-            <Route path="fleets" element={<Fleets />} />
-            <Route path="fleets/new" element={<FleetCreate />} />
-            <Route
-              path="fleets/:id"
-              element={
-                <RecordPage>
-                  <FleetDetail />
-                </RecordPage>
-              }
-            />
-            <Route
-              path="fleets/:id/vehicles/add"
-              element={
-                <RecordPage>
-                  <FleetAddVehicle />
-                </RecordPage>
-              }
-            />
-            <Route
-              path="fleets/:id/drivers/add"
-              element={
-                <RecordPage>
-                  <FleetAddDriver />
-                </RecordPage>
-              }
-            />
-            <Route
-              path="fleets/:id/stations/add"
-              element={
-                <RecordPage>
-                  <FleetAddStation />
-                </RecordPage>
-              }
-            />
-            <Route
-              path="fleets/:id/pricing/add"
-              element={
-                <RecordPage>
-                  <FleetAssignPricing />
-                </RecordPage>
-              }
-            />
+            <Route element={<FeatureGate feature="fleets" />}>
+              <Route path="fleets" element={<Fleets />} />
+              <Route path="fleets/new" element={<FleetCreate />} />
+              <Route
+                path="fleets/:id"
+                element={
+                  <RecordPage>
+                    <FleetDetail />
+                  </RecordPage>
+                }
+              />
+              <Route
+                path="fleets/:id/vehicles/add"
+                element={
+                  <RecordPage>
+                    <FleetAddVehicle />
+                  </RecordPage>
+                }
+              />
+              <Route
+                path="fleets/:id/drivers/add"
+                element={
+                  <RecordPage>
+                    <FleetAddDriver />
+                  </RecordPage>
+                }
+              />
+              <Route
+                path="fleets/:id/stations/add"
+                element={
+                  <RecordPage>
+                    <FleetAddStation />
+                  </RecordPage>
+                }
+              />
+              <Route
+                path="fleets/:id/pricing/add"
+                element={
+                  <RecordPage>
+                    <FleetAssignPricing />
+                  </RecordPage>
+                }
+              />
+            </Route>
             <Route
               path="tokens"
               element={
@@ -703,16 +712,18 @@ function AppRoutes(): React.JSX.Element {
                 </AdminRoute>
               }
             />
-            <Route path="support-cases" element={<SupportCases />} />
-            <Route path="support-cases/new" element={<SupportCaseCreate />} />
-            <Route
-              path="support-cases/:id"
-              element={
-                <RecordPage>
-                  <SupportCaseDetail />
-                </RecordPage>
-              }
-            />
+            <Route element={<FeatureGate feature="supportCases" />}>
+              <Route path="support-cases" element={<SupportCases />} />
+              <Route path="support-cases/new" element={<SupportCaseCreate />} />
+              <Route
+                path="support-cases/:id"
+                element={
+                  <RecordPage>
+                    <SupportCaseDetail />
+                  </RecordPage>
+                }
+              />
+            </Route>
             <Route
               path="ai/insights"
               element={
@@ -759,48 +770,57 @@ function AppRoutes(): React.JSX.Element {
                   </AllSiteRoute>
                 }
               />
-              <Route path="history" element={<RoamingHistory />} />
+              <Route
+                path="history"
+                element={
+                  <AllSiteRoute fallbackTo="/roaming/locations">
+                    <RoamingHistory />
+                  </AllSiteRoute>
+                }
+              />
             </Route>
-            <Route
-              path="roaming/partners/new"
-              element={
-                <AdminRoute requiredPermission="roaming:write">
-                  <AllSiteRoute>
-                    <RoamingPartnerCreate />
-                  </AllSiteRoute>
-                </AdminRoute>
-              }
-            />
-            <Route
-              path="roaming/partners/:id"
-              element={
-                <RecordPage>
-                  <AllSiteRoute>
-                    <RoamingPartnerDetail />
-                  </AllSiteRoute>
-                </RecordPage>
-              }
-            />
-            <Route
-              path="roaming/tariffs/new"
-              element={
-                <AdminRoute requiredPermission="roaming:write">
-                  <AllSiteRoute>
-                    <RoamingTariffMappingCreate />
-                  </AllSiteRoute>
-                </AdminRoute>
-              }
-            />
-            <Route
-              path="roaming/tariffs/:id"
-              element={
-                <RecordPage>
-                  <AllSiteRoute>
-                    <RoamingTariffMappingDetail />
-                  </AllSiteRoute>
-                </RecordPage>
-              }
-            />
+            <Route element={<FeatureGate feature="roaming" />}>
+              <Route
+                path="roaming/partners/new"
+                element={
+                  <AdminRoute requiredPermission="roaming:write">
+                    <AllSiteRoute>
+                      <RoamingPartnerCreate />
+                    </AllSiteRoute>
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="roaming/partners/:id"
+                element={
+                  <RecordPage>
+                    <AllSiteRoute>
+                      <RoamingPartnerDetail />
+                    </AllSiteRoute>
+                  </RecordPage>
+                }
+              />
+              <Route
+                path="roaming/tariffs/new"
+                element={
+                  <AdminRoute requiredPermission="roaming:write">
+                    <AllSiteRoute>
+                      <RoamingTariffMappingCreate />
+                    </AllSiteRoute>
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="roaming/tariffs/:id"
+                element={
+                  <RecordPage>
+                    <AllSiteRoute>
+                      <RoamingTariffMappingDetail />
+                    </AllSiteRoute>
+                  </RecordPage>
+                }
+              />
+            </Route>
             <Route path="firmware-campaigns/new" element={<FirmwareCampaignCreate />} />
             <Route
               path="firmware-campaigns/:id"
@@ -862,6 +882,15 @@ function AppRoutes(): React.JSX.Element {
               }
             />
             <Route path="certificates" element={<Certificates />} />
+            <Route path="certificates/batches/new" element={<CertificateBatchCreate />} />
+            <Route
+              path="certificates/batches/:id"
+              element={
+                <RecordPage>
+                  <CertificateBatchDetail />
+                </RecordPage>
+              }
+            />
             <Route path="notifications" element={<NotificationRules />} />
             <Route
               path="logs"
@@ -883,32 +912,32 @@ function AppRoutes(): React.JSX.Element {
             <Route
               path="settings/invoice-templates"
               element={
-                <AllSiteRoute>
-                  <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                  <AllSiteRoute>
                     <InvoiceTemplates />
-                  </AdminRoute>
-                </AllSiteRoute>
+                  </AllSiteRoute>
+                </AdminRoute>
               }
             />
             <Route
               path="settings/invoice-templates/new"
               element={
-                <AllSiteRoute>
-                  <AdminRoute requiredPermission="settings.invoiceTemplates:write">
+                <AdminRoute requiredPermission="settings.invoiceTemplates:write">
+                  <AllSiteRoute>
                     <InvoiceTemplateNew />
-                  </AdminRoute>
-                </AllSiteRoute>
+                  </AllSiteRoute>
+                </AdminRoute>
               }
             />
             <Route
               path="settings/invoice-templates/:id"
               element={
                 <RecordPage>
-                  <AllSiteRoute>
-                    <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                  <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                    <AllSiteRoute>
                       <InvoiceTemplateDetail />
-                    </AdminRoute>
-                  </AllSiteRoute>
+                    </AllSiteRoute>
+                  </AdminRoute>
                 </RecordPage>
               }
             />
@@ -917,11 +946,11 @@ function AppRoutes(): React.JSX.Element {
               path="settings/legal-documents/:key"
               element={
                 <RecordPage>
-                  <AllSiteRoute>
-                    <AdminRoute requiredPermission="legalDocuments:read">
+                  <AdminRoute requiredPermission="legalDocuments:read">
+                    <AllSiteRoute>
                       <LegalDocumentDetail />
-                    </AdminRoute>
-                  </AllSiteRoute>
+                    </AllSiteRoute>
+                  </AdminRoute>
                 </RecordPage>
               }
             />
@@ -929,11 +958,11 @@ function AppRoutes(): React.JSX.Element {
               path="settings/legal-documents/:key/versions/:number"
               element={
                 <RecordPage>
-                  <AllSiteRoute>
-                    <AdminRoute requiredPermission="legalDocuments:read">
+                  <AdminRoute requiredPermission="legalDocuments:read">
+                    <AllSiteRoute>
                       <LegalDocumentVersion />
-                    </AdminRoute>
-                  </AllSiteRoute>
+                    </AllSiteRoute>
+                  </AdminRoute>
                 </RecordPage>
               }
             />

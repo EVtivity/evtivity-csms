@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 
 const { perms } = vi.hoisted(() => {
   // jsdom has no matchMedia; the theme store reads it on import.
@@ -71,12 +71,18 @@ afterEach(() => {
   perms.list = ['settings.security:read', 'settings.security:write'];
 });
 
+function Address(): React.JSX.Element {
+  const { pathname, search } = useLocation();
+  return <output data-testid="address">{`${pathname}${search}`}</output>;
+}
+
 function renderAt(url: string): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <Settings />
+        <Address />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -100,9 +106,32 @@ describe('Settings security sub-tabs', () => {
     expect(await screen.findByTestId('recaptcha-panel')).toBeTruthy();
   });
 
+  it('names other tabs in its introduction only to a person who has them', () => {
+    renderAt('/settings?tab=security&sub=passwords');
+    expect(screen.getByText('settings.subtitleLimited')).toBeTruthy();
+    cleanup();
+    perms.list = ['system', 'payment', 'integrations', 'security', 'apiKeys'].map(
+      (area) => `settings.${area}:read`,
+    );
+    renderAt('/settings?tab=security&sub=passwords');
+    expect(screen.getByText('settings.subtitle')).toBeTruthy();
+  });
+
   it('opens it read-only without the write permission', () => {
     perms.list = ['settings.security:read'];
     renderAt('/settings?tab=security&sub=passwords');
     expect(screen.getByTestId('passwords-panel').getAttribute('data-can-write')).toBe('false');
+  });
+
+  it('opens the first tab, also in the address, for a tab this person does not have', async () => {
+    perms.list = ['settings.security:read'];
+    renderAt('/settings?tab=integrations');
+    expect(await screen.findByTestId('recaptcha-panel')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('address').textContent).toBe('/settings');
+    });
+    cleanup();
+    renderAt('/settings?tab=security&sub=passwords');
+    expect(screen.getByTestId('address').textContent).toBe('/settings?tab=security&sub=passwords');
   });
 });

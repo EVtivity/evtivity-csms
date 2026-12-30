@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import {
@@ -23,8 +24,8 @@ import { Collapsible } from '@/components/ui/collapsible';
 import { Label } from '@/components/ui/label';
 import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { MoveDownIconButton } from '@/components/move-down-icon-button';
-import { customColumnName } from '@/lib/invoice-templates';
-import { ColumnCaptionFields } from './ColumnCaptionFields';
+import { customColumnName, templateTextError } from '@/lib/invoice-templates';
+import { ColumnCaptionFields, captionSubject } from './ColumnCaptionFields';
 import { ColumnFormatFields } from './ColumnFormatFields';
 import { CustomColumnFields } from './CustomColumnFields';
 import { moveItem } from './move-item';
@@ -34,6 +35,8 @@ interface Props {
   onChange: (document: InvoiceTemplateDocument) => void;
   /** The invoice language the editor edits: the captions show in it. */
   language: InvoiceLanguage;
+  /** The editor's save problems: the cell text and the caption show their own. */
+  problems?: readonly string[];
   disabled?: boolean;
 }
 
@@ -51,6 +54,7 @@ export function ColumnList({
   document,
   onChange,
   language,
+  problems = [],
   disabled = false,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -62,6 +66,18 @@ export function ColumnList({
     ...(nextCustom != null ? [nextCustom] : []),
   ];
   const full = chosen.length >= MAX_SESSION_TABLE_COLUMNS;
+  // A column with an error at one of its fields is open, so its error always shows.
+  const [openColumns, setOpenColumns] = useState<ReadonlySet<InvoiceTableColumnKey>>(new Set());
+  const failing = chosen.filter(
+    (c) =>
+      !openColumns.has(c.key) &&
+      [`${c.key}.text`, captionSubject(c, language)].some(
+        (subject) => templateTextError(problems, subject, t) != null,
+      ),
+  );
+  if (failing.length > 0) {
+    setOpenColumns(new Set([...openColumns, ...failing.map((c) => c.key)]));
+  }
   const setColumns = (columns: InvoiceTableColumn[]): void => {
     onChange({ ...document, columns });
   };
@@ -130,10 +146,24 @@ export function ColumnList({
           <Collapsible
             title={t('invoiceTemplates.columnFormat.title', { name })}
             summary={summary(column)}
+            open={openColumns.has(key)}
+            onOpenChange={(open) => {
+              setOpenColumns((prev) => {
+                const next = new Set(prev);
+                if (open) next.add(key);
+                else next.delete(key);
+                return next;
+              });
+            }}
             data-testid={`${id}-details`}
           >
             {isCustomInvoiceColumn(column) && (
-              <CustomColumnFields column={column} onChange={replace} disabled={disabled} />
+              <CustomColumnFields
+                column={column}
+                onChange={replace}
+                problems={problems}
+                disabled={disabled}
+              />
             )}
             <ColumnFormatFields column={column} onChange={replace} disabled={disabled} />
             <ColumnCaptionFields
@@ -141,6 +171,7 @@ export function ColumnList({
               column={column}
               onChange={onChange}
               language={language}
+              problems={problems}
               disabled={disabled}
             />
           </Collapsible>

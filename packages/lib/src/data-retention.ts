@@ -40,10 +40,11 @@ export const SECURITY_HISTORY_MIN_DAYS = 30;
 
 /**
  * Days the status changes that begin or end an outage of a connector are kept, also when
- * `logs.portStatus.retentionDays` is shorter: 13 months, so a NEVI report covers the last
- * four full quarters and the uptime figures a full year.
+ * `logs.portStatus.retentionDays` is shorter. The NEVI report gives each month of a quarter the
+ * twelve months before its end, so its first window begins eleven months before the quarter; a
+ * report made a year after the quarter reads 791 days back at most.
  */
-export const PORT_OUTAGE_RETENTION_DAYS = 400;
+export const PORT_OUTAGE_RETENTION_DAYS = 800;
 
 /** Upper bound of the settings whose job takes any whole number (10 years). */
 export const DATA_RETENTION_MAX_DAYS = 3650;

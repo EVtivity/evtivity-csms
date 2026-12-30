@@ -1,0 +1,36 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}Hallo {{firstName}},{{else}}Hallo,{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Ladestation nach Zertifikatswechsel nicht wieder online</h2>
+{{#if chargers}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Nach dem Wechsel zu einem neuen Zertifikat nicht wieder online ({{chargerCount}}):</p>
+<p
+  style="color:#1a1a1a;line-height:1.8;margin:0 0 16px 0;font-size:15px;white-space:pre-line;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{chargers}}</p>
+{{#if moreCount}}
+<p
+  style="color:#1a1a1a;line-height:1.6;margin:0 0 16px 0;font-size:15px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>und {{moreCount}} weitere</p>
+{{/if}}
+{{else}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Eine Ladestation an einem Standort, den Sie nicht sehen können, ist nach dem Wechsel zu einem neuen Zertifikat nicht wieder online. Jemand, der diesen Standort sehen kann, muss sie prüfen.</p>
+{{/if}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if onlyControllers}}Bis jemand danach gesehen hat, wechselt kein anderer lokaler Controller sein Zertifikat. Erneuerungen in ihren letzten Tagen laufen weiter.{{else}}Bis jemand das geprüft hat, wechseln Stapel keine weitere Ladestation. Auch automatische Erneuerungen warten, höchstens 3 Tage, und kürzer, wenn Zertifikate bald ablaufen. Danach geht es mit einer Ladestation weiter und mit mehreren gleichzeitig, solange jede wieder online kommt.{{/if}}</p>
+{{#if chargers}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Prüfen Sie die Ladestation vor Ort. Betrifft es nur diese, wählen Sie Trotzdem fortfahren.</p>
+{{/if}}
+<p style="margin:0 0 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+><a
+    href="{{chargersUrl}}"
+    style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:16px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+  >Zertifikate anzeigen</a></p>

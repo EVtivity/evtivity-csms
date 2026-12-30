@@ -3,6 +3,7 @@
 
 import { forwardRef } from 'react';
 import { X } from 'lucide-react';
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { Input, type InputProps } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
@@ -18,6 +19,7 @@ export const ClearableInput = forwardRef<HTMLInputElement, ClearableInputProps>(
     { value, onChange, onClear, clearLabel = 'Clear', className, ...rest },
     ref,
   ) {
+    const disabled = useFieldDisabled(rest.disabled);
     function handleClear(): void {
       onChange('');
       onClear?.();
@@ -34,7 +36,7 @@ export const ClearableInput = forwardRef<HTMLInputElement, ClearableInputProps>(
           className={cn(value !== '' ? 'pr-9' : '', className)}
           {...rest}
         />
-        {value !== '' && (
+        {value !== '' && disabled !== true && (
           <button
             type="button"
             onClick={handleClear}

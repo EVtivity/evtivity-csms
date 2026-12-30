@@ -3,7 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { isConnectedNow, type DepotSystem } from './depot-system-types';
+import type { DepotSystem } from './depot-system-types';
 
 /** Off, Sign-Ins Locked, Connected or Not Connected, for a bus depot system. */
 export function DepotConnectionBadge({ system }: { system: DepotSystem }): React.JSX.Element {
@@ -12,7 +12,7 @@ export function DepotConnectionBadge({ system }: { system: DepotSystem }): React
   if (system.locked) {
     return <Badge variant="destructive">{t('depotSystems.state.locked')}</Badge>;
   }
-  return isConnectedNow(system) ? (
+  return system.connected ? (
     <Badge variant="success">{t('depotSystems.state.connected')}</Badge>
   ) : (
     <Badge variant="secondary">{t('depotSystems.state.notConnected')}</Badge>

@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -14,12 +15,17 @@ import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { Card, CardContent } from '@/components/ui/card';
 import { useFormErrors } from '@/hooks/use-form-errors';
+import { emailError } from '@/lib/field-checks';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { PendingAvatarField } from '@/components/avatar/PendingAvatarField';
 import { useToast } from '@/components/ui/toast';
 import { useCreatedToast } from '@/components/saved-message';
-import { applyAvatarChoice, driverAvatarPath, type AvatarChoice } from '@/lib/avatar';
+import {
+  applyAvatarChoice,
+  avatarErrorText,
+  driverAvatarPath,
+  type AvatarChoice,
+} from '@/lib/avatar';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
@@ -78,7 +84,7 @@ export function DriverCreate(): React.JSX.Element {
   const timezone = timezonePick ?? defaults?.timezone ?? 'America/New_York';
   const distanceUnit = distanceUnitPick ?? defaults?.distanceUnit ?? 'miles';
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     // The avatar is stored right after the driver exists; a failure there
     // keeps the new driver and says so (the Details tab can set it again).
     mutationFn: async (body: CreateDriverBody) => {
@@ -97,7 +103,7 @@ export function DriverCreate(): React.JSX.Element {
       if (avatarError != null) {
         toast({
           title: t('avatar.applyFailed'),
-          description: getErrorMessage(avatarError, t, 'avatar.saveFailed'),
+          description: avatarErrorText(avatarError, t),
           variant: 'destructive',
         });
       }
@@ -111,7 +117,8 @@ export function DriverCreate(): React.JSX.Element {
     const errors: Record<string, string> = {};
     if (!firstName.trim()) errors.firstName = t('validation.required');
     if (!lastName.trim()) errors.lastName = t('validation.required');
-    if (!email.trim()) errors.email = t('validation.required');
+    const wrongEmail = email.trim() === '' ? t('validation.required') : emailError(t, email);
+    if (wrongEmail != null) errors.email = wrongEmail;
     return errors;
   }
 

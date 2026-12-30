@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isCustomInvoiceColumn } from '@evtivity/lib/invoice-template-document';
+import type { InvoiceColumnMeasure } from '@evtivity/lib/invoice-table-layout';
 import type {
   InvoiceTableColumn,
   InvoiceTemplateDocument,
@@ -9,7 +10,7 @@ import type {
 import type { InvoiceDetail } from './invoice.service.js';
 import type { InvoiceLabels, InvoiceLanguage } from './invoice-labels.js';
 import type { InvoicePdfFonts } from './invoice-fonts.js';
-import { invoiceCellStyles, naturalColumnWidths, uniformTableRow } from './invoice-table-rows.js';
+import { invoiceCellStyles, measureColumns, uniformTableRow } from './invoice-table-rows.js';
 import type { InvoiceTableRow } from './invoice-table-rows.js';
 
 type LineItem = InvoiceDetail['lineItems'][number];
@@ -66,13 +67,13 @@ export interface PreparedDriverGroup {
   subtotal: InvoiceTableRow;
 }
 
-/** Every row the line table prints, and each column's natural width over all of them. */
+/** Every row the line table prints, and each column's measured widths over all of them. */
 export interface PreparedLineTable {
   header: InvoiceTableRow;
   lines: Map<LineItem, PreparedTableLine>;
   /** The driver groups of a fleet invoice, else null. */
   groups: PreparedDriverGroup[] | null;
-  natural: number[];
+  measures: InvoiceColumnMeasure[];
 }
 
 export interface LineTableContext {
@@ -91,8 +92,8 @@ export interface LineTableContext {
 /**
  * Builds every row of the line table before the first one is drawn: the
  * header (bold, 9 pt), each line in its column styles, the discount sub-rows
- * (9 pt) and the driver subtotals of a fleet invoice (bold). The natural
- * widths measure all of them, so every page has the same columns.
+ * (9 pt) and the driver subtotals of a fleet invoice (bold). The widths are
+ * measured over all of them, so every page has the same columns.
  */
 export function prepareLineTable(ctx: LineTableContext): PreparedLineTable {
   const { doc, textFonts, labels, money, cellText } = ctx;
@@ -101,7 +102,10 @@ export function prepareLineTable(ctx: LineTableContext): PreparedLineTable {
   const headerValues = columns.map((c) =>
     isCustomInvoiceColumn(c) ? c.label[ctx.language] : labels.columns[c.key],
   );
-  const header = uniformTableRow(headerValues, textFonts(headerValues.join('\n')).bold, 9);
+  const header: InvoiceTableRow = {
+    ...uniformTableRow(headerValues, textFonts(headerValues.join('\n')).bold, 9),
+    captions: 'all',
+  };
   const lines = new Map<LineItem, PreparedTableLine>();
   for (const item of ctx.lineItems) {
     const values = columns.map((c) => cellText(item, c));
@@ -134,11 +138,10 @@ export function prepareLineTable(ctx: LineTableContext): PreparedLineTable {
               ? money(group.netCents)
               : '',
         );
-        const subtotal = uniformTableRow(
-          subtotalValues,
-          textFonts(subtotalValues.join('\n')).bold,
-          10,
-        );
+        const subtotal: InvoiceTableRow = {
+          ...uniformTableRow(subtotalValues, textFonts(subtotalValues.join('\n')).bold, 10),
+          captions: subtotalValues.indexOf(label),
+        };
         return { group, name, subtotal };
       })
     : null;
@@ -149,5 +152,5 @@ export function prepareLineTable(ctx: LineTableContext): PreparedLineTable {
     ),
     ...(groups ?? []).map((g) => g.subtotal),
   ];
-  return { header, lines, groups, natural: naturalColumnWidths(doc, rows, columns.length) };
+  return { header, lines, groups, measures: measureColumns(doc, rows, columns.length) };
 }

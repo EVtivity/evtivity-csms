@@ -732,6 +732,25 @@ describe('insight record links (lists)', () => {
     expect(screen.queryByTestId('ai-insight-record-station')).toBeNull();
   });
 
+  it('the site tab shows "-" as the station and the root cause of an insight about the whole site', async () => {
+    perms.add('stations:read');
+    serve([
+      insight({ id: 'whole', kind: 'site_summary', stationId: null, stationName: null }),
+      insight({ id: 'one' }),
+    ]);
+    wrap(<RecordInsightsTab filter={{ siteId: 'site1' }} />);
+    const cells = (id: string): (string | null)[] =>
+      within(screen.getByTestId(`record-insight-row-${id}`))
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent);
+    await screen.findByTestId('record-insight-row-whole');
+    expect([cells('whole')[1], cells('whole')[3]]).toEqual(['-', 'common.na']);
+    expect([cells('one')[1], cells('one')[3]]).toEqual([
+      'CS-1616',
+      'aiInsights.category.connectivity',
+    ]);
+  });
+
   it('the reservation tab adds no record column: the tab is on the record itself', async () => {
     perms.add('stations:read');
     serve([insight({ kind: 'reservation_no_show', reservationId: 'res1' })]);

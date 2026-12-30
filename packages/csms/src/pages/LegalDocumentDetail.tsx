@@ -6,13 +6,13 @@ import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isSystemLegalDocumentKey, isValidLegalDocumentKey } from '@evtivity/lib/legal-documents';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { CopyableId } from '@/components/copyable-id';
 import { LegalDocumentPanel } from '@/components/legal/LegalDocumentPanel';
 import { LegalDocumentRenameDialog } from '@/components/legal/LegalDocumentRenameDialog';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
 import { EditButton } from '@/components/edit-button';
-import { ErrorState } from '@/components/ui/content-state';
 import { DetailPage } from '@/components/ui/detail-page';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
@@ -34,13 +34,7 @@ export function LegalDocumentDetail(): React.JSX.Element {
   const { key = '' } = useParams<{ key: string }>();
   const [renaming, setRenaming] = useState(false);
   const valid = isSystemLegalDocumentKey(key) || isValidLegalDocumentKey(key);
-  const {
-    data,
-    isLoading,
-    isLoadingError: isError,
-    error,
-    refetch,
-  } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, key],
     queryFn: () => api.get<LegalDocumentData>(`/v1/legal-documents/${encodeURIComponent(key)}`),
     enabled: valid,
@@ -48,17 +42,8 @@ export function LegalDocumentDetail(): React.JSX.Element {
 
   if (!valid) return <NotFound />;
   if (isLoading) return <LoadingLogo />;
-  if (isError || data == null) {
-    return (
-      <DetailPage backTo={BACK_TO} title={key}>
-        <ErrorState
-          error={error}
-          onRetry={() => {
-            void refetch();
-          }}
-        />
-      </DetailPage>
-    );
+  if (data == null) {
+    return <DetailLoadError backTo={BACK_TO} title={key} error={error} onRetry={refetch} />;
   }
 
   const canWrite = hasWrite && data.archivedAt == null;

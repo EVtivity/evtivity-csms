@@ -31,10 +31,11 @@ import {
 import { LegalPublishDialog, type LegalPublishChoice } from './LegalPublishDialog';
 import { SideList } from '@/components/ui/side-list';
 import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FieldLock } from '@/components/ui/field-lock';
 
 interface DraftValues {
   texts: LegalTextsView;
-  /** The draft time the editor loaded; a save sends it back. */
+  /** The draft time the editor loaded; a save, a discard and a publish send it back. */
   baseUpdatedAt: string | null;
 }
 
@@ -95,7 +96,16 @@ export function LegalDraftEditor({
   });
 
   const discard = useMutation({
-    mutationFn: () => api.delete(`${documentPath}/draft`),
+    mutationFn: (baseUpdatedAt: string | null) =>
+      api.delete(
+        `${documentPath}/draft${
+          baseUpdatedAt != null ? `?baseUpdatedAt=${encodeURIComponent(baseUpdatedAt)}` : ''
+        }`,
+      ),
+    onError: (err) => {
+      // Another user saved a draft since this page loaded: offer the reload, discard nothing.
+      if (getApiErrorCode(err) === DRAFT_CHANGED) setConfirmDiscard(false);
+    },
     onSuccess: () => {
       setConfirmDiscard(false);
       const start = { texts: doc.current?.texts ?? doc.template ?? {}, baseUpdatedAt: null };
@@ -132,12 +142,18 @@ export function LegalDraftEditor({
     if (fresh != null)
       setValues({ texts: editorStartTexts(fresh), baseUpdatedAt: fresh.draftUpdatedAt });
     save.reset();
+    discard.reset();
     publish.reset();
   }
 
   const conflict =
     (save.isError && getApiErrorCode(save.error) === DRAFT_CHANGED) ||
+    (discard.isError && getApiErrorCode(discard.error) === DRAFT_CHANGED) ||
     (publish.isError && getApiErrorCode(publish.error) === DRAFT_CHANGED);
+
+  // What the editor starts from without a draft (`editorStartTexts`).
+  const noDraftKey =
+    doc.current != null ? 'noDraft' : doc.template != null ? 'noDraftTemplate' : 'noDraftEmpty';
 
   return (
     <Card>
@@ -148,7 +164,7 @@ export function LegalDraftEditor({
             ? t('legalDocuments.editor.draftSaved', {
                 time: formatDateTime(doc.draftUpdatedAt, timezone),
               })
-            : t('legalDocuments.editor.noDraft')}
+            : t(`legalDocuments.editor.${noDraftKey}`)}
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -179,15 +195,20 @@ export function LegalDraftEditor({
             />
           </FormField>
           <div className="min-w-0 space-y-2">
-            <WysiwygEditor
-              key={`${doc.key}-${lang}`}
-              value={values.texts[lang] ?? ''}
-              onChange={(html) => {
-                setValues((current) => ({ ...current, texts: { ...current.texts, [lang]: html } }));
-                setEnglishMissing(false);
-                if (!conflict) save.reset();
-              }}
-            />
+            <FieldLock locked={!canWrite}>
+              <WysiwygEditor
+                key={`${doc.key}-${lang}`}
+                value={values.texts[lang] ?? ''}
+                onChange={(html) => {
+                  setValues((current) => ({
+                    ...current,
+                    texts: { ...current.texts, [lang]: html },
+                  }));
+                  setEnglishMissing(false);
+                  if (!conflict) save.reset();
+                }}
+              />
+            </FieldLock>
             {lang !== 'en' && (values.texts[lang] ?? '').trim() === '' && (
               <p className="text-xs text-muted-foreground">
                 {t('legalDocuments.editor.fallbackEnglish')}
@@ -213,6 +234,7 @@ export function LegalDraftEditor({
                 access={canWrite}
                 label={t('legalDocuments.editor.discardDraft')}
                 onClick={() => {
+                  discard.reset();
                   setConfirmDiscard(true);
                 }}
               />
@@ -241,7 +263,7 @@ export function LegalDraftEditor({
         {englishMissing && <FieldError>{t('legalDocuments.editor.englishRequired')}</FieldError>}
         {conflict && (
           <div className="flex flex-wrap items-center gap-2" data-testid="legal-draft-conflict">
-            <FieldError>{t('errors.LEGAL_DOCUMENT_DRAFT_CHANGED')}</FieldError>
+            <SaveError>{t('errors.LEGAL_DOCUMENT_DRAFT_CHANGED')}</SaveError>
             <RefreshButton
               label={t('legalDocuments.editor.reload')}
               onClick={() => {
@@ -261,7 +283,7 @@ export function LegalDraftEditor({
           confirmIcon={<Trash2 className="h-4 w-4" />}
           isPending={discard.isPending}
           onConfirm={() => {
-            discard.mutate();
+            discard.mutate(values.baseUpdatedAt);
             return false;
           }}
         >
@@ -273,6 +295,7 @@ export function LegalDraftEditor({
           documentKey={doc.key}
           documentName={documentName}
           nextVersion={nextVersion}
+          requirement={doc.requirement}
           placeholders={placeholdersOf(values.texts)}
           isPending={publish.isPending}
           error={publish.isError ? getErrorMessage(publish.error, t) : null}

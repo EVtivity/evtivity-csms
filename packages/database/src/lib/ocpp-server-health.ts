@@ -25,6 +25,14 @@ export const OCPP_HEALTH_PRUNE_MS = 10 * 60_000;
 /** The shared row of v0.1.42 processes. */
 export const LEGACY_OCPP_HEALTH_ID = 'singleton';
 
+/** The certificate an OCPP process shows to stations on its TLS listener. */
+export interface OcppServerCertificate {
+  /** SHA-256, as node:crypto writes it. */
+  fingerprint: string;
+  /** The root certificate a station needs to trust it, PEM (public); null when it was not found. */
+  root: string | null;
+}
+
 /**
  * The settings an OCPP process runs with, as it reports them in its health
  * row. No secret: flags say whether a secret-bearing value is set.
@@ -37,13 +45,25 @@ export interface OcppProcessConfig {
   /** Whether the TLS listener runs (a certificate and key are set). */
   tlsEnabled: boolean;
   tlsPort: number | null;
-  /** Whether a CA for security profile 3 client certificates is set (OCPP_TLS_CA). */
+  /** Whether OCPP_TLS_CA names a CA for security profile 3 client certificates. */
   clientCaConfigured: boolean;
   maxConnectionsPerIp: number;
   maxMessagesPerIpPerSecond: number;
   maxPendingAuthPerIp: number;
   /** Whether OCPP_TRUSTED_PROXY_CIDRS lists any proxy. */
   trustedProxiesConfigured: boolean;
+  /**
+   * SHA-256 fingerprints of the certificate authorities its TLS listener trusts for station
+   * client certificates now; absent from a process older than v0.1.57.
+   */
+  trustedAuthorities?: string[];
+  /** The subjects of the authorities stored in the CSMS among them. */
+  chargerAuthorities?: string[];
+  serverCertificate?: OcppServerCertificate | null;
+  /** The lower-case hosts the CSMS serves: its configured addresses and the names on that certificate. */
+  servedHosts?: string[];
+  /** The public web address chargers use for TLS (OCPP_STATION_TLS_URL); null when not set. */
+  stationTlsUrl?: string | null;
 }
 
 export interface OcppInstanceHealthSnapshot {
@@ -175,6 +195,28 @@ export async function getOcppFleetHealth(
     new Date(now),
     staleMs,
   );
+}
+
+/**
+ * Whether every running OCPP process trusts the authority (safety rule S1): a station that got a
+ * certificate from it may connect to any of them. False while no process runs, and while one of
+ * an older version does, which reports no authorities.
+ */
+export function everyOcppProcessTrusts(
+  processes: readonly Pick<OcppInstanceHealth, 'config'>[],
+  authorityFingerprint: string,
+): boolean {
+  return (
+    processes.length > 0 &&
+    processes.every((p) => p.config?.trustedAuthorities?.includes(authorityFingerprint) === true)
+  );
+}
+
+/** The hosts any running OCPP process says the CSMS serves. */
+export function fleetServedHosts(
+  processes: readonly Pick<OcppInstanceHealth, 'config'>[],
+): string[] {
+  return [...new Set(processes.flatMap((p) => p.config?.servedHosts ?? []))];
 }
 
 /** Upserts the row of one OCPP process. */

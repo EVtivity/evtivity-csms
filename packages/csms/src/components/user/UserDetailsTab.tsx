@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { isEmailAddress } from '@evtivity/lib/email-address';
+import { emailError } from '@/lib/field-checks';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -20,12 +20,16 @@ import { useAuth, useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import type { AvatarData } from '@/components/AccountAvatar';
 import { AvatarField } from '@/components/avatar/AvatarField';
 import { useToast } from '@/components/ui/toast';
+import { useSavedToast } from '@/components/saved-message';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { applyAvatarChoice, userAvatarPath, type AvatarChoice } from '@/lib/avatar';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { explainUserRefusal } from '@/lib/user-write';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { updateUserNeedsProof } from '@evtivity/lib/admin-equivalent';
 import { permissionCatalog } from '@evtivity/lib/permissions';
+import { requiresAllSites } from '@evtivity/lib/user-access-scope';
 import {
   FactorProofField,
   proofRejection,
@@ -39,6 +43,7 @@ import {
   offeredRoles,
   userAccessBody,
   userAccessKindOf,
+  type SiteAccessChoice,
 } from '@/components/user/UserAccessField';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { roleLabel } from '@/lib/role-label';
@@ -112,8 +117,8 @@ function userForm(user: UserDetailUser) {
 function userBody(form: ReturnType<typeof userForm>) {
   return {
     email: form.email.trim(),
-    firstName: form.firstName,
-    lastName: form.lastName,
+    firstName: form.firstName.trim(),
+    lastName: form.lastName.trim(),
     phone: form.phone.trim() || null,
     roleId: form.roleId,
     isActive: form.isActive,
@@ -132,6 +137,7 @@ export function UserDetailsTab({
   const canGrantAllSites = useHasAllSiteAccess();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const savedToast = useSavedToast();
   const ownUserId = useAuth((s) => s.user?.id);
   // Another user's avatar needs users:write (the own one is edited on the Profile page, where
   // UserDetail sends the own user). An avatar grants no access, so it takes no proof.
@@ -165,6 +171,9 @@ export function UserDetailsTab({
   const featureFlags = useFeatureFlags();
   // The Fleet Manager role is offered only once Fleets is known to be on.
   const fleetEnabled = featureFlags.isLoaded && featureFlags.flags.fleetEnabled;
+  // What a role that decides the access itself (Finance Manager, Fleet Manager) puts back when
+  // another role is chosen after it. Null until the person picks an access in this form.
+  const [siteAccessChoice, setSiteAccessChoice] = useState<SiteAccessChoice | null>(null);
   const [hasSubmittedEdit, setHasSubmittedEdit] = useState(false);
   // Moving an admin-equivalent user's email or phone, or reactivating one, takes a
   // fresh proof of the signed-in account.
@@ -214,11 +223,15 @@ export function UserDetailsTab({
       /** The lists as loaded: the API applies the difference. */
       base?: { siteIds?: string[]; fleetIds?: string[] };
       proof?: FactorProof;
-    }) => api.patch<UserDetailUser>(`/v1/users/${userId}`, body),
+    }) => {
+      const path = `/v1/users/${userId}`;
+      return api.patch<UserDetailUser>(path, body).catch(explainUserRefusal(path));
+    },
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
     },
     onSuccess: () => {
+      savedToast();
       void queryClient.invalidateQueries({ queryKey: ['users'] });
       setEditing(false);
       setHasSubmittedEdit(false);
@@ -230,15 +243,36 @@ export function UserDetailsTab({
     setProofFailure(null);
     setProofRound((n) => n + 1);
     updateMutation.reset();
+    setSiteAccessChoice(null);
     setEditing(true);
+  }
+
+  /**
+   * The access another role gets: what the person picked, else the stored one. Read when the role
+   * changes, because the roles can load after the form opened. All Sites stays only when the stored
+   * role is known not to have given it (Finance Manager does).
+   */
+  function siteAccessForNextRole(): SiteAccessChoice {
+    if (siteAccessChoice != null) return siteAccessChoice;
+    const storedRole = roles?.find((r) => r.id === user.roleId)?.name;
+    const keepsAll = storedRole != null && !requiresAllSites(storedRole);
+    return keepsAll && userAccessKindOf(user) === 'all' ? 'all' : 'sites';
   }
 
   function getEditValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (canAdminister && email.trim() === '') {
       errors.email = t('validation.required');
-    } else if (canAdminister && !isEmailAddress(email.trim())) {
-      errors.email = t('validation.email');
+    } else if (canAdminister) {
+      const wrong = emailError(t, email);
+      if (wrong != null) errors.email = wrong;
+    }
+    // An account of an identity provider can have no name: only a name taken away is refused.
+    if (firstName.trim() === '' && base.firstName.trim() !== '') {
+      errors.firstName = t('validation.required');
+    }
+    if (lastName.trim() === '' && base.lastName.trim() !== '') {
+      errors.lastName = t('validation.required');
     }
     if (roleId.trim() === '') {
       errors.roleId = t('validation.selectRequired');
@@ -256,7 +290,17 @@ export function UserDetailsTab({
     return errors;
   }
 
-  const editErrors = getEditValidationErrors();
+  const clientErrors = getEditValidationErrors();
+  const { errors: editErrors, saveError } = useFormErrors(updateMutation, clientErrors, {
+    email,
+    firstName,
+    lastName,
+    phone,
+    roleId,
+    isActive,
+    siteIds: selectedSiteIds,
+    fleetIds: selectedFleetIds,
+  });
 
   /** The avatar is stored at once, apart from the form's Save. */
   async function saveAvatar(choice: AvatarChoice): Promise<void> {
@@ -272,12 +316,12 @@ export function UserDetailsTab({
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmittedEdit(true);
-    if (Object.keys(editErrors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const edited = changedFields(userBody(form), userBody(base));
     if (!canAdminister) {
       updateMutation.mutate({
-        ...(edited.firstName !== undefined ? { firstName } : {}),
-        ...(edited.lastName !== undefined ? { lastName } : {}),
+        ...(edited.firstName !== undefined ? { firstName: edited.firstName } : {}),
+        ...(edited.lastName !== undefined ? { lastName: edited.lastName } : {}),
       });
       return;
     }
@@ -344,19 +388,29 @@ export function UserDetailsTab({
             )}
           </FormField>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-            <FormField id="edit-first" label={t('users.firstName')}>
+            <FormField
+              id="edit-first"
+              label={t('users.firstName')}
+              error={hasSubmittedEdit && editErrors.firstName}
+            >
               <Input
                 id="edit-first"
                 value={firstName}
+                maxLength={100}
                 onChange={(e) => {
                   setFirstName(e.target.value);
                 }}
               />
             </FormField>
-            <FormField id="edit-last" label={t('users.lastName')}>
+            <FormField
+              id="edit-last"
+              label={t('users.lastName')}
+              error={hasSubmittedEdit && editErrors.lastName}
+            >
               <Input
                 id="edit-last"
                 value={lastName}
+                maxLength={100}
                 onChange={(e) => {
                   setLastName(e.target.value);
                 }}
@@ -368,11 +422,16 @@ export function UserDetailsTab({
           )}
           {canAdminister && (
             <>
-              <FormField id="edit-phone" label={t('users.phone')}>
+              <FormField
+                id="edit-phone"
+                label={t('users.phone')}
+                error={hasSubmittedEdit && editErrors.phone}
+              >
                 <Input
                   id="edit-phone"
                   type="tel"
                   value={phone}
+                  maxLength={50}
                   onChange={(e) => {
                     setPhone(e.target.value);
                   }}
@@ -391,8 +450,10 @@ export function UserDetailsTab({
                     const name = roles?.find((r) => r.id === e.target.value)?.name;
                     setRoleId(e.target.value);
                     // The role decides the access: Fleets for the Fleet Manager role,
-                    // the site access for every other role (Sites when it leaves Fleets).
-                    if (name != null) setAccessKind(accessKindForRole(name, accessKind));
+                    // All Sites for the Finance Manager role, the site access chosen before
+                    // for every other role.
+                    if (name != null)
+                      setAccessKind(accessKindForRole(name, siteAccessForNextRole()));
                   }}
                 >
                   <option value="">{t('users.selectRole')}</option>
@@ -419,7 +480,10 @@ export function UserDetailsTab({
               <UserAccessField
                 idPrefix="edit"
                 kind={accessKind}
-                onKindChange={setAccessKind}
+                onKindChange={(kind) => {
+                  setAccessKind(kind);
+                  if (kind !== 'fleets') setSiteAccessChoice(kind);
+                }}
                 siteIds={selectedSiteIds}
                 onSiteIdsChange={setSelectedSiteIds}
                 fleetIds={selectedFleetIds}
@@ -442,7 +506,7 @@ export function UserDetailsTab({
               showMissing={hasSubmittedEdit}
             />
           )}
-          {updateMutation.isError && <SaveError error={updateMutation.error} />}
+          {updateMutation.isError && <SaveError error={saveError} />}
           <div className="flex justify-end gap-2">
             <CancelButton
               onClick={() => {

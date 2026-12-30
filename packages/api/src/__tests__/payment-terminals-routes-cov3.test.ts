@@ -8,20 +8,24 @@
 // caller's values.
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
+import { inspect } from 'node:util';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import { TerminalProviderError } from '@evtivity/payment-terminals';
 
 const m = vi.hoisted(() => ({
   selectResults: [] as unknown[][],
+  wheres: [] as unknown[],
   getUserSiteIds: vi.fn(),
   getTerminal: vi.fn(),
   openTerminalAttachment: vi.fn(),
+  endsConfirmedSim: vi.fn(),
   requestHasPermission: vi.fn(),
   availableProviders: vi.fn(),
   getProvider: vi.fn(),
   isVoidable: vi.fn(),
   voidTerminalTransaction: vi.fn(),
+  terminalRelease: vi.fn(),
   attachPaymentTerminalSim: vi.fn(),
   auditPaymentTerminalAction: vi.fn(),
   createPaymentTerminal: vi.fn(),
@@ -36,9 +40,13 @@ const m = vi.hoisted(() => ({
 
 function chain(): Record<string, unknown> {
   const builder: Record<string, unknown> = {};
-  for (const method of ['from', 'where', 'orderBy', 'limit', 'offset']) {
+  for (const method of ['from', 'orderBy', 'limit', 'offset']) {
     builder[method] = () => builder;
   }
+  builder['where'] = (condition: unknown) => {
+    m.wheres.push(condition);
+    return builder;
+  };
   builder['then'] = (resolve: (rows: unknown[]) => unknown) =>
     resolve(m.selectResults.shift() ?? []);
   return builder;
@@ -63,6 +71,8 @@ vi.mock('@evtivity/database', () => {
 vi.mock('@evtivity/payments', () => ({
   isVoidable: m.isVoidable,
   voidTerminalTransaction: m.voidTerminalTransaction,
+  terminalRelease: m.terminalRelease,
+  VOIDABLE_TERMINAL_STATES: ['requested', 'presenting', 'authorized'],
 }));
 vi.mock('@evtivity/services/payment-terminal.service', () => ({
   attachPaymentTerminalSim: m.attachPaymentTerminalSim,
@@ -85,6 +95,9 @@ vi.mock('../lib/payments.js', () => ({
 vi.mock('../lib/site-access.js', () => ({
   getUserSiteIds: m.getUserSiteIds,
   invalidateSiteAccessCache: vi.fn(),
+}));
+vi.mock('@evtivity/services/sim-inventory.service', () => ({
+  endsConfirmedSim: m.endsConfirmedSim,
 }));
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: m.requestHasPermission,
@@ -182,6 +195,7 @@ describe('payment terminal routes', () => {
   beforeEach(() => {
     m.selectResults.length = 0;
     m.getUserSiteIds.mockReset().mockResolvedValue(null);
+    m.terminalRelease.mockReset().mockReturnValue(null);
     m.getTerminal.mockReset().mockResolvedValue(terminal());
     m.requestHasPermission.mockReset().mockResolvedValue(true);
     m.getProvider.mockReset().mockResolvedValue({ listDevices: vi.fn() });
@@ -259,6 +273,17 @@ describe('payment terminal routes', () => {
       m.selectResults.push([], []);
       const res = await send('GET', '/payment-terminals');
       expect(res.json()).toEqual({ data: [], total: 0 });
+    });
+
+    it.each([
+      ['paired=false', 'is null'],
+      ['paired=true', 'is not null'],
+    ])('lists by pairing (%s)', async (filter, condition) => {
+      m.wheres.length = 0;
+      await send('GET', `/payment-terminals?${filter}&status=active`);
+      const where = inspect(m.wheres[0], { depth: 12 });
+      expect(where).toContain('payment_terminals.stationId');
+      expect(where).toContain(condition);
     });
 
     it('names nothing for an id the lookups do not return', async () => {
@@ -690,6 +715,64 @@ describe('payment terminal routes', () => {
     });
   });
 
+  // Security case 1033: the change takes a confirmed SIM out of the terminal.
+  describe('a confirmed SIM without sims:write', () => {
+    const OTHER = 'sit_000000000002';
+    const station = { stationId: 'sta_000000000001', evseId: null };
+    const url = `/payment-terminals/${TID}`;
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      m.selectResults.length = 0;
+      m.getTerminal.mockResolvedValue(terminal({ siteId: SITE }));
+      m.requestHasPermission.mockImplementation((_req: unknown, permission: string) =>
+        Promise.resolve(permission !== 'sims:write'),
+      );
+      m.endsConfirmedSim.mockResolvedValue(true);
+      m.updatePaymentTerminal.mockResolvedValue({ kind: 'updated', after: terminal() });
+      m.pairPaymentTerminal.mockResolvedValue({ kind: 'paired', after: terminal() });
+      m.deletePaymentTerminal.mockResolvedValue({ kind: 'deleted' });
+    });
+
+    const changes = [
+      ['PATCH', url, { siteId: OTHER }, [[{ id: OTHER }]], 'updatePaymentTerminal'],
+      ['POST', `${url}/pair`, station, [[{ id: 'sta', siteId: OTHER }]], 'pairPaymentTerminal'],
+      ['DELETE', url, undefined, [], 'deletePaymentTerminal'],
+    ] as const;
+
+    it.each(changes)('%s %s answers 403 before any write', async (method, path, body, rows, fn) => {
+      m.selectResults.push(...rows.map((r) => [...r]));
+      const res = await send(method, path, body);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+      expect(m.endsConfirmedSim).toHaveBeenCalledWith({ paymentTerminalId: TID }, null);
+      expect(m[fn]).not.toHaveBeenCalled();
+    });
+
+    it.each(changes)('%s %s allows an unconfirmed SIM', async (method, path, body, rows, fn) => {
+      m.endsConfirmedSim.mockResolvedValue(false);
+      m.selectResults.push(...rows.map((r) => [...r]));
+      const res = await send(method, path, body);
+      expect(res.statusCode).toBe(200);
+      // The write checks again on the attachment it closes.
+      expect(m[fn].mock.calls[0]?.at(-1)).toMatchObject({ canChangeSims: false });
+    });
+
+    it('allows the changes that leave the site as it is', async () => {
+      expect((await send('PATCH', url, { label: 'A', siteId: SITE })).statusCode).toBe(200);
+      m.selectResults.length = 0;
+      m.selectResults.push([{ id: 'sta', siteId: SITE }]);
+      expect((await send('POST', `${url}/pair`, station)).statusCode).toBe(200);
+    });
+
+    it('keeps the 400 for a site change of a paired terminal', async () => {
+      m.getTerminal.mockResolvedValue(terminal({ siteId: SITE, stationId: 'sta_000000000001' }));
+      m.updatePaymentTerminal.mockResolvedValue({ kind: 'paired_site_change' });
+      m.selectResults.push([{ id: OTHER }]);
+      expect((await send('PATCH', url, { siteId: OTHER })).statusCode).toBe(400);
+    });
+  });
+
   describe('POST /payment-terminals/:id/unpair', () => {
     it.each([
       ['not_found', 404, 'PAYMENT_TERMINAL_NOT_FOUND'],
@@ -772,6 +855,16 @@ describe('payment terminal routes', () => {
       });
     });
 
+    it('takes the open payments and one payment, and refuses another value', async () => {
+      const url = `/payment-terminals/${TID}/transactions`;
+      m.selectResults.push([txn()], [{ count: 1 }]);
+      expect((await send('GET', `${url}?open=true&limit=100`)).json().total).toBe(1);
+      m.selectResults.push([txn()], [{ count: 1 }]);
+      expect((await send('GET', `${url}?transactionId=${XID}`)).statusCode).toBe(200);
+      expect((await send('GET', `${url}?open=no`)).statusCode).toBe(400);
+      expect((await send('GET', `${url}?transactionId=${TID}`)).statusCode).toBe(400);
+    });
+
     it('answers 404 for a user with no sites and a terminal without one', async () => {
       m.getUserSiteIds.mockResolvedValue([]);
       m.getTerminal.mockResolvedValue(terminal({ siteId: null }));
@@ -797,6 +890,7 @@ describe('payment terminal routes', () => {
       ['inactive', 409, 'PAYMENT_TERMINAL_INACTIVE'],
       ['not_paired', 409, 'PAYMENT_TERMINAL_NOT_PAIRED'],
       ['busy', 409, 'PAYMENT_TERMINAL_BUSY'],
+      ['hold_unused', 409, 'PAYMENT_TERMINAL_HOLD_UNUSED'],
       ['hardware', 400, 'PAYMENT_TERMINAL_HARDWARE_MODE'],
       ['invalid_amount', 400, 'VALIDATION_ERROR'],
       ['not_configured', 400, 'PAYMENT_TERMINAL_PROVIDER_NOT_CONFIGURED'],
@@ -905,24 +999,46 @@ describe('payment terminal routes', () => {
       m.voidTerminalTransaction.mockResolvedValue({
         transaction: txn({ state: 'voided', voidedAt: NOW }),
       });
+      m.terminalRelease.mockReturnValue('released');
       const res = await send('POST', url);
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ state: 'voided', voidedAt: NOW.toISOString() });
+      expect(res.json()).toMatchObject({
+        state: 'voided',
+        voidedAt: NOW.toISOString(),
+        release: 'released',
+      });
       expect(m.voidTerminalTransaction.mock.calls[0]?.[0]).toBe(XID);
       expect(m.auditPaymentTerminalAction).toHaveBeenCalledWith(
         TID,
         'payment_voided',
         expect.objectContaining({ state: 'voided' }),
         expect.anything(),
+        'released',
       );
     });
 
-    it('returns the read payment when the void returns none', async () => {
+    it('answers and audits a release the provider did not confirm', async () => {
       m.selectResults.push([txn()]);
       m.isVoidable.mockReturnValue(true);
-      m.voidTerminalTransaction.mockResolvedValue({ transaction: null });
+      m.voidTerminalTransaction.mockResolvedValue({
+        transaction: txn({ state: 'void_requested' }),
+      });
+      m.terminalRelease.mockReturnValue('not_confirmed');
       const res = await send('POST', url);
-      expect(res.json().state).toBe('authorized');
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ state: 'void_requested', release: 'not_confirmed' });
+      expect(m.auditPaymentTerminalAction.mock.calls[0]?.[4]).toBe('not_confirmed');
+    });
+
+    it('answers 409 and audits nothing when the payment settled meanwhile', async () => {
+      m.selectResults.push([txn()]);
+      m.isVoidable.mockReturnValue(true);
+      m.voidTerminalTransaction.mockResolvedValue({ transaction: txn({ state: 'captured' }) });
+      m.terminalRelease.mockReturnValue(null);
+      const res = await send('POST', url);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('TERMINAL_TRANSACTION_STATE');
+      expect(m.auditPaymentTerminalAction).not.toHaveBeenCalled();
     });
   });
 

@@ -30,7 +30,8 @@ import {
   type DepartureUpdate,
   type ScheduleUpdate,
 } from '@evtivity/services/departure.service';
-import { DEPARTURE_IMPORT_MAX_BYTES, importDepartures } from '@evtivity/services/departure-import';
+import { DEPARTURE_IMPORT_REASONS, importDepartures } from '@evtivity/services/departure-import';
+import { DEPARTURE_IMPORT_MAX_BYTES } from '@evtivity/lib/departure-import';
 import { publishDepartureChanged } from '@evtivity/services/departure-notice.service';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -285,9 +286,7 @@ const importResultItem = z
                 'arrival_soc_percent',
               ])
               .describe('The column the row was refused for'),
-            reason: z
-              .enum(['missing', 'not_found', 'ambiguous', 'invalid', 'duplicate'])
-              .describe('Why the row was refused'),
+            reason: z.enum(DEPARTURE_IMPORT_REASONS).describe('Why the row was refused'),
           })
           .loose(),
       )

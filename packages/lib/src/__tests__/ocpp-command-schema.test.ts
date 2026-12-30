@@ -19,6 +19,17 @@ describe('ocppRequestSchemaPath', () => {
 });
 
 describe('schemaToCommandDef', () => {
+  it('takes the range of a number that OCPP states only in its description', () => {
+    const def = schemaToCommandDef(
+      'SetVariableMonitoring',
+      'ocpp2.1',
+      { properties: { severity: { type: 'integer' }, other: { type: 'integer' } } },
+      now,
+    );
+    expect(def.fields[0]).toMatchObject({ minimum: 0, maximum: 9 });
+    expect(def.fields[1]).not.toHaveProperty('maximum');
+  });
+
   it('resolves OCPP 1.6 inline objects and array items like referenced ones', () => {
     const def = schemaToCommandDef(
       'SetChargingProfile',

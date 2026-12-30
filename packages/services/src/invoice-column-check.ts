@@ -37,10 +37,10 @@ export function templateColumnWidthProblems(
     });
     const input = { detail: sample.detail, snapshot, document, logo: null, hasLetterhead: false };
     for (const pdfA of [false, true]) {
-      const natural = measureInvoiceTableColumns(input, pdfA);
+      const measures = measureInvoiceTableColumns(input, pdfA);
       for (const problem of invoiceColumnWidthProblems(
         document.columns,
-        natural,
+        measures,
         INVOICE_TABLE_WIDTH,
       )) {
         problems.add(problem);

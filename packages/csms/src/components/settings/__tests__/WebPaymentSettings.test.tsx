@@ -16,12 +16,13 @@ vi.mock('@/lib/api', () => ({
 }));
 
 // The viewer holds settings.system:write at every site.
+const access = vi.hoisted(() => ({ allSites: true }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const granted = new Set<string>(['settings.system:write']);
   const mocked = {
     useHasPermission: (perm: string) => granted.has(perm),
-    useHasAllSiteAccess: () => true,
+    useHasAllSiteAccess: () => access.allSites,
     useHasCompanyWidePermission: (perm: string) => granted.has(perm),
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
@@ -96,6 +97,11 @@ describe('WebPaymentSettings', () => {
     expect(field('settings.webPayments.holdEnabled').checked).toBe(true);
     expect(field('settings.webPayments.holdEnabled').disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+    expect(screen.getByText('settings.systemSettingsReadOnly')).toBeTruthy();
+    cleanup();
+    access.allSites = false;
+    renderSettings({}, true);
     expect(screen.getByText('settings.companyWideSettingsReadOnly')).toBeTruthy();
+    access.allSites = true;
   });
 });

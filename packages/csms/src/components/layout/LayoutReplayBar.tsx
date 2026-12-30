@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
 import { Select } from '@/components/ui/select';
 import { LoadingLogo } from '@/components/loading-logo';
-import { zonedDay } from '@evtivity/lib/timezone';
+import { addZonedDays, zonedDay } from '@evtivity/lib/timezone';
 import { REPLAY_SPEEDS, type ReplaySpeed } from './site-layout-replay';
 import { ErrorState } from '@/components/ui/content-state';
 import { Card } from '@/components/ui/card';
@@ -73,7 +73,8 @@ export function LayoutReplayBar({
   const sliderId = useId();
   const dateId = useId();
   const today = zonedDay(new Date(), timezone);
-  const earliest = zonedDay(new Date(Date.now() - REPLAY_MAX_DAYS * 86_400_000), timezone);
+  // Calendar days, as the API counts them: a day of a clock change has 23 or 25 hours.
+  const earliest = zonedDay(addZonedDays(new Date(), -REPLAY_MAX_DAYS, timezone), timezone);
 
   // Playing moves `speed` replayed minutes every real second, in up to ten steps. Each step
   // counts the time that passed, since a slow drawing lets fewer of them run.

@@ -103,6 +103,14 @@ export const INSIGHT_LIVE_STATUSES = [
   'pending',
 ] as const satisfies readonly InsightStatus[];
 
+/** An insight of one of these statuses can be generated again. */
+export const INSIGHT_REGENERATABLE_STATUSES = [
+  'open',
+  'resolved',
+  'skipped',
+  'failed',
+] as const satisfies readonly InsightStatus[];
+
 export function isVisibleInsightStatus(status: string): status is InsightVisibleStatus {
   return (INSIGHT_VISIBLE_STATUSES as readonly string[]).includes(status);
 }
@@ -195,6 +203,8 @@ export const INSIGHT_SUMMARY_MAX_LENGTH = 600;
  */
 export const INSIGHT_TRANSLATION_MAX_LENGTH = 2 * INSIGHT_SUMMARY_MAX_LENGTH;
 export const INSIGHT_FIX_NOTE_MAX_LENGTH = 200;
+/** Cap of a translated note, for the same reason. */
+export const INSIGHT_FIX_NOTE_TRANSLATION_MAX_LENGTH = 2 * INSIGHT_FIX_NOTE_MAX_LENGTH;
 export const INSIGHT_MAX_FIXES = 3;
 
 export const insightFixSchema = z.object({
@@ -347,7 +357,14 @@ export const aiInsightDtoSchema = z.object({
   parentInsightId: z.string().nullable(),
   category: z.enum(ROOT_CAUSE_CATEGORIES).nullable(),
   confidence: z.enum(INSIGHT_CONFIDENCES).nullable(),
-  fixes: z.array(insightFixSchema),
+  // A translated note may be longer than the one the model wrote.
+  fixes: z.array(
+    insightFixSchema.extend({
+      note: z.string().max(INSIGHT_FIX_NOTE_TRANSLATION_MAX_LENGTH).optional(),
+      /** The note as the model wrote it, only when `note` is a translation. */
+      originalNote: z.string().max(INSIGHT_FIX_NOTE_MAX_LENGTH).optional(),
+    }),
+  ),
   scope: insightScopeSchema,
   generatedBy: z.enum(INSIGHT_GENERATORS).nullable(),
   language: z.string(),
@@ -596,6 +613,7 @@ export const AUTHORIZATION_EXPIRE_OUTCOMES = ['invalid', 'no_credit', 'db_error'
 /** Error codes of the insight and Explain routes, with their HTTP status. */
 export const AI_INSIGHT_ERROR_CODES = {
   AI_INSIGHT_NOT_FOUND: 404,
+  AI_INSIGHT_ANALYZING: 429,
   AI_INSIGHT_COOLDOWN: 429,
   AI_INSIGHTS_DISABLED: 400,
   AI_CONTEXT_NOT_FOUND: 404,

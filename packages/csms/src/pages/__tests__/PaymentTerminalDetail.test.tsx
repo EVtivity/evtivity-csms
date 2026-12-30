@@ -48,7 +48,12 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts != null && Object.keys(opts).length > 0 ? `${key}:${JSON.stringify(opts)}` : key,
+      // A code with a text of its own: a missing one answers with its key.
+      key === 'errors.STATION_OFFLINE'
+        ? 'The station is offline'
+        : opts != null && Object.keys(opts).length > 0
+          ? `${key}:${JSON.stringify(opts)}`
+          : key,
     i18n: { language: 'en' },
   }),
 }));
@@ -126,6 +131,7 @@ const TRANSACTIONS = {
       cardBrand: 'visa',
       declineCode: null,
       failureReason: null,
+      release: null,
       siteId: 'sit_1',
       stationId: 'sta_1',
       evseNumber: 0,
@@ -149,6 +155,7 @@ const TRANSACTIONS = {
       cardBrand: 'visa',
       declineCode: null,
       failureReason: null,
+      release: null,
       siteId: 'sit_1',
       stationId: 'sta_1',
       evseNumber: 1,
@@ -164,10 +171,18 @@ const TRANSACTIONS = {
 };
 
 let terminal = terminalFixture();
+/** The payments the open and the follow query read; the list keeps TRANSACTIONS. */
+let open: unknown[] = [];
+let followed: unknown[] = [];
 
 function routeGet(url: string): Promise<unknown> {
   if (url === '/v1/payment-terminals/ptm_1') return Promise.resolve(terminal);
   if (url.startsWith('/v1/payment-terminals/ptm_1/transactions')) {
+    const query = new URLSearchParams(url.split('?')[1]);
+    if (query.get('open') === 'true') return Promise.resolve({ data: open, total: open.length });
+    if (query.has('transactionId')) {
+      return Promise.resolve({ data: followed, total: followed.length });
+    }
     return Promise.resolve(TRANSACTIONS);
   }
   if (url.startsWith('/v1/stations?')) {
@@ -183,7 +198,7 @@ function routeGet(url: string): Promise<unknown> {
   return Promise.reject(new Error(`unexpected GET ${url}`));
 }
 
-function renderPage(path = '/payment-terminals/ptm_1'): void {
+function renderPage(path = '/payment-terminals/ptm_1'): QueryClient {
   // The links read the signed-in user's access from the auth store.
   useAuth.setState({
     permissions: [...authState.permissions],
@@ -200,6 +215,7 @@ function renderPage(path = '/payment-terminals/ptm_1'): void {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 function dialog(): HTMLElement {
@@ -207,6 +223,8 @@ function dialog(): HTMLElement {
 }
 
 beforeEach(() => {
+  open = [TRANSACTIONS.data[0]];
+  followed = [];
   terminal = terminalFixture();
   authState.permissions = [...ALL_PERMISSIONS];
   authState.allSites = true;
@@ -249,11 +267,13 @@ describe('PaymentTerminalDetail header and tabs', () => {
   it('says the terminal is not found on a 404', async () => {
     apiMock.get.mockImplementation((url: string) =>
       url === '/v1/payment-terminals/ptm_1'
-        ? Promise.reject(new ApiError(404, { code: 'PAYMENT_TERMINAL_NOT_FOUND' }))
+        ? Promise.reject(
+            new ApiError(404, { error: 'Not there', code: 'PAYMENT_TERMINAL_NOT_FOUND' }),
+          )
         : routeGet(url),
     );
     renderPage();
-    expect(await screen.findByText('paymentTerminals.detail.notFound')).toBeDefined();
+    expect(await screen.findByText('Not there')).toBeDefined();
   });
 
   it('opens the History tab with the payment terminal entity', async () => {
@@ -350,6 +370,49 @@ describe('PaymentTerminalDetail Details tab', () => {
     });
   });
 
+  it('closes Unpair with the reason when somebody else has unpaired the terminal', async () => {
+    apiMock.post.mockRejectedValue(
+      new ApiError(409, { code: 'PAYMENT_TERMINAL_NOT_PAIRED', error: 'not paired' }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByText('paymentTerminals.pairing.unpair'));
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'paymentTerminals.pairing.unpair' }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(toastMock).toHaveBeenCalledWith({ variant: 'destructive', title: 'not paired' });
+  });
+
+  it('keeps Unpair open when the server failed, for a second try', async () => {
+    apiMock.post.mockRejectedValue(new ApiError(500, { error: 'broken' }));
+    renderPage();
+    fireEvent.click(await screen.findByText('paymentTerminals.pairing.unpair'));
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'paymentTerminals.pairing.unpair' }),
+    );
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({ variant: 'destructive', title: 'broken' });
+    });
+    expect(screen.getByRole('dialog')).toBeDefined();
+  });
+
+  it('still asks to deactivate when somebody else deactivates the terminal meanwhile', async () => {
+    const client = renderPage();
+    fireEvent.click(await screen.findByText('paymentTerminals.detail.deactivate'));
+    terminal = terminalFixture({ status: 'inactive' });
+    await client.invalidateQueries();
+    // The page shows the new state; the open window never turns into Reactivate.
+    expect(await screen.findByText('paymentTerminals.detail.reactivate')).toBeDefined();
+    fireEvent.click(within(dialog()).getByRole('button', { name: /detail\.deactivate/ }));
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/v1/payment-terminals/ptm_1/status', {
+        status: 'inactive',
+      });
+    });
+  });
+
   it('hides Pair without stations:write', async () => {
     authState.permissions = ALL_PERMISSIONS.filter((p) => p !== 'stations:write');
     renderPage();
@@ -383,7 +446,7 @@ describe('PaymentTerminalDetail Details tab', () => {
 
   it('shows why charging did not start', async () => {
     apiMock.post.mockResolvedValue({
-      transaction: { ...TRANSACTIONS.data[0], state: 'voided' },
+      transaction: { ...TRANSACTIONS.data[0], state: 'voided', release: 'released' },
       chargingStarted: false,
       startError: 'STATION_OFFLINE',
     });
@@ -391,9 +454,58 @@ describe('PaymentTerminalDetail Details tab', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'paymentTerminals.testPayment.start' }),
     );
-    expect(
-      await screen.findByText(/paymentTerminals\.testPayment\.chargingNotStarted/),
-    ).toBeDefined();
+    expect(await screen.findByText(/chargingNotStarted.*The station is offline/)).toBeDefined();
+    expect(screen.getByText('paymentTerminals.payments.release.released')).toBeDefined();
+  });
+
+  it('follows the stored payment after the reply', async () => {
+    const waiting = { ...TRANSACTIONS.data[0], state: 'presenting', authorizedCents: null };
+    apiMock.post.mockResolvedValue({
+      transaction: waiting,
+      chargingStarted: false,
+      startError: null,
+    });
+    // The credit card was approved and a car started to charge after the reply.
+    followed = [{ ...TRANSACTIONS.data[0], sessionId: 'ses_9' }];
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'paymentTerminals.testPayment.start' }),
+    );
+    expect(await screen.findByText('paymentTerminals.testPayment.sessionStarted')).toBeDefined();
+    expect(screen.queryByText('paymentTerminals.testPayment.waiting')).toBeNull();
+    expect(apiMock.get).toHaveBeenCalledWith(
+      '/v1/payment-terminals/ptm_1/transactions?transactionId=ptx_2',
+    );
+  });
+
+  it('names a decline that comes after the reply', async () => {
+    apiMock.post.mockResolvedValue({
+      transaction: { ...TRANSACTIONS.data[0], state: 'presenting' },
+      chargingStarted: false,
+      startError: null,
+    });
+    followed = [{ ...TRANSACTIONS.data[0], state: 'declined', release: 'nothing_to_release' }];
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'paymentTerminals.testPayment.start' }),
+    );
+    expect(await screen.findByText('paymentTerminals.testPayment.notPaid')).toBeDefined();
+    expect(screen.getByText('paymentTerminals.payments.release.nothing_to_release')).toBeDefined();
+  });
+
+  it('asks for no payment without payments:read', async () => {
+    authState.permissions = ALL_PERMISSIONS.filter((p) => p !== 'payments:read');
+    apiMock.post.mockResolvedValue({
+      transaction: { ...TRANSACTIONS.data[0], state: 'presenting' },
+      chargingStarted: false,
+      startError: null,
+    });
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'paymentTerminals.testPayment.start' }),
+    );
+    expect(await screen.findByText('paymentTerminals.testPayment.waiting')).toBeDefined();
+    expect(apiMock.get).not.toHaveBeenCalledWith(expect.stringContaining('transactionId='));
   });
 
   it('starts no test payment while the terminal is inactive', async () => {
@@ -456,6 +568,92 @@ describe('PaymentTerminalDetail Payments tab', () => {
     });
   });
 
+  it.each([
+    ['released', 'success'],
+    ['nothing_to_release', 'success'],
+    ['not_confirmed', 'warning'],
+  ])('says what the provider did with the hold: %s', async (release, variant) => {
+    apiMock.post.mockResolvedValue({ ...TRANSACTIONS.data[0], state: 'voided', release });
+    renderPage('/payment-terminals/ptm_1?tab=payments');
+    const notice = await screen.findByTestId('terminal-open-payment');
+    fireEvent.click(within(notice).getByText('paymentTerminals.payments.void'));
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'paymentTerminals.payments.void' }),
+    );
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        variant,
+        title: `paymentTerminals.payments.release.${release}`,
+      });
+    });
+  });
+
+  it('closes Void with the reason when somebody else has voided the payment', async () => {
+    apiMock.post.mockRejectedValue(
+      new ApiError(409, { code: 'TERMINAL_TRANSACTION_STATE', error: 'wrong state' }),
+    );
+    renderPage('/payment-terminals/ptm_1?tab=payments');
+    const notice = await screen.findByTestId('terminal-open-payment');
+    fireEvent.click(within(notice).getByText('paymentTerminals.payments.void'));
+    open = [];
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'paymentTerminals.payments.void' }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByTestId('terminal-open-payment')).toBeNull();
+    });
+    expect(toastMock).toHaveBeenCalledWith({ variant: 'destructive', title: 'wrong state' });
+  });
+
+  it('speaks of no hold before a credit card was approved', async () => {
+    open = [
+      { ...TRANSACTIONS.data[0], state: 'presenting', authorizedCents: null, authorizedAt: null },
+    ];
+    renderPage('/payment-terminals/ptm_1?tab=payments');
+    const notice = await screen.findByTestId('terminal-open-payment');
+    fireEvent.click(within(notice).getByText('paymentTerminals.payments.void'));
+    expect(dialog().textContent).toContain('paymentTerminals.payments.voidNoHoldDescription');
+  });
+
+  it('gives every open payment its own notice and voids the one chosen', async () => {
+    // The second one is on no page the list shows.
+    open = [TRANSACTIONS.data[0], { ...TRANSACTIONS.data[0], id: 'ptx_old', evseNumber: 2 }];
+    renderPage('/payment-terminals/ptm_1?tab=payments');
+    const notices = await screen.findAllByTestId('terminal-open-payment');
+    expect(notices).toHaveLength(2);
+    const older = notices[1] as HTMLElement;
+    expect(older.textContent).toContain('paymentTerminals.payments.openNoticeConnector');
+    fireEvent.click(within(older).getByText('paymentTerminals.payments.void'));
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'paymentTerminals.payments.void' }),
+    );
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith(
+        '/v1/payment-terminal-transactions/ptx_old/void',
+        {},
+      );
+    });
+  });
+
+  it('says that a payment pays for a running session, and what a void does to it', async () => {
+    open = [{ ...TRANSACTIONS.data[0], sessionId: 'ses_9' }];
+    renderPage('/payment-terminals/ptm_1?tab=payments');
+    const notice = await screen.findByTestId('terminal-open-payment');
+    expect(notice.textContent).toContain('paymentTerminals.payments.paysSession');
+    fireEvent.click(within(notice).getByText('paymentTerminals.payments.void'));
+    expect(dialog().textContent).toContain('paymentTerminals.payments.voidSessionDescription');
+  });
+
+  it('gives no such warning for a payment without a session', async () => {
+    open = [{ ...TRANSACTIONS.data[0], sessionId: null }];
+    renderPage('/payment-terminals/ptm_1?tab=payments');
+    const notice = await screen.findByTestId('terminal-open-payment');
+    expect(notice.textContent).not.toContain('paymentTerminals.payments.paysSession');
+    fireEvent.click(within(notice).getByText('paymentTerminals.payments.void'));
+    expect(dialog().textContent).toContain('paymentTerminals.payments.voidDescription');
+  });
+
   it('offers no void without payments:write', async () => {
     authState.permissions = ALL_PERMISSIONS.filter((p) => p !== 'payments:write');
     renderPage('/payment-terminals/ptm_1?tab=payments');
@@ -486,6 +684,23 @@ describe('PaymentTerminalDetail SIM tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.sim.attach' }));
     expect(await screen.findByText('paymentTerminals.sim.iccidInvalid')).toBeDefined();
     expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the refusal beside a SIM that somebody else attached first', async () => {
+    apiMock.post.mockRejectedValue(
+      new ApiError(409, { code: 'PAYMENT_TERMINAL_HAS_SIM', error: 'has a SIM' }),
+    );
+    const client = renderPage('/payment-terminals/ptm_1?tab=sim');
+    fireEvent.change(await screen.findByLabelText('paymentTerminals.sim.iccid'), {
+      target: { value: '8901260000000000017' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.sim.attach' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('has a SIM');
+    // The read again after the refusal (query-refresh.test.ts).
+    terminal = terminalFixture({ simAttached: true });
+    await client.invalidateQueries();
+    expect(await screen.findByTestId('terminal-sim-attached')).toBeDefined();
+    expect(screen.getByRole('alert').textContent).toBe('has a SIM');
   });
 
   it('detaches an attached SIM after the confirmation', async () => {

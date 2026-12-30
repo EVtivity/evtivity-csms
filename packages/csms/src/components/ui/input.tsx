@@ -4,7 +4,9 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { FieldError } from '@/components/ui/field-error';
+import { useFieldLocked } from '@/components/ui/field-lock';
 import { FieldMessageContext } from '@/components/ui/field-message';
+import { useTyping } from '@/hooks/use-typing';
 import { UNREADABLE_NUMBER } from '@/lib/typed-decimal';
 import { cn } from '@/lib/utils';
 
@@ -15,6 +17,8 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 
 const PlainInput = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, invalid, type, autoComplete = 'off', ...props }, ref) => {
+    // A read-only field shows a text to copy; a locked form leaves it as it is.
+    const locked = useFieldLocked() && props.readOnly !== true;
     return (
       <input
         type={type}
@@ -26,6 +30,7 @@ const PlainInput = React.forwardRef<HTMLInputElement, InputProps>(
         )}
         ref={ref}
         {...props}
+        disabled={locked || props.disabled}
         aria-invalid={invalid === true ? true : props['aria-invalid']}
       />
     );
@@ -63,7 +68,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, InputProps>(
       () => input.current,
     );
     const [unreadable, setUnreadable] = React.useState(false);
-    const [focused, setFocused] = React.useState(false);
+    const [typing, setTyping] = useTyping();
     // The caller put another value in place of the unreadable one: the text goes with it.
     const [shown, setShown] = React.useState(value);
     if (!Object.is(shown, value)) {
@@ -82,6 +87,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, InputProps>(
     const report = (event: React.SyntheticEvent<HTMLInputElement>): void => {
       if (handled.current === event.nativeEvent) return;
       handled.current = event.nativeEvent;
+      setTyping(event.currentTarget);
       const bad = event.currentTarget.validity.badInput;
       setUnreadable(bad);
       if (bad) onChange?.(unreadableEvent(event));
@@ -91,7 +97,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, InputProps>(
     };
 
     const message =
-      unreadable && empty && (!focused || invalid === true) ? t('validation.invalidNumber') : null;
+      unreadable && empty && (!typing || invalid === true) ? t('validation.invalidNumber') : null;
     React.useEffect(() => {
       if (setRowMessage == null) return;
       setRowMessage(message);
@@ -110,11 +116,12 @@ const NumberInput = React.forwardRef<HTMLInputElement, InputProps>(
         onInput={report}
         onChange={report}
         onFocus={(e) => {
-          setFocused(true);
+          // A message that shows stays: a refused save puts the focus here.
+          if (message == null) setTyping(e.target);
           onFocus?.(e);
         }}
         onBlur={(e) => {
-          setFocused(false);
+          setTyping(null);
           onBlur?.(e);
         }}
       />

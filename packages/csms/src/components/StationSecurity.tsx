@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Info, RotateCcw } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
+import { EntityLink } from '@/components/entity-link';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
@@ -30,8 +31,10 @@ import {
 } from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
+import { InstallCertificateDialog } from '@/components/charger-certificates/InstallCertificateDialog';
+import { useStationCertificate } from '@/components/charger-certificates/station-certificate';
 import { JsonDetailBlock, JsonPreviewToggle } from '@/components/ExpandableJson';
-import { api } from '@/lib/api';
+import { ApiError, api, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
@@ -42,7 +45,7 @@ import {
   securityEventLabel,
   securityEventOptions,
 } from '@/lib/security-event-labels';
-import { SEVERITY_VARIANT } from '@/lib/severity';
+import { SeverityBadge } from '@/components/severity-badge';
 import { getErrorMessage } from '@/lib/error-message';
 import {
   generateStationPassword,
@@ -55,7 +58,7 @@ import {
 } from '@evtivity/lib/ocpp-version';
 import { SECURITY_PROFILE_PERMISSION } from '@evtivity/lib/ocpp-command-permissions';
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
-import { FieldError } from '@/components/ui/field-error';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { InfoNote } from '@/components/ui/info-note';
 import { useListPage } from '@/hooks/use-list-page';
@@ -66,11 +69,36 @@ const PASSWORD_REFUSED_REASONS: ReadonlySet<string> = new Set([
   'Too many failed password attempts',
 ]);
 
+/** The change of the profile failed after the station had taken over its new password. */
+function tookNewPassword(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  const { details } = (err.body ?? {}) as { details?: { passwordChanged?: unknown } };
+  return details?.passwordChanged != null;
+}
+
 interface ProfileChangeBody {
   securityProfile: number;
   password?: string;
   ocppInterface?: Ocpp201NetworkInterface;
+  /** The operator knows that a charger that still switches to its certificate is shut out. */
+  confirmMayStillSwitch?: boolean;
+  /** The operator knows that the charger behind its Local Controller has a certificate. */
+  confirmCertificateUnknown?: boolean;
 }
+
+/** What a change needs the operator to confirm, by the code of the refusal. */
+const CONFIRMATIONS = {
+  CHARGER_MAY_STILL_SWITCH: {
+    title: 'chargerCertificates.profile3.confirmTitle',
+    text: 'chargerCertificates.profile3.confirm',
+    confirmed: { confirmMayStillSwitch: true },
+  },
+  STATION_CERTIFICATE_UNKNOWN: {
+    title: 'chargerCertificates.profile3.unknownTitle',
+    text: 'chargerCertificates.profile3.unknown',
+    confirmed: { confirmCertificateUnknown: true },
+  },
+} as const;
 
 interface StationSecurityProps {
   stationId: string;
@@ -78,6 +106,10 @@ interface StationSecurityProps {
   securityProfile: number;
   pendingSecurityProfile: number | null;
   hasPassword: boolean;
+  /** Whether the station can sign in with a certificate of its own. */
+  certificateSignIn: 'yes' | 'no' | 'unknown';
+  /** The CSMS accepts the old and a new password. */
+  offeredPassword: { since: string; restartNeeded: boolean } | null;
   isOnline: boolean;
   timezone: string;
   ocppProtocol: string | null;
@@ -106,7 +138,7 @@ function getProfileDescLabel(
   | 'stations.sp16_0Desc'
   | 'stations.sp16_1Desc'
   | 'stations.sp16_2Desc' {
-  if (is16) {
+  if (is16 && profile < 3) {
     if (profile === 0) return 'stations.sp16_0Desc';
     if (profile === 2) return 'stations.sp16_2Desc';
     return 'stations.sp16_1Desc';
@@ -123,6 +155,8 @@ export function StationSecurity({
   securityProfile,
   pendingSecurityProfile,
   hasPassword,
+  certificateSignIn,
+  offeredPassword,
   isOnline,
   timezone,
   ocppProtocol,
@@ -134,12 +168,23 @@ export function StationSecurity({
   const queryClient = useQueryClient();
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [passwordConfirmOpen, setPasswordConfirmOpen] = useState(false);
+  const [oldOnlyOpen, setOldOnlyOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pendingProfile, setPendingProfile] = useState<number | null>(null);
   const [profileConfirmOpen, setProfileConfirmOpen] = useState(false);
   const [profilePassword, setProfilePassword] = useState('');
   const [profilePasswordConfirm, setProfilePasswordConfirm] = useState('');
+  const [installOpen, setInstallOpen] = useState(false);
+  /** A change the API refused until the operator confirms it. */
+  const [unconfirmed, setUnconfirmed] = useState<{
+    data: ProfileChangeBody;
+    code: keyof typeof CONFIRMATIONS;
+  } | null>(null);
+  const { data: certificate } = useStationCertificate(stationDbId);
+  const canInstall = useHasPermission('certificates:write');
+  // Without it the station has no Certificates tab.
+  const canReadCertificates = useHasPermission('certificates:read');
   const [networkInterface, setNetworkInterface] = useState<Ocpp201NetworkInterface>('Wired0');
   const {
     page: logsPage,
@@ -225,19 +270,37 @@ export function StationSecurity({
     lastEvent?.event === 'auth_failed' &&
     PASSWORD_REFUSED_REASONS.has(String(lastEvent.metadata?.['reason']));
 
-  function showSecurityError(err: unknown): void {
-    toast({
-      title: t('stations.securityChangeFailed'),
-      description: getErrorMessage(err, t),
-      variant: 'destructive',
-    });
+  /** What became of a new password the station did not take: the CSMS keeps the old one. */
+  function passwordErrorText(err: unknown): string {
+    const code = getApiErrorCode(err);
+    if (code === 'STATION_SECURITY_CHANGE_REJECTED') return t('stations.passwordRejected');
+    if (code === 'STATION_TIMEOUT') return t('stations.passwordNoAnswer');
+    if (code === 'STATION_CHANGE_UNCONFIRMED') return t('stations.passwordUnconfirmed');
+    return `${getErrorMessage(err, t)} ${t('stations.passwordUnchanged')}`;
   }
 
   const updateProfileMutation = useMutation({
     mutationFn: (data: ProfileChangeBody) =>
       api.patch<{ pendingSecurityProfile: number | null }>(`/v1/stations/${stationDbId}`, data),
-    onError: showSecurityError,
+    onError: (err, data) => {
+      const code = getApiErrorCode(err);
+      if (code === 'CHARGER_MAY_STILL_SWITCH' || code === 'STATION_CERTIFICATE_UNKNOWN') {
+        setProfileConfirmOpen(false);
+        setUnconfirmed({ data, code });
+        return;
+      }
+      // It may have stored a part: the page shows what the CSMS accepts now.
+      void queryClient.invalidateQueries({ queryKey: ['stations', stationDbId] });
+      // The form shows the error of a new profile; Cancel upgrade has no form.
+      if (data.securityProfile !== securityProfile) return;
+      toast({
+        title: t('stations.securityChangeFailed'),
+        description: getErrorMessage(err, t),
+        variant: 'destructive',
+      });
+    },
     onSuccess: (station) => {
+      setUnconfirmed(null);
       toast({
         title:
           station.pendingSecurityProfile != null
@@ -257,14 +320,15 @@ export function StationSecurity({
 
   const setPasswordMutation = useMutation({
     mutationFn: (pw: string) =>
-      api.post<{ appliedTo: 'station' | 'stored' }>(`/v1/stations/${stationDbId}/credentials`, {
-        password: pw,
-      }),
-    onError: showSecurityError,
+      api.post<{ appliedTo: 'station' | 'stored'; restartNeeded: boolean }>(
+        `/v1/stations/${stationDbId}/credentials`,
+        { password: pw },
+      ),
     onSuccess: (result) => {
       toast({
-        title:
-          result.appliedTo === 'station'
+        title: result.restartNeeded
+          ? t('stations.passwordAfterRestart')
+          : result.appliedTo === 'station'
             ? t('stations.passwordAccepted')
             : t('stations.passwordStored'),
         variant: 'success',
@@ -275,6 +339,22 @@ export function StationSecurity({
       setPassword('');
       setConfirmPassword('');
       setHasSubmittedPassword(false);
+    },
+  });
+
+  const oldPasswordOnlyMutation = useMutation({
+    mutationFn: () => api.delete(`/v1/stations/${stationDbId}/unconfirmed-passwords`),
+    onSuccess: () => {
+      toast({ title: t('stations.oldPasswordOnlyDone'), variant: 'success' });
+      void queryClient.invalidateQueries({ queryKey: ['stations'] });
+      setPasswordMutation.reset();
+    },
+    onError: (err) => {
+      toast({
+        title: t('stations.securityChangeFailed'),
+        description: getErrorMessage(err, t),
+        variant: 'destructive',
+      });
     },
   });
 
@@ -298,13 +378,26 @@ export function StationSecurity({
     setShowPasswordForm(true);
   }
 
+  // A connected charger without a certificate gets one; with one it changes directly.
+  const hasCertificate =
+    certificateSignIn === 'yes' && certificate?.device.mayStillSwitchUntil == null;
+  const installs = certificate != null && isOnline && canInstall && !hasCertificate;
+  const profile3Problem =
+    installs && securityProfile < 3 && pendingSecurityProfile == null ? certificate.problem : null;
+  // Without a certificate the CSMS accepts, security profile 3 shuts the charger out (the API refuses it).
+  // Behind a Local Controller it may have one the CSMS does not know: the API asks then.
+  const lacksCertificate = certificateSignIn === 'no' && !installs && securityProfile < 3;
+  const byHand = !installs || (certificateSignIn === 'unknown' && profile3Problem != null);
+
   function handleProfileSelect(newProfile: number): void {
     if (newProfile === securityProfile) {
       resetPendingProfile();
       return;
     }
     setShowPasswordForm(false);
-    setPendingProfile(newProfile);
+    // Security profile 3 comes with the certificate: its installation changes the profile itself.
+    if (newProfile === 3 && !byHand) setInstallOpen(true);
+    else setPendingProfile(newProfile);
   }
 
   function handleProfileConfirm(): void {
@@ -330,6 +423,7 @@ export function StationSecurity({
   }
 
   function resetPendingProfile(): void {
+    updateProfileMutation.reset();
     setPendingProfile(null);
     setProfileConfirmOpen(false);
     setProfilePassword('');
@@ -339,6 +433,7 @@ export function StationSecurity({
   }
 
   function resetPasswordForm(): void {
+    setPasswordMutation.reset();
     setShowPasswordForm(false);
     setPassword('');
     setConfirmPassword('');
@@ -406,6 +501,17 @@ export function StationSecurity({
     </FormField>
   );
 
+  // The usual reason for a refused change to TLS.
+  const tlsHint =
+    (pendingProfile ?? 0) >= 2 &&
+    getApiErrorCode(updateProfileMutation.error) === 'STATION_SECURITY_CHANGE_REJECTED' ? (
+      <p className="text-sm text-muted-foreground">{t('stations.tlsNeedsCertificate')}</p>
+    ) : null;
+
+  const passwordTakenOver = tookNewPassword(updateProfileMutation.error) ? (
+    <p className="text-sm text-muted-foreground">{t('stations.newPasswordInUse')}</p>
+  ) : null;
+
   const logsTotalPages = logsPageCount(logsResponse?.total ?? 0);
 
   // A profile change (PATCH /v1/stations/:id) needs stations:write and the
@@ -415,6 +521,34 @@ export function StationSecurity({
 
   return (
     <>
+      {installOpen && certificate != null && (
+        <InstallCertificateDialog
+          stationId={stationDbId}
+          certificate={certificate}
+          onClose={() => {
+            setInstallOpen(false);
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={unconfirmed != null}
+        onOpenChange={() => {
+          setUnconfirmed(null);
+        }}
+        title={t(CONFIRMATIONS[unconfirmed?.code ?? 'CHARGER_MAY_STILL_SWITCH'].title)}
+        description={t(CONFIRMATIONS[unconfirmed?.code ?? 'CHARGER_MAY_STILL_SWITCH'].text)}
+        confirmLabel={t('chargerCertificates.profile3.confirmButton')}
+        isPending={updateProfileMutation.isPending}
+        onConfirm={() => {
+          if (unconfirmed != null) {
+            updateProfileMutation.mutate({
+              ...unconfirmed.data,
+              ...CONFIRMATIONS[unconfirmed.code].confirmed,
+            });
+          }
+          return false;
+        }}
+      />
       {/* Security Profile & Credentials */}
       <TabPanel title={t('stations.security')} bodyClassName="space-y-4">
         <div className="flex items-center gap-3">
@@ -423,6 +557,33 @@ export function StationSecurity({
             {t(getProfileDescLabel(securityProfile, is16))}
           </span>
         </div>
+
+        {offeredPassword != null && (
+          <Alert variant="info">
+            <Info className="h-4 w-4" />
+            <AlertDescription className="flex flex-1 flex-wrap items-center justify-between gap-2">
+              <span>
+                {t(
+                  offeredPassword.restartNeeded
+                    ? 'stations.twoPasswordsRestart'
+                    : 'stations.twoPasswords',
+                  { since: formatDateTime(offeredPassword.since, timezone) },
+                )}
+              </span>
+              {canWriteStations && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setOldOnlyOpen(true);
+                  }}
+                >
+                  {t('stations.oldPasswordOnly')}
+                </Button>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
 
         {pendingSecurityProfile != null && (
           <Alert variant="info">
@@ -465,22 +626,50 @@ export function StationSecurity({
                   disabled={updateProfileMutation.isPending}
                 >
                   {/* A connected station cannot be moved to a lower profile over OCPP. */}
-                  {[0, 1, 2, 3]
-                    .filter((profile) => !is16 || profile < 3)
-                    .map((profile) => (
-                      <option
-                        key={profile}
-                        value={String(profile)}
-                        disabled={isOnline && profile < securityProfile}
-                      >
-                        {t(PROFILE_LABELS[profile] ?? 'stations.sp0')}
-                      </option>
-                    ))}
+                  {[0, 1, 2, 3].map((profile) => (
+                    <option
+                      key={profile}
+                      value={String(profile)}
+                      disabled={
+                        (isOnline && profile < securityProfile) ||
+                        (profile === 3 &&
+                          ((!byHand && profile3Problem != null) || lacksCertificate))
+                      }
+                    >
+                      {t(PROFILE_LABELS[profile] ?? 'stations.sp0')}
+                    </option>
+                  ))}
                 </Select>
               )}
-              {isOnline && securityProfile > 0 && pendingProfile == null && (
+              {canChangeProfile && isOnline && securityProfile > 0 && pendingProfile == null && (
                 <p className="basis-full text-xs text-muted-foreground">
                   {t('stations.lowerProfileHint')}
+                </p>
+              )}
+              {canChangeProfile && lacksCertificate && pendingProfile == null && (
+                <p className="basis-full text-xs text-muted-foreground">
+                  {t('chargerCertificates.profile3.noCertificate')}
+                  {canReadCertificates && ` ${t('chargerCertificates.profile3.noCertificateTab')}`}
+                </p>
+              )}
+              {canChangeProfile && !byHand && securityProfile < 3 && pendingProfile == null && (
+                <p className="basis-full text-xs text-muted-foreground">
+                  {profile3Problem == null
+                    ? t('chargerCertificates.profile3.needsCertificate')
+                    : t('chargerCertificates.profile3.unavailable', {
+                        reason: t(
+                          `chargerCertificates.reason.${profile3Problem}` as 'chargerCertificates.reason.blocked',
+                        ),
+                      })}{' '}
+                  {profile3Problem === 'no_authority' && (
+                    <EntityLink
+                      to="/settings?tab=security&sub=charger-certificates"
+                      className="text-link hover:underline"
+                      fallback={null}
+                    >
+                      {t('chargerCertificates.setup.open')}
+                    </EntityLink>
+                  )}
                 </p>
               )}
               {canWriteStations &&
@@ -520,11 +709,17 @@ export function StationSecurity({
                   </>
                 )}
             </div>
-            {securityProfile >= 1 && securityProfile < 3 && pendingProfile == null && (
-              <p className="text-xs text-muted-foreground">{t('stations.rotateHelpText')}</p>
-            )}
+            {canWriteStations &&
+              securityProfile >= 1 &&
+              securityProfile < 3 &&
+              pendingProfile == null && (
+                <p className="text-xs text-muted-foreground">{t('stations.rotateHelpText')}</p>
+              )}
             {securityProfile === 3 && pendingProfile == null && (
-              <p className="text-xs text-muted-foreground">{t('stations.sp3CertNote')}</p>
+              <p className="text-xs text-muted-foreground">
+                {t('stations.sp3CertNote')}
+                {canReadCertificates && ` ${t('stations.sp3CertTab')}`}
+              </p>
             )}
 
             {/* Inline password form when upgrading to a password-based profile */}
@@ -562,6 +757,9 @@ export function StationSecurity({
                 </FormField>
                 {networkInterfaceField}
                 {!isOnline && <FieldError>{t('stations.profileChangeOcppOffline')}</FieldError>}
+                <SaveError error={updateProfileMutation.error} />
+                {tlsHint}
+                {passwordTakenOver}
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPendingProfile} />
                   <SaveButton
@@ -590,6 +788,15 @@ export function StationSecurity({
                 )}
                 {networkInterfaceField}
                 {!isOnline && <FieldError>{t('stations.profileChangeOcppOffline')}</FieldError>}
+                {pendingProfile === 3 && (
+                  <InfoNote tone="warning">
+                    {t('chargerCertificates.profile3.byHand')}
+                    {canReadCertificates && ` ${t('chargerCertificates.profile3.byHandTab')}`}
+                  </InfoNote>
+                )}
+                <SaveError error={updateProfileMutation.error} />
+                {tlsHint}
+                {passwordTakenOver}
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPendingProfile} />
                   <SaveButton
@@ -634,6 +841,9 @@ export function StationSecurity({
                   />
                 </FormField>
                 {!isOnline && <FieldError>{t('stations.changePasswordOcppOffline')}</FieldError>}
+                {setPasswordMutation.isError && (
+                  <SaveError>{passwordErrorText(setPasswordMutation.error)}</SaveError>
+                )}
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPasswordForm} />
                   <SaveButton
@@ -853,9 +1063,7 @@ export function StationSecurity({
                         </TableCell>
                         <TableCell>
                           {log.severity != null ? (
-                            <Badge variant={SEVERITY_VARIANT[log.severity] ?? 'outline'}>
-                              {t(`severity.${log.severity}`, { defaultValue: log.severity })}
-                            </Badge>
+                            <SeverityBadge severity={log.severity} />
                           ) : (
                             <span className="text-xs text-muted-foreground">-</span>
                           )}
@@ -900,7 +1108,24 @@ export function StationSecurity({
         title={t('stations.changeProfile')}
         description={t('stations.profileChangeOcppOnline', { stationId })}
         confirmLabel={t('stations.changeProfile')}
-        onConfirm={handleProfileConfirm}
+        onConfirm={() => {
+          // The form stays open until the station answered, so it can show a refusal.
+          handleProfileConfirm();
+          setProfileConfirmOpen(false);
+          return false;
+        }}
+      />
+
+      <ConfirmDialog
+        open={oldOnlyOpen}
+        onOpenChange={setOldOnlyOpen}
+        title={t('stations.oldPasswordOnly')}
+        description={t('stations.oldPasswordOnlyConfirm', { stationId })}
+        confirmLabel={t('stations.oldPasswordOnly')}
+        isPending={oldPasswordOnlyMutation.isPending}
+        onConfirm={() => {
+          oldPasswordOnlyMutation.mutate();
+        }}
       />
 
       {/* Change Password Confirm Dialog */}

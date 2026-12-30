@@ -17,5 +17,6 @@ export const ocpiPartnerListSort = defineListSort(
   {
     tieBreaker: ocpiPartners.id,
     defaultOrder: [desc(ocpiPartners.createdAt), desc(ocpiPartners.id)],
+    worded: ['status'],
   },
 );

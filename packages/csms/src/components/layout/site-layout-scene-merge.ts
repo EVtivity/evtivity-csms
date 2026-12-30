@@ -178,6 +178,29 @@ export const MERGED_BODY_BOX = 'mergedBodyBox';
 
 /** A merged part lower than this lies on the ground (paving, paint): not in its body's box. */
 const BODY_GROUND_M = 0.25;
+/** What of a charger lies higher than this hangs over the ground (a cable arm, a boom), no tall cabinet. */
+const OVERHEAD_M = 3;
+
+/**
+ * The part of a mesh that stands on the ground, for the box of its charger body: its corners up to
+ * `OVERHEAD_M`. One mesh often holds the cabinet, the mast and the arms over the bays, so its whole
+ * box (`bounds`, moved by `matrix` like the mesh) would show the charger beside where it stands.
+ */
+export function standingBox(
+  geometry: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+  bounds: THREE.Box3,
+): THREE.Box3 {
+  if (bounds.max.y <= OVERHEAD_M) return bounds.clone();
+  const box = new THREE.Box3();
+  const at = geometry.getAttribute('position');
+  const corner = new THREE.Vector3();
+  for (let i = 0; i < at.count; i += 1) {
+    corner.fromBufferAttribute(at, i).applyMatrix4(matrix);
+    if (corner.y <= OVERHEAD_M) box.expandByPoint(corner);
+  }
+  return box;
+}
 
 /** The top object of the EVSE plate `o` is part of (the plate group the scene keeps). */
 function plateRoot(o: THREE.Object3D): THREE.Object3D | null {
@@ -321,6 +344,7 @@ export function installMerge(scn: MergeCtx): void {
       const groupInverse = new THREE.Matrix4().copy(obj.group.matrixWorld).invert();
       const bounds = new THREE.Box3();
       const merged: THREE.Object3D[] = [];
+      const wholes = new Map<THREE.Object3D, THREE.Box3>();
       // The plates whose fixed parts merge: each keeps an invisible box to pick it by.
       const plates = new Map<THREE.Object3D, THREE.Box3>();
       const addToBucket = (
@@ -373,22 +397,30 @@ export function installMerge(scn: MergeCtx): void {
         const part = flat(o.geometry as THREE.BufferGeometry);
         if (part == null) return;
         if (part.boundingBox != null) {
-          const inStation = part.boundingBox
-            .clone()
-            .applyMatrix4(groupInverse.clone().multiply(o.matrixWorld));
+          const toStation = groupInverse.clone().multiply(o.matrixWorld);
+          const inStation = part.boundingBox.clone().applyMatrix4(toStation);
           bounds.union(inStation);
           // The charger body keeps the box of its parts for the 2D plan symbols.
           const basic = material instanceof THREE.MeshBasicMaterial;
           if (!basic && inStation.max.y >= BODY_GROUND_M) {
+            const standing = standingBox(part, toStation, inStation);
             for (const body of modelsAbove(o, obj.group)) {
               const box = body.userData[MERGED_BODY_BOX] as THREE.Box3 | undefined;
-              if (box == null) body.userData[MERGED_BODY_BOX] = inStation.clone();
-              else box.union(inStation);
+              if (box == null) body.userData[MERGED_BODY_BOX] = standing.clone();
+              else box.union(standing);
+              const whole = wholes.get(body);
+              if (whole == null) wholes.set(body, inStation.clone());
+              else whole.union(inStation);
             }
           }
         }
         addToBucket(o, material, part);
       });
+      // A body that hangs as a whole (a pantograph under a roof) has only its whole box.
+      for (const [body, whole] of wholes) {
+        const box = body.userData[MERGED_BODY_BOX] as THREE.Box3;
+        if (box.isEmpty()) box.copy(whole);
+      }
       for (const o of merged) o.removeFromParent();
       for (const [plate, box] of plates) {
         if (box.isEmpty()) continue;

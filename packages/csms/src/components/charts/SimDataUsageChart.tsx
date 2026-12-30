@@ -11,15 +11,18 @@ import {
   categoryChartResponsive,
   formatChartDateLabel,
   getGridColor,
+  categoryAxis,
+  valueAxis,
 } from '@/lib/chart-theme';
-import { formatDataBytes } from '@/components/sim/sim-connectivity';
+import { formatSimData } from '@/components/sim/sim-connectivity';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import type { SimDashboardData } from './sim-dashboard-data';
 
 /**
  * The cellular data of the stored SIM sessions per day of the chosen period,
- * by the day each session ended.
+ * by the day each session ended. The sums can hold several providers, so they are in
+ * decimal units.
  */
 export function SimDataUsageChart({
   data,
@@ -50,11 +53,18 @@ export function SimDataUsageChart({
       plotOptions: { bar: { borderRadius: 4, columnWidth: '60%' } },
       dataLabels: { enabled: false },
       xaxis: {
-        categories: days.map((d) => d.date),
+        ...categoryAxis(days.map((d) => d.date)),
         labels: { formatter: formatChartDateLabel },
       },
-      yaxis: { labels: { formatter: (val: number) => formatDataBytes(Math.round(val)) } },
-      tooltip: { y: { formatter: (val: number) => formatDataBytes(Math.round(val)) } },
+      yaxis: {
+        // Round steps of the decimal MB the labels show.
+        ...valueAxis(
+          days.map((d) => d.bytes),
+          { smallestStep: 1000 },
+        ),
+        labels: { formatter: (val: number) => formatSimData(Math.round(val), null) },
+      },
+      tooltip: { y: { formatter: (val: number) => formatSimData(Math.round(val), null) } },
       colors: [CHART_COLORS.primary],
       responsive: categoryChartResponsive(days.length),
     }),
@@ -75,7 +85,7 @@ export function SimDataUsageChart({
         usage == null
           ? undefined
           : t('dashboard.sims.usageSummary', {
-              amount: formatDataBytes(usage.totalBytes),
+              amount: formatSimData(usage.totalBytes, null),
               count: usage.sessions,
             })
       }

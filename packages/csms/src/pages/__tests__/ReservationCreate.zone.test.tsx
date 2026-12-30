@@ -13,10 +13,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
       values?.timezone == null ? key : `${key} ${values.timezone}`,
   }),
 }));
-const { postMock } = vi.hoisted(() => ({ postMock: vi.fn() }));
+const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  api: { get: () => new Promise(() => {}), post: postMock },
+  api: { get: getMock, post: postMock },
 }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -43,10 +43,17 @@ vi.mock('@/components/station-combobox', () => ({
 
 import { ReservationCreate } from '../ReservationCreate';
 
+let connectors: () => Promise<unknown>;
 beforeEach(() => {
+  connectors = () => Promise.resolve([]);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-24T10:00:00Z'));
   postMock.mockReset().mockResolvedValue({ id: 'rsv_1' });
+  getMock
+    .mockReset()
+    .mockImplementation((url: string) =>
+      url.endsWith('/connectors') ? connectors() : new Promise(() => {}),
+    );
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
@@ -66,6 +73,7 @@ const pickStation = (): void => {
 const hours = (): string[] =>
   screen.getAllByLabelText(/common\.hour/).map((el) => (el as HTMLSelectElement).value);
 async function create(): Promise<Record<string, unknown>> {
+  await screen.findByText('reservations.stationWithoutConnectors');
   fireEvent.click(screen.getByRole('button', { name: 'common.create' }));
   await waitFor(() => {
     expect(postMock).toHaveBeenCalledTimes(1);
@@ -92,5 +100,16 @@ describe('ReservationCreate at a site in another time zone', () => {
     pickStation();
     expect(hours()).toEqual(['11', '15']);
     expect(await create()).toMatchObject({ expiresAt: '2026-12-24T14:05:00.000Z' });
+  });
+});
+
+describe('ReservationCreate connectors', () => {
+  it('never reserves the whole station because the connectors did not load', async () => {
+    connectors = () => Promise.reject(new Error('boom'));
+    pickStation();
+    // The query of the page retries before it gives up; until then they are not loaded either.
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }));
+    expect(await screen.findByText('reservations.connectorsNotLoaded')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
   });
 });

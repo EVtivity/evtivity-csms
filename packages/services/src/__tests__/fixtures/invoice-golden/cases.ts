@@ -115,7 +115,9 @@ function detail(input: CaseInput): InvoiceDetail {
       billTo: input.billTo ?? null,
       language: input.invoiceLanguage ?? null,
       sentAt: null,
+      emailClaimedAt: null,
       overdueNoticeSentAt: null,
+      overdueNoticeClaimedAt: null,
       fleetManagersNotifiedAt: null,
       issuedAt: ISSUED,
       dueAt: isCredit ? null : DUE,
@@ -644,6 +646,31 @@ export function goldenCases(): GoldenCase[] {
           },
           defaultInvoiceColumn('net'),
         ],
+      }),
+    },
+    {
+      name: 'ten-columns',
+      detail: detail({ number: 'INV-202606-0016', lines: factLines() }),
+      language: 'en',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      document: (d) => ({
+        ...d,
+        columns: (
+          [
+            'description',
+            'quantity',
+            'unitPrice',
+            'taxRate',
+            'net',
+            'site',
+            'station',
+            'driver',
+            'energyKwh',
+            'transactionId',
+          ] as const
+        ).map(defaultInvoiceColumn),
       }),
     },
   ];

@@ -187,6 +187,7 @@ vi.mock('../lib/site-access.js', () => ({
 
 import { registerAuth } from '../plugins/auth.js';
 import { sessionRoutes } from '../routes/sessions.js';
+import { requestHasPermission } from '../middleware/rbac.js';
 import * as drizzleOrmModule from 'drizzle-orm';
 
 const VALID_STATION_ID = 'sta_000000000001';
@@ -923,6 +924,44 @@ describe('Session routes', () => {
       guestExpiresAt: null,
       guestCreatedAt: null,
     };
+
+    it('says nothing about a re-bill without payments:read, in the detail and in the list', async () => {
+      const billed = { rebillStatus: 'manual', rebillClaimedAt: '2024-06-02T10:00:00Z' };
+      const read = async (url: string): Promise<Record<string, unknown>> =>
+        (
+          await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } })
+        ).json();
+      const rows = async () => {
+        setupDbResults([{ ...detailRow, ...billed }], [], []);
+        const detail = await read(`/sessions/${VALID_SESSION_ID}`);
+        setupDbResults(
+          [
+            {
+              ...detailRow,
+              ...billed,
+              vehicleName: null,
+              createdAt: '2024-06-01T10:00:00Z',
+              manualBilling: true,
+            },
+          ],
+          [{ count: 1 }],
+        );
+        const list = (await read('/sessions')) as { data: Record<string, unknown>[] };
+        return { detail, item: list.data[0] };
+      };
+      const shown = await rows();
+      expect(shown.detail).toMatchObject({ rebillStatus: 'manual' });
+      expect(shown.detail['rebillClaimedAt']).not.toBeNull();
+      expect(shown.item).toMatchObject({ rebillStatus: 'manual', manualBilling: true });
+
+      vi.mocked(requestHasPermission).mockImplementation((_request, permission) =>
+        Promise.resolve(permission !== 'payments:read'),
+      );
+      const hidden = await rows();
+      vi.mocked(requestHasPermission).mockImplementation(() => Promise.resolve(true));
+      expect(hidden.detail).toMatchObject({ rebillStatus: null, rebillClaimedAt: null });
+      expect(hidden.item).toMatchObject({ rebillStatus: null, manualBilling: null });
+    });
 
     it('explains a card session without a payment record when payments are off', async () => {
       payments.activePaymentProvider.mockResolvedValueOnce(null);

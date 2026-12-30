@@ -30,13 +30,21 @@ import type { HandlerContext, NextFunction } from './pipeline.js';
  * under the approval-required registration policy) starts its connection at
  * 'Pending' (OcppServer.handleConnection), since its BootNotification would be
  * answered Pending. Until a BootNotification is Accepted it gets SecurityError
- * here, even when it never sends one.
+ * here, even when it never sends one. A station that signed in with an ended
+ * certificate an operator allowed (OCPP 2.1 A00.FR.429) does the same, but may
+ * send its SignCertificate.
  */
 export function createBootGuardMiddleware() {
   return async (ctx: HandlerContext, next: NextFunction): Promise<void> => {
     const { bootStatus } = ctx.session;
 
     if (ctx.action === 'BootNotification') {
+      await next();
+      return;
+    }
+
+    // The way out for a station with an ended certificate that an operator allowed: a new one.
+    if (ctx.action === 'SignCertificate' && ctx.session.clientCertificate?.expired === true) {
       await next();
       return;
     }

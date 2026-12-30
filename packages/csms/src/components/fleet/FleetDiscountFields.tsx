@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { INVOICE_DISCOUNT_MAX_FIXED_CENTS } from '@evtivity/lib/invoice-discount';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -98,7 +99,10 @@ export function FleetDiscountFields({
             }
             error={
               showErrors && errors.amount === true
-                ? t('fleets.billing.discount.amountInvalid')
+                ? t('fleets.billing.discount.amountInvalid', {
+                    min: formatCents(1, currency),
+                    max: formatCents(INVOICE_DISCOUNT_MAX_FIXED_CENTS, currency),
+                  })
                 : undefined
             }
           >

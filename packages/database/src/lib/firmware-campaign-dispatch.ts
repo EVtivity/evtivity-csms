@@ -5,7 +5,12 @@ import { randomInt } from 'node:crypto';
 import type postgres from 'postgres';
 import { buildCampaignUpdateFirmware, publishOcppCommand, type PubSubClient } from '@evtivity/lib';
 import { maskUrlPassword } from '@evtivity/ocpp-protocol/secret-config';
-import { rejectFirmwareUpdate, applyFirmwareCampaignStationStatus } from './firmware-updates.js';
+import {
+  applyFirmwareCampaignStationStatus,
+  endUnsentCampaignUpdate,
+  isFirmwareCampaignActive,
+  rejectFirmwareUpdate,
+} from './firmware-updates.js';
 
 /** A random UpdateFirmware requestId (OCPP integer, positive). */
 export function newFirmwareRequestId(): number {
@@ -121,6 +126,37 @@ export async function dispatchPublishedFirmwareCampaignMembers(
   return sent;
 }
 
+/**
+ * Sends what the OCPP process recorded as published but did not send any more (it stopped in
+ * between): the online members still waiting for a published publication. Runs with every offline
+ * queue cleanup; `dispatched_at` still lets each member be sent once. Returns the stations sent.
+ */
+export async function dispatchUnsentPublishedMembers(
+  sql: postgres.Sql,
+  pubsub: PubSubClient,
+  log?: DispatchLog,
+): Promise<string[]> {
+  const waiting = await sql<Array<{ id: number }>>`
+    SELECT DISTINCT p.id
+    FROM firmware_campaign_publications p
+    JOIN firmware_campaigns fc ON fc.id = p.campaign_id AND fc.status = 'active'
+    JOIN firmware_campaign_stations fcs ON fcs.publication_id = p.id
+      AND fcs.status = 'pending' AND fcs.dispatched_at IS NULL
+    JOIN charging_stations cs ON cs.id = fcs.station_id AND cs.is_online
+    WHERE p.status = 'Published' AND p.location IS NOT NULL
+    ORDER BY p.id
+  `;
+  const sent: string[] = [];
+  for (const { id } of waiting) {
+    try {
+      sent.push(...(await dispatchPublishedFirmwareCampaignMembers(sql, pubsub, id, log)));
+    } catch (err) {
+      log?.warn({ err, publicationId: id }, 'firmware-campaign: published members not sent');
+    }
+  }
+  return sent;
+}
+
 async function sendClaimedDispatch(
   sql: postgres.Sql,
   pubsub: PubSubClient,
@@ -152,6 +188,11 @@ async function sendClaimedDispatch(
       requestId,
       retrieveDateTime,
     );
+    // Cancelled since the claim: the station must not get the firmware any more.
+    if (!(await isFirmwareCampaignActive(sql, row.campaign_id))) {
+      await endUnsentCampaignUpdate(sql, { stationUuid: station.stationUuid, requestId });
+      return false;
+    }
     await publishOcppCommand(pubsub, {
       stationId: station.stationOcppId,
       action: 'UpdateFirmware',

@@ -116,3 +116,40 @@ describe('a Local Controller without power equipment to stand beside', () => {
     }
   });
 });
+
+describe('a Local Controller beside a panelboard on a wall', () => {
+  /** Where the enclosure hangs along the wall; the panelboard is at 0, the wall boxes at `boxes`. */
+  function enclosureAt(boxes: number[], wall = true): number {
+    const scn = {
+      layout: {
+        panels: [{ model: 'wall', x: 0, z: 0, turn: 0 }],
+        transformers: [],
+        batteries: [],
+        stations: boxes.map((x) => ({ id: String(x), kind: 'ac', wall })),
+        controllers: [{ id: 'lcl_1', style: 'wall_enclosure' }],
+      },
+      M: () => new THREE.MeshBasicMaterial(),
+      track: (x: unknown) => x,
+      modelKit: () => null,
+      modelOf: () => new THREE.Group(),
+      objects: new Map(),
+      // The spot of a wall box lies in front of the wall.
+      poseOf: (s: { id: string }) => ({ point: { x: Number(s.id), z: 2.4 }, turn: 0 }),
+      site: new THREE.Group(),
+    } as unknown as Parameters<typeof installControllers>[0];
+    installControllers(scn);
+    scn.buildControllers(SCENE_COLORS.light);
+    return scn.site.children[0]?.position.x ?? NaN;
+  }
+
+  it('hangs on the free side, where no cable of a wall box lies over it', () => {
+    expect(enclosureAt([1.37, 4.1])).toBeCloseTo(-0.6);
+    expect(enclosureAt([-1.37])).toBeCloseTo(0.6);
+  });
+
+  it('hangs right of the panelboard where the wall is free or both sides are taken', () => {
+    expect(enclosureAt([])).toBeCloseTo(0.6);
+    expect(enclosureAt([1.37], false)).toBeCloseTo(0.6);
+    expect(enclosureAt([-1.37, 1.37])).toBeCloseTo(0.6);
+  });
+});

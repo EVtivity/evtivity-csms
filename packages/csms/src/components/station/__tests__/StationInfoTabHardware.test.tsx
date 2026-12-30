@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -131,6 +131,24 @@ describe('StationInfoTab station hardware fields', () => {
   );
 });
 
+describe('StationInfoTab emptied fields', () => {
+  it('clears an emptied model and serial number', async () => {
+    perms.add('stations:write');
+    renderTab(false);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    for (const label of ['stations.model', 'stations.serialNumber']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: ' ' } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/stations/st1', {
+        model: null,
+        serialNumber: null,
+      });
+    });
+  });
+});
+
 describe('StationInfoTab Uses Station Units checkbox', () => {
   it('hides the checkbox while Enable Station Units is off for a station without units', async () => {
     perms.add('stations:write');
@@ -253,5 +271,22 @@ describe('StationInfoTab simulator checkbox', () => {
       expect(apiMock.patch).toHaveBeenCalled();
     });
     expect(screen.queryByText('stations.adoptSimulatorTitle')).toBeNull();
+  });
+});
+
+describe('StationInfoTab delete refused as the station has records now', () => {
+  it('turns Delete Station off at once and says why', async () => {
+    perms.add('stations:write');
+    apiMock.delete.mockRejectedValue(
+      new ApiError(409, { error: 'x', code: 'STATION_HAS_RECORDS' }),
+    );
+    renderTab(false, { ...STATION, deletable: true });
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    const dialog = screen.getByRole('dialog');
+    const remove = (): HTMLButtonElement =>
+      within(dialog).getByRole<HTMLButtonElement>('button', { name: 'stations.deleteStation' });
+    fireEvent.click(remove());
+    expect(await screen.findAllByText('stations.deleteNoLongerPossible')).not.toHaveLength(0);
+    expect(remove().disabled).toBe(true);
   });
 });

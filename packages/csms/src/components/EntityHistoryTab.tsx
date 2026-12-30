@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -20,8 +20,8 @@ import { Pagination } from '@/components/ui/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { auditActionLabel, auditActorLabel } from '@/lib/audit-labels';
-import { auditNote } from '@/lib/audit-notes';
+import { auditEntryActionLabel, auditActorLabel, auditSortTexts } from '@/lib/audit-labels';
+import { auditEntryNote } from '@/lib/audit-notes';
 import { isConnectionEvent, securityEventLabel } from '@/lib/security-event-labels';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
@@ -42,6 +42,8 @@ export interface AuditEntry {
   actorName: string | null;
   /** Readable name of the entity (the audit list shows it instead of the id). */
   entityName?: string | null;
+  /** Readable names of the ids in before and after. */
+  valueNames?: Record<string, string>;
   before: unknown;
   after: unknown;
   notes: string | null;
@@ -57,14 +59,23 @@ export interface AuditEntry {
   createdAt: string;
 }
 
-/** The actor's name when known, else its kind (User, Driver, API key, System), never an id. */
+/**
+ * A name only the code knows: a job, a service or a reason, such as `reservation-expiry-check`,
+ * `terminal-webhook:idtech` or `payment_failed`. Each begins with a small letter and has no space.
+ * Words for people ("Station deleted"), OCPP messages (`BootNotification`) and email addresses stay.
+ */
+const INTERNAL_ACTOR_LABEL = /^[a-z][^\s@]*$/;
+
+/**
+ * The actor's name when known, else its kind (User, Driver, API key, System), never an id or an
+ * internal name.
+ */
 export function actorDisplay(t: TFunction, row: AuditEntry): string {
   if (row.actorName != null && row.actorName !== '') return row.actorName;
   if (row.actorLabel != null && row.actorLabel !== '') {
     // A completed security profile change is logged under its connection event name.
-    return isConnectionEvent(row.actorLabel)
-      ? securityEventLabel(t, row.actorLabel)
-      : row.actorLabel;
+    if (isConnectionEvent(row.actorLabel)) return securityEventLabel(t, row.actorLabel);
+    if (!INTERNAL_ACTOR_LABEL.test(row.actorLabel)) return row.actorLabel;
   }
   if (row.actorUserId != null) return t('audit.actorKindUser');
   if (row.actorDriverId != null) return auditActorLabel(t, 'driver');
@@ -147,7 +158,8 @@ export function EntityHistoryTab({
   const resolvedTitle = title ?? t('audit.history');
   const { page, setPage, pageSize, pageCount } = useListPage();
   const [openEntry, setOpenEntry] = useState<AuditEntry | null>(null);
-  const urlSort = useListSort(ENTITY_HISTORY_SORT_KEYS);
+  const sortTexts = useMemo(() => auditSortTexts(t), [t]);
+  const urlSort = useListSort(ENTITY_HISTORY_SORT_KEYS, sortTexts);
   // A new sort starts again at page 1.
   const listSort: ListSort<EntityHistorySortKey> = {
     ...urlSort,
@@ -251,7 +263,7 @@ export function EntityHistoryTab({
                   </TableCell>
                   <TableCell>
                     <Tooltip content={row.action}>
-                      <Badge variant="secondary">{auditActionLabel(t, row.action)}</Badge>
+                      <Badge variant="secondary">{auditEntryActionLabel(t, row)}</Badge>
                     </Tooltip>
                   </TableCell>
                   <TableCell>
@@ -264,7 +276,7 @@ export function EntityHistoryTab({
                     </TableCell>
                   ))}
                   <TableCell className="text-xs text-muted-foreground">
-                    {row.notes != null ? auditNote(t, row.notes) : '-'}
+                    {auditEntryNote(t, row)}
                   </TableCell>
                 </TableRow>
               ))}

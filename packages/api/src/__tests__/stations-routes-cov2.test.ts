@@ -141,6 +141,7 @@ vi.mock('@evtivity/database', async () => {
       'onConflictDoNothing',
       'having',
       'as',
+      'for',
     ];
     for (const m of methods) {
       chain[m] = (...args: unknown[]) => {
@@ -183,9 +184,12 @@ vi.mock('@evtivity/database', async () => {
   };
   dbMock['transaction'] = vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(dbMock));
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
+    vehicles: {},
     evses: {},
     connectors: {},
     stationUnits: {},
+    stationUnitLoadBudgets: {},
     db: dbMock,
     client: {},
     ...tables,
@@ -544,6 +548,8 @@ describe('Station routes - cov2', () => {
         .map((c) => JSON.parse(c[1] as string) as unknown);
       expect(disconnects).toEqual([
         { kind: 'station_disconnect', stationId: stationRow.stationId },
+        // What its certificate opened for the chargers behind it, if it is a Local Controller.
+        { kind: 'charger_trust' },
       ]);
     });
   });
@@ -576,6 +582,8 @@ describe('Station routes - cov2', () => {
     it('update EVSE writes every supplied connector field', async () => {
       queue(
         [{ id: 7, evseId: 1 }],
+        [{ connectorId: 1 }],
+        [{ unitId: null }],
         [{ connectorId: 1 }],
         [],
         [
@@ -615,6 +623,8 @@ describe('Station routes - cov2', () => {
     it('update EVSE stores a decimal power and current', async () => {
       queue(
         [{ id: 7, evseId: 1 }],
+        [{ connectorId: 1 }],
+        [{ unitId: null }],
         [{ connectorId: 1 }],
         [],
         [
@@ -711,6 +721,8 @@ describe('Station routes - cov2', () => {
       queue(
         [{ id: 7, evseId: 1 }],
         [{ connectorId: 1, connectorType: 'Type2', maxPowerKw: '22', maxCurrentAmps: 32 }],
+        [{ unitId: null }],
+        [{ connectorId: 1, connectorType: 'Type2', maxPowerKw: '22', maxCurrentAmps: 32 }],
         [],
         [
           {
@@ -735,6 +747,62 @@ describe('Station routes - cov2', () => {
         evseId: 1,
         connectors: [{ connectorId: 1, connectorType: 'CCS2', maxPowerKw: '150' }],
       });
+    });
+
+    it('takes the type Other (Unknown) and removes an emptied maximum current', async () => {
+      const row = { connectorId: 1, connectorType: 'Type2', maxPowerKw: '22', maxCurrentAmps: 32 };
+      queue(
+        [{ id: 7, evseId: 1 }],
+        [row],
+        // The EVSE is in no unit.
+        [{ unitId: null }],
+        [row],
+        [],
+        [{ ...row, connectorType: 'Unknown', maxCurrentAmps: null, status: 'available' }],
+      );
+      const res = await inject('PATCH', `/stations/${STATION}/evses/1`, {
+        connectors: [{ connectorId: 1, connectorType: 'Unknown', maxCurrentAmps: null }],
+      });
+      expect(res.statusCode).toBe(200);
+      const [changed] = auditCalls('evse_changed');
+      expect(changed?.['after']).toEqual({
+        evseId: 1,
+        connectors: [{ connectorId: 1, connectorType: 'Unknown', maxCurrentAmps: null }],
+      });
+      expect(argsOf(chainsOf('update')[0], 'set')?.[0]).toMatchObject({
+        connectorType: 'Unknown',
+        maxCurrentAmps: null,
+      });
+    });
+
+    it('refuses a change that leaves a connector with neither a power nor a current', async () => {
+      const none = { connectorId: 1, connectorType: null, maxPowerKw: null, maxCurrentAmps: null };
+      queue([{ id: 7, evseId: 1 }], [none], [{ unitId: null }], [none]);
+      const res = await inject('PATCH', `/stations/${STATION}/evses/1`, {
+        connectors: [{ connectorId: 1, connectorType: 'Type2' }],
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({
+        code: 'CONNECTOR_RATING_REQUIRED',
+        details: { connectorId: 1, field: 'maxPowerKw' },
+      });
+    });
+
+    it('keeps the maximum current that the load budget of the unit needs', async () => {
+      const row = { connectorId: 1, connectorType: 'Type2', maxPowerKw: '7.4', maxCurrentAmps: 63 };
+      queue([{ id: 7, evseId: 1 }], [row], [{ unitId: 'unt_1' }], [row], [{ kind: 'ac' }]);
+      const res = await inject('PATCH', `/stations/${STATION}/evses/1`, {
+        connectors: [{ connectorId: 1, maxCurrentAmps: null }],
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({
+        code: 'UNIT_BUDGET_NEEDS_CONNECTOR_RATING',
+        details: { connectorId: 1, field: 'maxCurrentAmps' },
+      });
+      // Read under the lock of the EVSE, before anything is written.
+      expect(chainsOf('select').some((c) => argsOf(c, 'for')?.[0] === 'no key update')).toBe(true);
+      expect(chainsOf('update')).toHaveLength(0);
+      expect(auditCalls('evse_changed')).toHaveLength(0);
     });
 
     it('update EVSE without a change writes no audit row', async () => {

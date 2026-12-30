@@ -61,6 +61,76 @@ async function renderImages(): Promise<HTMLInputElement> {
   });
 }
 
+describe('StationImages details', () => {
+  it('names the switch that shows a picture to drivers', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/images')
+          ? [
+              {
+                id: 1,
+                stationId: 'sta_1',
+                fileName: 'front.png',
+                contentType: 'image/png',
+                caption: null,
+                tags: [],
+                isDriverVisible: false,
+                isMainImage: false,
+                sortOrder: 0,
+                uploadedBy: null,
+                createdAt: '2026-12-01T00:00:00Z',
+              },
+            ]
+          : { downloadUrl: 'https://s3.example.com/front.png' },
+      ),
+    );
+    await renderImages();
+    fireEvent.click(await screen.findByAltText('front.png'));
+    expect(await screen.findByRole('switch', { name: 'stations.driverVisible' })).toBeTruthy();
+  });
+});
+
+describe('StationImages, a picture somebody else deleted', () => {
+  it('says so and shows no picture until a person chooses one', async () => {
+    const image = (id: number, fileName: string): Record<string, unknown> => ({
+      id,
+      stationId: 'sta_1',
+      fileName,
+      contentType: 'image/png',
+      caption: null,
+      tags: [],
+      isDriverVisible: false,
+      isMainImage: false,
+      sortOrder: id,
+      uploadedBy: null,
+      createdAt: '2026-12-01T00:00:00Z',
+    });
+    let list = [image(1, 'front.png'), image(2, 'side.png')];
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/images') ? list : { downloadUrl: 'https://s3.example.com/a.png' },
+      ),
+    );
+    postMock.mockRejectedValue(new ApiError(404, { error: 'gone', code: 'IMAGE_NOT_FOUND' }));
+    await renderImages();
+    const setMain = await screen.findByRole('button', { name: /stations.setAsMain/ });
+    list = [image(2, 'side.png')];
+    fireEvent.click(setMain);
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'stations.imageGone', variant: 'warning' }),
+      );
+    });
+    expect(postMock).toHaveBeenCalledWith('/v1/stations/sta_1/images/1/set-main', {});
+    // The neighbor is not in its place: nothing there can be changed by mistake.
+    expect(await screen.findByText('stations.chooseImage')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /stations.setAsMain/ })).toBeNull();
+    fireEvent.click(await screen.findByAltText('side.png'));
+    expect(await screen.findByRole('button', { name: /stations.setAsMain/ })).toBeTruthy();
+    expect(screen.queryByText('stations.chooseImage')).toBeNull();
+  });
+});
+
 describe('StationImages upload', () => {
   it('offers raster images only', async () => {
     getMock.mockResolvedValue([]);

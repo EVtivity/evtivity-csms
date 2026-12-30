@@ -6,8 +6,8 @@ import { useParams, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useTab } from '@/hooks/use-tab';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
-import { FieldError } from '@/components/ui/field-error';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { Badge } from '@/components/ui/badge';
@@ -19,11 +19,13 @@ import { UserPermissionsTab } from '@/components/user/UserPermissionsTab';
 import { UserSecurityTab } from '@/components/user/UserSecurityTab';
 import { UserAccessCards } from '@/components/user/UserAccessCards';
 import { SsoLinkCard } from '@/components/user/SsoLinkCard';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
+import { explainUserRefusal, USER_NOT_CHANGEABLE } from '@/lib/user-write';
 import { isSubsetOf } from '@evtivity/lib/permissions';
 import { useAuth, useHasPermission } from '@/lib/auth';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { SaveError } from '@/components/ui/field-error';
 import { AccountProofDialog } from '@/components/user/AccountProofDialog';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { AlertTriangle, LockOpen } from 'lucide-react';
@@ -37,6 +39,7 @@ export function UserDetail(): React.JSX.Element {
   const currentUserId = useAuth((s) => s.user?.id);
   const ownPermissions = useAuth((s) => s.permissions);
   const canWriteUsers = useHasPermission('users:write');
+  const canReadAudit = useHasPermission('audit:read');
   const [activeTab, setActiveTab] = useTab('details');
   const queryClient = useQueryClient();
   const { data: securityPublic } = useQuery({
@@ -54,7 +57,12 @@ export function UserDetail(): React.JSX.Element {
     }
   }, [isOwnUser, navigate]);
 
-  const { data: user, isLoading } = useQuery({
+  const {
+    data: user,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['users', id],
     queryFn: () => api.get<UserDetailUser>(`/v1/users/${id ?? ''}`),
     enabled: id != null,
@@ -62,6 +70,8 @@ export function UserDetail(): React.JSX.Element {
 
   const timezone = useUserTimezone();
   const [unlocking, setUnlocking] = useState(false);
+  // The refusal of the Security tab, kept once that tab is gone.
+  const [refusal, setRefusal] = useState<{ userId: string; error: unknown } | null>(null);
 
   const { data: roles } = useQuery({
     queryKey: ['roles'],
@@ -73,7 +83,9 @@ export function UserDetail(): React.JSX.Element {
   }
 
   if (user == null) {
-    return <FieldError>{t('users.userNotFound')}</FieldError>;
+    return (
+      <DetailLoadError backTo="/users" title={t('users.title')} error={error} onRetry={refetch} />
+    );
   }
 
   // Account changes (password, invite, email, status, role, permissions, site
@@ -82,6 +94,16 @@ export function UserDetail(): React.JSX.Element {
   const canAdminister = isSubsetOf(user.permissions ?? [], ownPermissions);
   // The password reset and the SSO link changes also need users:write.
   const canWriteAccount = canAdminister && canWriteUsers;
+
+  function keepRefusal(error: unknown): void {
+    setRefusal({ userId: id ?? '', error });
+  }
+  function ssoWrite(write: Promise<unknown>): Promise<unknown> {
+    return write.catch(explainUserRefusal(`/v1/users/${id ?? ''}`)).catch((err: unknown) => {
+      if (getApiErrorCode(err) === USER_NOT_CHANGEABLE) keepRefusal(err);
+      throw err;
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -144,12 +166,14 @@ export function UserDetail(): React.JSX.Element {
         />
       )}
 
+      {!canAdminister && refusal?.userId === user.id && <SaveError error={refusal.error} />}
+
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
           <TabsTrigger value="permissions">{t('users.permissions')}</TabsTrigger>
           {canAdminister && <TabsTrigger value="security">{t('users.securityTab')}</TabsTrigger>}
-          <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>
+          {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="details">
@@ -172,7 +196,7 @@ export function UserDetail(): React.JSX.Element {
 
         {canAdminister && (
           <TabsContent value="security">
-            {canWriteAccount && <UserSecurityTab userId={user.id} />}
+            {canWriteAccount && <UserSecurityTab userId={user.id} onRefused={keepRefusal} />}
             <UserAccessCards
               userId={user.id}
               mfaEnabled={user.mfaEnabled === true}
@@ -186,14 +210,20 @@ export function UserDetail(): React.JSX.Element {
                   linked={user.ssoLinked === true}
                   allowed={user.ssoLinkAllowed === true}
                   allow={(proof) =>
-                    api.patch(`/v1/users/${user.id}`, {
-                      ssoLinkAllowed: true,
-                      ...(proof != null ? { proof } : {}),
-                    })
+                    ssoWrite(
+                      api.patch(`/v1/users/${user.id}`, {
+                        ssoLinkAllowed: true,
+                        ...(proof != null ? { proof } : {}),
+                      }),
+                    )
                   }
-                  withdraw={() => api.patch(`/v1/users/${user.id}`, { ssoLinkAllowed: false })}
+                  withdraw={() =>
+                    ssoWrite(api.patch(`/v1/users/${user.id}`, { ssoLinkAllowed: false }))
+                  }
                   unlink={(proof) =>
-                    api.delete(`/v1/users/${user.id}/sso-link`, proof != null ? { proof } : {})
+                    ssoWrite(
+                      api.delete(`/v1/users/${user.id}/sso-link`, proof != null ? { proof } : {}),
+                    )
                   }
                   onChanged={() => {
                     void queryClient.invalidateQueries({ queryKey: ['users', user.id] });
@@ -209,9 +239,11 @@ export function UserDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="user" entityId={user.id} />
-        </TabsContent>
+        {canReadAudit && (
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="user" entityId={user.id} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

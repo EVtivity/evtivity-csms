@@ -21,5 +21,6 @@ export const stationFirmwareListSort = defineListSort(
   {
     tieBreaker: firmwareUpdates.id,
     defaultOrder: [desc(firmwareUpdates.createdAt), desc(firmwareUpdates.id)],
+    worded: ['status'],
   },
 );

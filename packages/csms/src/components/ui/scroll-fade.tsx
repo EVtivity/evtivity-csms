@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 import { cn } from '@/lib/utils';
 
 /** The surface behind the row, so the fade blends into it. */
@@ -41,30 +42,8 @@ export const ScrollFade = React.forwardRef<
 >(({ surface = 'muted', className, innerClassName, innerProps, children, ...props }, ref) => {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
+  const { left: canScrollLeft, right: canScrollRight } = useScrollEdges(scrollRef);
   const fade = FADE[surface];
-
-  const checkScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (el == null) return;
-    setCanScrollLeft(el.scrollLeft > 1);
-    setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 1);
-  }, []);
-
-  useEffect(() => {
-    checkScroll();
-    const el = scrollRef.current;
-    if (el == null) return undefined;
-    el.addEventListener('scroll', checkScroll, { passive: true });
-    // Older browsers and test environments have no ResizeObserver: the scroll listener still works.
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(checkScroll);
-    observer?.observe(el);
-    return () => {
-      el.removeEventListener('scroll', checkScroll);
-      observer?.disconnect();
-    };
-  }, [checkScroll]);
 
   const scroll = (direction: 'left' | 'right'): void => {
     scrollRef.current?.scrollBy({ left: direction === 'left' ? -120 : 120, behavior: 'smooth' });
@@ -80,7 +59,7 @@ export const ScrollFade = React.forwardRef<
             scroll('left');
           }}
           className={cn(
-            'absolute left-0 top-0 z-10 flex h-full w-24 cursor-pointer items-center justify-start',
+            'absolute left-0 top-0 z-10 flex h-full w-12 cursor-pointer items-center justify-start',
             fade.left,
           )}
         >
@@ -102,7 +81,7 @@ export const ScrollFade = React.forwardRef<
             scroll('right');
           }}
           className={cn(
-            'absolute right-0 top-0 z-10 flex h-full w-24 cursor-pointer items-center justify-end',
+            'absolute right-0 top-0 z-10 flex h-full w-12 cursor-pointer items-center justify-end',
             fade.right,
           )}
         >

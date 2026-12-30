@@ -66,6 +66,11 @@ export function setResult(table: TableName, rows: unknown[]): void {
   dbState.results.set(table, rows);
 }
 
+/** What the select of a table was ordered by since the last reset. */
+export function orderedBy(table: string): unknown[] | undefined {
+  return dbState.orderedBy.get(table);
+}
+
 export function makeStation(
   overrides: Partial<StationPowerInfo> & { id: string; stationId: string },
 ): StationPowerInfo {

@@ -26,6 +26,27 @@ const TEST_STATUSES = ['passed', 'failed', 'skipped', 'error', 'notApplicable'] 
 const OCTT_VERSIONS = ['ocpp2.1', 'ocpp2.0.1', 'ocpp1.6'] as const;
 type OcttTestStatus = (typeof TEST_STATUSES)[number];
 
+/** The counts of a run, computed from its test results. */
+function resultCounts() {
+  return {
+    total: sql<number>`count(*)::int`,
+    passed: sql<number>`count(*) filter (where ${octtTestResults.status} = 'passed')::int`,
+    failed: sql<number>`count(*) filter (where ${octtTestResults.status} = 'failed')::int`,
+    skipped: sql<number>`count(*) filter (where ${octtTestResults.status} = 'skipped')::int`,
+    errors: sql<number>`count(*) filter (where ${octtTestResults.status} = 'error')::int`,
+    notApplicable: sql<number>`count(*) filter (where ${octtTestResults.status} = 'notApplicable')::int`,
+  };
+}
+
+/**
+ * Only a completed run stores its counts. A run in progress and a failed run
+ * (its process stopped before the counts were written) show those of the
+ * results they have.
+ */
+function countsFromResults(run: { status: string }): boolean {
+  return run.status !== 'completed';
+}
+
 const runResponseSchema = z
   .object({
     id: z.number().int().min(1).describe('Run ID'),
@@ -207,24 +228,16 @@ export function octtRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
-      // Compute live counts for in-progress runs
-      const inProgressIds = runs
-        .filter((r) => r.status === 'running' || r.status === 'pending')
-        .map((r) => r.id);
+      const liveCountIds = runs.filter(countsFromResults).map((r) => r.id);
 
-      if (inProgressIds.length > 0) {
+      if (liveCountIds.length > 0) {
         const liveCounts = await db
           .select({
             runId: octtTestResults.runId,
-            total: sql<number>`count(*)::int`,
-            passed: sql<number>`count(*) filter (where ${octtTestResults.status} = 'passed')::int`,
-            failed: sql<number>`count(*) filter (where ${octtTestResults.status} = 'failed')::int`,
-            skipped: sql<number>`count(*) filter (where ${octtTestResults.status} = 'skipped')::int`,
-            errors: sql<number>`count(*) filter (where ${octtTestResults.status} = 'error')::int`,
-            notApplicable: sql<number>`count(*) filter (where ${octtTestResults.status} = 'notApplicable')::int`,
+            ...resultCounts(),
           })
           .from(octtTestResults)
-          .where(inArray(octtTestResults.runId, inProgressIds))
+          .where(inArray(octtTestResults.runId, liveCountIds))
           .groupBy(octtTestResults.runId);
 
         const countsMap = new Map(liveCounts.map((c) => [c.runId, c]));
@@ -302,18 +315,10 @@ export function octtRoutes(app: FastifyInstance): void {
         .where(and(...conditions))
         .orderBy(octtTestResults.module, octtTestResults.testId);
 
-      // For in-progress runs, compute live counts from test results
       const runData = { ...run };
-      if (run.status === 'running' || run.status === 'pending') {
+      if (countsFromResults(run)) {
         const allResults = await db
-          .select({
-            total: sql<number>`count(*)::int`,
-            passed: sql<number>`count(*) filter (where ${octtTestResults.status} = 'passed')::int`,
-            failed: sql<number>`count(*) filter (where ${octtTestResults.status} = 'failed')::int`,
-            skipped: sql<number>`count(*) filter (where ${octtTestResults.status} = 'skipped')::int`,
-            errors: sql<number>`count(*) filter (where ${octtTestResults.status} = 'error')::int`,
-            notApplicable: sql<number>`count(*) filter (where ${octtTestResults.status} = 'notApplicable')::int`,
-          })
+          .select(resultCounts())
           .from(octtTestResults)
           .where(eq(octtTestResults.runId, id));
         const counts = allResults[0];

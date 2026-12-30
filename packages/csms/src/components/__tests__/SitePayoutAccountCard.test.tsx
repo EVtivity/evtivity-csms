@@ -232,6 +232,26 @@ describe('SitePayoutAccountCard', () => {
     expect(screen.getByText('payments.payoutAccountInviteOpen')).toBeTruthy();
   });
 
+  it.each(['onboarding', 'action_required', 'pending', 'active', 'disabled', null] as const)(
+    'names the status of the account and what it means: %s',
+    async (status) => {
+      const details = {
+        capabilities: {},
+        detailsSubmitted: true,
+        requirementsDue: [],
+        disabledReason: status === 'disabled' ? 'rejected.fraud' : null,
+      };
+      mockGets({ ...ACTIVE, status, details });
+      renderCard(true);
+      const key = status ?? 'unknown';
+      expect(await screen.findByText(`payments.payoutAccountStatus.${key}`)).toBeTruthy();
+      expect(screen.getByText(`payments.payoutAccountStatusHelp.${key}`)).toBeTruthy();
+      expect(screen.queryAllByText('payments.payoutAccountDisabledReason')).toHaveLength(
+        status === 'disabled' ? 1 : 0,
+      );
+    },
+  );
+
   it('warns when payments are enabled and the account is not active', async () => {
     mockGets(ONBOARDING);
     renderCard(true);

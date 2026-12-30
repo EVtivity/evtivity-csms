@@ -3,8 +3,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { setOptions, importLibrary } from '@googlemaps/js-api-loader';
 import { MapPin } from 'lucide-react';
+import { useFieldLocked } from '@/components/ui/field-lock';
+import { importGoogleMapsLibrary } from '@/lib/google-maps-loader';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
 
 interface GoogleMapPickerProps {
@@ -12,8 +13,6 @@ interface GoogleMapPickerProps {
   longitude: string;
   onLocationChange: (lat: string, lng: string) => void;
 }
-
-let optionsSet = false;
 
 export function GoogleMapPicker({
   latitude,
@@ -25,6 +24,8 @@ export function GoogleMapPicker({
   const markerRef = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
   const [mapFailed, setMapFailed] = useState(false);
   const { t } = useTranslation();
+
+  const locked = useFieldLocked();
 
   // Latch the latest callback so the map/marker listeners (registered once on
   // mount) always invoke the current onLocationChange without re-running the
@@ -40,14 +41,9 @@ export function GoogleMapPicker({
     if (settings == null || settings.apiKey === '' || mapRef.current == null) return;
     if (mapInstanceRef.current != null) return;
 
-    if (!optionsSet) {
-      setOptions({ key: settings.apiKey, v: 'weekly', libraries: ['places', 'marker'] });
-      optionsSet = true;
-    }
-
     void (async () => {
       try {
-        const mapsLib = await importLibrary('maps');
+        const mapsLib = await importGoogleMapsLibrary(settings.apiKey, 'maps');
         if (mapRef.current == null) return;
 
         // Map view always uses the operator-configured default from
@@ -69,11 +65,11 @@ export function GoogleMapPicker({
 
         mapInstanceRef.current = map;
 
-        const markerLib = await importLibrary('marker');
+        const markerLib = await importGoogleMapsLibrary(settings.apiKey, 'marker');
         const marker = new markerLib.AdvancedMarkerElement({
           map,
           position: { lat: markerLat, lng: markerLng },
-          gmpDraggable: true,
+          gmpDraggable: !locked,
           title: 'Site location',
         });
 
@@ -92,7 +88,7 @@ export function GoogleMapPicker({
         markerRef.current = marker;
 
         map.addListener('click', (e: google.maps.MapMouseEvent) => {
-          if (e.latLng == null) return;
+          if (e.latLng == null || locked) return;
           const newLat = e.latLng.lat();
           const newLng = e.latLng.lng();
           onLocationChangeRef.current(newLat.toFixed(6), newLng.toFixed(6));
@@ -121,9 +117,9 @@ export function GoogleMapPicker({
         mapInstanceRef.current = null;
       }
     };
-    // Deliberately only depend on `settings`: lat/lng prop changes flow through
+    // Deliberately only depend on `settings` and the lock: lat/lng prop changes flow through
     // the marker-update effect, and onLocationChange is ref-latched above.
-  }, [settings]);
+  }, [settings, locked]);
 
   // Update marker when lat/lng props change externally (operator typed into
   // the lat/lng input boxes). Move the marker only; do not pan the map --

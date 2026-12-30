@@ -15,7 +15,17 @@ describe('parsePosition', () => {
       ok: true,
       value: { latitude: '47.99591', longitude: '7.85222' },
     });
-    expect(parsePosition('-90', '180')).toMatchObject({ ok: true });
+    for (const [lat, lng] of [
+      ['-90', '180'],
+      ['90', '-180'],
+      ['0', '0'],
+      ['42.123456789012345', '-170.123456789012345'],
+    ] as const) {
+      expect(parsePosition(lat, lng), lat).toEqual({
+        ok: true,
+        value: { latitude: lat, longitude: lng },
+      });
+    }
   });
 
   it('refuses one coordinate without the other', () => {

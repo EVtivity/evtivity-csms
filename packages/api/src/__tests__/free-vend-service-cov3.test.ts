@@ -20,12 +20,13 @@ const q = vi.hoisted(() => ({
   returns: [] as unknown[],
   inserts: [] as unknown[],
   sets: [] as unknown[],
-  writeAudit: vi.fn(),
+  insertAudits: vi.fn<(tx: unknown, config: unknown, rows: unknown[]) => void>(),
   invalidate: vi.fn(),
   endOpen: vi.fn(),
   expireQueued: vi.fn(),
   push: vi.fn(),
   ocpi: vi.fn(),
+  announce: vi.fn(),
 }));
 
 function chain(): Record<string, unknown> {
@@ -57,7 +58,7 @@ vi.mock('@evtivity/database', async (importOriginal) => {
   return {
     ...actual,
     db: { transaction: (fn: (t: unknown) => unknown) => fn(tx) },
-    writeAudit: q.writeAudit,
+    insertAudits: q.insertAudits,
   };
 });
 vi.mock('@evtivity/services/free-vend-push', () => ({
@@ -66,6 +67,7 @@ vi.mock('@evtivity/services/free-vend-push', () => ({
   pushFreeVendSwitch: q.push,
 }));
 vi.mock('../lib/station-site-invalidation.js', () => ({ invalidateFreeVendCaches: q.invalidate }));
+vi.mock('../lib/site-events.js', () => ({ announceSiteChanged: q.announce }));
 vi.mock('../lib/ocpi-location-push.js', () => ({ publishOcpiLocationPush: q.ocpi }));
 
 import { setSiteFreeVend } from '../services/free-vend.service.js';
@@ -97,7 +99,7 @@ function site(overrides: Record<string, unknown> = {}): Site {
   } as unknown as Site;
 }
 
-const notes = () => q.writeAudit.mock.calls.map((c) => (c[1] as { notes: string }).notes);
+const notes = () => q.insertAudits.mock.calls.map((c) => (c[2] as { notes: string }[])[0]?.notes);
 
 beforeEach(() => {
   q.selects.length = 0;
@@ -106,6 +108,7 @@ beforeEach(() => {
   q.sets.length = 0;
   q.invalidate.mockReset();
   q.endOpen.mockReset();
+  q.announce.mockReset();
   q.expireQueued.mockReset();
   q.push
     .mockReset()
@@ -130,6 +133,7 @@ describe('setSiteFreeVend on', () => {
     );
     const result = await setSiteFreeVend(current, true, actor, log);
     expect(result).toEqual({ pushId21: 'push-ctm_free21', pushId16: 'push-ctm_free16' });
+    expect(q.announce.mock.calls).toEqual([['sit_1']]);
     expect(q.inserts).toHaveLength(4);
     expect(q.inserts[0]).toMatchObject({
       name: 'Free Vend - Depot (OCPP 2.1)',
@@ -206,7 +210,7 @@ describe('setSiteFreeVend on', () => {
       variables: freeVendRestoreVariables21(null),
       updatedAt: expect.any(Date),
     });
-    expect(q.writeAudit.mock.calls[0]?.[1]).toMatchObject({
+    expect(q.insertAudits.mock.calls[0]?.[2][0]).toMatchObject({
       entityId: 'ctm_rest21',
       action: 'updated',
       after: { id: 'ctm_rest21', variables: [{ component: 'old' }] },
@@ -228,7 +232,7 @@ describe('setSiteFreeVend on', () => {
     expect(q.inserts).toHaveLength(1);
     expect(q.sets[0]).toMatchObject({ freeVendTemplateId21: 'ctm_new21' });
     expect(q.sets[0]).not.toHaveProperty('freeVendRestoreTemplateId21');
-    expect(q.writeAudit.mock.calls.at(-1)?.[1]).toMatchObject({
+    expect(q.insertAudits.mock.calls.at(-1)?.[2][0]).toMatchObject({
       after: current,
       notes: 'free-vend enabled',
     });

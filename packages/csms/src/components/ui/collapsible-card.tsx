@@ -49,6 +49,7 @@ export function CollapsibleCard({
         <CardTitle>
           <button
             type="button"
+            data-keeps-values=""
             aria-expanded={open}
             aria-controls={contentId}
             className={cn(

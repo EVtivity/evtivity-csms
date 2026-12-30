@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { defaultSerialNumber } from '@evtivity/lib/station-serial-number';
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
@@ -227,7 +228,8 @@ describe('POST /v1/css/stations auto-creates charging_stations row', () => {
   let app: FastifyInstance;
   let token: string;
 
-  const STATION_ID = 'TEST-CSSPOST-001';
+  // Longer than the 22 characters a serial number of 25 has room for after SN-.
+  const STATION_ID = 'TEST-CSSPOST-LONG-STATION-001';
 
   beforeAll(async () => {
     app = await buildApp();
@@ -319,6 +321,8 @@ describe('POST /v1/css/stations auto-creates charging_stations row', () => {
     expect(csValues['securityProfile']).toBe(1);
     expect(csValues['onboardingStatus']).toBe('accepted');
     expect(csValues['basicAuthPasswordHash']).toBe('argon2-hash');
+    expect(csValues['serialNumber']).toBe(defaultSerialNumber(STATION_ID));
+    expect(String(csValues['serialNumber']).length).toBeLessThanOrEqual(25);
 
     // cssStations insert was called
     const cssInsert = insertCalls.find((c) => c.table === cssStationsRef);

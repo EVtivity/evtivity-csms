@@ -693,7 +693,10 @@ const commandMap: Record<string, Record<string, CommandTranslation>> = {
         if (!wrappedList(request))
           return mapGetInstalledCertificateIdsResponse16(response, request);
         const inner = unwrapPnc16Answer(response);
-        if (inner == null || typeof inner['status'] !== 'string') return { status: 'NotFound' };
+        if (inner == null || typeof inner['status'] !== 'string') {
+          // A refused DataTransfer says nothing about the certificates of the station.
+          return { status: 'Failed' };
+        }
         return {
           status: inner['status'],
           ...(Array.isArray(inner['certificateHashDataChain'])

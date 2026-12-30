@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
 const { getMock, refetchMock, query } = vi.hoisted(() => ({
-  getMock: vi.fn(),
+  getMock: vi.fn(() => Promise.resolve([])),
   refetchMock: vi.fn(),
   query: { value: { isLoading: false, isError: false } },
 }));

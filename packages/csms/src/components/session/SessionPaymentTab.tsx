@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { UnusableCardConfirm, unusableCardOf } from '@/components/payments/UnusableCardConfirm';
+import { refundTries, type RefundTry } from '@/components/payments/refund-tries';
+import { ledgerErrorMessage } from '@/components/payments/use-ledger-try';
 import { RefundButton } from '@/components/refund-button';
 import { EntityLink } from '@/components/entity-link';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -19,6 +21,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { parseMajorInputToCents } from '@evtivity/lib/currency';
 import { api } from '@/lib/api';
+import { paymentFailureText } from '@/lib/payment-failure-text';
 import { formatDateTime } from '@/lib/timezone';
 import { SessionNoPaymentReason, type NoPaymentReasonContext } from './SessionNoPaymentReason';
 import { SessionOwedNotice, type SessionOwed } from './SessionOwedNotice';
@@ -119,6 +122,8 @@ export interface SessionPaymentTabProps {
    */
   title?: string;
   refundPath?: string;
+  /** What the refund window says it pays back; default the payment of the session. */
+  refundDescription?: string;
   invalidateKey?: readonly unknown[];
   showPreAuth?: boolean;
   /** Why the session has no payment record, shown under the empty state. */
@@ -131,6 +136,8 @@ export interface SessionPaymentTabProps {
   costCents?: number;
   /** The paid invoice that collected the session after its own payment failed. */
   paidInvoiceId?: string | null;
+  /** The invoice the session is on, for a notice that speaks of it. */
+  invoiceId?: string | null;
   /** A payment at a payment terminal that has no answer for a day. */
   terminal?: TerminalAttention | null;
 }
@@ -143,6 +150,7 @@ export function SessionPaymentTab({
   timezone,
   title,
   refundPath,
+  refundDescription,
   invalidateKey,
   showPreAuth = true,
   noPaymentReason,
@@ -150,6 +158,7 @@ export function SessionPaymentTab({
   waitingCents = 0,
   costCents = 0,
   paidInvoiceId,
+  invoiceId,
   terminal,
 }: SessionPaymentTabProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -162,19 +171,21 @@ export function SessionPaymentTab({
   const [refundReason, setRefundReason] = useState('');
   const [reasonError, setReasonError] = useState('');
 
+  const path = refundPath ?? `/v1/sessions/${sessionId}/refund`;
   const refundMutation = useMutation({
-    mutationFn: (data: { amountCents?: number; reason: string; acceptUnusableCard?: true }) =>
-      api.post<{ refundStatus?: 'succeeded' | 'pending' }>(
-        refundPath ?? `/v1/sessions/${sessionId}/refund`,
-        data,
-      ),
+    mutationFn: (sent: RefundTry) =>
+      api.post<{ refundStatus?: 'succeeded' | 'pending' }>(path, sent.body),
+    onError: (error, sent) => {
+      refundTries.failed(error, sent);
+    },
     // Also after a failure: a provider may have refunded a part before it refused the rest.
     onSettled: () => queryClient.invalidateQueries({ queryKey: invalidateKey ?? ['sessions'] }),
-    onSuccess: (result) => {
+    onSuccess: (result, sent) => {
       // An asynchronous provider (Adyen) confirms the refund later by webhook.
       if (result.refundStatus === 'pending') {
         toast({ title: t('sessions.refundPending'), variant: 'success' });
       }
+      refundTries.succeeded(sent);
       setShowRefund(false);
       setRefundAmount('');
     },
@@ -184,13 +195,15 @@ export function SessionPaymentTab({
     if (payment == null) return false;
     const remaining = payment.refundableCents;
     const reason = refundReason.trim();
+    const values = [refundAmount, reason];
     if (reason === '') {
       setReasonError(t('sessions.refundReasonRequired'));
       return false;
     }
 
+    // Never "everything" because the field is empty: a full refund is the full amount.
     if (refundAmount.trim() === '') {
-      refundMutation.mutate({ reason });
+      setRefundError(t('validation.required'));
       return false;
     }
 
@@ -199,13 +212,14 @@ export function SessionPaymentTab({
       setRefundError(t('sessions.refundAmountInvalid'));
       return false;
     }
-    if (cents > remaining) {
+    // After a lost answer the refund may be made: what is left says nothing about its repeat.
+    if (cents > remaining && !refundTries.repeats(path, values)) {
       setRefundError(t('sessions.refundExceedsRemaining'));
       return false;
     }
     setRefundError('');
     // Closes with the answer (`onSuccess`): a refused refund keeps the amount and the reason.
-    refundMutation.mutate({ amountCents: cents, reason });
+    refundMutation.mutate(refundTries.next(path, values, { amountCents: cents, reason }));
     return false;
   }
 
@@ -218,6 +232,7 @@ export function SessionPaymentTab({
       timezone={timezone}
       embedded={owed != null}
       refreshKey={invalidateKey}
+      invoiceId={invoiceId}
     />
   );
 
@@ -306,7 +321,9 @@ export function SessionPaymentTab({
               )}
               {payment.failureReason != null && (
                 <Row label={t('sessions.failureReason')}>
-                  <span className="text-destructive">{payment.failureReason}</span>
+                  <span className="text-destructive">
+                    {paymentFailureText(payment.failureReason, t)}
+                  </span>
                 </Row>
               )}
             </div>
@@ -360,7 +377,9 @@ export function SessionPaymentTab({
         isPending={refundMutation.isPending}
         onConfirm={() => {
           const sent = refundMutation.variables;
-          if (sent != null) refundMutation.mutate({ ...sent, acceptUnusableCard: true });
+          if (sent != null) {
+            refundMutation.mutate({ ...sent, body: { ...sent.body, acceptUnusableCard: true } });
+          }
         }}
         onCancel={refundMutation.reset}
       />
@@ -374,11 +393,12 @@ export function SessionPaymentTab({
             setRefundAmount('');
             setRefundError('');
             setReasonError('');
+            refundTries.closed(path);
             refundMutation.reset();
           }
         }}
         title={t('sessions.refundConfirm')}
-        description={t('sessions.refundDescription')}
+        description={refundDescription ?? t('sessions.refundDescription')}
         confirmLabel={t('sessions.refundConfirm')}
         confirmIcon={<RotateCcw className="h-4 w-4" />}
         onConfirm={handleRefundConfirm}
@@ -414,7 +434,9 @@ export function SessionPaymentTab({
               }}
             />
           </FormField>
-          {refundMutation.isError && <SaveError error={refundMutation.error} />}
+          {refundMutation.isError && (
+            <SaveError>{ledgerErrorMessage(refundMutation.error, t)}</SaveError>
+          )}
         </div>
       </ConfirmDialog>
     </>

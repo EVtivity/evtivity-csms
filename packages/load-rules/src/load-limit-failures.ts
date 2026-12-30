@@ -95,6 +95,41 @@ export function entriesAfterFailures(
 }
 
 /**
+ * The locked entries after a send that recorded its limits and then sent
+ * nothing: each record
+ * that waits for one of `commandIds` moves to lost, wherever it is, so the next
+ * cycle sends it again instead of holding it back as on its way. A record that
+ * no longer waits for its command (a boot, a clear, a newer send, a claim that
+ * did not commit) stays as it is.
+ */
+export function entriesAfterNothingSent(
+  locked: unknown,
+  commandIds: ReadonlySet<string>,
+): AppliedAllocation[] {
+  const lost = (record: LimitRecord): LimitRecord => {
+    if (record.state !== 'awaiting' || record.commandId == null) return record;
+    // A clear goes out as one command per profile id and its record waits on the last.
+    const waitsFor = [record.commandId, ...(record.clearCommandIds ?? [])];
+    return waitsFor.some((id) => commandIds.has(id))
+      ? limitTransition(record, { type: 'timeout', commandId: record.commandId })
+      : record;
+  };
+  const each = <T extends { limit?: LimitRecord }>(held: T[]): T[] =>
+    held.map((h) => (h.limit != null ? { ...h, limit: lost(h.limit) } : h));
+  return (parseAppliedAllocations(locked) ?? []).map((entry) => ({
+    ...entry,
+    limit: lost(entry.limit),
+    ...(entry.credit != null
+      ? { credit: { ...entry.credit, limit: lost(entry.credit.limit) } }
+      : {}),
+    ...(entry.evses != null ? { evses: each(entry.evses) } : {}),
+    ...(entry.evseDefaults != null ? { evseDefaults: each(entry.evseDefaults) } : {}),
+    ...(entry.retiredDefaults != null ? { retiredDefaults: each(entry.retiredDefaults) } : {}),
+    ...(entry.retiredEvses != null ? { retiredEvses: each(entry.retiredEvses) } : {}),
+  }));
+}
+
+/**
  * An unknown record that keeps the refusal count and backoff of `record` (and
  * the profile it last sent): only an accepted reply or a boot ends a backoff.
  */

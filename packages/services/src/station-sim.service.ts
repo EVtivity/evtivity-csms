@@ -72,6 +72,9 @@ import {
   coveredDays,
   coveredMs,
   mergeIntervals,
+  nextDay,
+  zonedDay,
+  zonedDayStart,
   type SimCoveredDay,
   type SimInterval,
 } from './sim-coverage.js';
@@ -146,7 +149,9 @@ export function simRefOf(sim: Pick<Sim, 'providerRef' | 'providerMeta'>): SimRef
 export type SimProviderResolution =
   | { kind: 'found'; provider: SimProvider; ref: SimRef }
   | { kind: 'not_found' }
-  | { kind: 'provider_off' };
+  | { kind: 'provider_off' }
+  /** The provider of this SIM is off while another one is on. */
+  | { kind: 'sim_provider_off'; provider: SimProviderId };
 
 /**
  * The SIM at its provider: the stored provider SIM, else a lookup at each
@@ -169,8 +174,13 @@ export async function resolveSimProvider(
 ): Promise<SimProviderResolution> {
   const stored = simRefOf(sim);
   if (sim.provider != null && stored != null) {
-    const provider = await registry.getProvider(sim.provider as SimProviderId);
-    if (provider == null) return { kind: 'provider_off' };
+    const id = sim.provider as SimProviderId;
+    const provider = await registry.getProvider(id);
+    if (provider == null) {
+      return (await registry.enabledProviders()).length === 0
+        ? { kind: 'provider_off' }
+        : { kind: 'sim_provider_off', provider: id };
+    }
     return { kind: 'found', provider, ref: stored };
   }
 
@@ -403,6 +413,7 @@ export function simRefreshPeriod(
 /**
  * Why the provider part did not fetch:
  * - `provider_off`: no provider is on (checked before anything is written).
+ * - `sim_provider_off`: the provider of this SIM (`provider`) is off, another one is on.
  * - `backoff`: a provider 429 is still being waited out (`retryAfter`).
  * - `in_progress`: another Refresh of the SIM holds its fetch lock.
  * - `no_iccid`: the station has no attachment and no valid ICCID.
@@ -419,6 +430,7 @@ export function simRefreshPeriod(
  */
 export type SimProviderPartSkipReason =
   | 'provider_off'
+  | 'sim_provider_off'
   | 'backoff'
   | 'in_progress'
   | 'no_iccid'
@@ -773,6 +785,9 @@ async function refreshSim(
         providerId = id;
       },
     });
+    if (resolution.kind === 'sim_provider_off') {
+      return { result: 'skipped', reason: resolution.kind, provider: resolution.provider };
+    }
     if (resolution.kind !== 'found') return { result: 'skipped', reason: resolution.kind };
     const { provider, ref } = resolution;
     providerId = provider.id;
@@ -1123,6 +1138,10 @@ export async function simCoveredDays(
   now: Date = new Date(),
 ): Promise<SimCoveredDay[]> {
   const windows = bounds.windows;
+  // A label is about its whole day, so the first and the last day are read whole: a range of one hour
+  // must not call a day Not Fetched whose morning was fetched.
+  const since = zonedDayStart(zonedDay(from, timeZone), timeZone);
+  const until = zonedDayStart(nextDay(zonedDay(to, timeZone)), timeZone);
   const [stored, sessionRows, alertRows] =
     simId == null
       ? [[], [], []]
@@ -1133,8 +1152,8 @@ export async function simCoveredDays(
             .where(
               and(
                 eq(simFetchCoverage.simId, simId),
-                lte(simFetchCoverage.coveredFrom, to),
-                gte(simFetchCoverage.coveredTo, from),
+                lte(simFetchCoverage.coveredFrom, until),
+                gte(simFetchCoverage.coveredTo, since),
               ),
             ),
           db
@@ -1143,8 +1162,8 @@ export async function simCoveredDays(
             .where(
               and(
                 eq(simSessions.simId, simId),
-                lte(simSessions.startedAt, to),
-                gte(simSessions.endedAt, from),
+                lte(simSessions.startedAt, until),
+                gte(simSessions.endedAt, since),
                 windows == null
                   ? undefined
                   : spanInWindows(simSessions.startedAt, simSessions.endedAt, windows),
@@ -1156,8 +1175,8 @@ export async function simCoveredDays(
             .where(
               and(
                 eq(simAlerts.simId, simId),
-                gte(simAlerts.receivedAt, from),
-                lte(simAlerts.receivedAt, to),
+                gte(simAlerts.receivedAt, since),
+                lt(simAlerts.receivedAt, until),
                 windows == null ? undefined : atInWindows(simAlerts.receivedAt, windows),
               ),
             ),

@@ -123,12 +123,21 @@ export function LocalControllerFunctionsPanel({
           }))}
           value={selected}
           invalid={submitted && !valid}
+          aria-describedby={submitted && !valid ? 'lc-function-error' : undefined}
           onChange={(ids) => {
             setSelected(ids);
             save.reset();
           }}
         />
-        {submitted && !valid && <FieldError>{t('localControllers.functions.invalid')}</FieldError>}
+        {submitted && !valid && (
+          <FieldError id="lc-function-error">
+            {t(
+              selected.length === 0
+                ? 'localControllers.functions.invalid'
+                : 'localControllers.functions.proxyAlone',
+            )}
+          </FieldError>
+        )}
         {save.isError && <SaveError error={save.error} />}
       </ConfirmDialog>
     </TabPanel>

@@ -33,6 +33,7 @@ let lastAction = 0;
 let lastSave = 0;
 /** The form of the last action, whose save a request belongs to. */
 let lastForm: HTMLFormElement | null = null;
+let leavingAfterCreate = false;
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
@@ -75,6 +76,9 @@ function onAction(event: Event): void {
 }
 
 function onEdit(event: Event): void {
+  // `data-keeps-values`: opening a group or choosing a language shows other fields and changes no value.
+  if (event.target instanceof Element && event.target.closest('[data-keeps-values]') != null)
+    return;
   const form = formOf(event.target);
   const watched = form == null ? undefined : forms.get(form);
   if (watched != null) watched.edited = true;
@@ -103,6 +107,14 @@ export function requestSucceeded(): void {
   }
 }
 
+/**
+ * A create that opens the page of the new record succeeded: until that page shows, nothing asks.
+ * What was typed after the request was sent cannot be kept, the record exists without it.
+ */
+export function setLeavingAfterCreate(leaving: boolean): void {
+  leavingAfterCreate = leaving;
+}
+
 /** Watches the forms of the document until the returned function runs. */
 export function watchForms(): () => void {
   const listeners: Array<[string, (event: Event) => void]> = [
@@ -122,6 +134,7 @@ export function watchForms(): () => void {
     reported.clear();
     step = lastAction = lastSave = 0;
     lastForm = null;
+    leavingAfterCreate = false;
   };
 }
 
@@ -130,7 +143,7 @@ export function watchForms(): () => void {
  * a form in a panel that stays mounted keeps its edits.
  */
 export function hasUnsavedChanges(subTabOnly = false): boolean {
-  if (lastSave > lastAction) return false;
+  if (leavingAfterCreate || lastSave > lastAction) return false;
   for (const [form, watched] of forms) {
     if (!form.isConnected) {
       forms.delete(form);

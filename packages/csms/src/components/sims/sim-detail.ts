@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { ParseKeys } from 'i18next';
+import type { ParseKeys, TFunction } from 'i18next';
 import type {
   SimAttachmentSource,
   SimCapabilities,
@@ -113,4 +113,13 @@ const REASON_KEYS: Record<string, ParseKeys> = {
 /** Why an attachment was closed, in plain words; an unknown reason shows as it came. */
 export function detachReasonKey(reason: string): ParseKeys | null {
   return REASON_KEYS[reason] ?? null;
+}
+
+/** The texts of the source and reason columns, so the attachments sort by them. */
+export function simAttachmentSortTexts(
+  t: TFunction,
+): Record<'source' | 'reason', Record<string, string>> {
+  const texts = (keys: Record<string, ParseKeys>) =>
+    Object.fromEntries(Object.entries(keys).map(([value, key]) => [value, t(key)]));
+  return { source: texts(SOURCE_KEYS), reason: texts(REASON_KEYS) };
 }

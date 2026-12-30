@@ -3,7 +3,19 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, isNotNull, asc, inArray, exists, sql } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  or,
+  count,
+  ilike,
+  isNotNull,
+  isNull,
+  asc,
+  inArray,
+  exists,
+  sql,
+} from 'drizzle-orm';
 import {
   db,
   configTemplates,
@@ -56,8 +68,14 @@ import {
   isBootOwnedStationSetting,
   isDataPlan,
 } from '@evtivity/lib';
+import {
+  TEMPLATE_NAME_MAX_LENGTH,
+  TEMPLATE_VARIABLE_MAX_LENGTHS,
+  templateCopyName,
+} from '@evtivity/lib/template-limits';
 import type { SQL } from 'drizzle-orm';
 import { getUserSiteIds } from '../lib/site-access.js';
+import { containsPattern } from '../lib/like-pattern.js';
 import {
   configTemplateInScopeSql,
   findScopedConfigTemplate,
@@ -196,7 +214,12 @@ const pushStationItem = z
     stationId: z.string().describe('Station UUID'),
     stationName: z.string().describe('Human-readable station identifier'),
     status: z.string().describe('Per-station push status'),
-    errorInfo: z.string().nullable().describe('Error details when status is rejected or failed'),
+    errorInfo: z
+      .string()
+      .nullable()
+      .describe(
+        'Error details when status is rejected or failed; a lower case code (push_interrupted, load_managed) when the CSMS itself ended the push for the station',
+      ),
     updatedAt: z.string().describe('ISO timestamp when this row was last updated'),
   })
   .loose();
@@ -250,16 +273,16 @@ const targetFilterSchema = z
 
 const templateVariableInput = z.object({
   // OCPP 1.6 has no Component concept - empty string is valid for 1.6 templates
-  component: z.string().max(100),
-  variable: z.string().min(1).max(100),
+  component: z.string().max(TEMPLATE_VARIABLE_MAX_LENGTHS.component),
+  variable: z.string().min(1).max(TEMPLATE_VARIABLE_MAX_LENGTHS.variable),
   variableInstance: z
     .string()
     .min(1)
-    .max(50)
+    .max(TEMPLATE_VARIABLE_MAX_LENGTHS.variableInstance)
     .nullable()
     .optional()
     .describe(VARIABLE_INSTANCE_DESCRIPTION),
-  value: z.string().max(2500),
+  value: z.string().max(TEMPLATE_VARIABLE_MAX_LENGTHS.value),
 });
 
 type TemplateVariable = z.infer<typeof templateVariableInput>;
@@ -269,7 +292,15 @@ type TemplateVariable = z.infer<typeof templateVariableInput>;
  * instance, and a template sets each (component, variable, variable
  * instance) once. Returns the 400 body, or null when valid.
  */
-const templateListQuery = paginationQuery.extend(configTemplateListSort.query);
+const templateListQuery = paginationQuery.extend({
+  forStation: ID_PARAMS.stationId
+    .optional()
+    .describe(
+      'Only templates this station can take: the general ones and its own, the own one first without a sort',
+    ),
+  ocppVersion: z.enum(['2.1', '1.6']).optional().describe('Filter by OCPP version'),
+  ...configTemplateListSort.query,
+});
 
 const pushTemplateBody = z
   .object({
@@ -320,10 +351,13 @@ const filterOptionsQuery = z.object({
   siteId: z.string().optional().describe('Filter stations by site'),
   vendorId: z.string().optional().describe('Filter stations by vendor'),
   model: z.string().optional().describe('Filter stations by model'),
+  stationId: ID_PARAMS.stationId
+    .optional()
+    .describe('A chosen station, which the list then holds however many there are'),
 });
 
 const createTemplateBody = z.object({
-  name: z.string().min(1).max(255).describe('Template name'),
+  name: z.string().min(1).max(TEMPLATE_NAME_MAX_LENGTH).describe('Template name'),
   description: z.string().max(1000).optional().describe('Template description'),
   ocppVersion: z.enum(['2.1', '1.6']).default('2.1').describe('OCPP version for this template'),
   variables: z
@@ -335,7 +369,7 @@ const createTemplateBody = z.object({
 });
 
 const updateTemplateBody = z.object({
-  name: z.string().min(1).max(255).optional(),
+  name: z.string().min(1).max(TEMPLATE_NAME_MAX_LENGTH).optional(),
   description: z
     .string()
     .max(1000)
@@ -419,7 +453,13 @@ export function configTemplateRoutes(app: FastifyInstance): void {
               .select({ id: chargingStations.id, stationId: chargingStations.stationId })
               .from(chargingStations)
               .where(and(...stationConds))
-              .orderBy(asc(chargingStations.stationId))
+              .orderBy(
+                // The chosen station first, so the limit never leaves it out.
+                ...(query.stationId != null
+                  ? [sql`${chargingStations.id} <> ${query.stationId}`]
+                  : []),
+                asc(chargingStations.stationId),
+              )
               .limit(500);
 
       return {
@@ -456,15 +496,34 @@ export function configTemplateRoutes(app: FastifyInstance): void {
       const accessibleSiteIds = await getUserSiteIds(userId);
       // A restricted user sees company-wide templates and the templates bound
       // to its own sites or stations, never another site's.
-      const scope =
-        accessibleSiteIds != null ? configTemplateInScopeSql(accessibleSiteIds) : undefined;
+      const conditions: Array<SQL | undefined> = [];
+      if (accessibleSiteIds != null) conditions.push(configTemplateInScopeSql(accessibleSiteIds));
+      if (query.ocppVersion != null) {
+        conditions.push(eq(configTemplates.ocppVersion, query.ocppVersion));
+      }
+      if (query.search != null && query.search !== '') {
+        conditions.push(ilike(configTemplates.name, containsPattern(query.search)));
+      }
+      let orderBy = configTemplateListSort.orderBy(query);
+      if (query.forStation != null) {
+        const own = eq(configTemplates.stationId, query.forStation);
+        conditions.push(or(isNull(configTemplates.stationId), own));
+        if (query.sort == null) {
+          orderBy = [
+            sql`(${configTemplates.stationId} is not null) desc`,
+            asc(configTemplates.name),
+            asc(configTemplates.id),
+          ];
+        }
+      }
+      const scope = and(...conditions);
 
       const [rows, countResult] = await Promise.all([
         db
           .select()
           .from(configTemplates)
           .where(scope)
-          .orderBy(...configTemplateListSort.orderBy(query))
+          .orderBy(...orderBy)
           .limit(limit)
           .offset(offset),
         db.select({ total: count() }).from(configTemplates).where(scope),
@@ -754,7 +813,7 @@ export function configTemplateRoutes(app: FastifyInstance): void {
       const [duplicate] = await db
         .insert(configTemplates)
         .values({
-          name: `${original.name} (Copy)`,
+          name: templateCopyName(original.name),
           description: original.description,
           ocppVersion: original.ocppVersion,
           variables: original.variables,
@@ -776,7 +835,7 @@ export function configTemplateRoutes(app: FastifyInstance): void {
             action: 'created',
             ...actor,
             after: duplicate,
-            notes: `Duplicated from ${id}`,
+            notes: `Duplicated from "${original.name}"`,
           },
           db,
           request.log,

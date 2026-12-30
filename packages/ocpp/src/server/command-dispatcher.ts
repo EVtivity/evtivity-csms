@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Logger } from '@evtivity/lib';
-import type { ConnectionManager } from './connection-manager.js';
+import type { ConnectionManager, StationConnection } from './connection-manager.js';
 import type { MessageCorrelator, SendCallOptions } from './message-correlator.js';
 import { isOcpp21OnlyAction } from '@evtivity/lib';
+import { assertRenewalOnly } from './renewal-only.js';
 import { translateCommand, translateResponse } from './command-translation.js';
+import type { RootWatch } from './root-watch.js';
 import { Ocpp201CommandError } from './ocpp201/to-ocpp201.js';
 
 /**
@@ -24,8 +26,16 @@ export class CommandDispatcher {
   private readonly connectionManager: ConnectionManager;
   private readonly correlator: MessageCorrelator;
   private readonly logger: Logger;
+  /** Notes what the commands say about the roots of a station; null without a database. */
+  private readonly rootWatch: RootWatch | null;
 
-  constructor(connectionManager: ConnectionManager, correlator: MessageCorrelator, logger: Logger) {
+  constructor(
+    connectionManager: ConnectionManager,
+    correlator: MessageCorrelator,
+    logger: Logger,
+    rootWatch: RootWatch | null = null,
+  ) {
+    this.rootWatch = rootWatch;
     this.connectionManager = connectionManager;
     this.correlator = correlator;
     this.logger = logger;
@@ -50,13 +60,8 @@ export class CommandDispatcher {
         ? this.translateOrRefuse(action, connection.session.ocppProtocol, payload)
         : { action, payload };
 
-    const response = await this.correlator.sendCall(
-      connection.ws,
-      connection.session,
-      call.action,
-      call.payload,
-      options,
-    );
+    assertRenewalOnly(connection.session, call.action, call.payload);
+    const response = await this.send(stationId, connection, call, options);
 
     this.logger.info({ stationId, action }, 'Command response received');
     return response;
@@ -81,15 +86,23 @@ export class CommandDispatcher {
       'Dispatching version-aware command',
     );
 
-    const response = await this.correlator.sendCall(
-      connection.ws,
-      connection.session,
-      translated.action,
-      translated.payload,
-      options,
-    );
+    assertRenewalOnly(connection.session, translated.action, translated.payload);
+    const response = await this.send(stationId, connection, translated, options);
 
     return translateResponse(commandName, version, response, payload);
+  }
+
+  private send(
+    stationId: string,
+    { ws, session }: StationConnection,
+    { action, payload }: { action: string; payload: Record<string, unknown> },
+    options?: SendCallOptions,
+  ): Promise<Record<string, unknown>> {
+    const call = (): Promise<Record<string, unknown>> =>
+      this.correlator.sendCall(ws, session, action, payload, options);
+    return this.rootWatch == null
+      ? call()
+      : this.rootWatch.around(stationId, action, payload, call);
   }
 
   /**

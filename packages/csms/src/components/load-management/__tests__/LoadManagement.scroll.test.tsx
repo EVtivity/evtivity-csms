@@ -123,7 +123,7 @@ describe('LoadManagement on narrow screens', () => {
     });
     renderTab();
 
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     expect(screen.queryByTestId('panel-tree-scroll')).toBeNull();
   });
 });

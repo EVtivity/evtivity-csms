@@ -215,8 +215,8 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
       });
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({
-        code: 'VALIDATION_ERROR',
-        details: { ocpiTariffId: 'This OCPI tariff id is already published to this partner' },
+        code: 'OCPI_TARIFF_ID_TAKEN',
+        field: 'ocpiTariffId',
       });
       expect(publishOcpiTariffPush).not.toHaveBeenCalled();
     });
@@ -234,7 +234,10 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
         payload: { ocpiTariffId: 'T-1-AC', tariffId: TARIFF_ID },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().details.ocpiTariffId).toContain('<id>-AC');
+      expect(res.json()).toMatchObject({
+        code: 'OCPI_TARIFF_ID_COLLISION',
+        field: 'ocpiTariffId',
+      });
       expect(argsOf('insert', 'values')).toHaveLength(0);
     });
 
@@ -251,7 +254,7 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
         payload: { ocpiTariffId: 'T-1', pricingGroupId: GROUP_ID },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().details.ocpiTariffId).toContain('<id>-DC');
+      expect(res.json().code).toBe('OCPI_TARIFF_ID_COLLISION');
     });
 
     it('keeps an id ending in -AC whose base names a single tariff mapping', async () => {
@@ -340,6 +343,38 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
       });
     });
 
+    it('pushes the mapping for every partner again that a partner mapping replaced', async () => {
+      // The partner's own tariff mapping gets another id: the group published to
+      // everyone under the old one applies to it again, per charging kind.
+      const existing = mapping({ partnerId: PARTNER_ID });
+      setupDbResults(
+        [existing],
+        [],
+        [],
+        [],
+        [{ tariffId: null, pricingGroupId: GROUP_ID }],
+        [mapping({ ocpiTariffId: 'T-2' })],
+      );
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/ocpi/tariff-mappings/1',
+        headers: auth,
+        payload: { ocpiTariffId: 'T-2' },
+      });
+      expect(res.statusCode).toBe(200);
+      const own = { partnerId: PARTNER_ID, tariffId: TARIFF_ID, pricingGroupId: null };
+      const general = { partnerId: PARTNER_ID, tariffId: null, pricingGroupId: GROUP_ID };
+      expect(publishOcpiTariffPush).toHaveBeenCalledWith({
+        targets: [
+          { ...own, ocpiTariffId: 'T-2' },
+          { ...own, ocpiTariffId: 'T-1' },
+          { ...general, ocpiTariffId: 'T-1' },
+          { ...general, ocpiTariffId: 'T-1-AC' },
+          { ...general, ocpiTariffId: 'T-1-DC' },
+        ],
+      });
+    });
+
     it('returns 400 when both a tariff and a pricing group are sent', async () => {
       setupDbResults([mapping()]);
       const res = await app.inject({
@@ -356,7 +391,15 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
 
     it('switches to a tariff and pushes the old partner scope too', async () => {
       const existing = mapping({ tariffId: null, pricingGroupId: GROUP_ID, partnerId: null });
-      setupDbResults([existing], [{ id: TARIFF_ID }], [{ id: PARTNER_ID }], [], [], [mapping()]);
+      setupDbResults(
+        [existing],
+        [{ id: TARIFF_ID }],
+        [{ id: PARTNER_ID }],
+        [],
+        [],
+        [],
+        [mapping()],
+      );
       const res = await app.inject({
         method: 'PATCH',
         url: '/ocpi/tariff-mappings/1',
@@ -400,7 +443,7 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
         payload: { ocpiTariffId: 'T-2' },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().code).toBe('VALIDATION_ERROR');
+      expect(res.json()).toMatchObject({ code: 'OCPI_TARIFF_ID_TAKEN', field: 'ocpiTariffId' });
       expect(argsOf('update', 'set')).toHaveLength(0);
     });
 
@@ -413,8 +456,11 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
         payload: { ocpiTariffId: 'T-2' },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().details).toEqual({
-        ocpiTariffId: 'This OCPI tariff id is already published to this partner',
+      expect(res.json()).toEqual({
+        error:
+          'This OCPI tariff ID is already in use for this partner, or for all partners. Use another ID.',
+        code: 'OCPI_TARIFF_ID_TAKEN',
+        field: 'ocpiTariffId',
       });
       expect(publishOcpiTariffPush).not.toHaveBeenCalled();
     });

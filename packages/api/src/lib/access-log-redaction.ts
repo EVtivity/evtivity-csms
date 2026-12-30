@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { holdsPrivateKey } from '@evtivity/lib/pem';
+import { storedRecipientOf } from '@evtivity/lib/recipient-address';
 import {
   maskStationCredentials,
   urlPasswordUnmaskable,
@@ -14,9 +16,6 @@ export const REDACTED = '[REDACTED]';
  * `apiKey`, `partnerRegistrationToken`, the Adyen `hmacKey`) is redacted by its name alone,
  * without an allow-list to keep in sync.
  */
-
-/** A PEM private key in any field (the simulator station `clientKey`): redacted by its content. */
-const PRIVATE_KEY_PEM = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const SECRET_NAME_PATTERN = /password|secret|api_?key|private_?key|access_?key|hmac|enc$/i;
 
 /** Bearer-style tokens (`token`, `refreshToken`, `mfaToken`, `rawToken`, ...). */
@@ -38,6 +37,12 @@ const SECRET_EXACT_NAMES = new Set([
   'recoveryCode',
   'recoveryCodes',
   'certificate',
+  'certificates',
+  'certificateChain',
+  'signedCertificateChain',
+  'cert',
+  'clientCert',
+  'caCert',
   'credential',
   'clientDataJSON',
   'attestationObject',
@@ -51,6 +56,12 @@ const SECRET_EXACT_NAMES = new Set([
   // RelayState its sign-in state.
   'SAMLResponse',
   'RelayState',
+]);
+
+/** Recipients of notifications and the field beside each that names its channel. */
+const RECIPIENT_CHANNELS: ReadonlyMap<string, string> = new Map([
+  ['recipient', 'channel'],
+  ['notifyRecipient', 'notifyChannel'],
 ]);
 
 const MAX_DEPTH = 8;
@@ -85,12 +96,20 @@ function maskEmails(value: unknown, depth: number): unknown {
 
 function redact(value: unknown, depth: number): unknown {
   if (depth > MAX_DEPTH) return REDACTED;
-  if (typeof value === 'string') return PRIVATE_KEY_PEM.test(value) ? REDACTED : value;
+  if (typeof value === 'string') return holdsPrivateKey(value) ? REDACTED : value;
   if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
   if (value == null || typeof value !== 'object') return value;
+  const record = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = isSecretName(k) ? REDACTED : redact(v, depth + 1);
+  for (const [k, v] of Object.entries(record)) {
+    const channelField = RECIPIENT_CHANNELS.get(k);
+    if (isSecretName(k)) out[k] = REDACTED;
+    else if (channelField != null && typeof v === 'string') {
+      // Of the address of a web call only the host is logged, also when the request leaves the
+      // channel out (it keeps the stored one).
+      const channel = record[channelField];
+      out[k] = storedRecipientOf(typeof channel === 'string' ? channel : null, v);
+    } else out[k] = redact(v, depth + 1);
   }
   return out;
 }
@@ -108,10 +127,27 @@ function dropUnmaskableUrls(value: unknown, depth: number): unknown {
 }
 
 /**
+ * The rows or the text of an import file become their size, on every route: they hold RFID card
+ * numbers, ICCIDs, vehicles, addresses and email addresses, thousands in one request.
+ */
+function sizeOfImport(body: Record<string, unknown>): Record<string, unknown> {
+  const { rows, csv } = body;
+  const out = { ...body };
+  if (Array.isArray(rows)) out['rows'] = rows.length;
+  if (typeof csv === 'string') {
+    delete out['csv'];
+    out['csvBytes'] = Buffer.byteLength(csv, 'utf8');
+    out['csvRows'] = csv.split(/\r?\n/).filter((line) => line.trim() !== '').length;
+  }
+  return out;
+}
+
+/**
  * The request body as stored in the access log, with secret fields replaced
  * by `[REDACTED]` at any depth. On `/v1/settings/<key>` the `value` is
  * redacted too: the key name alone says what changed, and a `*Enc` value is
- * plaintext on the wire (encrypted only at rest, Principle 12).
+ * plaintext on the wire (encrypted only at rest, Principle 12). Of an import
+ * file only the size stays, whatever the path (`sizeOfImport`).
  */
 export function redactAccessLogBody(
   path: string,
@@ -123,7 +159,7 @@ export function redactAccessLogBody(
   // A URL password the masker cannot show masked (a space, a control, or a raw
   // `/`, `?` or `#` in the userinfo) is refused by the routes, but the body of
   // the refused request is still logged: it is stored as the marker whole.
-  const redacted = redact(maskStationCredentials(dropUnmaskableUrls(body, 0)), 0);
+  const redacted = redact(maskStationCredentials(dropUnmaskableUrls(sizeOfImport(body), 0)), 0);
   // Drivers and guests: their email addresses are personal data the log does not need.
   const sanitized = (path.startsWith('/v1/portal/') ? maskEmails(redacted, 0) : redacted) as Record<
     string,
@@ -131,21 +167,6 @@ export function redactAccessLogBody(
   >;
   if (path.startsWith('/v1/settings/') && 'value' in sanitized) {
     sanitized['value'] = REDACTED;
-  }
-  // A SIM import holds up to 10000 rows of ICCIDs and IMSIs: the log keeps the count.
-  if (path === '/v1/sims/import' && Array.isArray(body['rows'])) {
-    sanitized['rows'] = body['rows'].length;
-  }
-  // A departure CSV names vehicles, routes and times, a fleet card CSV RFID card values
-  // and member emails: the log keeps their size only.
-  if (
-    (path === '/v1/fleets/:id/departures/import' || path === '/v1/fleets/:id/cards/import') &&
-    typeof body['csv'] === 'string'
-  ) {
-    const csv = body['csv'];
-    delete sanitized['csv'];
-    sanitized['csvBytes'] = Buffer.byteLength(csv, 'utf8');
-    sanitized['csvRows'] = csv.split(/\r?\n/).filter((line) => line.trim() !== '').length;
   }
   return sanitized;
 }
@@ -175,16 +196,8 @@ export function redactClientLogMetadata(
     const out = redactAccessLogBody(normalizeClientPath(reported['path']), raw);
     // The reported path is free text, so the path rules above may not match it
     // (a real id, a trailing slash, another case, encoded characters). Fail
-    // closed: whatever the path, a settings `value`, a CSV and import rows are
-    // never kept from a client body.
+    // closed: whatever the path, a settings `value` is never kept from a client body.
     if ('value' in raw) out['value'] = REDACTED;
-    if (typeof raw['csv'] === 'string') {
-      const csv = raw['csv'];
-      delete out['csv'];
-      out['csvBytes'] = Buffer.byteLength(csv, 'utf8');
-      out['csvRows'] = csv.split(/\r?\n/).filter((line) => line.trim() !== '').length;
-    }
-    if (Array.isArray(raw['rows'])) out['rows'] = raw['rows'].length;
     sanitized['body'] = out;
   }
   sanitized[CLIENT_BODY_REDACTED] = true;

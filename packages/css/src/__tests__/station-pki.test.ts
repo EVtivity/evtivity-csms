@@ -172,6 +172,19 @@ describe('station-pki', () => {
     expect(isCaCertificate(node(noCertSign.cert))).toBe(false);
   });
 
+  it('takes a CA without keyUsage, as openssl req -x509 makes it', async () => {
+    const r = await root();
+    const k = await keys();
+    const plain = await intermediate(
+      r,
+      [new x509.BasicConstraintsExtension(true, undefined, true)],
+      'CN=No Key Usage',
+    );
+    expect(isCaCertificate(node(plain.cert))).toBe(true);
+    const chain = [node(await leaf(plain, k.publicKey)), node(plain.cert)];
+    expect(chainsToTrustedRoot(chain, [node(r.cert)])).toBe(true);
+  });
+
   it('refuses a trusted root that is not a CA', async () => {
     const k0 = await keys();
     const leafRoot = await x509.X509CertificateGenerator.createSelfSigned({

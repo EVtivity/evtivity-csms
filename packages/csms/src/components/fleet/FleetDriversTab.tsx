@@ -11,7 +11,9 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { Pagination } from '@/components/ui/pagination';
 import { DriversTable, DRIVER_SORT_KEYS, type DriverSortKey } from '@/components/DriversTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { activeTexts } from '@/lib/sort-texts';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
@@ -60,7 +62,7 @@ export function FleetDriversTab({
   const timezone = useUserTimezone();
 
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const [removeDriverId, setRemoveDriverId] = useState<string | null>(null);
+  const [removal, setRemoval] = useState<{ driverId: string; name: string } | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [billingChange, setBillingChange] = useState<{
     driverId: string;
@@ -84,7 +86,7 @@ export function FleetDriversTab({
   const canRemove = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canInvite = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canReadInvitations = isFleetUser ? canReadFleetMembers : canManageMembers;
-  const urlSort = useListSort(DRIVER_SORT_KEYS);
+  const urlSort = useListSort(DRIVER_SORT_KEYS, activeTexts(t));
   // A new sort starts again at page 1.
   const listSort: ListSort<DriverSortKey> = {
     ...urlSort,
@@ -113,9 +115,9 @@ export function FleetDriversTab({
   const totalPages = pageCount(response?.total ?? 0);
 
   const removeDriverMutation = useMutation({
-    meta: { errorToast: true },
     mutationFn: (driverId: string) => api.delete(`/v1/fleets/${fleetId}/drivers/${driverId}`),
     onSuccess: () => {
+      setRemoval(null);
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'drivers'] });
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'vehicles'] });
     },
@@ -234,7 +236,12 @@ export function FleetDriversTab({
             ? {
                 removeAccess: canRemove,
                 onRemove: (driverId: string): void => {
-                  setRemoveDriverId(driverId);
+                  // The name is kept: the list may be read again while the question is open.
+                  const driver = response?.data.find((row) => row.id === driverId);
+                  setRemoval({
+                    driverId,
+                    name: fleetMemberName(driver ?? { firstName: null, lastName: null }),
+                  });
                 },
               }
             : {})}
@@ -272,29 +279,24 @@ export function FleetDriversTab({
       />
 
       <ConfirmDialog
-        open={removeDriverId != null}
+        open={removal != null}
         onOpenChange={(open) => {
-          if (!open) setRemoveDriverId(null);
+          if (open) return;
+          setRemoval(null);
+          removeDriverMutation.reset();
         }}
         title={t('fleets.removeDriverTitle')}
-        description={t('fleets.confirmRemoveDriver', {
-          name: fleetMemberName(
-            response?.data.find((driver) => driver.id === removeDriverId) ?? {
-              firstName: null,
-              lastName: null,
-            },
-          ),
-        })}
+        description={t('fleets.confirmRemoveDriver', { name: removal?.name ?? '' })}
         confirmLabel={t('fleets.removeDriver')}
         confirmIcon={<Trash2 className="h-4 w-4" />}
         isPending={removeDriverMutation.isPending}
         onConfirm={() => {
-          if (removeDriverId != null) {
-            removeDriverMutation.mutate(removeDriverId);
-            setRemoveDriverId(null);
-          }
+          if (removal != null) removeDriverMutation.mutate(removal.driverId);
+          return false;
         }}
-      />
+      >
+        {removeDriverMutation.isError && <SaveError error={removeDriverMutation.error} />}
+      </ConfirmDialog>
     </>
   );
 }

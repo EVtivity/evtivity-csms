@@ -140,6 +140,8 @@ describe('ChargingPlanChart', () => {
     ]);
     expect(captured.options?.chart?.stacked).toBe(true);
     expect(captured.options?.chart?.stackOnlyBar).toBe(true);
+    // No outline around the bars: it would cover the 3px bar of a car at a large site.
+    expect(captured.options?.stroke?.width).toEqual([0, 2]);
     // One y-axis only: the price is a band, never a second scale.
     expect(Array.isArray(captured.options?.yaxis)).toBe(false);
     expect(captured.options?.colors).toEqual([SERIES_COLORS.light[0], REFERENCE_LINE_COLOR.light]);

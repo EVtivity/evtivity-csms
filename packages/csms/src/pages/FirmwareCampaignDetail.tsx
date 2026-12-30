@@ -4,6 +4,7 @@
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import {
@@ -12,32 +13,28 @@ import {
 } from '@/components/firmware-campaign/DetailsTab';
 import { FirmwareCampaignsTab } from '@/components/firmware-campaign/CampaignsTab';
 import { FirmwareCampaignMatchingStationsTab } from '@/components/firmware-campaign/MatchingStationsTab';
-import { Badge } from '@/components/ui/badge';
+import { CampaignStatusBadge } from '@/components/firmware-campaign/CampaignStatusBadge';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
+import { useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
-
-const STATUS_VARIANT: Record<
-  string,
-  'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning'
-> = {
-  draft: 'outline',
-  active: 'warning',
-  completed: 'success',
-  cancelled: 'secondary',
-};
 
 export function FirmwareCampaignDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const campaignId = id ?? '';
+  const canReadAudit = useHasPermission('audit:read');
   const [activeTab, setActiveTab] = useTab('details');
 
-  const { data: campaign, isLoading } = useQuery({
+  const {
+    data: campaign,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['firmware-campaigns', campaignId],
     queryFn: () => api.get<CampaignDetail>(`/v1/firmware-campaigns/${campaignId}`),
     enabled: campaignId !== '',
@@ -58,7 +55,14 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
   }
 
   if (campaign == null) {
-    return <FieldError>{t('firmwareCampaigns.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/settings?tab=firmware"
+        title={t('settings.firmware')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   return (
@@ -66,11 +70,7 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
       backTo="/settings?tab=firmware"
       title={campaign.name}
       subtitle={<CopyableId id={campaign.id} />}
-      badges={
-        <Badge variant={STATUS_VARIANT[campaign.status] ?? 'outline'}>
-          {t(`firmwareCampaigns.statuses.${campaign.status}`, { defaultValue: campaign.status })}
-        </Badge>
-      }
+      badges={<CampaignStatusBadge status={campaign.status} />}
       nav={
         <EntityNavButtons
           resource="firmware-campaigns"
@@ -89,7 +89,7 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
               {matchingTotal?.total ?? 0}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="audit-history">{t('audit.history')}</TabsTrigger>
+          {canReadAudit && <TabsTrigger value="audit-history">{t('audit.history')}</TabsTrigger>}
         </TabsList>
         <TabsContent value="details">
           <FirmwareCampaignDetailsTab campaign={campaign} />
@@ -100,9 +100,11 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
         <TabsContent value="matching">
           <FirmwareCampaignMatchingStationsTab campaignId={campaignId} />
         </TabsContent>
-        <TabsContent value="audit-history">
-          <EntityHistoryTab entityType="firmware_campaign" entityId={campaignId} />
-        </TabsContent>
+        {canReadAudit && (
+          <TabsContent value="audit-history">
+            <EntityHistoryTab entityType="firmware_campaign" entityId={campaignId} />
+          </TabsContent>
+        )}
       </Tabs>
     </DetailPage>
   );

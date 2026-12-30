@@ -229,6 +229,10 @@ const insightSchema = z
           .object({
             code: z.enum(FIX_CODES).describe('Suggested fix (localize aiInsights.fix.<code>)'),
             note: z.string().optional().describe('Short model note on the fix'),
+            originalNote: z
+              .string()
+              .optional()
+              .describe('The note in the primary language, only when note is a translation'),
           })
           .loose(),
       )
@@ -884,7 +888,8 @@ export function aiInsightRoutes(app: FastifyInstance, options: AiInsightRouteOpt
             ERROR_CODES.AI_INSIGHTS_DISABLED,
           ]),
           404: errorWith('Insight not found', [ERROR_CODES.AI_INSIGHT_NOT_FOUND]),
-          429: errorWith('Cooldown or budget', [
+          429: errorWith('Another analysis runs, cooldown or budget', [
+            ERROR_CODES.AI_INSIGHT_ANALYZING,
             ERROR_CODES.AI_INSIGHT_COOLDOWN,
             ERROR_CODES.AI_SITE_BUDGET_EXCEEDED,
             ERROR_CODES.AI_MONTHLY_BUDGET_EXCEEDED,
@@ -935,7 +940,7 @@ export function aiInsightRoutes(app: FastifyInstance, options: AiInsightRouteOpt
         });
       }
       if (result.status === 'busy') {
-        return tooMany(reply, ERROR_CODES.AI_INSIGHT_COOLDOWN, new Date(Date.now() + 60_000));
+        return tooMany(reply, ERROR_CODES.AI_INSIGHT_ANALYZING, new Date(Date.now() + 60_000));
       }
       const newId = result.insightId;
       await publishInsightRequest(getPubSub(), { kind: 'generate', insightId: newId });
@@ -1134,8 +1139,8 @@ type ActionErrorCode =
   | 'AI_PROPOSAL_EXPIRED'
   | 'AI_PROPOSAL_STALE'
   | 'AI_PROPOSAL_ALREADY_DECIDED'
-  | 'AI_CONFIRMATION_REQUIRES_SESSION'
-  | 'VALIDATION_ERROR';
+  | 'AI_PROPOSAL_CHANGED'
+  | 'AI_CONFIRMATION_REQUIRES_SESSION';
 
 async function sendActionError(
   reply: FastifyReply,
@@ -1266,10 +1271,13 @@ function aiInsightActionRoutes(app: FastifyInstance): void {
         ),
         response: {
           200: itemResponse(insightSchema),
-          400: errorWith('The arguments shown differ from the action', [
-            ERROR_CODES.VALIDATION_ERROR,
-          ]),
           ...actionDecisionErrors,
+          409: errorWith('The action is no longer open to a decision, or not the one shown', [
+            ERROR_CODES.AI_PROPOSAL_EXPIRED,
+            ERROR_CODES.AI_PROPOSAL_STALE,
+            ERROR_CODES.AI_PROPOSAL_ALREADY_DECIDED,
+            ERROR_CODES.AI_PROPOSAL_CHANGED,
+          ]),
         },
       },
     },
@@ -1279,7 +1287,7 @@ function aiInsightActionRoutes(app: FastifyInstance): void {
       const target = await decidableAction(request, reply);
       if (target === null) return reply;
       const { insight, action: row } = target;
-      if (argsHash !== row.argsHash) return sendActionError(reply, 400, 'VALIDATION_ERROR');
+      if (argsHash !== row.argsHash) return sendActionError(reply, 409, 'AI_PROPOSAL_CHANGED');
 
       const actor = { actor: 'operator' as const, actorUserId: userId };
       const claim = await claimAiProposal(row.id, actor, request.log);
@@ -1362,7 +1370,7 @@ function aiInsightActionRoutes(app: FastifyInstance): void {
         tags: ['AI Insights'],
         summary: 'Reject the action an insight carries',
         description:
-          'Records the rejection; the action never runs and the insight is dismissed. Needs a signed-in session: API keys get 403 AI_CONFIRMATION_REQUIRES_SESSION.',
+          'Records the rejection: the action never runs and the insight has the status rejected. Needs a signed-in session: API keys get 403 AI_CONFIRMATION_REQUIRES_SESSION.',
         operationId: 'rejectAiInsightAction',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),

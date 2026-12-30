@@ -3,6 +3,7 @@
 
 import { useCallback } from 'react';
 import { useSearchParams } from 'react-router';
+import { listSearchText } from '@evtivity/lib/list-search';
 
 /** A list search term and its setter, as `usePaginatedQuery` takes it. */
 export interface ListSearchState {
@@ -23,7 +24,8 @@ export interface ListSearchState {
  */
 export function useUrlSearch(param = 'search'): ListSearchState {
   const [searchParams, setSearchParams] = useSearchParams();
-  const value = searchParams.get(param) ?? '';
+  // A longer text from a link is cut, or the list would refuse to load.
+  const value = listSearchText(searchParams.get(param) ?? '');
   const set = useCallback(
     (next: string) => {
       setSearchParams(

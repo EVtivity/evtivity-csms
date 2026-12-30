@@ -5,7 +5,7 @@ import { desc, sql } from 'drizzle-orm';
 import { paymentTerminals } from '@evtivity/database';
 import { defineListSort } from '../list-sort.js';
 
-/** The sortable columns of `GET /v1/payment-terminals` (`api/routes.md`, "List sorting"). */
+/** The sortable columns of `GET /v1/payment-terminals` and its export (`api/routes.md`, "List sorting"). */
 export const paymentTerminalListSort = defineListSort(
   {
     // The name the list shows: the label, else the serial number, else the device ID.
@@ -20,5 +20,6 @@ export const paymentTerminalListSort = defineListSort(
   {
     tieBreaker: paymentTerminals.id,
     defaultOrder: [desc(paymentTerminals.createdAt), desc(paymentTerminals.id)],
+    worded: ['provider', 'status', 'online'],
   },
 );

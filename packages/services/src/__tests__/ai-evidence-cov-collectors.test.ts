@@ -405,8 +405,14 @@ describe('driver evidence', () => {
     expect(out?.untrusted.map((u) => u.source)).toEqual([
       'driver_case_subject',
       'driver_case_description',
-      'payment_failure_reason',
     ]);
+    // A failed payment took nothing, and says its kind, not the text of the provider.
+    const payment = out?.items.find((i) => i.kind === 'payment');
+    expect(payment?.data).toMatchObject({ failure: 'declined' });
+    expect(JSON.stringify(out)).not.toContain('card declined');
+    expect(h.fake.find('client', 'COALESCE(captured_amount_cents')[0]!.text).toContain(
+      "CASE WHEN status = 'failed' THEN 0",
+    );
     // Every driver query binds the case driver.
     for (const text of ['WITH picked AS', 'FROM driver_tokens', 'FROM reservations']) {
       expect(h.fake.find('client', text)[0]!.params).toContain('drv_1');
@@ -473,8 +479,17 @@ describe('station evidence', () => {
         created_at: '2026-10-31T00:00:00Z',
       },
     ]);
+    h.fake.queue('client:AS offline_together', [
+      { total: 4, online: 1, offline: 3, offline_together: 2 },
+    ]);
     const out = await station.collectStationEvidence('sta_1', new Date('2026-11-01T01:00:00Z'));
     expect(out?.errorCode).toBe('GroundFailure');
+    expect(out?.pack.facts['otherStationsAtSite']).toEqual({
+      total: 4,
+      online: 1,
+      offline: 3,
+      offlineWithinFiveMinutesOfThis: 2,
+    });
     expect(out?.pack.subject).toMatchObject({ type: 'station', id: 'sta_1', siteId: 'sit_1' });
     for (const text of ['FROM port_status_log', 'FROM connection_logs', 'FROM event_alerts']) {
       expect(h.fake.find('client', text)[0]!.params).toContain('sta_1');
@@ -933,6 +948,16 @@ describe('pack builders with sparse rows', () => {
             captured_amount_cents: 100,
             failure_reason: null,
           },
+          // Keeps the amount that failed; nothing of it was taken.
+          {
+            id: 5,
+            charge_type: 'reservation_fee',
+            status: 'failed',
+            currency: 'USD',
+            pre_auth_amount_cents: null,
+            captured_amount_cents: 100,
+            failure_reason: null,
+          },
         ],
         station: null,
       },
@@ -943,6 +968,11 @@ describe('pack builders with sparse rows', () => {
       .filter((i) => i.kind === 'ocpp_message')
       .map((i) => (i.data as { messageType: string }).messageType);
     expect(kinds).toEqual(['result', 'error']);
+    const fees = built.items.filter((i) => i.kind === 'reservation_fee_payment');
+    expect(fees.map((i) => i.data)).toMatchObject([
+      { status: 'captured', capturedAmountCents: 100 },
+      { status: 'failed', capturedAmountCents: 0 },
+    ]);
     expect(built.facts).toMatchObject({ driverRef: null, station: null });
     expect(built.untrusted.map((u) => u.source)).toEqual(['station_reported_status']);
   });

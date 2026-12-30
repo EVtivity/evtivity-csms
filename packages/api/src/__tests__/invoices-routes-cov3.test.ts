@@ -94,6 +94,9 @@ vi.mock('@evtivity/database', () => {
     INVOICE_KINDS: ['invoice', 'credit_note'],
     invoiceAuditLog: { __table: 'invoice_audit_log' },
     writeAudit: vi.fn().mockResolvedValue(undefined),
+    loadFleetBillingContacts: vi.fn(() =>
+      Promise.resolve({ emails: ['ap@acme.test', 'cfo@acme.test'], language: 'en' }),
+    ),
   };
 });
 
@@ -123,7 +126,10 @@ vi.mock('@evtivity/services/invoice-pdf.service', () => ({ generateInvoicePdf: v
 vi.mock('@evtivity/services/pdf-branding', () => ({ loadPdfBranding: vi.fn() }));
 vi.mock('@evtivity/services/template-dirs', () => ({ ALL_TEMPLATES_DIRS: [] }));
 vi.mock('@evtivity/services/fleet-invoice-notice', () => ({
-  sendAccountInvoiceEmail: vi.fn().mockResolvedValue({ status: 'sent', recipients: 1 }),
+  sendAccountInvoiceEmail: vi
+    .fn()
+    .mockResolvedValue({ status: 'sent', recipients: 1, emailed: true }),
+  wasEmailed: (delivered: { channel: string }[]) => delivered.some((m) => m.channel === 'email'),
 }));
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: vi.fn() }));
 
@@ -263,6 +269,24 @@ describe('invoice routes - cov3', () => {
     expect(eq).toHaveBeenCalledWith('invoices.kind', 'credit_note');
   });
 
+  it('takes the filters of the Dashboard figures: open, finalized and a currency', async () => {
+    state.results.push([], [{ count: 0 }]);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/invoices?paymentState=open&status=finalized&currency=EUR',
+      headers,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(inArray).toHaveBeenCalledWith(expect.anything(), [
+      'unpaid',
+      'partially_paid',
+      'overdue',
+    ]);
+    expect(inArray).toHaveBeenCalledWith('invoices.status', ['issued', 'paid', 'credited']);
+    expect(eq).not.toHaveBeenCalledWith('invoices.status', 'finalized');
+    expect(eq).not.toHaveBeenCalledWith(expect.anything(), 'open');
+  });
+
   it('passes the finance filters to the query and accepts every sort key', async () => {
     state.results.push([], [{ count: 0 }]);
     const res = await app.inject({
@@ -305,6 +329,17 @@ describe('invoice routes - cov3', () => {
       const res = await app.inject({ method: 'GET', url: `/invoices?${query}`, headers });
       expect(res.statusCode, query).toBe(400);
     }
+  });
+
+  it.each([
+    ['a fleet invoice', { fleetId: 'flt_000000000001' }, ['ap@acme.test', 'cfo@acme.test']],
+    ['a member invoice', { fleetId: 'flt_000000000001', memberBilled: true }, null],
+    ['a driver invoice', {}, null],
+  ])('names the billing contacts an email of %s goes to', async (_name, over, contacts) => {
+    vi.mocked(getInvoice).mockResolvedValueOnce(detail(over) as never);
+    const res = await app.inject({ method: 'GET', url: `/invoices/${INVOICE_ID}`, headers });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().fleetBillingContacts).toEqual(contacts);
   });
 
   it('names each line item session by its station and start, one read for all', async () => {

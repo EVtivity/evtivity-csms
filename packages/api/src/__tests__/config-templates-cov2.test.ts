@@ -95,6 +95,7 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn((...a: unknown[]) => ({ and: a })),
   inArray: vi.fn((a: unknown, b: unknown) => ({ inArray: [a, b] })),
   isNotNull: vi.fn((a: unknown) => ({ isNotNull: a })),
+  ilike: vi.fn((a: unknown, b: unknown) => ({ ilike: [a, b] })),
   isNull: vi.fn((a: unknown) => ({ isNull: a })),
   notInArray: vi.fn((a: unknown, b: unknown) => ({ notInArray: [a, b] })),
   or: vi.fn((...a: unknown[]) => ({ or: a })),
@@ -260,6 +261,21 @@ describe('config template routes, uncovered paths', () => {
       });
     });
 
+    it('finds the templates one station can take, by name', async () => {
+      vi.mocked(getUserSiteIds).mockResolvedValue(null);
+      setupDbResults([template()], [{ total: 1 }], [{ total: 0 }]);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/v1/config-templates?forStation=sta_000000000001&ocppVersion=2.1&search=heart',
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.stringify(allWheres())).toContain('sta_000000000001');
+      const listed = allWheres()[0] as { and: Record<string, unknown>[] };
+      expect(listed.and.map((c) => Object.keys(c)[0])).toEqual(['eq', 'ilike', 'or']);
+      expect(listed.and[1]).toMatchObject({ ilike: [undefined, '%heart%'] });
+    });
+
     it('reports zero matching stations for a user with no sites', async () => {
       vi.mocked(getUserSiteIds).mockResolvedValue([]);
       setupDbResults([template()], [{ total: 1 }]);
@@ -306,8 +322,47 @@ describe('config template routes, uncovered paths', () => {
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
         entityId: 'tpl_2',
         action: 'created',
-        notes: 'Duplicated from tpl_1',
+        notes: 'Duplicated from "Heartbeat"',
       });
+    });
+  });
+
+  describe('the length of a template name', () => {
+    it('shortens a long name so that the copy fits the column', async () => {
+      const original = template({ name: 'x'.repeat(200) });
+      setupDbResults([original], [template({ id: 'tpl_2' })]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/config-templates/tpl_1/duplicate',
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(201);
+      expect(argsOf('insert', 'values')[0]?.[0]).toMatchObject({
+        name: `${'x'.repeat(193)} (Copy)`,
+      });
+    });
+
+    it('refuses more than 200 characters on create and update', async () => {
+      const name = 'x'.repeat(201);
+      const created = await app.inject({
+        method: 'POST',
+        url: '/v1/config-templates',
+        headers: auth,
+        payload: {
+          name,
+          variables: [
+            { component: 'OCPPCommCtrlr', variable: 'RetryBackOffWaitMinimum', value: '1' },
+          ],
+        },
+      });
+      expect(created.statusCode).toBe(400);
+      const updated = await app.inject({
+        method: 'PATCH',
+        url: '/v1/config-templates/tpl_1',
+        headers: auth,
+        payload: { name },
+      });
+      expect(updated.statusCode).toBe(400);
     });
   });
 

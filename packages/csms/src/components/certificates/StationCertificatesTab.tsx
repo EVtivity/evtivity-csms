@@ -22,10 +22,11 @@ import {
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { certificateSortTexts, certificateSourceText } from '@/lib/certificate-source';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
 import type { ColumnMeta } from '@/lib/column-visibility';
-import { certificateStatusVariant } from '@/lib/status-variants';
+import { certificateStatusVariant, stationCertificateState } from '@/lib/status-variants';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/pnc/station-certificates` (the API list sort definition in `lib/sorts/`). */
@@ -80,9 +81,13 @@ interface StationCertificate {
   status: string;
   /** Withdrawn because the station refused it, not by a person. */
   refusedByStation: boolean;
+  revokedReason: string | null;
   source: string | null;
   createdAt: string;
 }
+
+/** Every state `stationCertificateState` gives. */
+const STATION_CERTIFICATE_STATES = ['active', 'expired', 'revoked', 'refused', 'lost'];
 
 function isExpiringSoon(validTo: string | null): boolean {
   if (validTo == null) return false;
@@ -90,11 +95,10 @@ function isExpiringSoon(validTo: string | null): boolean {
   return diff > 0 && diff < 30 * 24 * 60 * 60 * 1000;
 }
 
-/** The state of a certificate: one the station refused says so, never Revoked. */
+/** The state of a certificate: one the station refused or lost says so, never Revoked. */
 function CertificateStatus({ cert }: { cert: StationCertificate }): React.JSX.Element {
   const { t } = useTranslation();
-  const refused = cert.status === 'revoked' && cert.refusedByStation;
-  const status = refused ? 'refused' : cert.status;
+  const status = stationCertificateState(cert);
   return (
     <>
       <Badge variant={certificateStatusVariant(status)}>
@@ -117,7 +121,10 @@ export function StationCertificatesTab(): React.JSX.Element {
     'station-certificates',
     STATION_CERTIFICATE_COLUMNS,
   );
-  const stationCertSort = useListSort(STATION_CERTIFICATE_SORT_KEYS);
+  const stationCertSort = useListSort(
+    STATION_CERTIFICATE_SORT_KEYS,
+    certificateSortTexts(t, STATION_CERTIFICATE_STATES),
+  );
   const stationCertParams = {
     ...(stationCertStatusFilter ? { status: stationCertStatusFilter } : {}),
     ...stationCertSort.params,
@@ -270,7 +277,9 @@ export function StationCertificatesTab(): React.JSX.Element {
                           )}
                         </TableCell>
                       )}
-                      {visibility['source'] === true && <TableCell>{cert.source ?? '-'}</TableCell>}
+                      {visibility['source'] === true && (
+                        <TableCell>{certificateSourceText(t, cert.source)}</TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>

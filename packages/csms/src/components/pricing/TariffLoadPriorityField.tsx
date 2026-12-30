@@ -8,7 +8,6 @@ import {
 } from '@evtivity/load-rules/load-allocation';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/ui/form-field';
-import { FieldError } from '@/components/ui/field-error';
 
 /** The field's starting value: a tariff's stored priority, else the default. */
 export function tariffLoadPriorityInput(value: number | null | undefined): string {
@@ -44,9 +43,13 @@ export function TariffLoadPriorityField({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const error = showError ? tariffLoadPriorityError(value) : null;
-  const hintId = `${idPrefix}-load-priority-hint`;
   return (
-    <FormField id={`${idPrefix}-load-priority`} label={t('pricing.loadPriority')} as="custom">
+    <FormField
+      id={`${idPrefix}-load-priority`}
+      label={t('pricing.loadPriority')}
+      error={error != null && t(error)}
+      help={t('pricing.loadPriorityHint')}
+    >
       <Input
         id={`${idPrefix}-load-priority`}
         type="number"
@@ -56,14 +59,7 @@ export function TariffLoadPriorityField({
         onChange={(e) => {
           onChange(e.target.value);
         }}
-        aria-describedby={hintId}
-        aria-invalid={error != null}
-        invalid={error != null}
       />
-      {error != null && <FieldError>{t(error)}</FieldError>}
-      <p id={hintId} className="text-xs text-muted-foreground">
-        {t('pricing.loadPriorityHint')}
-      </p>
     </FormField>
   );
 }

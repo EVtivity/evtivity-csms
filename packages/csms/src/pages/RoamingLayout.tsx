@@ -32,7 +32,13 @@ const TABS = [
     labelKey: 'nav.roamingTariffs' as const,
     allSites: true,
   },
-  { value: 'history', path: '/roaming/history', labelKey: 'audit.history' as const },
+  // The history of the partners: a user of some sites reads none of it.
+  {
+    value: 'history',
+    path: '/roaming/history',
+    labelKey: 'audit.history' as const,
+    allSites: true,
+  },
 ];
 
 interface RoamingOutletContext {
@@ -80,6 +86,9 @@ export function RoamingLayout(): React.JSX.Element {
     visibleTabs[0]?.value ??
     'locations';
 
+  // Without Partners and Tariffs, the introduction does not name them.
+  const subtitle = t(hasAllSiteAccess ? 'roaming.subtitle' : 'roaming.subtitleSomeSites');
+
   if (settingsLoading) {
     return <div />;
   }
@@ -88,7 +97,7 @@ export function RoamingLayout(): React.JSX.Element {
     return (
       <div>
         <div className="mb-6">
-          <ListPageHeader title={t('nav.roaming')} subtitle={t('roaming.subtitle')} />
+          <ListPageHeader title={t('nav.roaming')} subtitle={subtitle} />
         </div>
         <Card>
           <CardContent className="p-6">
@@ -105,7 +114,7 @@ export function RoamingLayout(): React.JSX.Element {
   return (
     <div>
       <div className="mb-6">
-        <ListPageHeader title={t('nav.roaming')} subtitle={t('roaming.subtitle')} />
+        <ListPageHeader title={t('nav.roaming')} subtitle={subtitle} />
       </div>
       {(driverCharges?.cardsPublished === true || driverCharges?.chargesReceived === true) && (
         <Alert variant="info" className="mb-6 items-start" data-testid="roaming-driver-charges">

@@ -154,7 +154,7 @@ describe('OneNceClient token', () => {
       new Response('not json'),
     ]) {
       const { client } = stub((url) => (isToken(url) ? reply.clone() : json({})));
-      expect((await caught(client.request(GET_SIM))).kind).toBe('unavailable');
+      expect((await caught(client.request(GET_SIM))).kind).toBe('bad_reply');
     }
   });
 
@@ -165,11 +165,11 @@ describe('OneNceClient token', () => {
         : json({}),
     );
     const err = await caught(client.request(GET_SIM));
-    expect(err.kind).toBe('unavailable');
+    expect(err.kind).toBe('bad_reply');
     expect(err.message).toContain('too large');
   });
 
-  it('maps a token 429 to rate_limited and a 5xx to unavailable', async () => {
+  it('maps a token 429 to rate_limited and a 5xx to bad_reply', async () => {
     const limited = stub((url) =>
       isToken(url) ? new Response('', { status: 429, headers: { 'retry-after': '7' } }) : json({}),
     );
@@ -177,7 +177,7 @@ describe('OneNceClient token', () => {
     expect(err.kind).toBe('rate_limited');
     expect(err.retryAfterSeconds).toBe(7);
     const down = stub((url) => (isToken(url) ? new Response('<html>', { status: 502 }) : json({})));
-    expect((await caught(down.client.request(GET_SIM))).kind).toBe('unavailable');
+    expect((await caught(down.client.request(GET_SIM))).kind).toBe('bad_reply');
   });
 });
 
@@ -214,9 +214,9 @@ describe('OneNceClient requests', () => {
       [403, 'unsupported'],
       [404, 'not_found'],
       [409, 'unsupported'],
-      [400, 'unavailable'],
-      [500, 'unavailable'],
-      [503, 'unavailable'],
+      [400, 'bad_reply'],
+      [500, 'bad_reply'],
+      [503, 'bad_reply'],
     ];
     for (const [status, kind] of cases) {
       const { client } = stub((url) =>

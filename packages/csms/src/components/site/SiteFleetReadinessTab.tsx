@@ -32,7 +32,7 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDepotDateTime, formatDepotTime } from '@/lib/depot-time';
-import { formatNumber } from '@/lib/formatting';
+import { formatPercentFixed } from '@/lib/formatting';
 import { AssignVehicleDialog, type UnidentifiedSession } from './AssignVehicleDialog';
 import { DepartureStateBadge } from '../fleet/DepartureStateBadge';
 import { DepartureSourceBadge } from '../fleet/DepartureSourceBadge';
@@ -266,7 +266,7 @@ export function SiteFleetReadinessTab({
                           {d.expectedArrivalSocPercent != null
                             ? t('fleets.departures.expectedArrivalWithSoc', {
                                 time: formatDepotTime(d.expectedArrivalAt, timezone),
-                                soc: `${formatNumber(d.expectedArrivalSocPercent, 0)}%`,
+                                soc: formatPercentFixed(d.expectedArrivalSocPercent, 0),
                               })
                             : t('fleets.departures.expectedArrival', {
                                 time: formatDepotTime(d.expectedArrivalAt, timezone),
@@ -290,7 +290,7 @@ export function SiteFleetReadinessTab({
                         d.predictedMaxReadyAt != null && (
                           <div className="text-xs text-muted-foreground">
                             {t('fleets.departures.predictedMaxReady', {
-                              max: `${formatNumber(d.targetSocMaxPercent ?? 100, 0)}%`,
+                              max: formatPercentFixed(d.targetSocMaxPercent ?? 100, 0),
                               time: formatDepotTime(d.predictedMaxReadyAt, timezone),
                             })}
                           </div>

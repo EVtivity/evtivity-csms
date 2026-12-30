@@ -67,6 +67,12 @@ vi.mock('@evtivity/services/availability-command', () => ({
   sendAvailabilityCommand: mockSendAvailability,
 }));
 
+const siteEvents = vi.hoisted(() => ({
+  announceSiteChanged: vi.fn(),
+  announceSitesCreated: vi.fn(),
+}));
+vi.mock('../lib/site-events.js', () => siteEvents);
+
 vi.mock('../lib/station-status-events.js', () => ({
   publishStationStatusChanged: mockPublishStatus,
 }));
@@ -165,6 +171,7 @@ vi.mock('@evtivity/database', async () => ({
   },
   vendors: { id: 'id', name: 'name' },
   siteAuditLog: { siteId: 'site_id' },
+  insertAudits: vi.fn().mockResolvedValue(undefined),
   writeAudit: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -183,7 +190,7 @@ import {
   exportSitesTemplateCsv,
   importSitesCsv,
 } from '../services/site-import.service.js';
-import { writeAudit } from '@evtivity/database';
+import { insertAudits, writeAudit } from '@evtivity/database';
 import * as databaseModule from '@evtivity/database';
 
 beforeEach(() => {
@@ -389,6 +396,8 @@ describe('importSitesCsv', () => {
   it('skips existing site when updateExisting is false', async () => {
     // Transaction flow: site exists, station exists, EVSE exists, connector exists
     setupDbResults(
+      // The stored ratings, for the row without one: the connector exists, so the row is skipped.
+      [{ stationId: 'CS-001', evseId: 1, connectorId: 1, maxPowerKw: null, maxCurrentAmps: null }],
       [{ id: 'site-1' }], // site lookup: found
       [{ id: 'station-1' }], // station lookup: found
       [{ id: 'evse-1' }], // EVSE lookup: found
@@ -456,10 +465,10 @@ describe('importSitesCsv', () => {
     });
 
     expect(result.sitesCreated).toBe(1);
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ idColumn: 'site_id' }),
-      expect.objectContaining({ action: 'created', notes: 'CSV import' }),
+    expect(insertAudits).toHaveBeenCalledWith(
       expect.anything(),
+      expect.objectContaining({ idColumn: 'site_id' }),
+      [expect.objectContaining({ action: 'created', notes: 'CSV import' })],
     );
   });
 
@@ -473,11 +482,30 @@ describe('importSitesCsv', () => {
     });
 
     expect(result.sitesUpdated).toBe(1);
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ idColumn: 'site_id' }),
-      expect.objectContaining({ action: 'updated', notes: 'CSV import' }),
+    expect(insertAudits).toHaveBeenCalledWith(
       expect.anything(),
+      expect.objectContaining({ idColumn: 'site_id' }),
+      [expect.objectContaining({ action: 'updated', notes: 'CSV import' })],
     );
+  });
+
+  it('sends one notice for all new sites and one for each changed site', async () => {
+    siteEvents.announceSiteChanged.mockClear();
+    siteEvents.announceSitesCreated.mockClear();
+    setupDbResults([], [{ id: 'site-1' }], [], [{ id: 'site-2' }], [], [{ id: 'site-3' }]);
+    const created = await importSitesCsv(
+      [{ siteName: 'A' }, { siteName: 'B' }, { siteName: 'C' }],
+      false,
+    );
+    expect(created.sitesCreated).toBe(3);
+    expect(siteEvents.announceSitesCreated).toHaveBeenCalledTimes(1);
+    expect(siteEvents.announceSiteChanged).not.toHaveBeenCalled();
+
+    siteEvents.announceSitesCreated.mockClear();
+    setupDbResults([{ id: 'site-1', name: 'A' }], [{ id: 'site-1', name: 'A' }]);
+    await importSitesCsv([{ siteName: 'A' }], true);
+    expect(siteEvents.announceSiteChanged.mock.calls).toEqual([['site-1']]);
+    expect(siteEvents.announceSitesCreated).not.toHaveBeenCalled();
   });
 
   it('rejects new-site creation for a restricted operator', async () => {
@@ -490,6 +518,21 @@ describe('importSitesCsv', () => {
     expect(result.sitesCreated).toBe(0);
     // The same message as another site's name, so site names do not leak.
     expect(result.errors).toEqual(['Row 1: no access to site "Blocked Site"']);
+  });
+
+  it('names the refused rows in the order of the file, whichever check refused them', async () => {
+    setupDbResults([]); // site lookup: not found
+
+    // The cells of row 2 are checked before the site of row 1 is looked up.
+    const result = await importSitesCsv(
+      [{ siteName: 'Blocked Site' }, { siteName: 'A', evseId: 1 }],
+      false,
+      undefined,
+      ['sit_allowed'],
+    );
+
+    expect(result.problems.map(({ row }) => row)).toEqual([1, 2]);
+    expect(result.errors.map((text) => text.slice(0, 5))).toEqual(['Row 1', 'Row 2']);
   });
 
   it('rejects mutating a site outside the restricted operator allow-list', async () => {
@@ -511,13 +554,11 @@ describe('importSitesCsv', () => {
     async (_label, updateExisting) => {
       const site = [{ id: 'sit_allowed', name: 'Mine' }];
       const foreignStation = [{ id: 'station-b', siteId: 'sit_other' }];
-      // site lookup, the site update (update path only), the station lookup
-      if (updateExisting) setupDbResults(site, site, foreignStation);
-      else setupDbResults(site, foreignStation);
+      setupDbResults(site, foreignStation);
 
       const result = await importSitesCsv(
         [
-          { siteName: 'Mine', stationId: 'CS-B', evseId: 1, connectorId: 1 },
+          { siteName: 'Mine', stationId: 'CS-B', evseId: 1, connectorId: 1, maxPowerKw: 22 },
           { siteName: 'Mine', stationId: 'CS-B', evseId: 2 },
         ],
         updateExisting,
@@ -651,16 +692,18 @@ describe('importSitesCsv', () => {
       'usr_1',
       expect.anything(),
     );
-    expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
-      expect.objectContaining({ idColumn: 'station_id' }),
-      expect.objectContaining({
-        entityId: 'station-1',
-        action: 'updated',
-        before: previous,
-        after,
-        notes: 'CSV import',
-      }),
+    expect(vi.mocked(insertAudits)).toHaveBeenCalledWith(
       expect.anything(),
+      expect.objectContaining({ idColumn: 'station_id' }),
+      [
+        expect.objectContaining({
+          entityId: 'station-1',
+          action: 'updated',
+          before: previous,
+          after,
+          notes: 'CSV import',
+        }),
+      ],
     );
     expect(mockRepush).toHaveBeenCalledWith(log, { stationId: 'station-1' });
   });
@@ -675,15 +718,17 @@ describe('importSitesCsv', () => {
       actorUserId: 'usr_1',
     });
 
-    expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
-      expect.objectContaining({ idColumn: 'station_id' }),
-      expect.objectContaining({
-        entityId: 'station-9',
-        action: 'created',
-        before: null,
-        after: station,
-      }),
+    expect(vi.mocked(insertAudits)).toHaveBeenCalledWith(
       expect.anything(),
+      expect.objectContaining({ idColumn: 'station_id' }),
+      [
+        expect.objectContaining({
+          entityId: 'station-9',
+          action: 'created',
+          before: null,
+          after: station,
+        }),
+      ],
     );
     expect(mockRepush).not.toHaveBeenCalled();
   });
@@ -832,6 +877,54 @@ describe('importSitesCsv', () => {
     expect(result.evsesUpdated).toBe(1);
     expect(result.connectorsUpdated).toBe(1);
     expect(result.errors).toEqual([]);
+  });
+});
+
+describe('a connector with neither a power nor a current', () => {
+  const plug = { siteName: 'Site', stationId: 'CS-1', evseId: 1, connectorId: 2 };
+  const stored = (maxPowerKw: string | null, maxCurrentAmps: number | null) => [
+    { stationId: 'CS-1', evseId: 1, connectorId: 2, maxPowerKw, maxCurrentAmps },
+  ];
+  const refused = {
+    row: 1,
+    reason: 'ratingNeeded',
+    column: 'maxPowerKw',
+    value: 'CS-1, EVSE 1',
+    limit: 2,
+  };
+
+  it.each([
+    ['a new connector', plug, []],
+    ['a new connector with two zeros', { ...plug, maxPowerKw: 0, maxCurrentAmps: 0 }, []],
+    ['a stored connector that never had one', plug, stored(null, null)],
+    ['a stored power that becomes 0', { ...plug, maxPowerKw: 0 }, stored('22.00', null)],
+  ])('refuses the row of %s and imports the other ones', async (_what, row, before) => {
+    const site = { id: 'site-2', name: 'Other' };
+    setupDbResults(before, [site], [site]);
+    const result = await importSitesCsv([row, { siteName: 'Other' }], true);
+    expect(result.problems).toEqual([refused]);
+    expect(result).toMatchObject({ stationsCreated: 0, stationsUpdated: 0, connectorsCreated: 0 });
+    expect(result.sitesCreated + result.sitesUpdated).toBe(1);
+  });
+
+  it.each([
+    ['the stored current', plug, stored(null, 32)],
+    ['the stored current beside a power of 0', { ...plug, maxPowerKw: 0 }, stored('22.00', 32)],
+  ])('takes a row that keeps %s', async (_what, row, before) => {
+    const site = { id: 'site-1', name: 'Site' };
+    const station = {
+      id: 'station-1',
+      siteId: 'site-1',
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date('2026-02-01T00:00:00Z'),
+    };
+    // The site, its station, both written, then the stored EVSE and connector, each with its update.
+    const evse = [{ id: 'evse-1' }];
+    const connector = [{ id: 7 }];
+    setupDbResults(before, [site], [station], [site], [station], evse, [], connector, []);
+    const result = await importSitesCsv([row], true);
+    expect(result.problems).toEqual([]);
+    expect(result).toMatchObject({ stationsUpdated: 1, evsesUpdated: 1, connectorsUpdated: 1 });
   });
 });
 
@@ -1035,6 +1128,20 @@ describe('Uses Station Units column', () => {
     );
     expect(result.errors).toEqual([]);
     expect(mockUnits.setStationUsesUnits).not.toHaveBeenCalled();
+  });
+});
+
+describe('a station of a Local Controller', () => {
+  it.each([
+    ['a member', { kind: 'charging_station', localControllerId: 'sta_lc' }],
+    ['the controller itself', { kind: 'local_controller', localControllerId: null }],
+  ])('refuses to move %s to another site and creates no site for it', async (_what, station) => {
+    const previous = { id: 'station-1', stationId: 'CS-1', siteId: 'site-1', ...station };
+    // No site has the name of the row, then the station as it is stored.
+    setupDbResults([], [previous]);
+    const result = await importSitesCsv([{ siteName: 'Away', stationId: 'CS-1' }], true);
+    expect(result.problems).toEqual([{ row: 1, reason: 'stationInController', value: 'CS-1' }]);
+    expect(result).toMatchObject({ sitesCreated: 0, stationsUpdated: 0 });
   });
 });
 

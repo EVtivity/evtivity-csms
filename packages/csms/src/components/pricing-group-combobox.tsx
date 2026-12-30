@@ -36,7 +36,10 @@ export function PricingGroupCombobox({
         <>
           <span className="font-medium">{group.name}</span>
           {group.description != null && group.description !== '' && (
-            <span className="ml-2 text-muted-foreground">{group.description}</span>
+            <>
+              {' '}
+              <span className="ml-2 text-muted-foreground">{group.description}</span>
+            </>
           )}
         </>
       )}

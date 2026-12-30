@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router';
 
-const { apiMock, authState } = vi.hoisted(() => {
+const { apiMock, authState, toastMock } = vi.hoisted(() => {
   // The theme store reads matchMedia when the app modules load; jsdom has none.
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -19,13 +19,16 @@ const { apiMock, authState } = vi.hoisted(() => {
   return {
     apiMock: { get: vi.fn(), post: vi.fn() },
     authState: { permissions: ['sims:read', 'sims:write'], allSites: true },
+    toastMock: vi.fn(),
   };
 });
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
-    t: (key: string) => key,
+    // The notice of a missing column shows its values, so a test sees that they are given.
+    t: (key: string, opts?: unknown) =>
+      key === 'sites.importNoColumn' ? `${key}:${JSON.stringify(opts)}` : key,
     i18n: { language: 'en' },
   }),
 }));
@@ -37,6 +40,7 @@ vi.mock('@/lib/timezone', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/timezone')>();
   return { ...actual, useUserTimezone: () => 'UTC' };
 });
+vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/hooks/use-column-visibility', () => ({
   useColumnVisibility: () => ({ visibility: {}, setVisibility: () => undefined }),
 }));
@@ -84,9 +88,9 @@ const SIM = {
   updatedAt: '2026-10-01T10:00:00.000Z',
   attachment: {
     id: 7,
-    stationId: 'sta_1',
+    stationId: 'sta_000000000001',
     stationOcppId: 'CS-1',
-    siteId: 'sit_1',
+    siteId: 'sit_000000000001',
     siteName: 'North',
     paymentTerminalId: null,
     source: 'entered',
@@ -160,14 +164,22 @@ afterEach(() => {
 describe('SIM filters', () => {
   it('reads the list filters from the URL and leaves out empty and unknown ones', () => {
     const params = new URLSearchParams(
-      'provider=hologram&attachment=unconfirmed&status=active&state=&stationId=sta_1&foo=1',
+      'provider=hologram&attachment=unconfirmed&status=active&state=&stationId=sta_000000000001&foo=1',
     );
     expect(simListParams(params)).toEqual({
       provider: 'hologram',
       attachment: 'unconfirmed',
       status: 'active',
-      stationId: 'sta_1',
+      stationId: 'sta_000000000001',
     });
+  });
+
+  it('reads a value the API refuses as not set', () => {
+    expect(
+      simListParams(
+        new URLSearchParams('provider=foo&attachment=x&status=on&state=broken&stationId=CS-1'),
+      ),
+    ).toEqual({});
   });
 
   it('builds the export query from the search and the filters on screen', () => {
@@ -207,7 +219,7 @@ describe('SIMs list', () => {
     expect(within(row).getByText('sims.csmsStatus.inactive')).toBeDefined();
     expect(within(row).getByText('stations.sim.state.suspended')).toBeDefined();
     expect(within(row).getByRole('link', { name: 'CS-1' }).getAttribute('href')).toBe(
-      '/stations/sta_1',
+      '/stations/sta_000000000001',
     );
     expect(screen.getByText('sims.columns.csmsStatus')).toBeDefined();
     expect(screen.getByText('sims.columns.providerStatus')).toBeDefined();
@@ -359,9 +371,64 @@ describe('SIMs list', () => {
     );
   });
 
+  it('lists every SIM for unknown filter values in the address', async () => {
+    answerList(() => Promise.resolve({ data: [], total: 0 }));
+    renderPage('/sims?status=broken&attachment=maybe');
+    await waitFor(() => {
+      expect(listUrls()).toContain('/v1/sims?page=1&limit=10');
+    });
+    expect(listUrls().filter((url) => /broken|maybe/.test(url))).toEqual([]);
+  });
+
+  it('names the column a file without ICCIDs misses, and imports nothing', async () => {
+    answerList(() => Promise.resolve({ data: [], total: 0 }));
+    renderPage('/sims');
+    await screen.findByText('sims.noSims');
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(['number,label\n1,Spare\n'], 'other.csv')] },
+    });
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'sites.importNoColumn:{"filename":"other.csv","column":"iccid","row":null}',
+        variant: 'destructive',
+      });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('sends a label of our export without the quote the export added', async () => {
+    answerList(() => Promise.resolve({ data: [], total: 0 }));
+    apiMock.post.mockResolvedValue({
+      created: 0,
+      updated: 2,
+      attached: 0,
+      unchanged: 1,
+      errors: [],
+    });
+    renderPage('/sims');
+    await screen.findByText('sims.noSims');
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const csv = "iccid,label\n8944500102198304826,'=North\n8944500102198304834,''=South\n";
+    fireEvent.change(input, { target: { files: [new File([csv], 'sims.csv')] } });
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sites.importCsv' }));
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalled();
+    });
+    const body = apiMock.post.mock.calls.at(-1)?.[1] as { rows: Array<{ label: string }> };
+    expect(body.rows.map((row) => row.label)).toEqual(['=North', "'=South"]);
+  });
+
   it('imports the CSV rows through the shared dialog', async () => {
     answerList(() => Promise.resolve({ data: [], total: 0 }));
-    apiMock.post.mockResolvedValue({ created: 1, updated: 0, attached: 1, errors: [] });
+    apiMock.post.mockResolvedValue({
+      created: 1,
+      updated: 0,
+      attached: 1,
+      unchanged: 0,
+      errors: [],
+    });
     renderPage('/sims');
     await screen.findByText('sims.noSims');
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;

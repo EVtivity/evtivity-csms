@@ -3,6 +3,7 @@
 
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
@@ -36,16 +37,19 @@ import {
   STATION_LIMIT_TONE_TEXT_CLASS,
   STATION_LIMIT_TONE_VARIANT,
   stationLimitTone,
+  type SiteHealthTone,
   type StationLimitTone,
 } from '@/components/load-management/station-limit-colors';
 import { useClientPage } from '@/hooks/use-client-page';
 import { api } from '@/lib/api';
 import { formatNumber } from '@/lib/formatting';
+import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 import { ChartCard } from '@/components/charts/ChartCard';
 import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 
-type ToneCounts = Record<StationLimitTone, number>;
+/** Stations by color; gray (`unchecked`) held at a check of their site that is too old by now. */
+type ToneCounts = Record<SiteHealthTone, number>;
 
 interface HealthStation {
   id: string;
@@ -58,12 +62,14 @@ export interface DashboardLoadManagementSite {
   siteId: string;
   siteName: string;
   at: string | null;
+  /** The last check is too old to speak for now. */
+  outdated: boolean;
   drawKw: number;
   capacityKw: number;
   overCapacity: boolean;
   stationCount: number;
   counts: ToneCounts;
-  tones: StationLimitTone[];
+  tones: SiteHealthTone[];
   issues: HealthStation[];
   issueStationCount: number;
 }
@@ -74,6 +80,7 @@ export interface DashboardLoadManagement {
     stations: number;
     sites: number;
     sitesNeedingAttention: number;
+    sitesNotChecked: number;
     drawKw: number;
     capacityKw: number;
   };
@@ -92,34 +99,51 @@ function loadManagementPath(siteId: string, stationDbId?: string): string {
   return stationDbId == null ? base : `${base}&station=${encodeURIComponent(stationDbId)}`;
 }
 
-/** The color of a site: red with a red station or a draw above its capacity, yellow while one waits. */
-export function siteTone(site: DashboardLoadManagementSite): StationLimitTone {
+/**
+ * The color of a site: red with a red station or a draw above its capacity, yellow while one
+ * waits. Green only for a site load management checks now and with a station to check.
+ */
+export function siteTone(site: DashboardLoadManagementSite): SiteHealthTone {
   if (site.overCapacity || site.counts.wrong > 0) return 'wrong';
-  return site.counts.waiting > 0 ? 'waiting' : 'in_force';
+  if (site.counts.waiting > 0) return 'waiting';
+  return site.at == null || site.outdated || site.stationCount === 0 ? 'unchecked' : 'in_force';
 }
 
 /** The color of the whole card: the worst of its sites. */
-export function verdictTone(data: DashboardLoadManagement): StationLimitTone {
+export function verdictTone(data: DashboardLoadManagement): SiteHealthTone {
   if (data.totals.sitesNeedingAttention > 0 || data.totals.wrong > 0) return 'wrong';
-  return data.totals.waiting > 0 ? 'waiting' : 'in_force';
+  if (data.totals.waiting > 0) return 'waiting';
+  return data.totals.sitesNotChecked > 0 || data.totals.stations === 0 ? 'unchecked' : 'in_force';
 }
 
 function Verdict({ data }: { data: DashboardLoadManagement }): React.JSX.Element {
   const { t } = useTranslation();
   const tone = verdictTone(data);
-  const { wrong, waiting } = data.totals;
+  const { wrong, waiting, sitesNotChecked } = data.totals;
+  const notChecked =
+    sitesNotChecked > 0
+      ? t('dashboard.loadManagement.verdictNotChecked', { count: sitesNotChecked })
+      : null;
   const title =
     tone === 'wrong'
       ? t('dashboard.loadManagement.verdictRed', { count: data.totals.sitesNeedingAttention })
       : tone === 'waiting'
         ? t('dashboard.loadManagement.verdictYellow', { count: waiting })
-        : t('dashboard.loadManagement.verdictGreen');
+        : tone === 'unchecked'
+          ? (notChecked ?? t('dashboard.loadManagement.noStations'))
+          : t('dashboard.loadManagement.verdictGreen');
   const body =
     tone === 'wrong'
       ? `${t('dashboard.loadManagement.verdictRedStations', { count: wrong })} ${t('dashboard.loadManagement.verdictWaitingStations', { count: waiting })}`
       : tone === 'waiting'
         ? t('dashboard.loadManagement.verdictYellowBody')
-        : t('dashboard.loadManagement.verdictGreenBody');
+        : tone === 'unchecked'
+          ? t(
+              notChecked == null
+                ? 'dashboard.loadManagement.verdictNoStationsBody'
+                : 'dashboard.loadManagement.verdictNotCheckedBody',
+            )
+          : t('dashboard.loadManagement.verdictGreenBody');
   return (
     <div
       role="status"
@@ -134,16 +158,35 @@ function Verdict({ data }: { data: DashboardLoadManagement }): React.JSX.Element
       <div className="min-w-0 space-y-1">
         <p className={cn('text-lg font-semibold', STATION_LIMIT_TONE_TEXT_CLASS[tone])}>{title}</p>
         <p className="text-sm text-muted-foreground">{body}</p>
+        {notChecked != null && tone !== 'unchecked' && (
+          <p className="text-sm font-medium">{notChecked}</p>
+        )}
       </div>
     </div>
   );
 }
 
-function Legend(): React.JSX.Element {
+/** The station colors in words for a screen reader, with the gray ones only when there are any. */
+function stackLabel(t: TFunction, counts: ToneCounts, stations: number): string {
+  const label = t('dashboard.loadManagement.stackLabel', {
+    green: formatNumber(counts.in_force, 0),
+    yellow: formatNumber(counts.waiting, 0),
+    red: formatNumber(counts.wrong, 0),
+    total: formatNumber(stations, 0),
+    count: stations,
+  });
+  if (counts.unchecked === 0) return label;
+  return t('common.twoSentences', {
+    first: label,
+    second: t('dashboard.loadManagement.stackNotChecked', { count: counts.unchecked }),
+  });
+}
+
+function Legend({ tones }: { tones: readonly SiteHealthTone[] }): React.JSX.Element {
   const { t } = useTranslation();
   return (
     <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {TONES.map((tone) => (
+      {tones.map((tone) => (
         <span key={tone} className="inline-flex items-center gap-1.5">
           <span
             className={cn('h-2.5 w-2.5 rounded-sm', STATION_LIMIT_TONE_FILL_CLASS[tone])}
@@ -167,6 +210,8 @@ function Totals({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { totals } = data;
+  const shownTones: readonly SiteHealthTone[] =
+    totals.unchecked > 0 ? [...TONES, 'unchecked'] : TONES;
   const share = (n: number): number => (totals.stations > 0 ? (n / totals.stations) * 100 : 0);
   return (
     <div className="space-y-3">
@@ -197,19 +242,15 @@ function Totals({
       </div>
       <div
         role="img"
-        aria-label={t('dashboard.loadManagement.stackLabel', {
-          green: formatNumber(totals.in_force, 0),
-          yellow: formatNumber(totals.waiting, 0),
-          red: formatNumber(totals.wrong, 0),
-          total: formatNumber(totals.stations, 0),
-        })}
+        aria-label={stackLabel(t, totals, totals.stations)}
         className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
         data-testid="dashboard-lm-stack"
       >
-        {TONES.map((tone) =>
+        {shownTones.map((tone) =>
           totals[tone] > 0 ? (
             <span
               key={tone}
+              data-tone={tone}
               className={STATION_LIMIT_TONE_FILL_CLASS[tone]}
               style={{ width: `${String(share(totals[tone]))}%` }}
             />
@@ -221,7 +262,10 @@ function Totals({
           {t('dashboard.loadManagement.totalsStations', {
             count: totals.stations,
             stations: formatNumber(totals.stations, 0),
-            sites: formatNumber(totals.sites, 0),
+            sites: t('dashboard.loadManagement.totalsSites', {
+              count: totals.sites,
+              formatted: formatNumber(totals.sites, 0),
+            }),
           })}
         </span>
         <span className="tabular-nums">
@@ -231,13 +275,14 @@ function Totals({
           })}
         </span>
       </p>
-      <Legend />
+      <Legend tones={shownTones} />
     </div>
   );
 }
 
 function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useUserTimezone();
   const tone = siteTone(site);
   const free =
     site.capacityKw > 0
@@ -250,7 +295,13 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
         ? t('dashboard.loadManagement.overCapacity')
         : site.counts.waiting > 0
           ? t('dashboard.loadManagement.pillWaiting', { count: site.counts.waiting })
-          : t('dashboard.loadManagement.pillInForce');
+          : site.at == null
+            ? t('dashboard.loadManagement.pillNotChecked')
+            : site.outdated
+              ? t('dashboard.loadManagement.pillOutdated')
+              : site.stationCount === 0
+                ? t('dashboard.loadManagement.pillNoStations')
+                : t('dashboard.loadManagement.pillInForce');
   const moreSquares = Math.max(0, site.stationCount - site.tones.length);
   const moreIssues = Math.max(0, site.issueStationCount - site.issues.length);
   return (
@@ -294,16 +345,20 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
       </div>
       {site.at == null ? (
         <EmptyState>{t('dashboard.loadManagement.noHealthYet')}</EmptyState>
+      ) : site.stationCount === 0 ? (
+        <EmptyState>{t('dashboard.loadManagement.noStations')}</EmptyState>
       ) : (
         <>
+          {site.outdated && (
+            <p className="text-sm">
+              {t('dashboard.loadManagement.lastChecked', {
+                time: formatDateTime(site.at, timezone),
+              })}
+            </p>
+          )}
           <div
             role="img"
-            aria-label={t('dashboard.loadManagement.stackLabel', {
-              green: formatNumber(site.counts.in_force, 0),
-              yellow: formatNumber(site.counts.waiting, 0),
-              red: formatNumber(site.counts.wrong, 0),
-              total: formatNumber(site.stationCount, 0),
-            })}
+            aria-label={stackLabel(t, site.counts, site.stationCount)}
             className="flex flex-wrap items-center gap-1"
             data-testid={`dashboard-lm-squares-${site.siteId}`}
           >
@@ -319,21 +374,23 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
             )}
           </div>
           {site.issues.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {t('dashboard.loadManagement.allHold', {
-                count: site.stationCount,
-                stations: formatNumber(site.stationCount, 0),
-              })}
-            </p>
+            !site.outdated && (
+              <p className="text-sm text-muted-foreground">
+                {t('dashboard.loadManagement.allHold', {
+                  count: site.stationCount,
+                  stations: formatNumber(site.stationCount, 0),
+                })}
+              </p>
+            )
           ) : (
             <ul className="space-y-1" data-testid={`dashboard-lm-issues-${site.siteId}`}>
               {site.issues.map((station) => {
                 const first = station.limitStatus[0];
                 return (
-                  <li key={station.id} className="flex min-w-0 items-center gap-2 text-sm">
+                  <li key={station.id} className="flex min-w-0 items-start gap-2 text-sm">
                     <span
                       className={cn(
-                        'h-2.5 w-2.5 shrink-0 rounded-sm',
+                        'mt-1.5 h-2.5 w-2.5 shrink-0 rounded-sm',
                         STATION_LIMIT_TONE_FILL_CLASS[stationLimitTone(station.limitStatus)],
                       )}
                       aria-hidden="true"
@@ -345,7 +402,7 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
                       {station.stationId}
                     </EntityLink>
                     {first != null && (
-                      <span className="min-w-0 truncate text-muted-foreground">
+                      <span className="min-w-0 text-muted-foreground">
                         {stationLimitStatusLabel(t, first)}
                       </span>
                     )}

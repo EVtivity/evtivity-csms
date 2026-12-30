@@ -4,11 +4,14 @@
 import { useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { sameJson } from '@evtivity/lib/merge-edits';
+import { useSettingSwitch } from '@/hooks/use-setting-switch';
 import { useTab } from '@/hooks/use-tab';
 import { AutochargeSettings } from '@/components/settings/AutochargeSettings';
 import { RfidSelfServiceSettings } from '@/components/settings/RfidSelfServiceSettings';
 import { SessionsAtOnceSettings } from '@/components/settings/SessionsAtOnceSettings';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { hostNameError } from '@/components/settings/host-name';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,14 +20,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { useToast } from '@/components/ui/toast';
 import { getErrorMessage } from '@/lib/error-message';
 import { ReservationSettings } from '@/components/settings/ReservationSettings';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { StationMessageSettings } from '@/components/settings/StationMessageSettings';
 import { MaintenanceMessageSettings } from '@/components/settings/MaintenanceMessageSettings';
 import { PortalRegistrationSettings } from '@/components/settings/PortalRegistrationSettings';
-import { PncLocalCaSection } from '@/components/settings/PncLocalCaSection';
+import {
+  isEmaidCountry,
+  isEmaidProviderId,
+  PncLocalCaSection,
+} from '@/components/settings/PncLocalCaSection';
 import { StationUnitsSettings } from '@/components/settings/StationUnitsSettings';
 import { LocalControllerSettings } from '@/components/settings/LocalControllerSettings';
 import { LocalControllerCaSettings } from '@/components/settings/LocalControllerCaSettings';
@@ -49,6 +55,7 @@ import { StoredSecretInput } from './StoredSecretInput';
 import { secretChange, secretField, settingSecret } from './stored-secret';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SaveError } from '@/components/ui/field-error';
+import { FieldLock } from '@/components/ui/field-lock';
 import { FormField } from '@/components/ui/form-field';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 
@@ -104,7 +111,6 @@ function pncBody(form: {
 export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { toast } = useToast();
   // Most cards save through PUT /v1/settings/:key (settings.system:write); Plug
   // and Charge through /v1/pnc/settings (settings.integrations:write). Both need every site.
   const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
@@ -157,26 +163,32 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const [ftpRemoving, setFtpRemoving] = useState(false);
   const [ftpSubmitted, setFtpSubmitted] = useState(false);
 
-  // Feature toggles: each saves at once, and shows the new state while its save runs.
-  const [features, setFeatures] = useLoadedValues({
-    reservation: settings?.['reservation.enabled'] !== false,
-    support: settings?.['support.enabled'] !== false,
-    fleet: settings?.['fleet.enabled'] !== false,
-    fleetCharging: settings?.['fleetCharging.enabled'] === true,
-    guest: settings?.['guest.enabled'] !== false,
+  // Feature switches: each saves at once, and a failed save puts the stored value back.
+  const reservationSwitch = useSettingSwitch({
+    stored: settings?.['reservation.enabled'] !== false,
+    save: 'reservation.enabled',
   });
-  const {
-    reservation: reservationEnabled,
-    support: supportEnabled,
-    fleet: fleetEnabled,
-    fleetCharging: fleetChargingEnabled,
-    guest: guestChargingEnabled,
-  } = features;
-  const setReservationEnabled = field(setFeatures, 'reservation');
-  const setSupportEnabled = field(setFeatures, 'support');
-  const setFleetEnabled = field(setFeatures, 'fleet');
-  const setFleetChargingEnabled = field(setFeatures, 'fleetCharging');
-  const setGuestChargingEnabled = field(setFeatures, 'guest');
+  const supportSwitch = useSettingSwitch({
+    stored: settings?.['support.enabled'] !== false,
+    save: 'support.enabled',
+  });
+  const fleetSwitch = useSettingSwitch({
+    stored: settings?.['fleet.enabled'] !== false,
+    save: 'fleet.enabled',
+  });
+  const fleetChargingSwitch = useSettingSwitch({
+    stored: settings?.['fleetCharging.enabled'] === true,
+    save: 'fleetCharging.enabled',
+    refresh: [['site-charging-plan']],
+  });
+  const guestChargingSwitch = useSettingSwitch({
+    stored: settings?.['guest.enabled'] !== false,
+    save: 'guest.enabled',
+  });
+  const roamingSwitch = useSettingSwitch({
+    stored: settings?.['roaming.enabled'] === true,
+    save: 'roaming.enabled',
+  });
 
   const [guestLimits, setGuestLimits, takeGuestLimitsLoad, guestLimitsBase] = useLoadedValues({
     starts: numberSettingText(settings, 'guest.startsPerIpPerHour'),
@@ -249,7 +261,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const [pncSubmitted, setPncSubmitted] = useState(false);
-  const pncEnabled = pncSettings != null && pncSettings['pnc.enabled'] === true;
+  const pncSwitch = useSettingSwitch({
+    stored: pncSettings?.['pnc.enabled'] === true,
+    save: (enabled) => api.put('/v1/pnc/settings', { enabled }),
+    refresh: [['pnc-settings']],
+  });
   const pncStr = (key: string): string => {
     const v = pncSettings?.[key];
     return typeof v === 'string' || typeof v === 'number' ? String(v) : '';
@@ -278,6 +294,8 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     emaidCountry: pncEmaidCountry,
     emaidProviderId: pncEmaidProviderId,
   } = pnc;
+  // The connection test runs with the stored settings.
+  const pncDirty = !sameJson(pnc, pncBase);
   const setPncProvider = field(setPnc, 'provider');
   const setPncHubjectBaseUrl = field(setPnc, 'hubjectBaseUrl');
   const setPncHubjectClientId = field(setPnc, 'hubjectClientId');
@@ -288,8 +306,6 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const setPncOcspAllowedHosts = field(setPnc, 'ocspAllowedHosts');
   const setPncEmaidCountry = field(setPnc, 'emaidCountry');
   const setPncEmaidProviderId = field(setPnc, 'emaidProviderId');
-
-  const roamingEnabled = settings != null && settings['roaming.enabled'] === true;
 
   // Each card writes only the fields the user changed.
   const saveFtp = useSettingsSave(ftpTaken);
@@ -322,64 +338,6 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           'ftp.path': ftpTaken.path,
         },
       ),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const roamingMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: (enabled: boolean) => api.put('/v1/settings/roaming.enabled', { value: enabled }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const reservationMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: (enabled: boolean) =>
-      api.put('/v1/settings/reservation.enabled', { value: enabled }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const supportMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: (enabled: boolean) => api.put('/v1/settings/support.enabled', { value: enabled }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  // A failed save puts the switch back and says why.
-  const fleetMutation = useMutation({
-    mutationFn: (enabled: boolean) => api.put('/v1/settings/fleet.enabled', { value: enabled }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-    onError: (err: unknown, enabled: boolean) => {
-      setFleetEnabled(!enabled);
-      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-    },
-  });
-
-  const fleetChargingMutation = useMutation({
-    mutationFn: (enabled: boolean) =>
-      api.put('/v1/settings/fleetCharging.enabled', { value: enabled }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-      void queryClient.invalidateQueries({ queryKey: ['site-charging-plan'] });
-    },
-    onError: (err: unknown, enabled: boolean) => {
-      setFleetChargingEnabled(!enabled);
-      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-    },
-  });
-
-  const guestChargingMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: (enabled: boolean) => api.put('/v1/settings/guest.enabled', { value: enabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -465,15 +423,6 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     },
   });
 
-  const pncToggleMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: (enabled: boolean) => api.put('/v1/pnc/settings', { enabled }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['pnc-settings'] });
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
   const pncSaveMutation = useMutation({
     // The edited fields only: the API keeps the others.
     mutationFn: (vals: Partial<ReturnType<typeof pncBody>> & { hubjectClientSecret?: string }) =>
@@ -488,7 +437,6 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const pricingSettingsMutation = useMutation({
-    meta: { errorToast: true },
     mutationFn: (vals: { splitBillingEnabled: boolean }) =>
       api.put('/v1/settings/pricing.splitBillingEnabled', { value: vals.splitBillingEnabled }),
     onSuccess: () => {
@@ -593,236 +541,259 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <SettingToggleRow
               label={t('settings.roamingEnabled')}
               offDescription={t('settings.roamingOffDescription')}
-              checked={roamingEnabled}
+              checked={roamingSwitch.checked}
               onCheckedChange={
                 canWriteSystem
                   ? () => {
-                      roamingMutation.mutate(!roamingEnabled);
+                      roamingSwitch.change(!roamingSwitch.checked);
                     }
                   : undefined
               }
-              disabled={!canWriteSystem || roamingMutation.isPending}
+              disabled={!canWriteSystem || roamingSwitch.isPending}
             />
           </CardContent>
         </Card>
       </TabsContent>
-      <TabsContent value="pnc" className="mt-4">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('settings.pnc')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">{t('settings.pncDescription')}</p>
+      <FieldLock locked={!canWriteIntegrations}>
+        <TabsContent value="pnc" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('settings.pnc')}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">{t('settings.pncDescription')}</p>
 
-            <SettingToggleRow
-              label={t('settings.pncEnabled')}
-              offDescription={t('settings.pncOffDescription')}
-              checked={pncEnabled}
-              onCheckedChange={
-                canWriteIntegrations
-                  ? () => {
-                      pncToggleMutation.mutate(!pncEnabled);
-                    }
-                  : undefined
-              }
-              disabled={!canWriteIntegrations || pncToggleMutation.isPending}
-            />
+              <SettingToggleRow
+                label={t('settings.pncEnabled')}
+                offDescription={t('settings.pncOffDescription')}
+                checked={pncSwitch.checked}
+                onCheckedChange={
+                  canWriteIntegrations
+                    ? () => {
+                        pncSwitch.change(!pncSwitch.checked);
+                      }
+                    : undefined
+                }
+                disabled={!canWriteIntegrations || pncSwitch.isPending}
+              />
 
-            {pncEnabled && (
-              <>
-                <div className="grid gap-4 sm:grid-cols-2 items-start">
-                  <FormField id="pnc-provider" label={t('settings.pncProvider')}>
-                    <Select
-                      id="pnc-provider"
-                      value={pncProvider}
+              {pncSwitch.checked && (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2 items-start">
+                    <FormField id="pnc-provider" label={t('settings.pncProvider')}>
+                      <Select
+                        id="pnc-provider"
+                        value={pncProvider}
+                        onChange={(e) => {
+                          setPncProvider(e.target.value);
+                        }}
+                      >
+                        <option value="manual">{t('settings.pncProviderManual')}</option>
+                        <option value="hubject">{t('settings.pncProviderHubject')}</option>
+                        <option value="local">{t('settings.pncProviderLocal')}</option>
+                      </Select>
+                    </FormField>
+
+                    <NumberSettingField
+                      settingKey="pnc.expirationWarningDays"
+                      id="pnc-warning-days"
+                      label={t('settings.pncExpirationWarningDays')}
+                      value={pncWarningDays}
+                      onChange={setPncWarningDays}
+                      submitted={pncSubmitted}
+                      disabled={!canWriteIntegrations}
+                    />
+
+                    <NumberSettingField
+                      settingKey="pnc.expirationCriticalDays"
+                      id="pnc-critical-days"
+                      label={t('settings.pncExpirationCriticalDays')}
+                      value={pncCriticalDays}
+                      onChange={setPncCriticalDays}
+                      submitted={pncSubmitted}
+                      disabled={!canWriteIntegrations}
+                    />
+                  </div>
+
+                  <FormField
+                    id="pnc-ocsp-allowed-hosts"
+                    label={t('settings.pncOcspAllowedPrivateHosts')}
+                    help={t('settings.pncOcspAllowedPrivateHostsHint')}
+                  >
+                    <Textarea
+                      id="pnc-ocsp-allowed-hosts"
+                      rows={3}
+                      value={pncOcspAllowedHosts}
                       onChange={(e) => {
-                        setPncProvider(e.target.value);
+                        setPncOcspAllowedHosts(e.target.value);
                       }}
-                    >
-                      <option value="manual">{t('settings.pncProviderManual')}</option>
-                      <option value="hubject">{t('settings.pncProviderHubject')}</option>
-                      <option value="local">{t('settings.pncProviderLocal')}</option>
-                    </Select>
+                      placeholder="ocsp.internal.example"
+                    />
                   </FormField>
 
-                  <NumberSettingField
-                    settingKey="pnc.expirationWarningDays"
-                    id="pnc-warning-days"
-                    label={t('settings.pncExpirationWarningDays')}
-                    value={pncWarningDays}
-                    onChange={setPncWarningDays}
-                    submitted={pncSubmitted}
-                    disabled={!canWriteIntegrations}
-                  />
-
-                  <NumberSettingField
-                    settingKey="pnc.expirationCriticalDays"
-                    id="pnc-critical-days"
-                    label={t('settings.pncExpirationCriticalDays')}
-                    value={pncCriticalDays}
-                    onChange={setPncCriticalDays}
-                    submitted={pncSubmitted}
-                    disabled={!canWriteIntegrations}
-                  />
-                </div>
-
-                <FormField
-                  id="pnc-ocsp-allowed-hosts"
-                  label={t('settings.pncOcspAllowedPrivateHosts')}
-                  help={t('settings.pncOcspAllowedPrivateHostsHint')}
-                >
-                  <Textarea
-                    id="pnc-ocsp-allowed-hosts"
-                    rows={3}
-                    value={pncOcspAllowedHosts}
-                    onChange={(e) => {
-                      setPncOcspAllowedHosts(e.target.value);
-                    }}
-                    placeholder="ocsp.internal.example"
-                  />
-                </FormField>
-
-                {pncProvider === 'local' && (
-                  <PncLocalCaSection
-                    emaidCountry={pncEmaidCountry}
-                    emaidProviderId={pncEmaidProviderId}
-                    onEmaidCountryChange={setPncEmaidCountry}
-                    onEmaidProviderIdChange={setPncEmaidProviderId}
-                  />
-                )}
-
-                {pncProvider === 'hubject' && (
-                  <div className="grid gap-4 sm:grid-cols-2 items-start">
-                    <FormField id="pnc-hubject-base-url" label={t('settings.pncHubjectBaseUrl')}>
-                      <Input
-                        id="pnc-hubject-base-url"
-                        value={pncHubjectBaseUrl}
-                        onChange={(e) => {
-                          setPncHubjectBaseUrl(e.target.value);
-                        }}
-                        placeholder="https://open.plugncharge-test.hubject.com"
-                      />
-                    </FormField>
-
-                    <FormField id="pnc-hubject-client-id" label={t('settings.pncHubjectClientId')}>
-                      <Input
-                        id="pnc-hubject-client-id"
-                        value={pncHubjectClientId}
-                        onChange={(e) => {
-                          setPncHubjectClientId(e.target.value);
-                        }}
-                      />
-                    </FormField>
-
-                    <FormField
-                      id="pnc-hubject-client-secret"
-                      label={t('settings.pncHubjectClientSecret')}
-                    >
-                      <StoredSecretInput
-                        id="pnc-hubject-client-secret"
-                        value={pncHubjectClientSecret}
-                        onChange={setPncHubjectClientSecret}
-                        secret={settingSecret(pncSettings, 'pnc.hubject.clientSecretEnc')}
-                        removing={false}
-                        onRemovingChange={() => undefined}
-                        removable={false}
-                        canWrite={canWriteIntegrations}
-                      />
-                    </FormField>
-
-                    <FormField id="pnc-hubject-token-url" label={t('settings.pncHubjectTokenUrl')}>
-                      <Input
-                        id="pnc-hubject-token-url"
-                        value={pncHubjectTokenUrl}
-                        onChange={(e) => {
-                          setPncHubjectTokenUrl(e.target.value);
-                        }}
-                        placeholder="https://hubject.b2clogin.com/.../oauth2/v2.0/token"
-                      />
-                    </FormField>
-                  </div>
-                )}
-
-                <div className="flex justify-start gap-2">
-                  <SaveButton
-                    access={canWriteIntegrations}
-                    isPending={pncSaveMutation.isPending}
-                    type="button"
-                    onClick={() => {
-                      setPncSubmitted(true);
-                      if (
-                        !numbersValid({
-                          'pnc.expirationWarningDays': pncWarningDays,
-                          'pnc.expirationCriticalDays': pncCriticalDays,
-                        })
-                      ) {
-                        pncSaveMutation.reset();
-                        return;
-                      }
-                      const { localEmaidCountry, localEmaidProviderId, ...edited } = changedFields(
-                        pncBody(pnc),
-                        pncBody(pncBase),
-                      );
-                      pncSaveMutation.mutate(
-                        {
-                          ...edited,
-                          // Shown with the own certificate authority only.
-                          ...(pncProvider === 'local'
-                            ? {
-                                ...(localEmaidCountry != null ? { localEmaidCountry } : {}),
-                                ...(localEmaidProviderId != null ? { localEmaidProviderId } : {}),
-                              }
-                            : {}),
-                          // Sent only when typed: the GET never returns the
-                          // stored secret (case 759), and an empty field keeps
-                          // it. It goes with the addresses it was typed for.
-                          ...(pncHubjectClientSecret.trim() !== ''
-                            ? {
-                                hubjectClientSecret: pncHubjectClientSecret.trim(),
-                                hubjectBaseUrl: pncHubjectBaseUrl,
-                                hubjectTokenUrl: pncHubjectTokenUrl,
-                              }
-                            : {}),
-                        },
-                        {
-                          onSuccess: () => {
-                            takePncLoad({ ...pnc, hubjectClientSecret: '' });
-                            setPncHubjectClientSecret('');
-                          },
-                        },
-                      );
-                    }}
-                  />
-                  {canWriteIntegrations && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        pncTestMutation.mutate();
-                      }}
-                      disabled={pncTestMutation.isPending}
-                      className="relative"
-                    >
-                      <ButtonPendingLabel pending={pncTestMutation.isPending}>
-                        {t('settings.pncTestConnection')}
-                      </ButtonPendingLabel>
-                    </Button>
+                  {pncProvider === 'local' && (
+                    <PncLocalCaSection
+                      emaidCountry={pncEmaidCountry}
+                      emaidProviderId={pncEmaidProviderId}
+                      submitted={pncSubmitted}
+                      onEmaidCountryChange={setPncEmaidCountry}
+                      onEmaidProviderIdChange={setPncEmaidProviderId}
+                    />
                   )}
-                </div>
-                {pncSaveMutation.isSuccess && <SavedMessage>{t('settings.pncSaved')}</SavedMessage>}
-                {pncSaveMutation.isError && (
-                  <SaveError>
-                    {getErrorMessage(pncSaveMutation.error, t, 'settings.pncSaveFailed')}
-                  </SaveError>
-                )}
-                {pncTestMutation.isSuccess && (
-                  <StatusMessage tone="success">{t('settings.pncTestSuccess')}</StatusMessage>
-                )}
-                {pncTestMutation.isError && <SaveError>{t('settings.pncTestFailed')}</SaveError>}
-              </>
-            )}
-          </CardContent>
-        </Card>
-      </TabsContent>
+
+                  {pncProvider === 'hubject' && (
+                    <div className="grid gap-4 sm:grid-cols-2 items-start">
+                      <FormField id="pnc-hubject-base-url" label={t('settings.pncHubjectBaseUrl')}>
+                        <Input
+                          id="pnc-hubject-base-url"
+                          value={pncHubjectBaseUrl}
+                          onChange={(e) => {
+                            setPncHubjectBaseUrl(e.target.value);
+                          }}
+                          placeholder="https://open.plugncharge-test.hubject.com"
+                        />
+                      </FormField>
+
+                      <FormField
+                        id="pnc-hubject-client-id"
+                        label={t('settings.pncHubjectClientId')}
+                      >
+                        <Input
+                          id="pnc-hubject-client-id"
+                          value={pncHubjectClientId}
+                          onChange={(e) => {
+                            setPncHubjectClientId(e.target.value);
+                          }}
+                        />
+                      </FormField>
+
+                      <FormField
+                        id="pnc-hubject-client-secret"
+                        label={t('settings.pncHubjectClientSecret')}
+                      >
+                        <StoredSecretInput
+                          id="pnc-hubject-client-secret"
+                          value={pncHubjectClientSecret}
+                          onChange={setPncHubjectClientSecret}
+                          secret={settingSecret(pncSettings, 'pnc.hubject.clientSecretEnc')}
+                          removing={false}
+                          onRemovingChange={() => undefined}
+                          removable={false}
+                          canWrite={canWriteIntegrations}
+                        />
+                      </FormField>
+
+                      <FormField
+                        id="pnc-hubject-token-url"
+                        label={t('settings.pncHubjectTokenUrl')}
+                      >
+                        <Input
+                          id="pnc-hubject-token-url"
+                          value={pncHubjectTokenUrl}
+                          onChange={(e) => {
+                            setPncHubjectTokenUrl(e.target.value);
+                          }}
+                          placeholder="https://hubject.b2clogin.com/.../oauth2/v2.0/token"
+                        />
+                      </FormField>
+                    </div>
+                  )}
+
+                  <div className="flex justify-start gap-2">
+                    <SaveButton
+                      access={canWriteIntegrations}
+                      isPending={pncSaveMutation.isPending}
+                      type="button"
+                      onClick={() => {
+                        setPncSubmitted(true);
+                        if (
+                          !numbersValid({
+                            'pnc.expirationWarningDays': pncWarningDays,
+                            'pnc.expirationCriticalDays': pncCriticalDays,
+                          }) ||
+                          (pncProvider === 'local' &&
+                            !(
+                              isEmaidCountry(pncEmaidCountry) &&
+                              isEmaidProviderId(pncEmaidProviderId)
+                            ))
+                        ) {
+                          pncSaveMutation.reset();
+                          return;
+                        }
+                        const { localEmaidCountry, localEmaidProviderId, ...edited } =
+                          changedFields(pncBody(pnc), pncBody(pncBase));
+                        pncSaveMutation.mutate(
+                          {
+                            ...edited,
+                            // Shown with the own certificate authority only.
+                            ...(pncProvider === 'local'
+                              ? {
+                                  ...(localEmaidCountry != null ? { localEmaidCountry } : {}),
+                                  ...(localEmaidProviderId != null ? { localEmaidProviderId } : {}),
+                                }
+                              : {}),
+                            // Sent only when typed: the GET never returns the
+                            // stored secret (case 759), and an empty field keeps
+                            // it. It goes with the addresses it was typed for.
+                            ...(pncHubjectClientSecret.trim() !== ''
+                              ? {
+                                  hubjectClientSecret: pncHubjectClientSecret.trim(),
+                                  hubjectBaseUrl: pncHubjectBaseUrl,
+                                  hubjectTokenUrl: pncHubjectTokenUrl,
+                                }
+                              : {}),
+                          },
+                          {
+                            onSuccess: () => {
+                              takePncLoad({ ...pnc, hubjectClientSecret: '' });
+                              setPncHubjectClientSecret('');
+                            },
+                          },
+                        );
+                      }}
+                    />
+                    {canWriteIntegrations && (
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          pncTestMutation.mutate();
+                        }}
+                        disabled={pncTestMutation.isPending || pncDirty}
+                        className="relative"
+                      >
+                        <ButtonPendingLabel pending={pncTestMutation.isPending}>
+                          {t('settings.pncTestConnection')}
+                        </ButtonPendingLabel>
+                      </Button>
+                    )}
+                  </div>
+                  {canWriteIntegrations && pncDirty && (
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings.pncTestSaveFirst')}
+                    </p>
+                  )}
+                  {pncSaveMutation.isSuccess && (
+                    <SavedMessage>{t('settings.pncSaved')}</SavedMessage>
+                  )}
+                  {pncSaveMutation.isError && (
+                    <SaveError>
+                      {getErrorMessage(pncSaveMutation.error, t, 'settings.pncSaveFailed')}
+                    </SaveError>
+                  )}
+                  {pncTestMutation.isSuccess && (
+                    <StatusMessage tone="success">{t('settings.pncTestSuccess')}</StatusMessage>
+                  )}
+                  {pncTestMutation.isError && (
+                    <SaveError>
+                      {getErrorMessage(pncTestMutation.error, t, 'settings.pncTestFailed')}
+                    </SaveError>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </FieldLock>
       <TabsContent value="reservation" className="mt-4">
         <Card>
           <CardHeader>
@@ -832,16 +803,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <SettingToggleRow
               label={t('settings.reservationEnabled')}
               description={t('settings.reservationEnabledDesc')}
-              checked={reservationEnabled}
+              checked={reservationSwitch.checked}
               onCheckedChange={
                 canWriteSystem
                   ? () => {
-                      setReservationEnabled(!reservationEnabled);
-                      reservationMutation.mutate(!reservationEnabled);
+                      reservationSwitch.change(!reservationSwitch.checked);
                     }
                   : undefined
               }
-              disabled={!canWriteSystem || reservationMutation.isPending}
+              disabled={!canWriteSystem || reservationSwitch.isPending}
             />
             <div className="mt-4">
               <ReservationSettings settings={settings} />
@@ -858,16 +828,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <SettingToggleRow
               label={t('settings.supportEnabled')}
               description={t('settings.supportEnabledDesc')}
-              checked={supportEnabled}
+              checked={supportSwitch.checked}
               onCheckedChange={
                 canWriteSystem
                   ? () => {
-                      setSupportEnabled(!supportEnabled);
-                      supportMutation.mutate(!supportEnabled);
+                      supportSwitch.change(!supportSwitch.checked);
                     }
                   : undefined
               }
-              disabled={!canWriteSystem || supportMutation.isPending}
+              disabled={!canWriteSystem || supportSwitch.isPending}
             />
           </CardContent>
         </Card>
@@ -896,32 +865,30 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <SettingToggleRow
               label={t('settings.fleetEnabled')}
               description={t('settings.fleetEnabledDesc')}
-              checked={fleetEnabled}
+              checked={fleetSwitch.checked}
               onCheckedChange={
                 canWriteSystem
                   ? () => {
-                      setFleetEnabled(!fleetEnabled);
-                      fleetMutation.mutate(!fleetEnabled);
+                      fleetSwitch.change(!fleetSwitch.checked);
                     }
                   : undefined
               }
-              disabled={!canWriteSystem || fleetMutation.isPending}
+              disabled={!canWriteSystem || fleetSwitch.isPending}
             />
             <SettingToggleRow
               rowClassName="mt-4"
               label={t('settings.fleetChargingEnabled')}
               description={t('settings.fleetChargingEnabledDesc')}
               offDescription={t('settings.fleetChargingEnabledOff')}
-              checked={fleetChargingEnabled}
+              checked={fleetChargingSwitch.checked}
               onCheckedChange={
                 canWriteSystem
                   ? () => {
-                      setFleetChargingEnabled(!fleetChargingEnabled);
-                      fleetChargingMutation.mutate(!fleetChargingEnabled);
+                      fleetChargingSwitch.change(!fleetChargingSwitch.checked);
                     }
                   : undefined
               }
-              disabled={!canWriteSystem || fleetChargingMutation.isPending}
+              disabled={!canWriteSystem || fleetChargingSwitch.isPending}
             />
             <div className="mt-4">
               <FleetCreditReservationSettings settings={settings} />
@@ -929,9 +896,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardContent>
         </Card>
       </TabsContent>
-      <TabsContent value="depot-systems" className="mt-4">
-        <BusDepotSystemsSettings settings={settings} />
-      </TabsContent>
+      <FieldLock locked={!canWriteIntegrations}>
+        <TabsContent value="depot-systems" className="mt-4">
+          <BusDepotSystemsSettings settings={settings} />
+        </TabsContent>
+      </FieldLock>
       <TabsContent value="autocharge" className="mt-4">
         <AutochargeSettings settings={settings} />
       </TabsContent>
@@ -944,16 +913,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <SettingToggleRow
               label={t('settings.guestChargingEnabled')}
               description={t('settings.guestChargingEnabledDesc')}
-              checked={guestChargingEnabled}
+              checked={guestChargingSwitch.checked}
               onCheckedChange={
                 canWriteSystem
                   ? () => {
-                      setGuestChargingEnabled(!guestChargingEnabled);
-                      guestChargingMutation.mutate(!guestChargingEnabled);
+                      guestChargingSwitch.change(!guestChargingSwitch.checked);
                     }
                   : undefined
               }
-              disabled={!canWriteSystem || guestChargingMutation.isPending}
+              disabled={!canWriteSystem || guestChargingSwitch.isPending}
             />
             <div className="mt-4 space-y-4">
               <p className="text-sm text-muted-foreground">
@@ -1092,6 +1060,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {pricingSettingsMutation.isSuccess && <SavedMessage />}
+            {pricingSettingsMutation.isError && <SaveError error={pricingSettingsMutation.error} />}
           </CardContent>
         </Card>
       </TabsContent>
@@ -1102,9 +1071,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
       <TabsContent value="portalRegistration" className="mt-4">
         <PortalRegistrationSettings settings={settings} />
       </TabsContent>
-      <TabsContent value="simProviders" className="mt-4">
-        <SimProvidersSettings />
-      </TabsContent>
+      <FieldLock locked={!canWriteIntegrations}>
+        <TabsContent value="simProviders" className="mt-4">
+          <SimProvidersSettings />
+        </TabsContent>
+      </FieldLock>
       <TabsContent value="googleMaps" className="mt-4">
         <Card>
           <CardHeader>
@@ -1227,7 +1198,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <p className="text-sm text-muted-foreground">{t('settings.ftpServerDescription')}</p>
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <FormField id="ftp-host" label={t('settings.ftpHost')}>
+              <FormField
+                id="ftp-host"
+                label={t('settings.ftpHost')}
+                error={ftpSubmitted ? hostNameError(ftpHost, t) : undefined}
+              >
                 <Input
                   id="ftp-host"
                   value={ftpHost}
@@ -1286,7 +1261,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               type="button"
               onClick={() => {
                 setFtpSubmitted(true);
-                if (!numbersValid({ 'ftp.port': ftpPort })) {
+                if (hostNameError(ftpHost, t) != null || !numbersValid({ 'ftp.port': ftpPort })) {
                   ftpMutation.reset();
                   return;
                 }

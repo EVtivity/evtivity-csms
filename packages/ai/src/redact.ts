@@ -21,7 +21,9 @@
  *    masked. `idToken` and OCPP 1.6 `idTag` values are replaced by a short
  *    hash on support and cut to their last 4 characters on driver, where the
  *    driver recognizes their own card.
- * 5. Avatars: a driver `avatar` (DiceBear options or a presigned image URL,
+ * 5. Vehicles: the id a charger reads from a vehicle (VIN, MAC address, EVCCID), which can start
+ *    a session, and the license plate are masked on every surface (`maskVehicleField`).
+ * 6. Avatars: a driver `avatar` (DiceBear options or a presigned image URL,
  *    which is a bearer link) has no value to the model and is dropped.
  *
  * The second layer is the schema gate: the tool codegen and TC-AI-R-01 fail
@@ -47,6 +49,7 @@ import {
   normalizeSecretName,
   urlPasswordUnmaskable,
 } from '@evtivity/ocpp-protocol/secret-config';
+import { isVehicleShapedTokenValue, VEHICLE_ID_TYPES } from '@evtivity/lib/vehicle-id';
 import { TEXT_DOCUMENT_MIMES } from './core/types.js';
 import type { AiAttachmentResolver, AiPart, AiRequest } from './core/types.js';
 
@@ -252,6 +255,10 @@ function maskTail(value: string, keep: number): string {
 interface Walk {
   surface: RedactionSurface;
   counts: RedactionCounts;
+  /** Normalized names of fields dropped whatever they hold. */
+  dropped?: ReadonlySet<string>;
+  /** Vehicle ids and license plates stay: the user reads what the user is about to confirm. */
+  keepsVehicles?: boolean;
 }
 
 function maskCard(match: string, w: Walk): string {
@@ -307,6 +314,57 @@ function hashIdToken(value: string): string {
   return `sha256:${createHash('sha256').update(value).digest('hex').slice(0, 12)}`;
 }
 
+/** Fields that hold a vehicle id whatever stands beside them. */
+const VEHICLE_ID_KEYS = /(?:^vin|vehiclevin|evccid|vehicleidvalue)$/;
+/** Fields that hold a vehicle id when the `type` or `tokenType` beside them says so. */
+const TYPED_VEHICLE_ID_KEYS = /(?:^value|idtoken|idtag)$/;
+/** A station writes the type in any letter case. */
+const isVehicleType = (type: unknown): boolean =>
+  typeof type === 'string' &&
+  VEHICLE_ID_TYPES.some((known) => known.toLowerCase() === type.trim().toLowerCase());
+const PLATE_KEYS = /licenseplate$/;
+/**
+ * A display name of a vehicle is its year, make and model, or else its license plate, and the row
+ * does not say which. Only a name of several words, one of them of four letters or more
+ * (`2024 Tesla Model 3`), is taken for a model.
+ */
+const isModelName = (name: string): boolean => /\s/.test(name.trim()) && /\p{L}{4}/u.test(name);
+
+/** The last 4 characters, never more than half: a license plate is short. */
+function maskPlate(value: string): string {
+  const length = value.replace(/[^A-Za-z0-9]/g, '').length;
+  const keep = Math.min(4, Math.floor(length / 2));
+  return keep === 0 ? '****' : maskTail(value, keep);
+}
+
+/** The masked value of a vehicle id or license plate field of `entry`; null for any other field. */
+function maskVehicleField(
+  entry: Record<string, unknown>,
+  key: string,
+  value: unknown,
+  w: Walk,
+): string | null {
+  if (w.keepsVehicles === true || typeof value !== 'string' || value === '') return null;
+  const k = normalizeKey(key);
+  const type = entry['tokenType'] ?? entry['type'];
+  if (
+    VEHICLE_ID_KEYS.test(k) ||
+    (TYPED_VEHICLE_ID_KEYS.test(k) && isVehicleType(type)) ||
+    // An OCPP 1.6 idTag names no type: `VID:` before it, a MAC address or a VIN tells.
+    (isIdTokenKey(k) && isVehicleShapedTokenValue(value))
+  ) {
+    w.counts.pii++;
+    return w.surface === 'support' ? hashIdToken(value) : maskTail(value, 4);
+  }
+  const isName =
+    k.endsWith('vehiclename') || (k === 'entityname' && entry['entityType'] === 'vehicle');
+  if (PLATE_KEYS.test(k) || (isName && !isModelName(value))) {
+    w.counts.pii++;
+    return maskPlate(value);
+  }
+  return null;
+}
+
 /**
  * `secretConfig`: the value fields of this node belong to a configuration
  * entry named as a credential (`isSecretConfigEntry` of
@@ -357,6 +415,10 @@ function redactNode(value: unknown, key: string | null, w: Walk, secretConfig: b
     const secretEntry = secretConfig || isSecretConfigEntry(obj);
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
+      if (w.dropped?.has(normalizeKey(k)) === true) {
+        w.counts.keys++;
+        continue;
+      }
       // A secret is a scalar: an object under a secret-shaped name (a
       // session's `token` object) is walked, a boolean flag is kept.
       if (isSecretShapedKey(k) && (typeof v === 'string' || typeof v === 'number')) {
@@ -367,7 +429,10 @@ function redactNode(value: unknown, key: string | null, w: Walk, secretConfig: b
         w.counts.keys++;
         continue;
       }
-      if (secretEntry && isConfigValueKey(k)) {
+      const vehicle = maskVehicleField(obj, k, v, w);
+      if (vehicle != null) {
+        out[k] = vehicle;
+      } else if (secretEntry && isConfigValueKey(k)) {
         out[k] = redactNode(v, k, w, true);
       } else {
         out[k] = redactNode(v, k, w, secretEntry && isConfigAttributeList(k));
@@ -382,13 +447,34 @@ export function emptyRedactionCounts(): RedactionCounts {
   return { keys: 0, values: 0, pii: 0 };
 }
 
-/** Redacts a parsed tool result (or tool arguments) for `surface`. Never mutates `value`. */
+/**
+ * Redacts a parsed tool result (or tool arguments) for `surface`. Never mutates `value`.
+ * `droppedFields`: names this source must not hand on (the `redactedFields` of a tool policy),
+ * dropped at any depth whatever they hold.
+ */
 export function redactToolValue(
   value: unknown,
   surface: RedactionSurface,
+  droppedFields: readonly string[] = [],
 ): { value: unknown; counts: RedactionCounts } {
-  const w: Walk = { surface, counts: emptyRedactionCounts() };
+  const w: Walk = {
+    surface,
+    counts: emptyRedactionCounts(),
+    ...(droppedFields.length > 0 ? { dropped: new Set(droppedFields.map(normalizeKey)) } : {}),
+  };
   return { value: redactNode(value, null, w, false), counts: w.counts };
+}
+
+/**
+ * The arguments of a call as the card shows them to the user who confirms it. They reach no
+ * provider from here, and the user must see the license plate that is about to be stored.
+ */
+export function redactShownArguments(
+  args: Record<string, unknown>,
+  surface: RedactionSurface,
+): { value: unknown; counts: RedactionCounts } {
+  const w: Walk = { surface, counts: emptyRedactionCounts(), keepsVehicles: true };
+  return { value: redactNode(args, null, w, false), counts: w.counts };
 }
 
 /** Redacts free text (a non-JSON tool result, an error body). */

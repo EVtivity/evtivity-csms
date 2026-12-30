@@ -11,6 +11,10 @@ import {
   getGridColor,
   formatChartDateLabel,
   categoryChartResponsive,
+  axisTitle,
+  categoryAxis,
+  lineMarkers,
+  valueAxis,
 } from '@/lib/chart-theme';
 import { formatCents } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -25,6 +29,8 @@ interface RevenueChartProps {
   currencyError?: boolean;
   onRetry?: () => void;
   title?: string;
+  /** What the amounts are, in the tooltip and for screen readers: revenue, or a fleet's cost. */
+  seriesName?: string;
   actions?: React.ReactNode;
   info?: string;
   /** The state of the query behind the chart; omitted, the chart shows as given. */
@@ -37,6 +43,7 @@ export function RevenueChart({
   currencyError = false,
   onRetry,
   title,
+  seriesName,
   actions,
   info,
   state,
@@ -56,21 +63,17 @@ export function RevenueChart({
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
       stroke: { curve: 'smooth', width: 2 },
+      markers: lineMarkers(data.length),
       xaxis: {
-        // Pin the axis type: line charts otherwise convert date-like string
-        // categories to a numeric axis, which blanks the chart when the
-        // label formatter receives numbers.
-        type: 'category',
-        categories: data.map((d) => d.date),
-        labels: {
-          formatter: formatChartDateLabel,
-        },
+        ...categoryAxis(data.map((d) => d.date)),
+        labels: { formatter: formatChartDateLabel },
       },
       yaxis: {
-        title: { text: currency ?? '' },
-        labels: {
-          formatter: (val: number) => (currency != null ? formatCents(val, currency) : ''),
-        },
+        ...valueAxis(
+          data.map((d) => d.revenueCents),
+          { smallestStep: 100 },
+        ),
+        ...axisTitle(currency ?? '', (val) => (currency != null ? formatCents(val, currency) : '')),
       },
       tooltip: {
         y: {
@@ -84,8 +87,8 @@ export function RevenueChart({
   );
 
   const series = useMemo(
-    () => [{ name: t('charts.revenue'), data: data.map((d) => d.revenueCents) }],
-    [t, data],
+    () => [{ name: seriesName ?? t('charts.revenue'), data: data.map((d) => d.revenueCents) }],
+    [t, data, seriesName],
   );
 
   return (

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LC_CERTIFICATE_CUSTOM_DATA } from '../services/pki/lc-certificate.js';
 import type postgres from 'postgres';
 import { clearControllerRateUnits, isLocalControllerEnabled } from '@evtivity/database';
 import type { Logger } from '@evtivity/lib';
@@ -85,12 +86,28 @@ export async function syncLocalControllerAfterBoot(
 ): Promise<void> {
   if (!(await isLocalControllerEnabled())) return;
   const [row] = await sql`
-    SELECT cs.onboarding_status, lc.configured_functions, lc.configured_cso_name
+    SELECT cs.onboarding_status, lc.configured_functions, lc.configured_cso_name,
+           lc.other_certificate_enabled,
+           -- Set up with a code, and it has asked for no certificate since: its host may be a new one.
+           lc.setup_redeemed_at IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM station_certificates sc
+             WHERE sc.station_id = cs.id AND sc.certificate_type = 'LCCertificate'
+               AND sc.status = 'active' AND sc.created_at > lc.setup_redeemed_at
+           ) AS new_host
     FROM charging_stations cs
     JOIN local_controllers lc ON lc.station_id = cs.id
     WHERE cs.id = ${stationUuid} AND cs.kind = 'local_controller'
   `;
   if (row == null || row['onboarding_status'] !== 'accepted') return;
+  // First, so that it holds when the rest breaks off: the worker sends the list of authorities again
+  // (services controller-trust.ts). A controller that was at another CSMS lets no charger in by its
+  // certificate before that. Without its lease a list on its way counts for nothing.
+  await sql`
+    UPDATE local_controllers
+    SET station_trust_hash = NULL, station_trust_refused = false,
+        station_trust_lease_until = NULL, updated_at = now()
+    WHERE station_id = ${stationUuid}
+  `;
   const report = await refreshLocalControllerReport(send, stationUuid, stationOcppId, logger);
   const configured = row['configured_functions'] as string;
   // Compared as sets: the controller may list them in another order.
@@ -108,14 +125,38 @@ export async function syncLocalControllerAfterBoot(
     await sendStationCertificateOrganization(send, stationUuid, stationOcppId, csoName, logger);
   }
   await sendMemberList(send, stationUuid, logger);
+  // It asked for its server certificate right after its boot, before this report said that it can,
+  // so the request was refused (sign-certificate.handler.ts). It would ask again a day later.
+  const refused = row['other_certificate_enabled'] !== true;
+  if (report?.otherCertificateEnabled === true && (refused || row['new_host'] === true)) {
+    await askForServerCertificate(send, stationOcppId, logger);
+  }
   // A restarted controller may run no zone configuration: the next load management
   // cycle sends it again (plan 7.6).
   await sql`
-    UPDATE local_controllers SET zone_config_hash = NULL, updated_at = now()
+    UPDATE local_controllers
+    SET zone_config_hash = NULL, updated_at = now()
     WHERE station_id = ${stationUuid}
   `;
   // Its zone budget goes out in A only: a unit stored from an earlier refusal is dropped.
   await clearControllerRateUnits(sql, stationUuid);
+}
+
+/** Fail-open (P9): the controller asks by itself later, and the operator can on its page. */
+async function askForServerCertificate(
+  send: SendCommand,
+  stationOcppId: string,
+  logger: Logger,
+): Promise<void> {
+  try {
+    const { error, response } = await send(stationOcppId, 'TriggerMessage', {
+      requestedMessage: 'SignChargingStationCertificate',
+      customData: { ...LC_CERTIFICATE_CUSTOM_DATA },
+    });
+    logger.info({ stationId: stationOcppId, error, response }, 'LCCertificate request triggered');
+  } catch (err) {
+    logger.warn({ err, stationId: stationOcppId }, 'LCCertificate request not triggered');
+  }
 }
 
 /**

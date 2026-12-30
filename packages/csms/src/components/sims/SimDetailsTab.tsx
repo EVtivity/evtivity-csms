@@ -16,12 +16,13 @@ import { EditButton } from '@/components/edit-button';
 import { EnableButton } from '@/components/enable-button';
 import { RemoveButton } from '@/components/remove-button';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
-import { providerName, simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
+import { providerName, simKey } from '@/components/sim/sim-connectivity';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
 import { SimEditDialog } from './SimEditDialog';
 import type { SimDetailData } from './sim-detail';
+import { useSimChangeError } from './use-sim-change-error';
 
 /**
  * The SIM's own record: ICCID, IMSI, label, notes, CSMS status, provider and
@@ -50,6 +51,7 @@ export function SimDetailsTab({
   const [editOpen, setEditOpen] = useState(false);
   const active = sim.status === 'active';
   const na = t('common.na');
+  const onChangeError = useSimChangeError();
 
   const setStatus = useMutation({
     mutationFn: () => api.post(`/v1/sims/${sim.id}/${active ? 'deactivate' : 'reactivate'}`, {}),
@@ -65,7 +67,9 @@ export function SimDetailsTab({
       void queryClient.invalidateQueries({ queryKey: ['station-sim'] });
     },
     onError: (err) => {
-      toast({ variant: 'destructive', title: simErrorMessage(err, t) });
+      onChangeError(err, () => {
+        setStatusOpen(false);
+      });
     },
   });
 
@@ -81,7 +85,9 @@ export function SimDetailsTab({
       void navigate('/sims');
     },
     onError: (err) => {
-      toast({ variant: 'destructive', title: simErrorMessage(err, t) });
+      onChangeError(err, () => {
+        setDeleteOpen(false);
+      });
     },
   });
 
@@ -169,7 +175,10 @@ export function SimDetailsTab({
                 </span>
               )}
             </span>
-            <span className="text-xs text-muted-foreground">{t('sims.detail.csmsStatusHint')}</span>
+            <span className="text-xs text-muted-foreground">
+              {canManage && `${t('sims.detail.csmsStatusSetHere')} `}
+              {t('sims.detail.csmsStatusHint')}
+            </span>
           </span>
         </DescriptionItem>
         <DescriptionItem label={t('sims.detail.provider')}>

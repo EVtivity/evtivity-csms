@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
+import { LIST_SEARCH_MAX } from '@evtivity/lib/list-search';
 import { EXPORT_LIMITED_HEADER } from '@evtivity/lib/session-export';
 import { z } from 'zod';
 import { sessionCostField } from '../lib/session-cost-detail.js';
 import { sessionPricesField } from '../lib/session-prices.js';
 import { sessionChargingPointShape, sessionListStateShape } from '../lib/session-charging-point.js';
+import { optionalSessionVehicleShape } from '../lib/session-list-columns.js';
 import * as fleetService from '../services/fleet.service.js';
 import {
   db,
@@ -16,13 +19,15 @@ import {
   pricingAssignmentAuditLog,
   drivers,
   chargingStations,
+  isOperatorStation,
   pgErrorCode,
   PG_FOREIGN_KEY_VIOLATION,
   INVOICE_DATE_MODES,
 } from '@evtivity/database';
 import type { AccountInvoiceRecipient } from '@evtivity/database';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { AppError, OCPP_PROTOCOLS, parseInvoiceDiscountRule } from '@evtivity/lib';
+import { CREDIT_LIMIT_MAX_CENTS } from '@evtivity/lib/currency';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { userLanguage } from '../lib/user-language.js';
@@ -35,7 +40,8 @@ import {
   SESSION_EXPORT_MAX_ROWS,
   fleetSessionsCsv,
 } from '../lib/fleet-session-export.js';
-import { endDeletedFleetUserSessions, fleetUserAssignmentsOf } from '../lib/fleet-user-sessions.js';
+import { fleetIsGone } from '../lib/fleet-gone.js';
+import { endDeletedFleetUserSessions } from '../lib/fleet-user-sessions.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { fleetListSort } from '../lib/sorts/fleet-list-sort.js';
 import { driverListSort } from '../lib/sorts/driver-list-sort.js';
@@ -279,6 +285,7 @@ const fleetStationItem = z
     id: z.string().describe('Station identifier'),
     stationId: z.string().max(255).describe('Station OCPP id (display label)'),
     siteId: z.string().nullable().describe('Site identifier the station belongs to'),
+    siteName: z.string().nullable().describe('Name of the site the station belongs to'),
     model: z.string().max(100).nullable().describe('Station hardware model'),
     securityProfile: z
       .number()
@@ -363,6 +370,7 @@ const fleetSessionItem = z
       .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
     co2AvoidedKg: sessionListStateShape.co2AvoidedKg,
+    ...optionalSessionVehicleShape,
     transactionId: z
       .string()
       .nullable()
@@ -620,7 +628,7 @@ const optionalText = (max: number, what: string) =>
 
 const fleetBillingProfileBody = z.object({
   billingContactEmails: z
-    .array(z.email().trim().max(255))
+    .array(z.email().max(EMAIL_ADDRESS_MAX))
     .max(MAX_BILLING_CONTACTS)
     .optional()
     .describe(
@@ -714,7 +722,7 @@ const fleetCreditLimitBody = z.object({
     .number()
     .int()
     .min(1)
-    .max(2_147_483_647)
+    .max(CREDIT_LIMIT_MAX_CENTS)
     .nullable()
     .optional()
     .describe(
@@ -831,12 +839,21 @@ const fleetDriversQuery = sessionsQuery.extend({
   ...driverListSort.query,
   search: z
     .string()
-    .max(100)
+    .max(LIST_SEARCH_MAX)
     .optional()
     .describe('Matches the member name (for an operator also the email), as typed'),
   active: z.enum(['true', 'false']).optional().describe('true lists only active members'),
 });
-const fleetVehiclesQuery = sessionsQuery.extend({ ...vehicleListSort.query });
+const fleetVehiclesQuery = sessionsQuery.extend({
+  ...vehicleListSort.query,
+  search: z
+    .string()
+    .max(LIST_SEARCH_MAX)
+    .optional()
+    .describe(
+      'Matches the plate, make, model and driver name (for an operator also the VIN), as typed',
+    ),
+});
 
 const metricsQuery = z.object({
   months: z.coerce
@@ -1043,16 +1060,19 @@ export function fleetRoutes(app: FastifyInstance): void {
         summary: 'Delete a fleet',
         operationId: 'deleteFleet',
         description:
-          'Deletes the fleet and its memberships. Refused with 409 FLEET_HAS_OPEN_BILLING while sessions are billed to the fleet account (unbilled, invoiced or paid): turn off account billing instead. Refused with 409 FLEET_HAS_RESERVATIONS while any fleet reservation (cancelled ones included) names the fleet: reservations are kept as history. Refused with 409 FLEET_HAS_CARDS while the fleet owns RFID cards. The fleet users assigned to it lose it: their sessions end (their API keys stay, with the fleets they keep) and each gets a user history row. A user restricted to some sites gets 404 FLEET_NOT_FOUND: the fleet spans every site.',
+          'Deletes a fleet that has no drivers and no stations (else 409 FLEET_HAS_DRIVERS or FLEET_HAS_STATIONS). Refused with 409 FLEET_HAS_OPEN_BILLING while sessions are billed to the fleet account (unbilled, invoiced or paid): turn off account billing instead. Refused with 409 FLEET_HAS_INVOICES while an invoice or a received payment names the fleet. Refused with 409 FLEET_HAS_RESERVATIONS while any fleet reservation (cancelled ones included) names the fleet: reservations are kept as history. Refused with 409 FLEET_HAS_CARDS while the fleet owns RFID cards. The fleet users assigned to it lose it: their sessions end (their API keys stay, with the fleets they keep) and each gets a user history row. A user restricted to some sites gets 404 FLEET_NOT_FOUND: the fleet spans every site.',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
         response: {
           200: itemResponse(fleetItem),
           404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
-          409: errorWith('Fleet has account billing, fleet reservations or RFID cards', [
+          409: errorWith('Something still belongs to the fleet; the code names what', [
             ERROR_CODES.FLEET_HAS_OPEN_BILLING,
+            ERROR_CODES.FLEET_HAS_INVOICES,
             ERROR_CODES.FLEET_HAS_RESERVATIONS,
             ERROR_CODES.FLEET_HAS_CARDS,
+            ERROR_CODES.FLEET_HAS_DRIVERS,
+            ERROR_CODES.FLEET_HAS_STATIONS,
           ]),
         },
       },
@@ -1062,30 +1082,21 @@ export function fleetRoutes(app: FastifyInstance): void {
       // site, so it needs access to every site.
       if (await refuseSiteRestrictedFleetBilling(request, reply)) return;
       const { id } = request.params as z.infer<typeof fleetParams>;
-      // Read before the delete, which cascades the assignments away.
-      const fleetUsers = await fleetUserAssignmentsOf(id);
-      let fleet;
+      let deleted;
       try {
-        fleet = await fleetService.deleteFleet(id);
+        deleted = await fleetService.deleteFleet(id);
       } catch (err) {
-        if (err instanceof AppError && err.code === 'FLEET_HAS_OPEN_BILLING') {
-          await reply.status(409).send({ error: err.message, code: 'FLEET_HAS_OPEN_BILLING' });
-          return;
-        }
-        if (err instanceof AppError && err.code === 'FLEET_HAS_RESERVATIONS') {
-          await reply.status(409).send({ error: err.message, code: 'FLEET_HAS_RESERVATIONS' });
-          return;
-        }
-        if (err instanceof AppError && err.code === 'FLEET_HAS_CARDS') {
-          await reply.status(409).send({ error: err.message, code: 'FLEET_HAS_CARDS' });
+        if (err instanceof AppError && err.statusCode === 409) {
+          await reply.status(409).send({ error: err.message, code: err.code });
           return;
         }
         throw err;
       }
-      if (fleet == null) {
+      if (deleted == null) {
         await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
         return;
       }
+      const { fleet, fleetUsers } = deleted;
       const actor = getAuditActor(request);
       await writeAudit(
         { table: fleetAuditLog, idColumn: 'fleet_id' },
@@ -1374,7 +1385,7 @@ export function fleetRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: "Set a fleet's credit limit",
         description:
-          "Sets the credit limit of the fleet's account billing (null removes it) and the warning percent. A driver start billed to the fleet is refused while the exposure is at or above the limit: the portal answers 402 FLEET_CREDIT_LIMIT_REACHED, and the payment gate stops an RFID start (stopped reason AccountCreditLimit). The fleet is warned once per month at the warning percent (fleet.CreditLimitWarning) and once per month at the limit (fleet.CreditLimitReached). Checked at the start only. A change is audited (billing_updated). A user restricted to some sites gets 404 FLEET_NOT_FOUND: account billing spans every site.",
+          "Sets the credit limit of the fleet's account billing (null removes it) and the warning percent. A driver start billed to the fleet is refused while the exposure is at or above the limit: the portal answers 402 FLEET_CREDIT_LIMIT_REACHED, and the payment gate stops an RFID start (stopped reason AccountCreditLimit). The fleet is warned once per month and limit at the warning percent (fleet.CreditLimitWarning) and once per month and limit at the limit (fleet.CreditLimitReached). Checked at the start only. A change is audited (billing_updated). A user restricted to some sites gets 404 FLEET_NOT_FOUND: account billing spans every site.",
         operationId: 'updateFleetCreditLimit',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -1430,7 +1441,7 @@ export function fleetRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof fleetParams>;
       if (!(await requireFleetAccess(request, reply, id))) return;
-      const { page, limit, sort, order, search, active } = request.query as z.infer<
+      const { page, limit, sort, order, valueOrder, search, active } = request.query as z.infer<
         typeof fleetDriversQuery
       >;
       const reader = await fleetReaderOf(request);
@@ -1438,7 +1449,7 @@ export function fleetRoutes(app: FastifyInstance): void {
         await reply.status(400).send(HIDDEN_SORT);
         return;
       }
-      return fleetService.getFleetDrivers(id, page, limit, { sort, order }, reader, {
+      return fleetService.getFleetDrivers(id, page, limit, { sort, order, valueOrder }, reader, {
         search,
         active: active === 'true',
       });
@@ -1503,6 +1514,10 @@ export function fleetRoutes(app: FastifyInstance): void {
       try {
         record = await fleetService.addDriverToFleet(id, body.driverId);
       } catch (err) {
+        if (fleetIsGone(err)) {
+          await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
+          return;
+        }
         // Pre-check is non-transactional, so the driver can be deleted
         // between the check and this INSERT. Map the FK violation back
         // to the same 404 the pre-check would have produced.
@@ -1736,12 +1751,13 @@ export function fleetRoutes(app: FastifyInstance): void {
       }
       // Pre-check station existence (FK violations bypass ON CONFLICT and
       // would otherwise leak as a 500).
-      // A station outside the user's sites answers like a missing one (P11).
+      // A station outside the user's sites answers like a missing one (P11), and so do a
+      // Local Controller and a conformance test station.
       const { userId } = request.user as { userId: string };
       const [station] = await db
         .select({ id: chargingStations.id })
         .from(chargingStations)
-        .where(eq(chargingStations.id, body.stationId));
+        .where(and(eq(chargingStations.id, body.stationId), isOperatorStation()));
       if (station == null || !(await checkStationSiteAccess(body.stationId, userId))) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
@@ -1750,6 +1766,10 @@ export function fleetRoutes(app: FastifyInstance): void {
       try {
         record = await fleetService.addStationToFleet(id, body.stationId);
       } catch (err) {
+        if (fleetIsGone(err)) {
+          await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
+          return;
+        }
         // Pre-check is non-transactional, so the station can be deleted
         // between the check and this INSERT. Map the FK violation back
         // to the same 404 the pre-check would have produced.
@@ -1859,13 +1879,15 @@ export function fleetRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof fleetParams>;
       if (!(await requireFleetAccess(request, reply, id))) return;
-      const { page, limit, sort, order } = request.query as z.infer<typeof fleetVehiclesQuery>;
+      const { page, limit, sort, order, search } = request.query as z.infer<
+        typeof fleetVehiclesQuery
+      >;
       const reader = await fleetReaderOf(request);
       if (sortsByHiddenField(reader, 'vehicles', sort)) {
         await reply.status(400).send(HIDDEN_SORT);
         return;
       }
-      return fleetService.getFleetVehicles(id, page, limit, { sort, order }, reader);
+      return fleetService.getFleetVehicles(id, page, limit, { sort, order }, reader, { search });
     },
   );
 
@@ -1915,7 +1937,7 @@ export function fleetRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'List charging sessions for a fleet',
         description:
-          "The charging sessions of the fleet's drivers since they joined, of the fleet's RFID cards, and those billed to the fleet, filtered by start time (from, to), member (driverId) and fleet RFID card (tokenId). A user restricted to some sites sees only the sessions at those sites. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND) and sees the sessions billed to the fleet on account and not passed on to a member, at every site.",
+          "The charging sessions of the fleet's drivers since they joined, of the fleet's RFID cards, and those billed to the fleet, filtered by start time (from, to), member (driverId) and fleet RFID card (tokenId). A user restricted to some sites sees only the sessions at those sites. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND) and sees the sessions billed to the fleet on account and not passed on to a member, at every site. The vehicle fields are left out without sessions:read and always for a fleet user.",
         operationId: 'listFleetSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -1930,9 +1952,8 @@ export function fleetRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof fleetParams>;
       if (!(await requireFleetAccess(request, reply, id))) return;
-      const { page, limit, sort, order, driverId, tokenId, ...range } = request.query as z.infer<
-        typeof fleetSessionsQuery
-      >;
+      const { page, limit, sort, order, valueOrder, driverId, tokenId, ...range } =
+        request.query as z.infer<typeof fleetSessionsQuery>;
       const reader = await fleetReaderOf(request);
       if (sortsByHiddenField(reader, 'sessions', sort)) {
         await reply.status(400).send(HIDDEN_SORT);
@@ -1943,8 +1964,9 @@ export function fleetRoutes(app: FastifyInstance): void {
         page,
         limit,
         reader,
-        { sort, order },
+        { sort, order, valueOrder },
         { ...parseLogTimeRange(range), days: parseStartDays(range), driverId, tokenId },
+        await requestHasPermission(request, 'sessions:read'),
       );
     },
   );
@@ -1967,13 +1989,16 @@ export function fleetRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Fleets'],
         summary: 'Export the charging sessions of a fleet as CSV',
-        description: `The fleet session list with its filters (from, to, driverId, tokenId), newest first, at most ${String(SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 VALIDATION_ERROR. Without a range, sessions without a start time are included. The response header ${EXPORT_LIMITED_HEADER} says when a limit cut the file: days, rows or both, separated by a comma. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased member reads Erased driver in the exporting user's language), energyKwh; cost and currency only with payments:read; cardLabel (the label of a fleet RFID card) for fleet users and for operators with tokens:read; rfidCard and transactionId for operators with tokens:read only, never for a fleet user. Every text cell is formula safe. 10 exports a minute per user. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND).`,
+        description: `The fleet session list with its filters (from, to, driverId, tokenId), newest first, at most ${String(SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 SESSION_EXPORT_RANGE_TOO_LONG. Without a range, sessions without a start time are included. The response header ${EXPORT_LIMITED_HEADER} says when a limit cut the file: days, rows or both, separated by a comma. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased member reads Erased driver in the exporting user's language), energyKwh; cost and currency only with payments:read; cardLabel (the label of a fleet RFID card) for fleet users and for operators with tokens:read; rfidCard and transactionId for operators with tokens:read only, never for a fleet user. Every text cell is formula safe. 10 exports a minute per user. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND).`,
         operationId: 'exportFleetSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
         querystring: zodSchema(z.object(fleetSessionFilterQuery)),
         response: {
-          400: errorWith('Invalid filter or range', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid filter or range', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.SESSION_EXPORT_RANGE_TOO_LONG,
+          ]),
           404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
         },
       },
@@ -2152,9 +2177,6 @@ export function fleetRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_PRICING_GROUP_NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof fleetParams>;
       const body = request.body as z.infer<typeof addPricingGroupBody>;
-      // Pre-check fleet existence so the FK race on the INSERT below can
-      // be safely attributed to the pricing group (the only remaining
-      // unknown FK).
       const fleet = await fleetService.getFleet(id);
       if (fleet == null) {
         await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
@@ -2171,6 +2193,10 @@ export function fleetRoutes(app: FastifyInstance): void {
       try {
         record = await fleetService.addPricingGroupToFleet(id, body.pricingGroupId);
       } catch (err) {
+        if (fleetIsGone(err)) {
+          await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
+          return;
+        }
         // Pre-check is non-transactional, so the pricing group can be deleted
         // between the check and this INSERT. Map the FK violation to the same
         // 404 the operator would have seen on the pre-check.

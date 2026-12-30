@@ -47,6 +47,7 @@ vi.mock('@evtivity/database', async (importOriginal) => {
 });
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: () => Promise.resolve(true),
   authorize:
     () =>
     async (

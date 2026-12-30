@@ -11,6 +11,7 @@ import { publicStationServed } from '../../lib/public-station.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { endSseClients, writeSseClient } from '../../lib/sse-broadcast.js';
 import { clientAddressKey } from '@evtivity/lib/ip-address';
+import { noteWatchedStationEvent } from '../../plugins/response-cache.js';
 
 const logger = createLogger('portal-station-events-sse');
 
@@ -74,6 +75,9 @@ async function ensureListener(): Promise<void> {
     if (parsed == null) return;
 
     if (parsed.eventType == null || !FORWARDED_EVENTS.has(parsed.eventType)) return;
+
+    // Before any client is told: its page reads the station again at once.
+    if ([...clients].some((c) => c.stationDbId === parsed.stationId)) noteWatchedStationEvent();
 
     // The stream is public: forward only the event type and the OCPP station
     // id the client already knows, never the internal station or site ids.

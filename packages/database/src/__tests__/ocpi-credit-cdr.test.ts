@@ -3,9 +3,33 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('../config.js', () => ({ db: {} }));
+const h = vi.hoisted(() => {
+  const results: unknown[][] = [];
+  const insert = vi.fn<(row: Record<string, unknown>) => Promise<void>>();
+  // Every query answers with the next result, whatever it asks.
+  const query = (): unknown =>
+    new Proxy(() => undefined, {
+      get: (_target, key) =>
+        key === 'then'
+          ? (resolve: (rows: unknown) => void) => {
+              resolve(results.shift() ?? []);
+            }
+          : query,
+      apply: query,
+    });
+  const tx = {
+    select: query,
+    update: query,
+    insert: () => ({ values: (rows: Record<string, unknown>[]) => insert(rows[0] ?? {}) }),
+  };
+  // Only the transaction writes: a note through the pool has no `insert` here.
+  return { results, insert, db: { transaction: (run: (t: unknown) => unknown) => run(tx) } };
+});
 
-const { creditCdrData, negateOcpiPrice } = await import('../lib/ocpi-credit-cdr.js');
+vi.mock('../config.js', () => ({ db: h.db }));
+
+const { creditCdrData, negateOcpiPrice, supersedeCreditedSessionCdrs } =
+  await import('../lib/ocpi-credit-cdr.js');
 
 describe('negateOcpiPrice', () => {
   it('negates a 2.2.1 Price', () => {
@@ -39,6 +63,48 @@ describe('negateOcpiPrice', () => {
     expect(negateOcpiPrice(null)).toBeNull();
     expect(negateOcpiPrice({ total: 4 })).toBeNull();
     expect(negateOcpiPrice(4)).toBeNull();
+  });
+});
+
+describe('supersedeCreditedSessionCdrs', () => {
+  const request = {
+    actor: { actor: 'operator' as const, actorUserId: 'usr_1' },
+    reason: 'Corrected energy',
+  };
+  /** The CDR, the lock, the live CDR, its credit, the update, the count. */
+  const credited = () => [
+    [{ chargingSessionId: 'ses_1', partnerId: 'opr_1' }],
+    [],
+    [{ id: 1, ocpiCdrId: 'cdr-1' }],
+    [{ id: 2 }],
+    [],
+    [{ count: 1 }],
+  ];
+
+  it('stores who asked and why in the same transaction', async () => {
+    h.results.push(...credited());
+    h.insert.mockResolvedValueOnce();
+    expect(await supersedeCreditedSessionCdrs('cdr-1', request)).toMatchObject({
+      status: 'reissued',
+      supersededCdrIds: ['cdr-1'],
+    });
+    expect(h.insert).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        sessionId: 'ses_1',
+        action: 'cdr_reissued',
+        actorUserId: 'usr_1',
+        before: { liveCdrIds: ['cdr-1'] },
+        after: { liveCdrIds: [], supersededCdrIds: ['cdr-1'], partnerId: 'opr_1' },
+        notes: 'Corrected energy',
+      }),
+    );
+  });
+
+  it('changes nothing when the reason cannot be stored', async () => {
+    h.results.length = 0;
+    h.results.push(...credited());
+    h.insert.mockRejectedValueOnce(new Error('audit refused'));
+    await expect(supersedeCreditedSessionCdrs('cdr-1', request)).rejects.toThrow('audit refused');
   });
 });
 

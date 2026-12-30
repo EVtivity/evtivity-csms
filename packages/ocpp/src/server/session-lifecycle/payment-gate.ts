@@ -28,6 +28,7 @@ import {
   authorizeSessionHold,
   classifySessionPayment,
   dispatchFleetCreditLimitNotices,
+  type FleetCreditThrottle,
   dispatchTooLittleLeftNotice,
   dispatchUsageLimitNotices,
   failGuestSessionOfFaultedSession,
@@ -44,7 +45,6 @@ import {
 import { driverPayment } from '../../lib/payments.js';
 import type { ProjectionDeps } from '../projection-support/context.js';
 import { stopSessionForPayment } from './payment-stop.js';
-import type { FleetCreditThrottle } from './state.js';
 
 // Payment gate on session start: decides whether a started session may keep
 // charging (allow, place a card hold, or stop), then applies that decision.

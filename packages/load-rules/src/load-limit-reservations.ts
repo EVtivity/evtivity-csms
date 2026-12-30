@@ -80,37 +80,89 @@ export function stationLimitsInForce(
   return (entry?.evses ?? []).every((e) => e.limit == null || !recordNotInForce(e.limit));
 }
 
+type ReservableStation = Pick<StationPowerInfo, 'isOnline'> &
+  Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile' | 'zone'>>;
+
+/** The station is reserved whatever its records say: offline, or held by a Charging Limit Check or a foreign profile. */
+function reservedByStation(station: ReservableStation): boolean {
+  return !station.isOnline || heldForLimitCheck(station) || heldByForeignProfile(station);
+}
+
+/**
+ * The records that reserve an online station: the ones not in force as sent, of the method that
+ * holds it (its EVSE defaults, or its station limit and credit). Empty: none does. The one place
+ * that picks them, for `isLimitReserved` and for `limitSettlesOnReplies`.
+ */
+function reservingRecords(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null,
+): LimitRecord[] {
+  if (entry != null && onEvseDefaults(entry)) {
+    // Every default must be in force as sent, and no retired default or
+    // retired TxProfile may still hold.
+    const defaults = entry.evseDefaults ?? [];
+    if (defaults.length === 0) return [UNKNOWN_LIMIT];
+    return [
+      ...[...(entry.retiredDefaults ?? []), ...(entry.retiredEvses ?? [])].map(
+        (d) => d.limit ?? UNKNOWN_LIMIT,
+      ),
+      ...defaults.map((d) => d.limit ?? UNKNOWN_LIMIT).filter(recordNotInForce),
+    ];
+  }
+  if (entry == null && (storedLimit == null || limitMightKw(storedLimit.limit) == null)) {
+    return [storedLimit?.limit ?? UNKNOWN_LIMIT];
+  }
+  const records: LimitRecord[] = [];
+  const limit = stationLimitRecord(entry, storedLimit);
+  if (recordNotInForce(limit)) records.push(limit);
+  const credit = stationCredit(entry, storedLimit);
+  if (credit != null && creditMayHold(credit.until, nowMs) && recordNotInForce(credit.limit)) {
+    records.push(credit.limit);
+  }
+  return records;
+}
+
 /**
  * True when the station is a fixed load at its draw bound: offline (it keeps
  * what it holds and may start a session), held by a Charging Limit Check or a
  * foreign profile, or a record of it is not in force as sent.
  */
 export function isLimitReserved(
-  station: Pick<StationPowerInfo, 'isOnline'> &
-    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile' | 'zone'>>,
+  station: ReservableStation,
   entry: AppliedAllocation | undefined,
   nowMs: number,
   storedLimit: StoredLimit | null = null,
 ): boolean {
-  if (!station.isOnline) return true;
-  if (heldForLimitCheck(station) || heldByForeignProfile(station)) return true;
-  if (entry != null && onEvseDefaults(entry)) {
-    // Every default must be in force as sent, and no retired default or
-    // retired TxProfile may still hold.
-    const defaults = entry.evseDefaults ?? [];
-    return (
-      defaults.length === 0 ||
-      (entry.retiredDefaults ?? []).length > 0 ||
-      (entry.retiredEvses ?? []).length > 0 ||
-      defaults.some((d) => recordNotInForce(d.limit ?? UNKNOWN_LIMIT))
-    );
-  }
-  if (entry == null && (storedLimit == null || limitMightKw(storedLimit.limit) == null)) {
-    return true;
-  }
-  if (recordNotInForce(stationLimitRecord(entry, storedLimit))) return true;
-  const credit = stationCredit(entry, storedLimit);
-  return credit != null && creditMayHold(credit.until, nowMs) && recordNotInForce(credit.limit);
+  return reservedByStation(station) || reservingRecords(entry, nowMs, storedLimit).length > 0;
+}
+
+/**
+ * True when the next reply can end the reservation by this record: it awaits its answer, or it is
+ * sent now (never sent, or a retired profile whose clear is due). A refused or lost record lasts,
+ * and so does one whose next send waits for a refusal backoff.
+ */
+function settlesOnReply(record: LimitRecord, nowMs: number): boolean {
+  if (record.state === 'awaiting') return true;
+  return (
+    (record.state === 'unknown' || record.state === 'accepted') && !limitInBackoff(record, nowMs)
+  );
+}
+
+/**
+ * True while the station is reserved (`isLimitReserved`) only until its next replies: every record
+ * that reserves it settles on one. An offline or held station, and one with a refused or lost
+ * record, is reserved for longer.
+ */
+export function limitSettlesOnReplies(
+  station: ReservableStation,
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  if (reservedByStation(station)) return false;
+  const records = reservingRecords(entry, nowMs, storedLimit);
+  return records.length > 0 && records.every((record) => settlesOnReply(record, nowMs));
 }
 
 /**
@@ -305,14 +357,4 @@ export function stationUnitDue(
     limit.sentKw != null &&
     (limit.sentInW === true) !== (station.rateUnit === 'W')
   );
-}
-
-/**
- * True while the station's limit is settled only by its next replies: no
- * entry yet (unknown), or the limit sent and awaiting its answer. A refused or
- * lost limit lasts until the next cycle resends it.
- */
-export function limitSettlesOnReplies(entry: AppliedAllocation | undefined): boolean {
-  if (entry == null) return true;
-  return entry.limit.state === 'unknown' || entry.limit.state === 'awaiting';
 }

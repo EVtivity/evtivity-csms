@@ -33,6 +33,8 @@ const h = vi.hoisted(() => {
     updateQueue: [] as unknown[][],
     /** The row a locked read finds: a queued one, else the row last loaded or written. */
     lockedQueue: [] as unknown[][],
+    /** Whether the driver is active when a transaction reads him under his lock. */
+    lockedDriverActive: true,
     stored,
     settings: { enabled: true, maxHours: 24, activeSessionCheckHours: 0 },
     underMaintenance: false,
@@ -97,6 +99,7 @@ vi.mock('@evtivity/database', () => {
         limit: () => chain,
         for: () => {
           h.events.push({ ...ev, kind: 'lockRow' });
+          if (ev.table === 'drivers') return Promise.resolve([{ isActive: h.lockedDriverActive }]);
           return Promise.resolve(h.lockedQueue.shift() ?? [h.stored]);
         },
         then: (resolve: (v: unknown) => unknown) => {
@@ -203,10 +206,24 @@ vi.mock('@evtivity/database', () => {
 
 vi.mock('@evtivity/lib', () => ({
   AppError: h.MockAppError,
+  StationRefusedError: class extends h.MockAppError {
+    constructor(
+      message: string,
+      statusCode: number,
+      code: string,
+      readonly stationAnswer: string,
+    ) {
+      super(message, statusCode, code);
+    }
+  },
   publishOcppCommand: h.publishOcppCommand,
   OCPP_VERSION_MISMATCH: 'OCPP_VERSION_MISMATCH',
 }));
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: () => ({ publish: h.publish }) }));
+const refreshBooking = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock('../fleet-reservation-status.js', () => ({
+  refreshFleetReservationStatuses: refreshBooking,
+}));
 vi.mock('../ocpp-command.js', () => ({ sendOcppCommandAndWait: h.sendOcppCommandAndWait }));
 vi.mock('../reservation-cancel.js', () => ({ applyReservationCancellation: h.applyCancel }));
 vi.mock('../maintenance-check.js', () => ({
@@ -224,6 +241,7 @@ vi.mock('../reservation-notify.js', async () => {
 });
 
 import {
+  assertNewReservationsAllowed,
   assertReservationsAllowed,
   assertReservationWindow,
   cancelReservationWithStation,
@@ -241,6 +259,12 @@ import {
 import type { ReservationRow, ReservationStation } from '../reservation.service.js';
 
 const HOUR = 3_600_000;
+
+/** What every caller says when the station did not answer. */
+const NO_ANSWER =
+  'The station did not answer, so the reservation was not made or changed. Try again in a moment.';
+/** An edit asks without the offline queue, and handles a refusal itself. */
+const ASKS = { noQueue: true, callerSettles: true };
 
 const station: ReservationStation = {
   id: 'sta_1',
@@ -265,7 +289,7 @@ function queue(table: string, ...results: unknown[][]): void {
 function queueCreateLookups(opts: { latestToken?: string | null } = {}): void {
   queue('sites', [{ reservationsEnabled: true }]);
   queue('evses', [{ id: 'evs_1' }]);
-  queue('drivers', [{ id: 'drv_1' }]);
+  queue('drivers', [{ id: 'drv_1', isActive: true }]);
   queue('driverPaymentMethods', [{ id: 'pm_1' }]);
   // Read again under its lock, in the transaction of the insert.
   h.lockedQueue.push([{ id: 'pm_1' }]);
@@ -305,10 +329,12 @@ const cancelled = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.sendOcppCommandAndWait.mockReset();
   h.events.length = 0;
   h.selectQueues.clear();
   h.updateQueue.length = 0;
   h.lockedQueue.length = 0;
+  h.lockedDriverActive = true;
   h.stored = undefined;
   h.settings.enabled = true;
   h.settings.maxHours = 24;
@@ -332,7 +358,8 @@ describe('createReservation', () => {
     const tx = h.events.filter((e) => e.inTx);
     expect(tx.map((e) => `${e.kind}${e.table != null ? `:${e.table}` : ''}`)).toEqual([
       'lock',
-      // The payment method cannot be removed until the reservation is there.
+      // The driver cannot be turned off, nor the payment method removed until the reservation is there.
+      'lockRow:drivers',
       'lockRow:driverPaymentMethods',
       'select:reservations',
       'nextval',
@@ -400,6 +427,22 @@ describe('createReservation', () => {
     expect(created.startsAt).toEqual(startsAt);
   });
 
+  it('takes a start of a few minutes ago as now, and stores the moment of the save', async () => {
+    queueCreateLookups();
+    const before = Date.now();
+    const created = await createReservation({
+      station,
+      evseOcppId: 1,
+      driverId: 'drv_1',
+      startsAt: new Date(before - 4 * 60_000),
+      expiresAt: new Date(before + HOUR),
+      actor: operator,
+    });
+    expect(created.status).toBe('active');
+    expect(created.startsAt?.getTime()).toBeGreaterThanOrEqual(before);
+    expect(created.startsAt?.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
   it('TC-RES-01: an immediate hold on an offline station answers 400 STATION_OFFLINE', async () => {
     await expect(
       createReservation({
@@ -409,6 +452,23 @@ describe('createReservation', () => {
         actor: operator,
       }),
     ).rejects.toMatchObject({ statusCode: 400, code: 'STATION_OFFLINE' });
+  });
+
+  it('refuses every create while reservations are off system-wide', async () => {
+    h.settings.enabled = false;
+    for (const actor of [operator, { kind: 'driver', driverId: 'drv_1' } as const]) {
+      queueCreateLookups();
+      await expect(
+        createReservation({
+          station,
+          evseOcppId: 1,
+          driverId: 'drv_1',
+          expiresAt: new Date(Date.now() + HOUR),
+          actor,
+        }),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RESERVATION_DISABLED' });
+    }
+    expect(h.events.some((e) => e.inTx)).toBe(false);
   });
 
   it('TC-RES-01: the window rules run before any write', async () => {
@@ -437,7 +497,7 @@ describe('createReservation', () => {
 
   it('TC-RES-01: a driver without a default payment method answers 400 PAYMENT_METHOD_REQUIRED', async () => {
     queue('sites', [{ reservationsEnabled: true }]);
-    queue('drivers', [{ id: 'drv_1' }]);
+    queue('drivers', [{ id: 'drv_1', isActive: true }]);
     queue('driverPaymentMethods', []);
     await expect(
       createReservation({
@@ -550,7 +610,7 @@ describe('createReservation', () => {
 
   it('TC-RES-01: a fleet slot requires fleet membership', async () => {
     queue('sites', [{ reservationsEnabled: true }]);
-    queue('drivers', [{ id: 'drv_1' }]);
+    queue('drivers', [{ id: 'drv_1', isActive: true }]);
     queue('fleetDrivers', []);
     await expect(
       createReservation({
@@ -560,7 +620,7 @@ describe('createReservation', () => {
         actor: operator,
         fleet: { fleetId: 'flt_1', fleetReservationId: 'frs_1' },
       }),
-    ).rejects.toMatchObject({ statusCode: 400, code: 'VALIDATION_ERROR' });
+    ).rejects.toMatchObject({ statusCode: 400, code: 'DRIVER_NOT_FLEET_MEMBER' });
   });
 
   it('TC-RES-02: binds the driver latest active token when no token is given', async () => {
@@ -580,7 +640,7 @@ describe('createReservation', () => {
 
   it('TC-RES-02: tokenId null binds no token; a driver without tokens binds none', async () => {
     queue('sites', [{ reservationsEnabled: true }]);
-    queue('drivers', [{ id: 'drv_1' }]);
+    queue('drivers', [{ id: 'drv_1', isActive: true }]);
     queue('driverPaymentMethods', [{ id: 'pm_1' }]);
     h.lockedQueue.push([{ id: 'pm_1' }]);
     const explicitNone = await createReservation({
@@ -606,7 +666,7 @@ describe('createReservation', () => {
 
   it('TC-RES-02: an explicit token of another driver answers 400 VALIDATION_ERROR', async () => {
     queue('sites', [{ reservationsEnabled: true }]);
-    queue('drivers', [{ id: 'drv_1' }]);
+    queue('drivers', [{ id: 'drv_1', isActive: true }]);
     queue('driverPaymentMethods', [{ id: 'pm_1' }]);
     queue('driverTokens', [{ id: 'tok_x', driverId: 'drv_other' }]);
     await expect(
@@ -676,7 +736,12 @@ describe('dispatchReservation', () => {
       timedOut: true,
     });
     const outcome = await dispatchReservation(row(), opts);
-    expect(outcome).toEqual({ kind: 'no_response', error: 'No response within 35s' });
+    // The caller gets words for a person; the text of the wait stays in the audit note.
+    expect(outcome).toEqual({
+      kind: 'no_response',
+      error:
+        'The station did not answer, so the reservation was not made or changed. Try again in a moment.',
+    });
     expect(h.applyCancel).toHaveBeenCalledWith(
       expect.objectContaining({
         reservationDbId: 'rsv_1',
@@ -722,11 +787,15 @@ describe('dispatchReservation', () => {
     const error = 'Timeout waiting for response to ReserveNow (m1)';
     h.sendOcppCommandAndWait.mockResolvedValueOnce({ commandId: 'c1', error, timedOut: true });
     const outcome = await dispatchReservation(row(), opts);
-    expect(outcome).toEqual({ kind: 'no_response', error });
+    expect(outcome).toEqual({ kind: 'no_response', error: NO_ANSWER });
   });
 
-  it('TC-RES-04: a send error without timedOut is a failure', async () => {
-    h.sendOcppCommandAndWait.mockResolvedValueOnce({ commandId: 'c1', error: 'CALLERROR x' });
+  it('TC-RES-04: an error the station answered is a failure and frees nothing there', async () => {
+    h.sendOcppCommandAndWait.mockResolvedValueOnce({
+      commandId: 'c1',
+      error: 'CALLERROR x',
+      callError: true,
+    });
     const outcome = await dispatchReservation(row(), opts);
     expect(outcome).toMatchObject({ kind: 'failed', error: 'CALLERROR x' });
   });
@@ -823,10 +892,10 @@ describe('dispatchReservation', () => {
   it('TC-RES-05: a send error that is not a timeout cancels as station_no_response and still sends CancelReservation', async () => {
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
       commandId: 'c1',
-      error: 'CALLERROR: InternalError',
+      error: 'Internal error sending command',
     });
     const outcome = await dispatchReservation(row(), opts);
-    expect(outcome).toEqual({ kind: 'failed', error: 'CALLERROR: InternalError' });
+    expect(outcome).toEqual({ kind: 'no_response', error: NO_ANSWER });
     expect(h.applyCancel).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'station_no_response' }),
     );
@@ -921,6 +990,15 @@ describe('cancelReservationWithStation', () => {
       h.sendOcppCommandAndWait.mock.invocationCallOrder[0] as number,
     );
     expect(h.writeAudit).not.toHaveBeenCalled();
+  });
+
+  it('sends CancelReservation to the station the reservation is at by now', async () => {
+    h.applyCancel.mockResolvedValueOnce({ ...cancelled, stationOcppId: 'CS-2' });
+    await cancelReservationWithStation({ ...base, waitForStation: false });
+    expect(h.publishOcppCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ stationId: 'CS-2' }),
+    );
   });
 
   it('TC-RES-09: a scheduled hold never reached the station and sends nothing', async () => {
@@ -1068,6 +1146,17 @@ describe('updateReservation: moving the start', () => {
     expect(h.notify).not.toHaveBeenCalled();
   });
 
+  it('moves the start while new reservations are off system-wide', async () => {
+    h.settings.enabled = false;
+    const existing = scheduled({ driverId: 'drv_1' });
+    const startsAt = new Date(Date.now() + 3 * HOUR);
+    queue('reservations', loaded(existing));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.updateQueue.push([{ ...existing, startsAt }]);
+    await move(startsAt);
+    expect(h.events.find((e) => e.kind === 'update')?.set).toMatchObject({ startsAt });
+  });
+
   it('runs the checks of a create on the new window', async () => {
     const refused = async (
       startsAt: Date,
@@ -1079,7 +1168,7 @@ describe('updateReservation: moving the start', () => {
       queue('sites', [{ reservationsEnabled: true }]);
       await expect(move(startsAt, expiresAt)).rejects.toMatchObject({ code });
     };
-    await refused(new Date(Date.now() - 5 * 60_000), 'RESERVATION_STARTS_IN_PAST');
+    await refused(new Date(Date.now() - 6 * 60_000), 'RESERVATION_STARTS_IN_PAST');
     await refused(new Date(Date.now() + 7 * HOUR), 'RESERVATION_WINDOW_TOO_SHORT');
     await refused(
       new Date(Date.now() + 1 * HOUR),
@@ -1114,13 +1203,150 @@ describe('updateReservation: moving the start', () => {
     ).rejects.toMatchObject({ code: 'RESERVATION_DURING_MAINTENANCE' });
     h.maintenanceCheck.mockClear();
     queue('reservations', loaded(existing));
-    h.updateQueue.push([{ ...existing, status: 'scheduled' }]);
+    h.updateQueue.push([existing]);
+    h.sendOcppCommandAndWait.mockResolvedValueOnce({
+      commandId: 'c1',
+      response: { status: 'Accepted' },
+    });
     await updateReservation({
       reservationDbId: 'rsv_1',
       changes: { expiresAt: new Date(existing.expiresAt.getTime() - 60_000) },
       actor: operator,
     });
     expect(h.maintenanceCheck).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateReservation: a change that needs the station at once', () => {
+  const NOW = (): Date => new Date(Date.now() + 20_000);
+  const scheduled = (over: Partial<ReservationRow> = {}): ReservationRow =>
+    row({
+      status: 'scheduled',
+      stationAckAt: null,
+      startsAt: new Date(Date.now() + 5 * HOUR),
+      expiresAt: new Date(Date.now() + 6 * HOUR),
+      ...over,
+    });
+  const startNow = (startsAt = NOW()) =>
+    updateReservation({ reservationDbId: 'rsv_1', changes: { startsAt }, actor: operator });
+  const cancels = (): unknown[] =>
+    h.publishOcppCommand.mock.calls
+      .map((c) => c[1] as { action: string; payload: unknown })
+      .filter((c) => c.action === 'CancelReservation')
+      .map((c) => c.payload);
+  const accepted = { commandId: 'c1', response: { status: 'Accepted' } };
+
+  it('is asked for with the new values and stored as active after Accepted', async () => {
+    const existing = scheduled({ fleetReservationId: 'frv_1' });
+    const startsAt = NOW();
+    queue('reservations', loaded(existing));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.sendOcppCommandAndWait.mockImplementationOnce(async () => {
+      expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+      return accepted;
+    });
+    h.updateQueue.push([{ ...existing, startsAt, status: 'active' }]);
+    await startNow(startsAt);
+    expect(h.events.find((e) => e.kind === 'update')?.set).toMatchObject({
+      startsAt,
+      status: 'active',
+      stationAckAt: expect.any(Date) as Date,
+    });
+    // It is there already: no activation job.
+    expect(h.publish).not.toHaveBeenCalledWith('reservation_schedule', expect.anything());
+    expect(refreshBooking).toHaveBeenCalledWith(['frv_1'], undefined);
+    expect(h.writeAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ statusBefore: 'scheduled', statusAfter: 'active' }),
+      undefined,
+      undefined,
+    );
+    expect(h.notify).toHaveBeenCalledWith(
+      'reservation.Created',
+      expect.objectContaining({ startsAt }),
+      {},
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ['refused', { response: { status: 'Rejected' } }, 502, 'RESERVATION_REJECTED', 0],
+    ['a CALLERROR', { error: 'x', callError: true }, 502, 'RESERVATION_REJECTED', 0],
+    ['no answer', { error: 'x', timedOut: true }, 504, 'RESERVATION_TIMEOUT', 1],
+    ['a lost answer', { error: 'x', replyLost: true }, 504, 'RESERVATION_TIMEOUT', 1],
+    ['not sent', { error: 'x' }, 504, 'RESERVATION_TIMEOUT', 1],
+    ['offline since', { error: 'x', offline: true }, 400, 'STATION_OFFLINE', 0],
+  ])('leaves the reservation as it was: %s', async (_name, answer, statusCode, code, freed) => {
+    queue('reservations', loaded(scheduled()));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.sendOcppCommandAndWait.mockResolvedValueOnce({ commandId: 'c1', ...answer });
+    await expect(startNow()).rejects.toMatchObject({ statusCode, code });
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+    expect(h.applyCancel).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.writeAudit).not.toHaveBeenCalled();
+    // A late Accepted is undone at the station.
+    expect(cancels()).toHaveLength(freed);
+  });
+
+  it('is refused at once at an offline station, also for a start in a few minutes', async () => {
+    for (const ahead of [20_000, 4 * 60_000]) {
+      queue('reservations', loaded(scheduled(), { isOnline: false }));
+      await expect(startNow(new Date(Date.now() + ahead))).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'STATION_OFFLINE',
+      });
+    }
+    expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+  });
+
+  it('refuses a change of a running reservation at an offline station before it writes', async () => {
+    queue('reservations', loaded(row(), { isOnline: false }));
+    await expect(
+      updateReservation({
+        reservationDbId: 'rsv_1',
+        changes: { expiresAt: new Date(Date.now() + 2 * HOUR) },
+        actor: operator,
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'STATION_OFFLINE' });
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+  });
+
+  it('asks nobody for a window somebody else has', async () => {
+    queue('reservations', loaded(scheduled()), [{ id: 'rsv_other' }]);
+    queue('sites', [{ reservationsEnabled: true }]);
+    await expect(startNow()).rejects.toMatchObject({ code: 'RESERVATION_CONFLICT' });
+    expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+  });
+
+  it('frees the station when the reservation was cancelled while it was asked', async () => {
+    queue('reservations', loaded(scheduled()));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.sendOcppCommandAndWait.mockResolvedValueOnce(accepted);
+    // Live when the station is asked; then the write's locked read and the one of the clean-up.
+    h.lockedQueue.push([scheduled()], [], []);
+    await expect(startNow()).rejects.toMatchObject({ code: 'RESERVATION_NOT_ACTIVE' });
+    expect(cancels()).toEqual([{ reservationId: 42 }]);
+  });
+
+  it('sends the stored hold again when the worker activated it meanwhile', async () => {
+    const existing = scheduled({ startsAt: NOW() });
+    const active = { ...existing, status: 'active' } as ReservationRow;
+    queue('evses', [{ id: 'evs_2' }]);
+    // The load and the overlap check; then the second try.
+    queue('reservations', loaded(existing), [], loaded(active));
+    // Before the station is asked, the write, the re-send.
+    h.lockedQueue.push([existing], [active], [active]);
+    h.sendOcppCommandAndWait.mockResolvedValueOnce(accepted);
+    queue('evses', [{ evseId: 2 }], [{ evseId: 1 }], []);
+    await expect(
+      updateReservation({ reservationDbId: 'rsv_1', changes: { evseOcppId: 2 }, actor: operator }),
+    ).rejects.toMatchObject({ code: 'EVSE_NOT_FOUND' });
+    expect(cancels()).toEqual([]);
+    expect(h.publishOcppCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'ReserveNow' }),
+    );
   });
 });
 
@@ -1169,7 +1395,8 @@ describe('updateReservation', () => {
       }),
     ).rejects.toMatchObject({ statusCode: 409, code: 'RESERVATION_CONFLICT' });
     const tx = h.events.filter((e) => e.inTx);
-    expect(tx.map((e) => e.kind)).toEqual(['lock', 'lockRow', 'select']);
+    // The last select reads the number of the connector for the answer.
+    expect(tx.map((e) => e.kind)).toEqual(['lock', 'lockRow', 'select', 'select']);
     expect(tx[0]?.values).toEqual({ key: 'reservation:sta_1' });
     const where = flatten(tx[2]?.where);
     expect(where).toContain('["reservations.status",["active","scheduled"]]');
@@ -1214,6 +1441,8 @@ describe('updateReservation', () => {
       'CS-1',
       'ReserveNow',
       expect.objectContaining({ id: 42, expiryDateTime: newExpiry.toISOString() }),
+      undefined,
+      ASKS,
     );
     expect(h.writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1232,54 +1461,27 @@ describe('updateReservation', () => {
     );
   });
 
-  it('TC-RES-18: a station refusal restores the previous values and answers 502', async () => {
-    const existing = row();
-    const newExpiry = new Date(Date.now() + 2 * HOUR);
-    queue('reservations', loaded(existing));
-    h.updateQueue.push([{ ...existing, expiresAt: newExpiry }], [existing]);
-    h.sendOcppCommandAndWait.mockResolvedValueOnce({
-      commandId: 'c1',
-      response: { status: 'Rejected' },
+  it('asks the station before an active edit is stored, so a refusal writes nothing', async () => {
+    queue('reservations', loaded(row()));
+    h.sendOcppCommandAndWait.mockImplementationOnce(async () => {
+      expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+      return { commandId: 'c1', response: { status: 'Rejected' } };
     });
     await expect(
       updateReservation({
         reservationDbId: 'rsv_1',
-        changes: { expiresAt: newExpiry },
+        changes: { expiresAt: new Date(Date.now() + 2 * HOUR) },
         actor: operator,
       }),
-    ).rejects.toMatchObject({ statusCode: 502, code: 'RESERVATION_REJECTED' });
-    const updates = h.events.filter((e) => e.kind === 'update');
-    expect(updates).toHaveLength(2);
-    expect(updates[1]?.set).toEqual({
-      expiresAt: existing.expiresAt,
-      updatedAt: expect.any(Date) as Date,
+    ).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'RESERVATION_REJECTED',
+      stationAnswer: 'Rejected',
     });
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
     expect(h.writeAudit).not.toHaveBeenCalled();
-  });
-
-  it('a refused edit never puts back what another edit changed meanwhile', async () => {
-    const existing = row();
-    const newExpiry = new Date(Date.now() + 2 * HOUR);
-    const theirExpiry = new Date(Date.now() + 3 * HOUR);
-    queue('reservations', loaded(existing));
-    queue('evses', [{ id: 'evs_2' }]);
-    const written = { ...existing, evseId: 'evs_2', expiresAt: newExpiry };
-    h.updateQueue.push([written], [existing]);
-    // The edit's lock, then the restore's: another edit moved the end again.
-    h.lockedQueue.push([existing], [{ ...written, expiresAt: theirExpiry }]);
-    h.sendOcppCommandAndWait.mockResolvedValueOnce({
-      commandId: 'c1',
-      response: { status: 'Rejected' },
-    });
-    await expect(
-      updateReservation({
-        reservationDbId: 'rsv_1',
-        changes: { evseOcppId: 2, expiresAt: newExpiry },
-        actor: operator,
-      }),
-    ).rejects.toMatchObject({ statusCode: 502 });
-    const updates = h.events.filter((e) => e.kind === 'update');
-    expect(updates[1]?.set).toEqual({ evseId: 'evs_1', updatedAt: expect.any(Date) as Date });
+    // The station keeps the hold it had.
+    expect(h.publishOcppCommand).not.toHaveBeenCalled();
   });
 
   it('starts over from the stored row when another edit came first', async () => {
@@ -1306,27 +1508,9 @@ describe('updateReservation', () => {
     expect(h.maintenanceCheck).toHaveBeenLastCalledWith('sta_1', moved.startsAt, newExpiry);
   });
 
-  it('TC-RES-18: no station answer restores the row and answers 504 RESERVATION_TIMEOUT', async () => {
+  it('TC-RES-18: an edit without an answer writes nothing and re-sends the stored hold, audited', async () => {
     const existing = row();
     queue('reservations', loaded(existing));
-    h.updateQueue.push([{ ...existing, evseId: 'evs_2' }], [existing]);
-    queue('evses', [{ id: 'evs_2' }]);
-    h.sendOcppCommandAndWait.mockResolvedValueOnce({
-      commandId: 'c1',
-      error: 'No response within 35s',
-      timedOut: true,
-    });
-    await expect(
-      updateReservation({ reservationDbId: 'rsv_1', changes: { evseOcppId: 2 }, actor: operator }),
-    ).rejects.toMatchObject({ statusCode: 504, code: 'RESERVATION_TIMEOUT' });
-    expect(h.events.filter((e) => e.kind === 'update')).toHaveLength(2);
-  });
-
-  it('TC-RES-18: an edit without an answer re-sends the stored hold after the rollback, audited', async () => {
-    const existing = row();
-    // The load, the two conflict checks (edit, rollback), then the re-send's read.
-    queue('reservations', loaded(existing), [], [], [existing]);
-    h.updateQueue.push([{ ...existing, evseId: 'evs_2' }], [existing]);
     // resolveEvse, the edit payload, then the re-sent stored payload.
     queue('evses', [{ id: 'evs_2' }], [{ evseId: 2 }], [{ evseId: 1 }]);
     queue(
@@ -1341,7 +1525,8 @@ describe('updateReservation', () => {
     });
     await expect(
       updateReservation({ reservationDbId: 'rsv_1', changes: { evseOcppId: 2 }, actor: operator }),
-    ).rejects.toMatchObject({ statusCode: 504 });
+    ).rejects.toMatchObject({ statusCode: 504, code: 'RESERVATION_TIMEOUT' });
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
     expect(h.publishOcppCommand).toHaveBeenCalledWith(expect.anything(), {
       stationId: 'CS-1',
       action: 'ReserveNow',
@@ -1362,21 +1547,6 @@ describe('updateReservation', () => {
       undefined,
       undefined,
     );
-  });
-
-  it('TC-RES-18: an edit the station refused re-sends nothing (it keeps its hold)', async () => {
-    const existing = row();
-    queue('reservations', loaded(existing));
-    h.updateQueue.push([{ ...existing, evseId: 'evs_2' }], [existing]);
-    queue('evses', [{ id: 'evs_2' }]);
-    h.sendOcppCommandAndWait.mockResolvedValueOnce({
-      commandId: 'c1',
-      response: { status: 'Rejected' },
-    });
-    await expect(
-      updateReservation({ reservationDbId: 'rsv_1', changes: { evseOcppId: 2 }, actor: operator }),
-    ).rejects.toMatchObject({ statusCode: 502 });
-    expect(h.publishOcppCommand).not.toHaveBeenCalled();
   });
 
   it('TC-RES-18: reserveNowMatchesStoredHold compares a 2.1 or 1.6 request with the stored hold', async () => {
@@ -1446,7 +1616,7 @@ describe('updateReservation', () => {
     const existing = row();
     queue('reservations', loaded(existing));
     queue('driverTokens', [{ id: 'tok_new' }]);
-    queue('drivers', [{ id: 'drv_2' }]);
+    queue('drivers', [{ id: 'drv_2', isActive: true }]);
     queue('driverPaymentMethods', [{ id: 'pm_2' }]);
     h.updateQueue.push([{ ...existing, driverId: 'drv_2', tokenId: 'tok_new' }]);
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
@@ -1460,6 +1630,59 @@ describe('updateReservation', () => {
     });
     const update = h.events.find((e) => e.kind === 'update');
     expect(update?.set).toMatchObject({ driverId: 'drv_2', tokenId: 'tok_new' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('a driver who is turned off', () => {
+  const inactive = { statusCode: 409, code: 'DRIVER_INACTIVE' };
+  const create = () =>
+    createReservation({
+      station,
+      evseOcppId: 1,
+      driverId: 'drv_1',
+      expiresAt: new Date(Date.now() + HOUR),
+      actor: operator,
+    });
+  const written = () => h.events.filter((e) => e.kind === 'insert' || e.kind === 'update');
+
+  it('gets no reservation', async () => {
+    queue('sites', [{ reservationsEnabled: true }]);
+    queue('evses', [{ id: 'evs_1' }]);
+    queue('drivers', [{ id: 'drv_1', isActive: false }]);
+    await expect(create()).rejects.toMatchObject(inactive);
+    expect(h.events.some((e) => e.inTx)).toBe(false);
+  });
+
+  it('gets none either when he is turned off while it is made', async () => {
+    queueCreateLookups();
+    h.lockedDriverActive = false;
+    await expect(create()).rejects.toMatchObject(inactive);
+    expect(written()).toEqual([]);
+  });
+
+  it.each([
+    ['before the edit', false, true],
+    ['during the edit', true, false],
+  ])('takes over no reservation of another driver, turned off %s', async (_when, before, then) => {
+    queue('reservations', loaded(row()));
+    queue('driverTokens', [{ id: 'tok_new' }]);
+    queue('drivers', [{ id: 'drv_2', isActive: before }]);
+    queue('driverPaymentMethods', [{ id: 'pm_2' }]);
+    h.lockedDriverActive = then;
+    h.sendOcppCommandAndWait.mockResolvedValue({
+      commandId: 'c1',
+      response: { status: 'Accepted' },
+    });
+    await expect(
+      updateReservation({
+        reservationDbId: 'rsv_1',
+        changes: { driverId: 'drv_2' },
+        actor: operator,
+      }),
+    ).rejects.toMatchObject(inactive);
+    expect(written()).toEqual([]);
   });
 });
 
@@ -1482,6 +1705,7 @@ describe('reassignReservation', () => {
 
   it('TC-RES-19: an active hold gets ReserveNow on the new station, moves under its lock, then CancelReservation on the old station', async () => {
     const existing = row();
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(existing));
     queue('sites', [{ reservationsEnabled: true }]);
     queue('evses', [{ id: 'evs_9' }]);
@@ -1501,24 +1725,54 @@ describe('reassignReservation', () => {
       'CS-2',
       'ReserveNow',
       expect.objectContaining({ id: 42 }),
+      undefined,
+      ASKS,
     );
     const tx = h.events.filter((e) => e.inTx);
-    expect(tx.map((e) => e.kind)).toEqual(['lock', 'lockRow', 'select', 'update']);
+    // The move, then the old station is told under the lock of the row.
+    expect(tx.map((e) => e.kind)).toEqual([
+      'lock',
+      'lockRow',
+      'lockRow',
+      'select',
+      'update',
+      'lockRow',
+    ]);
     expect(tx[0]?.values).toEqual({ key: 'reservation:sta_2' });
-    expect(tx[3]?.set).toMatchObject({
+    expect(tx[4]?.set).toMatchObject({
       stationId: 'sta_2',
       evseId: 'evs_9',
       stationAckAt: expect.any(Date),
     });
-    expect(flatten(tx[3]?.where)).toContain('["reservations.status","active"]');
-    expect(flatten(tx[3]?.where)).toContain('["reservations.stationId","sta_1"]');
+    expect(flatten(tx[4]?.where)).toContain('["reservations.status","active"]');
+    expect(flatten(tx[4]?.where)).toContain('["reservations.stationId","sta_1"]');
     expect(cancelTargets()).toEqual(['CS-1']);
     const changed = h.publish.mock.calls.filter((c) => c[0] === 'csms_events');
     expect(changed).toHaveLength(2);
   });
 
+  it('moves an existing reservation while new ones are off system-wide', async () => {
+    h.settings.enabled = false;
+    const existing = row();
+    queue('drivers', [{ isActive: true }]);
+    queue('reservations', loaded(existing));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.sendOcppCommandAndWait.mockResolvedValueOnce({
+      commandId: 'c1',
+      response: { status: 'Accepted' },
+    });
+    h.updateQueue.push([{ ...existing, stationId: 'sta_2' }]);
+    const result = await reassignReservation({
+      reservationDbId: 'rsv_1',
+      newStation,
+      actor: operator,
+    });
+    expect(result.reservation.stationId).toBe('sta_2');
+  });
+
   it('TC-RES-19: when the guard loses (cancelled meanwhile) the new station gets CancelReservation and it answers 409', async () => {
     const existing = row();
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(existing));
     queue('sites', [{ reservationsEnabled: true }]);
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
@@ -1535,6 +1789,7 @@ describe('reassignReservation', () => {
 
   it('TC-RES-19: a conflict on the new station cancels the new hold and answers 409 RESERVATION_CONFLICT', async () => {
     const existing = row();
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(existing), [{ id: 'rsv_other' }]);
     queue('sites', [{ reservationsEnabled: true }]);
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
@@ -1549,6 +1804,7 @@ describe('reassignReservation', () => {
   });
 
   it('TC-RES-19: a refused ReserveNow answers 400 RESERVATION_REJECTED and moves nothing', async () => {
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(row()));
     queue('sites', [{ reservationsEnabled: true }]);
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
@@ -1557,12 +1813,17 @@ describe('reassignReservation', () => {
     });
     await expect(
       reassignReservation({ reservationDbId: 'rsv_1', newStation, actor: operator }),
-    ).rejects.toMatchObject({ statusCode: 400, code: 'RESERVATION_REJECTED' });
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'RESERVATION_REJECTED',
+      stationAnswer: 'Occupied',
+    });
     expect(h.events.some((e) => e.kind === 'update')).toBe(false);
     expect(cancelTargets()).toEqual([]);
   });
 
   it('TC-RES-19: an unanswered ReserveNow sends CancelReservation to the new station (a late Accepted)', async () => {
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(row()));
     queue('sites', [{ reservationsEnabled: true }]);
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
@@ -1572,11 +1833,114 @@ describe('reassignReservation', () => {
     });
     await expect(
       reassignReservation({ reservationDbId: 'rsv_1', newStation, actor: operator }),
-    ).rejects.toMatchObject({ statusCode: 400, code: 'RESERVATION_REJECTED' });
+    ).rejects.toMatchObject({
+      statusCode: 504,
+      code: 'RESERVATION_TIMEOUT',
+      message: NO_ANSWER,
+    });
     expect(cancelTargets()).toEqual(['CS-2']);
   });
 
+  // The same reservation, moved to the same station by two people at once: both ReserveNow
+  // carry one id, so a CancelReservation of the loser would remove the hold of the winner.
+  it.each([
+    ['accepted', { response: { status: 'Accepted' } }, 409, 'RESERVATION_NOT_ACTIVE'],
+    ['unanswered', { error: 'x', timedOut: true }, 504, 'RESERVATION_TIMEOUT'],
+  ])('never removes the hold of another person who moved it there: %s', async (...given) => {
+    const [, answer, statusCode, code] = given;
+    const theirs = row({ stationId: 'sta_2', evseId: null });
+    queue('drivers', [{ isActive: true }]);
+    queue('reservations', loaded(row()));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.sendOcppCommandAndWait.mockResolvedValueOnce({ commandId: 'c1', ...answer });
+    // The move finds it no longer at the old station (it does not read when unanswered).
+    if ('response' in answer) h.lockedQueue.push([]);
+    h.lockedQueue.push([theirs]);
+    await expect(
+      reassignReservation({ reservationDbId: 'rsv_1', newStation, actor: operator }),
+    ).rejects.toMatchObject({ statusCode, code });
+    expect(cancelTargets()).toEqual([]);
+    expect(h.publishOcppCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        stationId: 'CS-2',
+        action: 'ReserveNow',
+        payload: expect.objectContaining({ expiryDateTime: theirs.expiresAt.toISOString() }),
+      }),
+    );
+  });
+
+  describe('a scheduled reservation that starts now', () => {
+    const due = (): ReservationRow =>
+      row({ status: 'scheduled', stationAckAt: null, startsAt: new Date(Date.now() + 20_000) });
+    const reassign = (over: Partial<ReservationStation> = {}) =>
+      reassignReservation({
+        reservationDbId: 'rsv_1',
+        newStation: { ...newStation, ...over },
+        actor: operator,
+      });
+
+    it('is active at the new station once it accepts, and nothing goes to the old one', async () => {
+      queue('drivers', [{ isActive: true }]);
+      queue('reservations', loaded(due()));
+      queue('sites', [{ reservationsEnabled: true }]);
+      h.sendOcppCommandAndWait.mockResolvedValueOnce({
+        commandId: 'c1',
+        response: { status: 'Accepted' },
+      });
+      h.updateQueue.push([{ ...due(), status: 'active', fleetReservationId: 'frv_1' }]);
+      await reassign();
+      expect(h.events.find((e) => e.kind === 'update')?.set).toMatchObject({
+        stationId: 'sta_2',
+        status: 'active',
+        stationAckAt: expect.any(Date) as Date,
+      });
+      expect(cancelTargets()).toEqual([]);
+      expect(refreshBooking).toHaveBeenCalledWith(['frv_1'], undefined);
+    });
+
+    it.each([
+      ['refused', { response: { status: 'Occupied' } }, 400, 'RESERVATION_REJECTED', []],
+      ['unanswered', { error: 'x', timedOut: true }, 504, 'RESERVATION_TIMEOUT', ['CS-2']],
+      ['offline since', { error: 'x', offline: true }, 400, 'STATION_OFFLINE', []],
+    ])('stays where it was: %s', async (_name, answer, statusCode, code, freed) => {
+      queue('drivers', [{ isActive: true }]);
+      queue('reservations', loaded(due()));
+      queue('sites', [{ reservationsEnabled: true }]);
+      h.sendOcppCommandAndWait.mockResolvedValueOnce({ commandId: 'c1', ...answer });
+      await expect(reassign()).rejects.toMatchObject({ statusCode, code });
+      expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+      expect(cancelTargets()).toEqual(freed);
+    });
+
+    it('is refused at once at an offline station', async () => {
+      queue('reservations', loaded(due()));
+      await expect(reassign({ isOnline: false })).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'STATION_OFFLINE',
+      });
+      expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+    });
+
+    it('starts over when it was activated at the old station meanwhile', async () => {
+      const active = { ...due(), status: 'active' };
+      queue('drivers', [{ isActive: true }], [{ isActive: true }]);
+      queue('reservations', loaded(due()), loaded(active as ReservationRow));
+      queue('sites', [{ reservationsEnabled: true }], [{ reservationsEnabled: true }]);
+      h.lockedQueue.push([active], [active]);
+      h.sendOcppCommandAndWait.mockResolvedValue({
+        commandId: 'c1',
+        response: { status: 'Accepted' },
+      });
+      h.updateQueue.push([{ ...active, stationId: 'sta_2' }]);
+      await reassign().finally(() => h.sendOcppCommandAndWait.mockReset());
+      // The new station is freed for the second try, then the old one.
+      expect(cancelTargets()).toEqual(['CS-2', 'CS-1']);
+    });
+  });
+
   it('TC-RES-19: refuses a move within the same station (an EVSE edit goes through PATCH)', async () => {
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(row()));
     await expect(
       reassignReservation({
@@ -1592,6 +1956,7 @@ describe('reassignReservation', () => {
 
   it('TC-RES-19: a scheduled hold moves with a guarded update and no OCPP command', async () => {
     const existing = row({ status: 'scheduled', startsAt: new Date(Date.now() + HOUR) });
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(existing));
     queue('sites', [{ reservationsEnabled: true }]);
     h.updateQueue.push([{ ...existing, stationId: 'sta_2' }]);
@@ -1608,6 +1973,7 @@ describe('reassignReservation', () => {
   });
 
   it('TC-RES-19: an active hold cannot move to an offline station', async () => {
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(row()));
     await expect(
       reassignReservation({
@@ -1620,6 +1986,7 @@ describe('reassignReservation', () => {
 
   it('starts over when an edit changed the window after the new station accepted it', async () => {
     const edited = row({ expiresAt: new Date(Date.now() + 2 * HOUR) });
+    queue('drivers', [{ isActive: true }], [{ isActive: true }]);
     queue('reservations', loaded(row()), loaded(edited));
     queue('sites', [{ reservationsEnabled: true }], [{ reservationsEnabled: true }]);
     h.lockedQueue.push([edited], [edited]);
@@ -1638,8 +2005,9 @@ describe('reassignReservation', () => {
       newStation.stationId,
       'ReserveNow',
       expect.objectContaining({ expiryDateTime: edited.expiresAt.toISOString() }),
+      undefined,
+      ASKS,
     );
-    h.sendOcppCommandAndWait.mockReset();
   });
 
   it.each([
@@ -1652,6 +2020,7 @@ describe('reassignReservation', () => {
     ['faulted, available, reserved', 'EVSE_ALREADY_RESERVED'],
   ])('TC-RES-19: a new EVSE that is %s answers 409 %s', async (statuses, code) => {
     h.settings.activeSessionCheckHours = 2;
+    queue('drivers', [{ isActive: true }]);
     queue('reservations', loaded(row()));
     queue('sites', [{ reservationsEnabled: true }]);
     queue('evses', [{ id: 'evs_9' }]);
@@ -1669,19 +2038,72 @@ describe('reassignReservation', () => {
     ).rejects.toMatchObject({ statusCode: 409, code });
     expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
   });
+
+  it('sends nothing to the new station for a driver who is turned off', async () => {
+    queue('reservations', loaded(row()));
+    queue('drivers', [{ isActive: false }]);
+    await expect(
+      reassignReservation({ reservationDbId: 'rsv_1', newStation, actor: operator }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'DRIVER_INACTIVE' });
+    expect(h.sendOcppCommandAndWait).not.toHaveBeenCalled();
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+  });
+
+  it('frees the new station again when the driver is turned off during the move', async () => {
+    queue('drivers', [{ isActive: true }]);
+    queue('reservations', loaded(row()));
+    queue('sites', [{ reservationsEnabled: true }]);
+    h.lockedDriverActive = false;
+    h.sendOcppCommandAndWait.mockResolvedValueOnce({
+      commandId: 'c1',
+      response: { status: 'Accepted' },
+    });
+    await expect(
+      reassignReservation({ reservationDbId: 'rsv_1', newStation, actor: operator }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'DRIVER_INACTIVE' });
+    expect(h.events.some((e) => e.kind === 'update')).toBe(false);
+    expect(cancelTargets()).toEqual(['CS-2']);
+  });
+
+  it('names the connector asked for that is already reserved', async () => {
+    queue('drivers', [{ isActive: true }]);
+    // Not due yet: the station is not asked, the conflict is found when the move is stored.
+    const later = row({
+      status: 'scheduled',
+      startsAt: new Date(Date.now() + HOUR),
+      expiresAt: new Date(Date.now() + 2 * HOUR),
+    });
+    queue('reservations', loaded(later), [{ id: 'rsv_other' }]);
+    queue('sites', [{ reservationsEnabled: true }]);
+    queue('evses', [{ id: 'evs_9' }]);
+    await expect(
+      reassignReservation({
+        reservationDbId: 'rsv_1',
+        newStation,
+        newEvseOcppId: 3,
+        actor: operator,
+      }),
+    ).rejects.toMatchObject({ code: 'RESERVATION_CONFLICT', connector: 3 });
+  });
 });
 
 // ---------------------------------------------------------------------------
 
-describe('assertReservationsAllowed', () => {
-  it('refuses when reservations are off system-wide, at the site or at the station', async () => {
+describe('assertNewReservationsAllowed', () => {
+  it('refuses while reservations are off system-wide', async () => {
     h.settings.enabled = false;
-    await expect(assertReservationsAllowed(station)).rejects.toMatchObject({
+    await expect(assertNewReservationsAllowed()).rejects.toMatchObject({
       statusCode: 403,
       code: 'RESERVATION_DISABLED',
       message: 'Reservations are disabled system-wide',
     });
     h.settings.enabled = true;
+    await expect(assertNewReservationsAllowed()).resolves.toBeUndefined();
+  });
+});
+
+describe('assertReservationsAllowed', () => {
+  it('refuses when reservations are off at the site or at the station', async () => {
     queue('sites', [{ reservationsEnabled: false }]);
     await expect(assertReservationsAllowed(station)).rejects.toMatchObject({
       message: 'Reservations are disabled for this site',
@@ -1701,7 +2123,7 @@ describe('assertReservationsAllowed', () => {
 
 describe('assertReservationWindow', () => {
   it('refuses an explicit start in the past only when the start is checked', async () => {
-    const startsAt = new Date(Date.now() - 2 * 60_000);
+    const startsAt = new Date(Date.now() - 6 * 60_000);
     const window = { startsAt, effectiveStart: startsAt, expiresAt: new Date(Date.now() + HOUR) };
     await expect(
       assertReservationWindow({ ...window, checkStartInPast: true }),
@@ -1717,7 +2139,7 @@ describe('reservation edges', () => {
 
   it('binds an explicit token of the driver on create', async () => {
     queue('sites', [{ reservationsEnabled: true }]);
-    queue('drivers', [{ id: 'drv_1' }]);
+    queue('drivers', [{ id: 'drv_1', isActive: true }]);
     queue('driverPaymentMethods', [{ id: 'pm_1' }]);
     h.lockedQueue.push([{ id: 'pm_1' }]);
     queue('driverTokens', [{ id: 'tok_own', driverId: 'drv_1' }]);
@@ -1778,26 +2200,27 @@ describe('reservation edges', () => {
   });
 
   it('answers false and logs when the stored hold cannot be re-sent', async () => {
-    queue('reservations', [row()]);
+    h.lockedQueue.push([row()]);
     h.publishOcppCommand.mockRejectedValueOnce(new Error('redis down'));
     const log = logger();
     const sent = await resendStoredHold('rsv_1', {
+      stationDbId: 'sta_1',
       stationOcppId: 'CS-1',
       cause: 'test',
       logger: log,
     });
     expect(sent).toBe(false);
-    expect(log.warn).toHaveBeenCalledWith(
+    expect(log.error).toHaveBeenCalledWith(
       expect.objectContaining({ reservationId: 'rsv_1' }),
-      'Re-sending the stored reservation to the station failed',
+      'Telling the station which reservation is stored failed',
     );
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
 
-  it('answers false without a send for a hold that is no longer active', async () => {
-    expect(await resendStoredHold('rsv_gone', { stationOcppId: 'CS-1', cause: 'test' })).toBe(
-      false,
-    );
+  it('answers false without a send for a hold that is over or at another station', async () => {
+    const here = { stationDbId: 'sta_1', stationOcppId: 'CS-1', cause: 'test' };
+    h.lockedQueue.push([], [row({ status: 'cancelled' })], [row({ stationId: 'sta_2' })]);
+    for (let i = 0; i < 3; i++) expect(await resendStoredHold('rsv_1', here)).toBe(false);
     expect(h.publishOcppCommand).not.toHaveBeenCalled();
   });
 
@@ -1815,28 +2238,45 @@ describe('reservation edges', () => {
     expect(update?.set).toMatchObject({ tokenId: 'tok_2' });
   });
 
-  it('logs a failed restore after a refused edit and still answers 502', async () => {
-    const existing = row();
-    const newExpiry = new Date(Date.now() + 2 * HOUR);
-    // The load, the edit's conflict check (none), the restore's (a conflict).
-    queue('reservations', loaded(existing), [], [{ id: 'rsv_other' }]);
-    h.updateQueue.push([{ ...existing, expiresAt: newExpiry }]);
+  it('logs why the station did not confirm an edit, with the reservation', async () => {
+    queue('reservations', loaded(row()));
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
       commandId: 'c1',
-      response: { status: 'Rejected' },
+      error: 'No response within 35s',
+      timedOut: true,
     });
     const log = logger();
     await expect(
       updateReservation({
         reservationDbId: 'rsv_1',
-        changes: { expiresAt: newExpiry },
+        changes: { expiresAt: new Date(Date.now() + 2 * HOUR) },
         actor: operator,
         logger: log,
       }),
-    ).rejects.toMatchObject({ statusCode: 502, code: 'RESERVATION_REJECTED' });
-    expect(log.error).toHaveBeenCalledWith(
-      expect.objectContaining({ reservationId: 'rsv_1' }),
-      'Restoring a reservation after a refused edit failed',
+    ).rejects.toMatchObject({ statusCode: 504, message: NO_ANSWER });
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ reservationId: 'rsv_1', error: 'No response within 35s' }),
+      expect.any(String),
     );
+  });
+
+  it('takes one moment for a start of now: it is not a future start a moment later', async () => {
+    queueCreateLookups();
+    const real = Date.now;
+    // A second read of the clock would be later than the first.
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + 1_000);
+    try {
+      const created = await createReservation({
+        station,
+        evseOcppId: 1,
+        driverId: 'drv_1',
+        startsAt: new Date(real() - 2 * 60_000),
+        expiresAt: new Date(real() + HOUR),
+        actor: operator,
+      });
+      expect(created.status).toBe('active');
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

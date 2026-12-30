@@ -13,9 +13,18 @@ import { useToast } from '@/components/ui/toast';
 import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { paymentDayError, usePaymentDay, usePaymentSubmission } from '@/lib/payment-day';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
-import { invalidateLedgerViews, REFERENCE_MAX } from '@/components/payments/received-payment-types';
+import { NothingLeftDialog } from '@/components/payments/NothingLeftDialog';
+import {
+  invalidateLedgerViews,
+  isLedgerConflict,
+  REFERENCE_MAX,
+} from '@/components/payments/received-payment-types';
+import {
+  ledgerErrorMessage,
+  useLedgerTries,
+  type LedgerTry,
+} from '@/components/payments/use-ledger-try';
 import { FormField } from '@/components/ui/form-field';
 
 interface RecordRefundDialogProps {
@@ -65,27 +74,34 @@ export function RecordRefundDialog({
   if (reference.trim().length > REFERENCE_MAX) {
     errors['reference'] = t('validation.maxLength', { max: REFERENCE_MAX });
   }
-  const shown = hasSubmitted ? errors : {};
+  const tries = useLedgerTries<object>([amount, refundedAt, reference]);
+  const shown = hasSubmitted && !tries.repeats ? errors : {};
 
   const mutation = useMutation({
-    mutationFn: () => {
-      const trimmed = reference.trim();
-      return api.post(`/v1/received-payments/${encodeURIComponent(paymentId)}/refund`, {
-        requestId: submission.requestId,
-        amountCents: cents,
-        refundedAt: submission.instantOf(refundedAt, timezone, receivedAt),
-        ...(trimmed !== '' ? { reference: trimmed } : {}),
-      });
-    },
+    mutationFn: (sent: LedgerTry<object>) =>
+      api.post(`/v1/received-payments/${encodeURIComponent(paymentId)}/refund`, sent.body),
     onSuccess: () => {
       toast({ variant: 'success', title: t('finance.payments.refundSuccess') });
       invalidateLedgerViews(queryClient);
       onOpenChange(false);
     },
-    onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+    onError: (err: unknown, sent) => {
+      tries.failed(err, sent);
+      // Somebody else was first: show what the payment has left now.
+      if (isLedgerConflict(err)) invalidateLedgerViews(queryClient);
+      toast({ variant: 'destructive', title: ledgerErrorMessage(err, t) });
     },
   });
+
+  if (remainderCents <= 0 && !mutation.isPending && !mutation.isSuccess) {
+    return (
+      <NothingLeftDialog
+        title={t('finance.payments.refundTitle')}
+        maybeSaved={tries.maybeSaved}
+        onOpenChange={onOpenChange}
+      />
+    );
+  }
 
   return (
     <ConfirmDialog
@@ -100,9 +116,17 @@ export function RecordRefundDialog({
       isPending={mutation.isPending}
       onConfirm={() => {
         setHasSubmitted(true);
-        if (Object.keys(errors).length === 0 && !mutation.isPending) {
+        if ((tries.repeats || Object.keys(errors).length === 0) && !mutation.isPending) {
+          const trimmed = reference.trim();
           setRefundedAt(refundedAt);
-          mutation.mutate();
+          mutation.mutate(
+            tries.next(() => ({
+              requestId: submission.requestId,
+              amountCents: cents,
+              refundedAt: submission.instantOf(refundedAt, timezone, receivedAt),
+              ...(trimmed !== '' ? { reference: trimmed } : {}),
+            })),
+          );
         }
         return false;
       }}

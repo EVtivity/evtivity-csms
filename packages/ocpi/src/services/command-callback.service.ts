@@ -12,6 +12,7 @@ import {
   safeFetch,
   tryParseJson,
 } from '@evtivity/lib';
+import { webAddressHost, webCallErrorOf } from '@evtivity/lib/recipient-address';
 import type { SafeFetchResponse } from '@evtivity/lib';
 import { eq } from 'drizzle-orm';
 import type { PubSubClient, Subscription } from '@evtivity/lib';
@@ -305,14 +306,17 @@ export class OcpiCommandCallbackService {
 
       if (!response.ok) {
         logger.warn(
-          { responseUrl, status: response.status },
+          { host: webAddressHost(responseUrl), status: response.status },
           'Partner rejected command result callback',
         );
       }
       // The reply body is never read: release the socket now.
       await response.body?.cancel();
     } catch (err) {
-      logger.error({ responseUrl, err }, 'Failed to POST command result to partner');
+      logger.error(
+        { host: webAddressHost(responseUrl), ...webCallErrorOf(err) },
+        'Failed to POST command result to partner',
+      );
     }
   }
 

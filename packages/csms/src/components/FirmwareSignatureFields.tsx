@@ -4,7 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { validateFirmwareSignature } from '@evtivity/lib/firmware-signature';
-import type { FirmwareSignatureError } from '@evtivity/lib/firmware-signature';
+import { FIRMWARE_SIGNATURE_TEXT_KEYS } from '@/lib/firmware-signature-text';
 import { Textarea } from '@/components/ui/textarea';
 import { FormField } from '@/components/ui/form-field';
 
@@ -19,14 +19,6 @@ export interface FirmwareSignatureErrors {
   signature?: string;
 }
 
-const ERROR_KEYS = {
-  incomplete: 'firmwareCampaigns.signingIncomplete',
-  invalidCertificate: 'firmwareCampaigns.invalidSigningCertificate',
-  certificateTooLong: 'firmwareCampaigns.signingCertificateTooLong',
-  invalidSignature: 'firmwareCampaigns.invalidSignature',
-  signatureTooLong: 'firmwareCampaigns.signatureTooLong',
-} as const satisfies Record<FirmwareSignatureError, string>;
-
 /** Field errors for the signing fields; empty when both are empty or both are valid. */
 export function getFirmwareSignatureErrors(
   value: FirmwareSignatureValue,
@@ -36,7 +28,7 @@ export function getFirmwareSignatureErrors(
   const signature = value.signature.trim();
   const error = validateFirmwareSignature(certificate, signature);
   if (error == null) return {};
-  const message = t(ERROR_KEYS[error]);
+  const message = t(FIRMWARE_SIGNATURE_TEXT_KEYS[error]);
   if (error === 'incomplete') {
     return certificate === '' ? { signingCertificate: message } : { signature: message };
   }

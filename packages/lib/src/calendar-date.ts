@@ -18,6 +18,17 @@ export const MONTH_DAY_PATTERN =
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 
+/** English counts the hours of a day as 1 to 12 with AM and PM, the other UI languages as 0 to 23. */
+export function hourCycleOf(locale: string): 'h12' | 'h23' {
+  return /^en(-|$)/i.test(locale) ? 'h12' : 'h23';
+}
+
+/** An hour of the day (0 to 23) on a chart in the UI language: "1 PM" (en), "13:00" (the others). */
+export function hourOfDayLabel(hour: number, locale: string): string {
+  if (hourCycleOf(locale) === 'h23') return `${pad(hour)}:00`;
+  return `${String(hour % 12 === 0 ? 12 : hour % 12)} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
 /** `YYYY-MM-DD` of a year, a month (1 to 12) and a day. */
 export function isoDay(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${pad(month)}-${pad(day)}`;

@@ -44,7 +44,10 @@ function stationSql(station: Record<string, unknown>) {
   const proxy = new Proxy(vi.fn(), {
     apply(_t, _this, args: unknown[]) {
       const [strings] = args as [TemplateStringsArray];
-      return Promise.resolve(strings.join('?').includes('FROM charging_stations') ? [station] : []);
+      const text = strings.join('?');
+      // The promotion of a pending profile finds its row, as in the database.
+      const found = text.includes('FROM charging_stations') || /SET security_profile =/.test(text);
+      return Promise.resolve(found ? [station] : []);
     },
     get(target, prop) {
       if (prop === 'then') return undefined;

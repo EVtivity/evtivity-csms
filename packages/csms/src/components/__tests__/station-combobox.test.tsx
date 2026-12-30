@@ -83,6 +83,21 @@ describe('StationCombobox', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('names the site of each station, but not within one site', async () => {
+    get.mockResolvedValue({
+      data: [{ id: 'sta_1', stationId: 'CS-001', isOnline: true, siteName: 'Harbor' }],
+      total: 1,
+    });
+    for (const siteId of [undefined, 'sit_1']) {
+      render(<StationCombobox id="pick" siteId={siteId} value={null} onSelect={() => undefined} />);
+      fireEvent.focus(screen.getByRole('combobox'));
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'CS' } });
+      await screen.findByText('CS-001');
+      expect(screen.queryByText('Harbor') != null).toBe(siteId == null);
+      cleanup();
+    }
+  });
+
   it('searches, then picks a result with the keyboard and skips excluded stations', async () => {
     get.mockResolvedValue({
       data: [

@@ -31,6 +31,7 @@ import {
   cameraEaseAt,
   easeOutCubic,
   focusDistance,
+  wholeDistance,
   type CameraEase,
 } from './site-layout-camera-nav';
 import type { OrbitState } from './site-layout-keyboard-nav';
@@ -451,17 +452,28 @@ export function installCamera(scn: CameraCtx): void {
 
   /**
    * Makes `point` the orbit center, keeping the camera's angles; `heightM`
-   * (the object there) also eases the camera in to frame it (`focusDistance`).
+   * (the object there) also eases the camera in to frame it (`focusDistance`),
+   * and `whole` (points of the object) backs it off until each of them shows.
    */
-  function focusAt(point: THREE.Vector3, heightM: number | null): void {
+  function focusAt(
+    point: THREE.Vector3,
+    heightM: number | null,
+    whole: readonly THREE.Vector3[] = [],
+  ): void {
     const now = orbitNow();
     const c = clampTarget(point.x, point.z, scn.pan);
-    moveTo({
-      ...now,
-      target: { x: c.x, y: Math.min(MAX_TARGET_Y, Math.max(0, point.y)), z: c.z },
-      distance:
-        heightM == null ? now.distance : focusDistance(heightM, now.distance, scn.camera.fov),
-    });
+    const target = { x: c.x, y: Math.min(MAX_TARGET_Y, Math.max(0, point.y)), z: c.z };
+    const near =
+      heightM == null ? now.distance : focusDistance(heightM, now.distance, scn.camera.fov);
+    const least = wholeDistance(
+      whole.map((p) => ({ x: p.x - target.x, y: p.y - target.y, z: p.z - target.z })),
+      now,
+      freeArea(),
+      scn.viewSize.height,
+      scn.camera.fov,
+      scn.planView,
+    );
+    moveTo({ ...now, target, distance: Math.max(near, least) });
   }
   scn.focusAt = focusAt;
 

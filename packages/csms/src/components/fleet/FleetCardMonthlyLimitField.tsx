@@ -7,7 +7,6 @@ import { FLEET_CARD_MONTHLY_LIMIT_MAX_CENTS } from '@evtivity/lib/fleet-card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { FormField } from '@/components/ui/form-field';
 import { formatCents } from '@/lib/formatting';
-import { FieldError } from '@/components/ui/field-error';
 
 /**
  * The monthly limit typed in major units: null for an empty field (no
@@ -91,21 +90,10 @@ export function FleetCardMonthlyLimitField({
           {currency !== '' ? ` (${currency})` : ''}
         </>
       }
-      as="custom"
+      error={error}
+      help={t('fleets.cards.monthlyLimit.hint')}
     >
-      <DecimalInput
-        id={id}
-        value={value}
-        onChange={onChange}
-        decimalScale={2}
-        aria-describedby={`${id}-hint`}
-        aria-invalid={error != null ? true : undefined}
-        invalid={error != null}
-      />
-      {error != null && <FieldError>{error}</FieldError>}
-      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {t('fleets.cards.monthlyLimit.hint')}
-      </p>
+      <DecimalInput id={id} value={value} onChange={onChange} decimalScale={2} />
     </FormField>
   );
 }

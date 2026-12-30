@@ -232,6 +232,39 @@ export const chargingStations = pgTable(
     // The OCPP-J endpoint URL (scheme and host, no station id) of the station's
     // last connection, written at connect. An OCPP 2.0.1 profile upgrade sends it back.
     ocppEndpointUrl: varchar('ocpp_endpoint_url', { length: 512 }),
+    // The station's last connection: when, on which security profile, with which client certificate
+    // row, and whether its TLS ended in the OCPP server itself (written with is_online at connect).
+    connectedAt: timestamp('connected_at', { withTimezone: true }),
+    connectedSecurityProfile: integer('connected_security_profile'),
+    connectedCertificateId: integer('connected_certificate_id'),
+    connectedTls: boolean('connected_tls'),
+    // Since when it is offline, while is_online is false; null when that was not recorded.
+    disconnectedAt: timestamp('disconnected_at', { withTimezone: true }),
+    // Its Via header named an EVtivity Local Controller: in Universal mode nothing else tells that a
+    // station is behind one.
+    connectedThroughController: boolean('connected_through_controller').notNull().default(false),
+    // SHA-256 of the root of the server certificate that connection checked; null without TLS to the
+    // OCPP server itself.
+    connectedServerRoot: varchar('connected_server_root', { length: 95 }),
+    // The facts of `rootState` (services root-state.ts), written by the OCPP server only: its last
+    // start, the last change of its CSMS roots, the last list of them, the last question for one,
+    // and whether it lists them at all.
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    // When the CSMS last asked it for a BootNotification: one that follows is no start.
+    bootTriggeredAt: timestamp('boot_triggered_at', { withTimezone: true }),
+    rootsChangedAt: timestamp('roots_changed_at', { withTimezone: true }),
+    rootsListedAt: timestamp('roots_listed_at', { withTimezone: true }),
+    rootsAskedAt: timestamp('roots_asked_at', { withTimezone: true }),
+    listsRoots: boolean('lists_roots'),
+    // Whether the station can take a client certificate, asked once; a firmware change resets it.
+    certificateSupport: varchar('certificate_support', { length: 16 })
+      .$type<'unknown' | 'supported' | 'not_supported'>()
+      .notNull()
+      .default('unknown'),
+    certificateSupportReason: varchar('certificate_support_reason', { length: 64 }),
+    certificateSupportCheckedAt: timestamp('certificate_support_checked_at', {
+      withTimezone: true,
+    }),
     basicAuthPasswordHash: varchar('basic_auth_password_hash', { length: 512 }),
     // AI insight suppression set by an operator (station-ai-insights.service.ts
     // is the only writer): no new insight or worker action for the station
@@ -324,6 +357,10 @@ export const chargingStations = pgTable(
       'charging_stations_load_limit_rate_units_check',
       sql`${table.loadLimitRateUnits} IS NULL OR ${table.loadLimitRateUnits} IN ('A', 'W', 'A,W')`,
     ),
+    check(
+      'ck_charging_stations_certificate_support',
+      sql`${table.certificateSupport} IN ('unknown', 'supported', 'not_supported')`,
+    ),
     // A pending security profile is always an upgrade.
     check(
       'ck_pending_security_profile_upgrade',
@@ -331,6 +368,39 @@ export const chargingStations = pgTable(
     ),
   ],
 );
+
+/**
+ * What only a change of the password or the security profile needs
+ * (`@evtivity/services/station-security-state`, the only writer beside the sign-in). Apart from
+ * `charging_stations`, so no read of a station carries a password hash more. No row: nothing open.
+ */
+export const stationSecurityChanges = pgTable('station_security_changes', {
+  stationId: text('station_id')
+    .primaryKey()
+    .references(() => chargingStations.id, { onDelete: 'cascade' }),
+  // Hashes of passwords that were sent and that the station may hold. The sign-in accepts them
+  // beside basic_auth_password_hash. The sign-in and station-security-state are their writers.
+  offeredPasswordHashes: text('offered_password_hashes')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  // Since when more than the password in use is accepted.
+  offeredSince: timestamp('offered_since', { withTimezone: true }),
+  // When the last one was offered: a restart before that says nothing about it.
+  lastOfferedAt: timestamp('last_offered_at', { withTimezone: true }),
+  // The first sign-in with the password in use after the last one was offered.
+  oldPasswordUsedAt: timestamp('old_password_used_at', { withTimezone: true }),
+  // The first restart with it after that: a day later the offered ones go (dropStalePasswords).
+  oldPasswordRestartAt: timestamp('old_password_restart_at', { withTimezone: true }),
+  // The station has the offered password and uses it after its next restart (RebootRequired).
+  passwordAfterRestart: boolean('password_after_restart').notNull().default(false),
+  // The station was told of security profile 3 and No Auth took it back without a question.
+  mayUseCertificate: boolean('may_use_certificate').notNull().default(false),
+  // The change that runs now; it ends by itself at claimed_until.
+  claimToken: text('claim_token'),
+  claimedUntil: timestamp('claimed_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 // A physical charger box under one OCPP station: the master's own box or an
 // extender. A CSMS grouping only; OCPP, sessions and commands stay at the

@@ -6,8 +6,8 @@ import { defineListSort } from '../list-sort.js';
 
 /**
  * The sortable columns of `GET /v1/audit` (`api/routes.md`, "List sorting"). The list is a
- * UNION ALL of the audit tables, whose ORDER BY may name only output columns, so every key
- * is an output column of the union. Audit row ids are serials per table, so the
+ * UNION ALL of the audit tables read as one subquery, so every key is an output column of
+ * the union. Audit row ids are serials per table, so the
  * tie-breaker is the entity type and the id together.
  */
 export const auditListSort = defineListSort(
@@ -20,6 +20,7 @@ export const auditListSort = defineListSort(
   {
     tieBreaker: [sql.raw('entity_type'), sql.raw('id')],
     defaultOrder: [sql.raw('created_at DESC'), sql.raw('entity_type ASC'), sql.raw('id DESC')],
+    worded: ['entityType', 'action', 'actorType'],
   },
 );
 
@@ -42,6 +43,7 @@ export const entityAuditListSort = defineListSort(
   {
     tieBreaker: sql.raw('id'),
     defaultOrder: [sql.raw('created_at DESC'), sql.raw('id DESC')],
+    worded: ['action', 'actorType'],
   },
 );
 
@@ -51,6 +53,14 @@ interface EntityAuditSortRow {
   action: string;
   actor: string;
   createdAt: string;
+}
+
+/** The order of a value among the texts the page sent; a value left out comes last in both directions. */
+function compareWorded(a: string, b: string, valueOrder: string, sign: number): number {
+  const values = valueOrder.split(',');
+  const [rankA, rankB] = [values.indexOf(a), values.indexOf(b)];
+  if (rankA === -1 || rankB === -1) return Number(rankA === -1) - Number(rankB === -1);
+  return sign * (rankA - rankB);
 }
 
 function compareText(a: string, b: string): number {
@@ -67,7 +77,11 @@ function compareText(a: string, b: string): number {
 export function compareEntityAuditRows(
   a: EntityAuditSortRow,
   b: EntityAuditSortRow,
-  params: { sort?: EntityAuditSortKey | undefined; order?: 'asc' | 'desc' | undefined },
+  params: {
+    sort?: EntityAuditSortKey | undefined;
+    order?: 'asc' | 'desc' | undefined;
+    valueOrder?: string | undefined;
+  },
 ): number {
   if (params.sort == null) {
     return (
@@ -78,8 +92,14 @@ export function compareEntityAuditRows(
   }
   const sign = params.order === 'desc' ? -1 : 1;
   let primary: number;
-  if (params.sort === 'action') primary = compareText(a.action, b.action);
-  else if (params.sort === 'actorType') primary = compareText(a.actor, b.actor);
-  else primary = compareText(a.createdAt, b.createdAt);
-  return sign * primary || sign * (a.id - b.id) || compareText(a.entityType, b.entityType);
+  if (params.sort === 'createdAt') {
+    primary = sign * compareText(a.createdAt, b.createdAt);
+  } else {
+    const [textA, textB] = params.sort === 'action' ? [a.action, b.action] : [a.actor, b.actor];
+    primary =
+      params.valueOrder != null
+        ? compareWorded(textA, textB, params.valueOrder, sign)
+        : sign * compareText(textA, textB);
+  }
+  return primary || sign * (a.id - b.id) || compareText(a.entityType, b.entityType);
 }

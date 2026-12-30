@@ -281,11 +281,11 @@ describe('SSO callback error and provisioning paths', () => {
     expect(mockBindingMatches).not.toHaveBeenCalled();
   });
 
-  it('redirects with sso_config_error when SSO is not configured', async () => {
+  it('redirects with sso_disabled when SSO is not configured', async () => {
     mockGetSsoConfig.mockResolvedValue(null);
     const res = await callback('SAMLResponse=abc');
     expect(res.statusCode).toBe(302);
-    expect(res.headers['location']).toBe('/login?error=sso_config_error');
+    expect(res.headers['location']).toBe('/login?error=sso_disabled');
     expect(mockValidatePostResponseAsync).not.toHaveBeenCalled();
   });
 

@@ -6,18 +6,25 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  valueAxis,
+  barRowsResponsive,
+  stackedTotals,
+  barRowsHeight,
+} from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import type { WorkerDashboardData } from './worker-dashboard-data';
 
-const ROW_HEIGHT_PX = 32;
-const AXIS_HEIGHT_PX = 90;
+export const QUEUE_ROW_HEIGHT = 32;
 
 /** Grows with the number of queues so every bar keeps a readable row. */
 export function workerQueueChartHeight(queueCount: number): number {
-  return Math.max(CHART_HEIGHT, queueCount * ROW_HEIGHT_PX + AXIS_HEIGHT_PX);
+  return barRowsHeight(queueCount, QUEUE_ROW_HEIGHT);
 }
 
 /** The parts of each bar, in order, with their color. */
@@ -46,6 +53,15 @@ export function WorkerJobsByQueueChart({
   const totals = data?.totals;
   const categories = useMemo(() => queues.map((q) => escapeChartText(q.queue)), [queues]);
 
+  const series = useMemo(
+    () =>
+      STATUS_PARTS.map((p) => ({
+        name: escapeChartText(t(p.label)),
+        data: queues.map((q) => q[p.key]),
+      })),
+    [t, queues],
+  );
+
   const options = useMemo<ApexOptions>(
     () => ({
       chart: {
@@ -60,6 +76,7 @@ export function WorkerJobsByQueueChart({
       plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '60%' } },
       xaxis: {
         type: 'category',
+        ...valueAxis(stackedTotals(series)),
         categories,
         labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
       },
@@ -68,17 +85,11 @@ export function WorkerJobsByQueueChart({
       legend: { show: true, position: 'top', horizontalAlign: 'left' },
       tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
       colors: STATUS_PARTS.map((p) => p.color),
+      responsive: barRowsResponsive(categories.length, stackedTotals(series), {
+        rowHeight: QUEUE_ROW_HEIGHT,
+      }),
     }),
-    [isDark, categories, i18n.language],
-  );
-
-  const series = useMemo(
-    () =>
-      STATUS_PARTS.map((p) => ({
-        name: escapeChartText(t(p.label)),
-        data: queues.map((q) => q[p.key]),
-      })),
-    [t, queues],
+    [isDark, categories, series, i18n.language],
   );
 
   const height = workerQueueChartHeight(queues.length);

@@ -8,12 +8,14 @@ import { useTranslation } from 'react-i18next';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { EntityLink } from '@/components/entity-link';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { SettlePaymentRequest } from './SettlePaymentRequest';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { paymentFailureText } from '@/lib/payment-failure-text';
 import { formatCents } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
 
@@ -81,6 +83,12 @@ const NOT_CONFIRMED_CODES: ReadonlySet<unknown> = new Set([
   'PAYMENT_TOP_UP_NOT_CONFIRMED',
 ]);
 
+/** Somebody else was faster: the notice goes away with the new answer, so a message says it. */
+const ALREADY_DONE_CODES: ReadonlySet<unknown> = new Set([
+  'NO_PRE_AUTH',
+  'PAYMENT_RECORD_NOT_RECOVERABLE',
+]);
+
 function errorCode(err: unknown): unknown {
   if (!(err instanceof ApiError) || typeof err.body !== 'object' || err.body == null) return null;
   return (err.body as { code?: unknown }).code ?? null;
@@ -142,6 +150,10 @@ function PaymentActionButtons({
       }
     },
     onError: (err) => {
+      if (ALREADY_DONE_CODES.has(errorCode(err))) {
+        toast({ variant: 'warning', title: getErrorMessage(err, t) });
+        return;
+      }
       if (!NOT_CONFIRMED_CODES.has(errorCode(err))) return;
       toast({
         variant: 'warning',
@@ -180,7 +192,10 @@ function PaymentActionButtons({
       : asked === 'topUp'
         ? t('sessions.paymentAttention.topUpConfirm', { amount: money(amount) })
         : t('sessions.paymentAttention.captureConfirm', { amount: money(amount) });
-  const refused = act.isError && !NOT_CONFIRMED_CODES.has(errorCode(act.error));
+  const refused =
+    act.isError &&
+    !NOT_CONFIRMED_CODES.has(errorCode(act.error)) &&
+    !ALREADY_DONE_CODES.has(errorCode(act.error));
 
   return (
     <>
@@ -262,7 +277,16 @@ export interface SessionPaymentAttentionProps {
   embedded?: boolean;
   /** The query of the page that shows the payment; default the session's. */
   refreshKey?: readonly unknown[] | undefined;
+  /** The invoice the session is on, which some of the notices speak of. */
+  invoiceId?: string | null | undefined;
 }
+
+/** The notices that ask for the invoice of the session. */
+const NAMES_INVOICE: ReadonlySet<PaymentAttentionReason> = new Set([
+  'hold_on_invoice',
+  'paid_twice',
+  'paid_and_invoiced',
+]);
 
 /**
  * Why a payment needs an operator and what the operator can do: take or release the hold, or
@@ -277,6 +301,7 @@ export function SessionPaymentAttention({
   timezone,
   embedded = false,
   refreshKey,
+  invoiceId,
 }: SessionPaymentAttentionProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const attention = payment.attention ?? null;
@@ -308,7 +333,20 @@ export function SessionPaymentAttention({
       <p>{text}</p>
       {notInAccount && <p>{t('sessions.paymentAttention.notInAccount')}</p>}
       {attention?.detail != null && (
-        <p>{t('sessions.paymentAttention.providerReason', { reason: attention.detail })}</p>
+        <p>
+          {t('sessions.paymentAttention.providerReason', {
+            reason: paymentFailureText(attention.detail, t),
+          })}
+        </p>
+      )}
+      {attention != null && invoiceId != null && NAMES_INVOICE.has(reason) && (
+        <EntityLink
+          fallback={null}
+          to={`/invoices/${invoiceId}`}
+          className="text-link hover:underline"
+        >
+          {t('sessions.noPaymentReason.viewInvoice')}
+        </EntityLink>
       )}
       {waitingCents > 0 && <p>{t('sessions.paymentAttention.doNotInvoice')}</p>}
       {open != null && (

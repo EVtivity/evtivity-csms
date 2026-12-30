@@ -23,7 +23,7 @@ export function rangeDays(from: string, to: string): number {
   return (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
 }
 
-/** The calendar month of today, up to today, and the whole month before it, in the user's time zone. */
+/** The calendar month of today, up to today, and the whole month before it, in a time zone. */
 export function monthRanges(
   timezone: string,
 ): Record<'thisMonth' | 'lastMonth', { from: string; to: string }> {

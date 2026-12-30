@@ -30,11 +30,15 @@ import {
   auditActionLabel,
   auditActorLabel,
   auditEntityLabel,
+  auditSortTexts,
+  auditEntryActionLabel,
+  auditEntryEntityLabel,
 } from '@/lib/audit-labels';
-import { auditNote } from '@/lib/audit-notes';
+import { auditEntryNote } from '@/lib/audit-notes';
 import { ListFilterBar } from '@/components/FilterBar';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { SearchInput } from '@/components/search-input';
+import { urlFilterValue } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
@@ -66,14 +70,15 @@ export function Audit(): React.JSX.Element {
   const [openEntry, setOpenEntry] = useState<AuditEntry | null>(null);
   // Every filter lives in the URL, so it survives Back, a reload and a shared link.
   const [searchParams, setSearchParams] = useSearchParams();
-  const entityType = searchParams.get('entityType') ?? '';
-  const actor = searchParams.get('actor') ?? '';
-  const action = searchParams.get('action') ?? '';
+  const entityType = urlFilterValue(searchParams.get('entityType'), AUDIT_ENTITY_TYPES);
+  const actor = urlFilterValue(searchParams.get('actor'), AUDIT_ACTORS);
+  const action = urlFilterValue(searchParams.get('action'), AUDIT_ACTIONS);
   const urlEntityId = searchParams.get('entityId') ?? '';
   const listSearch = useUrlSearch();
   const range = useUrlDateRange();
   const [entityId, setEntityId] = useState(urlEntityId);
-  const urlSort = useListSort(AUDIT_SORT_KEYS);
+  const sortTexts = useMemo(() => auditSortTexts(t), [t]);
+  const urlSort = useListSort(AUDIT_SORT_KEYS, sortTexts);
   // A new sort starts again at page 1.
   const listSort: ListSort<AuditSortKey> = {
     ...urlSort,
@@ -220,6 +225,7 @@ export function Audit(): React.JSX.Element {
       </FormField>
       <DateRangeControl
         layout="fields"
+        filter
         from={range.from}
         to={range.to}
         onFromChange={(value) => {
@@ -273,7 +279,7 @@ export function Audit(): React.JSX.Element {
                   listSearch.set(value);
                   setPage(1);
                 }}
-                resultCount={total}
+                resultCount={data?.total ?? null}
                 placeholder={t('audit.searchPlaceholder')}
                 className="w-full"
               />
@@ -282,7 +288,6 @@ export function Audit(): React.JSX.Element {
             filters={filters}
             activeCount={activeFilterCount}
             onClearAll={clearAllFilters}
-            gridClassName="md:grid-cols-3 lg:grid-cols-6"
           />
         </CardContent>
       </Card>
@@ -340,13 +345,13 @@ export function Audit(): React.JSX.Element {
                       </TableCell>
                       <TableCell>
                         <Tooltip content={row.entityType}>
-                          <Badge variant="secondary">{auditEntityLabel(t, row.entityType)}</Badge>
+                          <Badge variant="secondary">{auditEntryEntityLabel(t, row)}</Badge>
                         </Tooltip>
                       </TableCell>
                       <TableCell data-testid="audit-entity-name">{row.entityName ?? '-'}</TableCell>
                       <TableCell>
                         <Tooltip content={row.action}>
-                          <Badge variant="outline">{auditActionLabel(t, row.action)}</Badge>
+                          <Badge variant="outline">{auditEntryActionLabel(t, row)}</Badge>
                         </Tooltip>
                       </TableCell>
                       <TableCell>
@@ -354,7 +359,7 @@ export function Audit(): React.JSX.Element {
                       </TableCell>
                       <TableCell className="text-sm">{actorDisplay(t, row)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {row.notes != null ? auditNote(t, row.notes) : '-'}
+                        {auditEntryNote(t, row)}
                       </TableCell>
                     </TableRow>
                   ))}

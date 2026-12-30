@@ -8,7 +8,8 @@
  * constants only, no settings, keys or site data.
  */
 
-import { listProviderEntries } from '@evtivity/ai/core';
+import { listProviderEntries, surfaceDefaultModel } from '@evtivity/ai/core';
+import type { AiModelSurface } from '@evtivity/ai/core';
 import {
   DOCS_SEARCH_RULE,
   OCPP_VERSION_RULE,
@@ -36,6 +37,8 @@ export interface AiModelOption {
 export interface AiProviderModels {
   id: string;
   defaultModel: string;
+  /** The model of each surface for an empty model setting. */
+  defaultModels: Record<AiModelSurface, string>;
   modelsDocsUrl: string;
   models: AiModelOption[];
 }
@@ -80,6 +83,12 @@ export function buildAiDefaults(language: PromptLanguage): AiDefaults {
     providers: listProviderEntries().map((p) => ({
       id: p.id,
       defaultModel: p.defaultModel,
+      defaultModels: {
+        chatbot: surfaceDefaultModel(p.id, 'chatbot'),
+        support: surfaceDefaultModel(p.id, 'support'),
+        ops: surfaceDefaultModel(p.id, 'ops'),
+        driver: surfaceDefaultModel(p.id, 'driver'),
+      },
       modelsDocsUrl: p.modelsDocsUrl,
       models: p.models.map((m) => ({
         id: m.id,

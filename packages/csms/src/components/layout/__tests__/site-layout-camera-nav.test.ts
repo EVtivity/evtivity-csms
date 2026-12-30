@@ -12,6 +12,8 @@ import {
   easeOutCubic,
   focusDistance,
   isDoubleTap,
+  WHOLE_FILL,
+  wholeDistance,
   zoomTowardPoint,
 } from '../site-layout-camera-nav';
 import { CAMERA_FOV, MIN_DISTANCE } from '../site-layout-grid';
@@ -89,6 +91,39 @@ describe('focusDistance', () => {
     expect(focusDistance(2.079, 3, CAMERA_FOV)).toBe(3);
     expect(focusDistance(0.01, 80, CAMERA_FOV)).toBe(MIN_DISTANCE);
     expect(focusDistance(Number.NaN, 80, CAMERA_FOV)).toBeGreaterThanOrEqual(MIN_DISTANCE);
+  });
+});
+
+describe('wholeDistance', () => {
+  const level = { azimuth: 0, polar: Math.PI / 2 };
+  const tan = Math.tan((CAMERA_FOV * Math.PI) / 360) * WHOLE_FILL;
+  const stage = { width: 900, height: 500 };
+  const from = (p: [number, number, number], free = stage, angle = level, flat = false) =>
+    wholeDistance([{ x: p[0], y: p[1], z: p[2] }], angle, free, 500, CAMERA_FOV, flat);
+
+  it('stands where the point reaches the edge of the free height or width', () => {
+    expect(from([0, 10, 0])).toBeCloseTo(10 / tan);
+    expect(from([0, -10, 0])).toBeCloseTo(10 / tan);
+    expect(from([18, 0, 0])).toBeCloseTo(10 / tan);
+    // A phone's narrow stage, and a stage panels cover, stand farther off.
+    expect(from([10, 0, 0], { width: 300, height: 500 })).toBeCloseTo(10 / 0.6 / tan);
+    expect(from([0, 10, 0], { width: 900, height: 250 })).toBeCloseTo(20 / tan);
+  });
+
+  it('counts what stands nearer to the camera, from the side it looks from', () => {
+    expect(from([0, 10, 4])).toBeCloseTo(4 + 10 / tan);
+    // From the side the depth is the width.
+    const side = { azimuth: Math.PI / 2, polar: Math.PI / 2 };
+    expect(from([4, 10, 0], stage, side)).toBeCloseTo(4 + 10 / tan);
+    expect(from([0, 0, 18], stage, side)).toBeCloseTo(10 / tan);
+    // From above the height only brings it nearer, and not even that in the plan view.
+    const above = { azimuth: 0, polar: 0 };
+    expect(from([0, 7, 10], stage, above)).toBeCloseTo(7 + 10 / tan);
+    expect(from([0, 7, 10], stage, above, true)).toBeCloseTo(10 / tan);
+  });
+
+  it('asks for no distance without points', () => {
+    expect(wholeDistance([], level, stage, 500, CAMERA_FOV)).toBe(0);
   });
 });
 

@@ -3,8 +3,9 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useTargetNames } from '@/hooks/use-target-names';
 import { Play } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
 import { EditButton } from '@/components/edit-button';
@@ -28,17 +29,20 @@ import {
   localControllerServePayload,
   localControllerServeValue,
 } from '@/components/firmware-campaign/LocalControllerServeFields';
+import { getCampaignTextErrors } from '@/components/firmware-campaign/campaign-text-errors';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { isStateConflict } from '@/lib/error-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 export interface CampaignDetail {
@@ -57,13 +61,6 @@ export interface CampaignDetail {
   targetFilter: Record<string, string> | null;
   createdAt: string;
   updatedAt: string;
-}
-
-interface FilterOptions {
-  sites: { id: string; name: string }[];
-  vendors: { id: string; name: string }[];
-  models: string[];
-  stations: { id: string; stationId: string }[];
 }
 
 interface Props {
@@ -143,29 +140,37 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   const [deleteOpen, setDeleteOpen] = useState(false);
   const hasAllSiteAccess = useHasAllSiteAccess();
 
-  // Lookup options for resolving filter ids -> display names in the read view.
-  const { data: filterOptions } = useQuery({
-    queryKey: ['firmware-campaign-filter-options'],
-    queryFn: () => api.get<FilterOptions>('/v1/firmware-campaigns/filter-options'),
-  });
+  const names = useTargetNames(
+    '/v1/firmware-campaigns/filter-options',
+    ['firmware-campaign-filter-options'],
+    campaign.targetFilter?.stationId,
+  );
 
   const updateMutation = useMutation({
     mutationFn: (body: UpdateCampaignBody) => api.patch(`/v1/firmware-campaigns/${id}`, body),
     onSuccess: () => {
       savedToast();
-      void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns', id] });
+      // The list and this campaign.
+      void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
       setEditing(false);
     },
   });
+
+  // Started meanwhile: the page reads the campaign again and shows it.
+  function readAgain(err: unknown): void {
+    if (!isStateConflict(err)) return;
+    void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
+  }
 
   const startMutation = useMutation({
     meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/firmware-campaigns/${id}/start`, {}),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns', id] });
+      void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
       setStartOpen(false);
       void navigate(`/firmware-campaigns/${id}/progress`);
     },
+    onError: readAgain,
   });
 
   const deleteMutation = useMutation({
@@ -175,20 +180,18 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
       void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
       void navigate('/settings?tab=firmware');
     },
+    onError: readAgain,
   });
 
   function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
-    if (!editName.trim()) errors.editName = t('validation.required');
-    if (!editFirmwareUrl.trim()) {
-      errors.editFirmwareUrl = t('validation.required');
-    } else if (!URL.canParse(editFirmwareUrl)) {
-      errors.editFirmwareUrl = t('validation.invalidUrl');
-    }
+    const errors = getCampaignTextErrors(
+      { name: editName, firmwareUrl: editFirmwareUrl, version: editVersion },
+      t,
+    );
     // A campaign without a site or station targets every site: only all-site
     // users give it that reach (the API answers others 404).
     if (!hasAllSiteAccess && editFilter.siteId == null && editFilter.stationId == null) {
-      errors.editTargetFilter = t('validation.selectRequired');
+      errors.targetFilter = t('validation.selectRequired');
     }
     return errors;
   }
@@ -202,6 +205,15 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
     ...deliveryErrors,
     ...serveErrors,
   };
+  const { errors, saveError } = useFormErrors(updateMutation, validationErrors, {
+    name: editName,
+    firmwareUrl: editFirmwareUrl,
+    version: editVersion,
+    targetFilter: editFilter,
+    ...editSigning,
+    ...editDelivery,
+    ...editServe,
+  });
 
   function startEdit(): void {
     setHasSubmitted(false);
@@ -226,18 +238,6 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
       targetFilter: Object.keys(values.editFilter).length > 0 ? values.editFilter : null,
     };
   };
-
-  function resolveSiteName(siteId: string): string {
-    return filterOptions?.sites.find((s) => s.id === siteId)?.name ?? siteId;
-  }
-
-  function resolveVendorName(vendorId: string): string {
-    return filterOptions?.vendors.find((v) => v.id === vendorId)?.name ?? vendorId;
-  }
-
-  function resolveStationName(stationId: string): string {
-    return filterOptions?.stations.find((s) => s.id === stationId)?.stationId ?? stationId;
-  }
 
   const hasFilter =
     campaign.targetFilter != null &&
@@ -301,7 +301,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
             <FormField
               id="fcd-edit-name"
               label={t('common.name')}
-              error={hasSubmitted && validationErrors.editName}
+              error={hasSubmitted && errors.name}
             >
               <Input
                 id="fcd-edit-name"
@@ -315,7 +315,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               <FormField
                 id="fcd-edit-firmware-url"
                 label={t('firmwareCampaigns.firmwareUrl')}
-                error={hasSubmitted && validationErrors.editFirmwareUrl}
+                error={hasSubmitted && errors.firmwareUrl}
                 className="md:col-span-7"
               >
                 <Input
@@ -324,13 +324,14 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                   onChange={(e) => {
                     setEditFirmwareUrl(e.target.value);
                   }}
-                  invalid={hasSubmitted && validationErrors.editFirmwareUrl != null}
+                  invalid={hasSubmitted && errors.firmwareUrl != null}
                 />
               </FormField>
               <FormField
                 id="fcd-edit-version"
                 label={t('firmwareCampaigns.version')}
                 className="md:col-span-3"
+                error={hasSubmitted && errors.version}
               >
                 <Input
                   id="fcd-edit-version"
@@ -346,7 +347,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               value={editDelivery}
               onChange={setEditDelivery}
               idPrefix="fcd-edit"
-              errors={hasSubmitted ? deliveryErrors : {}}
+              errors={hasSubmitted ? errors : {}}
             />
 
             {localControllerEnabled && (
@@ -354,7 +355,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                 value={editServe}
                 onChange={setEditServe}
                 idPrefix="fcd-edit"
-                errors={hasSubmitted ? serveErrors : {}}
+                errors={hasSubmitted ? errors : {}}
               />
             )}
 
@@ -362,10 +363,11 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               value={editSigning}
               onChange={setEditSigning}
               idPrefix="fcd-edit"
-              errors={hasSubmitted ? signingErrors : {}}
+              errors={hasSubmitted ? errors : {}}
             />
 
             <TargetFilterFields
+              siteError={hasSubmitted && errors.targetFilter}
               endpoint="/v1/firmware-campaigns/filter-options"
               queryKeyPrefix={['firmware-campaign-filter-options']}
               value={editFilter}
@@ -373,11 +375,8 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               idPrefix="fw-edit-filter"
               helpText={t('firmwareCampaigns.targetFilterHelp')}
             />
-            {hasSubmitted && validationErrors.editTargetFilter && (
-              <FieldError>{validationErrors.editTargetFilter}</FieldError>
-            )}
 
-            {updateMutation.isError && <SaveError error={updateMutation.error} />}
+            {updateMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -429,12 +428,12 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               <>
                 {campaign.targetFilter?.siteId != null && (
                   <DescriptionItem label={t('firmwareCampaigns.site')}>
-                    {resolveSiteName(campaign.targetFilter.siteId)}
+                    {names.siteName(campaign.targetFilter.siteId)}
                   </DescriptionItem>
                 )}
                 {campaign.targetFilter?.vendorId != null && (
                   <DescriptionItem label={t('firmwareCampaigns.vendor')}>
-                    {resolveVendorName(campaign.targetFilter.vendorId)}
+                    {names.vendorName(campaign.targetFilter.vendorId)}
                   </DescriptionItem>
                 )}
                 {campaign.targetFilter?.model != null && (
@@ -444,7 +443,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                 )}
                 {campaign.targetFilter?.stationId != null && (
                   <DescriptionItem label={t('configTemplates.station')}>
-                    {resolveStationName(campaign.targetFilter.stationId)}
+                    {names.stationName(campaign.targetFilter.stationId)}
                   </DescriptionItem>
                 )}
               </>

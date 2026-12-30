@@ -1,12 +1,14 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { listSearchText } from '@evtivity/lib/list-search';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
+import { FieldError } from '@/components/ui/field-error';
+import { SearchCombobox } from '@/components/ui/search-combobox';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import type { Permission } from '@evtivity/lib/permissions';
 import { useCanReadSource, useCanUseLookup } from '@/navigation/route-access';
 
@@ -90,7 +92,8 @@ interface EntityComboboxConfig<T extends { id: string }> {
  * (`SiteCombobox`, `UserCombobox`, `PartnerCombobox`) set the routes. A viewer
  * who cannot read the source list searches the picker's basic-info `lookup`
  * when it may; otherwise it gets nothing rendered and no request, so the
- * filter it feeds stays unset (all, as the server scopes it).
+ * filter it feeds stays unset (all, as the server scopes it). A pick that is gone (404) stays
+ * as an error and holds back the submit of its form; it is never cleared by itself.
  */
 export function EntityCombobox<T extends { id: string }>({
   id,
@@ -125,7 +128,10 @@ export function EntityCombobox<T extends { id: string }>({
   const listPath = useLookup ? lookup.listPath : fullListPath;
   const itemPath = useLookup ? lookup.itemPath : fullItemPath;
   const [input, setInput] = useState('');
-  const search = useDebouncedValue(input.trim(), 300);
+  // The name of the last pick, for a record that is gone before its name was read by id.
+  const [lastPick, setLastPick] = useState<{ id: string; label: string } | null>(null);
+  const goneId = useId();
+  const search = useDebouncedValue(listSearchText(input.trim()), 300);
 
   const params = new URLSearchParams({ page: '1', limit: String(ENTITY_COMBOBOX_LIMIT) });
   if (search !== '') params.set('search', search);
@@ -138,8 +144,8 @@ export function EntityCombobox<T extends { id: string }>({
     queryKey: [queryKey, 'combobox', listUrl],
     queryFn: async () =>
       listResponse === 'array'
-        ? { data: await api.get<T[]>(listUrl) }
-        : api.get<{ data: T[] }>(listUrl),
+        ? { data: await api.get<T[]>(listUrl), total: undefined }
+        : api.get<{ data: T[]; total?: number }>(listUrl),
     enabled: canRead && value === '' && disabled !== true,
   });
 
@@ -150,55 +156,109 @@ export function EntityCombobox<T extends { id: string }>({
     enabled: canRead && needsName,
   });
 
+  // The picked record was deleted, or this person may not see it any more. The pick stays, with a
+  // message: an emptied field would be saved as "none". Until the person picks again or clears it
+  // on purpose, the form around the field cannot be submitted. The choices are read again.
+  const gone =
+    value !== '' &&
+    // Also when it goes while the page is open.
+    (picked.isLoadingError || picked.isRefetchError) &&
+    picked.error instanceof ApiError &&
+    picked.error.status === 404;
+  const queryClient = useQueryClient();
+  const fieldRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!gone) return;
+    void queryClient.invalidateQueries({ queryKey: [queryKey, 'combobox'] });
+  }, [gone, queryClient, queryKey]);
+  const blocksSubmit = gone && disabled !== true;
+  useEffect(() => {
+    const field = fieldRef.current;
+    const form = field?.closest('form');
+    if (!blocksSubmit || field == null || form == null) return;
+    const refuse = (event: Event): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      field.querySelector('input')?.focus();
+    };
+    form.addEventListener('submit', refuse);
+    return () => {
+      form.removeEventListener('submit', refuse);
+    };
+  }, [blocksSubmit]);
+
   if (!canRead) return null;
 
-  if (value !== '') {
-    const label =
-      valueLabel != null && valueLabel !== ''
-        ? valueLabel
-        : picked.data != null
-          ? getLabel(picked.data)
+  const label =
+    valueLabel != null && valueLabel !== ''
+      ? valueLabel
+      : picked.data != null
+        ? getLabel(picked.data)
+        : lastPick?.id === value
+          ? lastPick.label
           : picked.isLoadingError
-            ? value
+            ? t('common.na')
             : (valueLabel ?? '');
-    return (
-      <SearchComboboxSelection
-        id={id}
-        value={label}
-        invalid={invalid}
-        disabled={disabled}
-        aria-describedby={describedBy}
-        aria-label={pickedAriaLabel === undefined ? ariaLabel : (pickedAriaLabel ?? undefined)}
-        className={className}
-        clearLabel={t('common.clear')}
-        onClear={() => {
-          onChange('', null);
-        }}
-      />
-    );
-  }
+  // The form may say it already, in the words of its refused save.
+  const showGone = gone && invalid !== true;
+  const searchAriaLabel = ariaLabel ?? (id == null ? placeholder : undefined);
+  const selectionAriaLabel =
+    pickedAriaLabel === undefined ? ariaLabel : (pickedAriaLabel ?? undefined);
 
   const excluded = new Set(excludeIds ?? []);
-  const items = (results.data?.data ?? []).filter((item) => !excluded.has(item.id));
+  const found = results.data?.data ?? [];
+  const items = found.filter((item) => !excluded.has(item.id));
+  const total = results.data?.total;
   return (
-    <SearchCombobox
-      id={id}
-      invalid={invalid}
-      disabled={disabled}
-      aria-describedby={describedBy}
-      query={input}
-      onQueryChange={setInput}
-      items={items}
-      searched={results.data != null && search === input.trim()}
-      getKey={(item) => item.id}
-      placeholder={placeholder}
-      aria-label={ariaLabel ?? (id == null ? placeholder : undefined)}
-      className={className}
-      onSelect={(item) => {
-        onChange(item.id, item);
-        setInput('');
-      }}
-      renderItem={renderItem ?? ((item) => <span className="font-medium">{getLabel(item)}</span>)}
-    />
+    <div ref={fieldRef} className={className}>
+      <SearchCombobox
+        id={id}
+        invalid={invalid === true || gone}
+        disabled={disabled}
+        aria-describedby={
+          [describedBy, showGone ? goneId : undefined].filter(Boolean).join(' ') || undefined
+        }
+        query={input}
+        onQueryChange={setInput}
+        items={items}
+        total={total == null ? undefined : total - (found.length - items.length)}
+        searched={results.data != null && search === input.trim()}
+        loadError={
+          value === '' && results.isLoadingError
+            ? {
+                message: t('common.searchFailed'),
+                onRetry: () => {
+                  void results.refetch();
+                },
+              }
+            : null
+        }
+        getKey={(item) => item.id}
+        placeholder={placeholder}
+        aria-label={value === '' ? searchAriaLabel : selectionAriaLabel}
+        selection={
+          value === ''
+            ? null
+            : {
+                value: label,
+                clearLabel: t('common.clear'),
+                onClear: () => {
+                  onChange('', null);
+                },
+              }
+        }
+        onSelect={(item) => {
+          setLastPick({ id: item.id, label: getLabel(item) });
+          onChange(item.id, item);
+          setInput('');
+        }}
+        renderItem={renderItem ?? ((item) => <span className="font-medium">{getLabel(item)}</span>)}
+      />
+      {showGone && (
+        <FieldError id={goneId} className="mt-2">
+          {t('common.choiceGone')}
+        </FieldError>
+      )}
+    </div>
   );
 }

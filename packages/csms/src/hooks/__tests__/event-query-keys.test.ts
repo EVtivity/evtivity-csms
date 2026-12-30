@@ -95,6 +95,13 @@ describe('getQueryKeysForEvent', () => {
     });
   });
 
+  it('a recorded notification refreshes the log tab of its channel', () => {
+    for (const channel of ['email', 'sms', 'push', 'webhook'])
+      expect(getQueryKeysForEvent(makeEvent('notification.logged', { channel }))).toEqual([
+        [`${channel}-logs`],
+      ]);
+  });
+
   it('invalidates support-cases list, detail and nav count (via prefix) on supportCase events', () => {
     for (const type of ['supportCase.created', 'supportCase.updated', 'supportCase.newMessage']) {
       const keys = getQueryKeysForEvent(makeEvent(type, { caseId: 'case-1' }));
@@ -217,6 +224,14 @@ describe('getQueryKeysForEvent', () => {
     ).toBe(true);
   });
 
+  it('station.status refreshes the Local Controller list and pages', () => {
+    expect(
+      hasKey(getQueryKeysForEvent(makeEvent('station.status', { stationId: 'sta_lc' })), [
+        'local-controllers',
+      ]),
+    ).toBe(true);
+  });
+
   it('station.status, meter.values and load.updated refresh the Local Controller charts', () => {
     for (const type of ['station.status', 'meter.values', 'load.updated']) {
       expect(
@@ -293,6 +308,13 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('station.event'))).toEqual([]);
   });
 
+  it('payment.changed refreshes the session, and no page that needs payments:read', () => {
+    expect(getQueryKeysForEvent(makeEvent('payment.changed', { sessionId: 'ses-1' }))).toEqual([
+      ['dashboard', 'stats'],
+      ['sessions', 'ses-1'],
+    ]);
+  });
+
   it.each(['payment.preAuthFailed', 'payment.missingPaymentMethod'])(
     '%s refreshes the session and the Payments page',
     (type) => {
@@ -323,6 +345,15 @@ describe('getQueryKeysForEvent', () => {
     expect(getQueryKeysForEvent(makeEvent('ocpp.health'))).toEqual([['dashboard', 'ocpp-health']]);
   });
 
+  it('a changed installation refreshes the station too: its security profile changes with it', () => {
+    const changed = getQueryKeysForEvent(makeEvent('certificate.changed', { stationId: 'CS-1' }));
+    expect(hasKey(changed, ['charger-certificates'])).toBe(true);
+    expect(hasKey(changed, ['stations', 'CS-1'])).toBe(true);
+    expect(hasKey(changed, ['local-controllers', 'CS-1'])).toBe(true);
+    const signed = getQueryKeysForEvent(makeEvent('certificate.signed', { stationId: 'CS-1' }));
+    expect(hasKey(signed, ['stations', 'CS-1'])).toBe(false);
+  });
+
   it.each(['certificate.signed', 'certificate.expiring'])(
     '%s refreshes certificate lists and the station certificates tab',
     (type) => {
@@ -331,7 +362,8 @@ describe('getQueryKeysForEvent', () => {
       expect(hasKey(keys, ['pnc-station-certificates'])).toBe(true);
       expect(hasKey(keys, ['pnc-csr-requests'])).toBe(true);
       expect(hasKey(keys, ['stations', 'CS-1', 'certificates'])).toBe(true);
-      expect(getQueryKeysForEvent(makeEvent(type))).toHaveLength(3);
+      expect(hasKey(keys, ['charger-certificates'])).toBe(true);
+      expect(getQueryKeysForEvent(makeEvent(type))).toHaveLength(4);
     },
   );
 

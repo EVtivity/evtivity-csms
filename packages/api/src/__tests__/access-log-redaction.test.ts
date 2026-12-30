@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import {
   REDACTED,
@@ -10,6 +11,71 @@ import {
 } from '../lib/access-log-redaction.js';
 
 describe('redactAccessLogBody', () => {
+  it.each([
+    'certificate',
+    'certificates',
+    'certificateChain',
+    'signedCertificateChain',
+    'cert',
+    'clientCert',
+    'caCert',
+  ])('never keeps the certificate text %s', (field) => {
+    expect(redactAccessLogBody('', { [field]: 'MIIB' })).toEqual({
+      [field]: REDACTED,
+    });
+  });
+
+  it('keeps only the host of a web call address, on write and on read', () => {
+    const body = {
+      channel: 'webhook',
+      recipient: 'https://user:s771@hook.test/s771?key=s771',
+      rule: { notifyRecipient: 'https://hook.test/s771' },
+    };
+    const logged = {
+      channel: 'webhook',
+      recipient: 'hook.test',
+      rule: { notifyRecipient: 'hook.test' },
+    };
+    expect(redactAccessLogBody('/v1/ocpp-event-settings', body)).toEqual(logged);
+    expect(redactStoredLogMetadata('api', '/v1/ocpp-event-settings', body)).toEqual(logged);
+    expect(JSON.stringify(redactClientLogMetadata({ path: '/x', body }))).not.toContain('s771');
+    expect(redactAccessLogBody('', { channel: 'email', recipient: 'ops@test.com' })).toEqual({
+      channel: 'email',
+      recipient: 'ops@test.com',
+    });
+  });
+
+  it('takes a missing channel as unknown, and keeps a host shortened before', () => {
+    expect(redactAccessLogBody('', { notifyRecipient: 'hook.test/s771' })).toEqual({
+      notifyRecipient: '',
+    });
+    expect(redactAccessLogBody('', { notifyRecipient: 'ops@test.com' })).toEqual({
+      notifyRecipient: 'ops@test.com',
+    });
+    const logged = { channel: 'webhook', recipient: 'hook.test' };
+    expect(redactStoredLogMetadata('api', '/v1/ocpp-event-settings', logged)).toEqual(logged);
+  });
+
+  it('redacts a private key the paste damaged, in any field', () => {
+    for (const value of ['----- begin private key -----', 'MIIB\n-----END EC PRIVATE KEY-----']) {
+      expect(redactAccessLogBody('', { note: value })).toEqual({ note: REDACTED });
+    }
+  });
+
+  it('redacts a private key without the usual first line, in any field', () => {
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    for (const note of [
+      privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      JSON.stringify(privateKey.export({ format: 'jwk' })),
+      'PuTTY-User-Key-File-3: ecdsa-sha2-nistp256\nPrivate-Lines: 1\nAAAAIQC7',
+    ]) {
+      expect(redactAccessLogBody('', { note })).toEqual({ note: REDACTED });
+    }
+    expect(redactAccessLogBody('', { note: 'Ask for the private key' })).toEqual({
+      note: 'Ask for the private key',
+    });
+  });
+
   it('redacts the SAML reply and its RelayState of the SSO callback', () => {
     const out = redactAccessLogBody('/v1/auth/sso/callback', {
       SAMLResponse: 'PHNhbWxwOlJlc3BvbnNl',
@@ -172,6 +238,11 @@ describe('redactAccessLogBody', () => {
         tokenIds: ['a'],
       }),
     ).toEqual({ idToken: 'RFID1234', tokenType: 'ISO14443', tokenIds: ['a'] });
+    // One RFID card is logged alike as a token and as the card of a fleet.
+    const card = { idToken: 'RFID1234', label: 'Van 1' };
+    for (const route of ['/v1/tokens/:id', '/v1/fleets/:id/cards']) {
+      expect(redactAccessLogBody(route, card)).toEqual(card);
+    }
   });
 
   it('redacts nested secret fields and *Enc keys', () => {
@@ -295,6 +366,19 @@ describe('redactAccessLogBody', () => {
     const out = redactAccessLogBody('/v1/sims/import', { rows, updateExisting: true });
     expect(out).toEqual({ rows: 2, updateExisting: true });
     expect(JSON.stringify(out)).not.toContain('8900000000000000300');
+  });
+
+  it('stores only the row count of a token and a site import, also of a row logged before', () => {
+    const cards = { rows: [{ idToken: 'CARD-1', driverEmail: 'a@b.example' }, { idToken: 'C2' }] };
+    const sites = { rows: [{ siteName: 'North', address: '1 Main St' }], updateExisting: false };
+    expect(redactAccessLogBody('/v1/tokens/import', cards)).toEqual({ rows: 2 });
+    expect(redactAccessLogBody('/v1/sites/import', sites)).toEqual({
+      rows: 1,
+      updateExisting: false,
+    });
+    expect(redactStoredLogMetadata('api', '/v1/tokens/import', cards)).toEqual({ rows: 2 });
+    // What is stored now reads the same.
+    expect(redactStoredLogMetadata('api', '/v1/tokens/import', { rows: 2 })).toEqual({ rows: 2 });
   });
 
   it('logs only the size of a departure CSV import', () => {
@@ -425,9 +509,9 @@ describe('HMAC keys and PEM private keys', () => {
   });
 
   it('redacts a PEM private key in any field', () => {
-    const out = redactAccessLogBody('/v1/css/stations', { clientKey: pem, clientCert: 'cert' });
+    const out = redactAccessLogBody('/v1/css/stations', { clientKey: pem, name: 'SIM' });
     expect(JSON.stringify(out)).not.toContain('MIIEv');
-    expect(out['clientCert']).toBe('cert');
+    expect(out['name']).toBe('SIM');
     expect(redactAccessLogBody('/v1/x', { note: '-----BEGIN EC PRIVATE KEY-----\nabc' })).toEqual({
       note: REDACTED,
     });

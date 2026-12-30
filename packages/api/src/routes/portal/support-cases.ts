@@ -53,6 +53,10 @@ import { readDriverAiAvailability } from '../../lib/driver-ai-availability.js';
 import { getAuditActor } from '../../lib/audit-actor.js';
 import { allowDriverAiCase } from '../../services/ai/engine/limits.js';
 
+// What a driver writes on a case shows on the operators' pages, which read it again at once
+// (supportCase events): the cached replies of those pages go too.
+const OPERATOR_CASE_TAGS = ['support-cases'];
+
 const portalSupportCaseItem = z
   .object({
     id: z.string().describe('Support case ID (nanoid prefixed with cas_)'),
@@ -512,6 +516,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
       // 10 new cases per driver per hour (plan v0.1.45 2.7 #8, threat T5): every
       // case can start an AI analysis or an operator notice.
       config: {
+        invalidatesCacheTags: OPERATOR_CASE_TAGS,
         rateLimit: {
           max: 10,
           timeWindow: '1 hour',
@@ -612,7 +617,6 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
         actor: { actor: 'driver', actorDriverId: driverId },
         aiConsent,
         aiSkipReason,
-        log: request.log,
       });
 
       // The row exists before the request (P4); a lost request is queued
@@ -638,6 +642,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
     '/portal/support-cases/:id/messages',
     {
       onRequest: [app.authenticateDriver],
+      config: { invalidatesCacheTags: OPERATOR_CASE_TAGS },
       schema: {
         tags: ['Portal Support'],
         summary: 'Reply to a support case',
@@ -714,6 +719,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
       },
       // 20 closes per driver per hour: each one notifies an operator.
       config: {
+        invalidatesCacheTags: OPERATOR_CASE_TAGS,
         rateLimit: {
           max: 20,
           timeWindow: '1 hour',
@@ -750,6 +756,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
     '/portal/support-cases/:id/ai-feedback',
     {
       onRequest: [app.authenticateDriver],
+      config: { invalidatesCacheTags: OPERATOR_CASE_TAGS },
       schema: {
         tags: ['Portal Support'],
         summary: 'Answer whether the automatic answer solved the issue',
@@ -900,6 +907,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
     '/portal/support-cases/:id/messages/:messageId/attachments',
     {
       onRequest: [app.authenticateDriver],
+      config: { invalidatesCacheTags: OPERATOR_CASE_TAGS },
       schema: {
         tags: ['Portal Support'],
         summary: 'Confirm an attachment after S3 upload',

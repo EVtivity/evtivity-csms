@@ -2,13 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client } from '@evtivity/database';
-import {
-  dispatchSystemNotification,
-  roleCeilings,
-  withinRoleCeilings,
-  type ServiceLogger,
-} from '@evtivity/lib';
-import { FINANCE_ROLE_NAME } from '@evtivity/lib/user-access-scope';
+import { dispatchSystemNotification, type ServiceLogger } from '@evtivity/lib';
+import { maySeeSite, readOperatorRecipients } from './operator-recipients.js';
 
 /** System event: a Local Controller's server certificate expires in 30, 14 or 7 days. */
 export const LOCAL_CONTROLLER_CERTIFICATE_EXPIRING_EVENT = 'localController.CertificateExpiring';
@@ -22,7 +17,11 @@ export const LOCAL_CONTROLLER_OFFLINE_EVENT = 'localController.Offline';
 /** System event: a Local Controller whose offline alert went out is connected again, once per recovery. */
 export const LOCAL_CONTROLLER_ONLINE_EVENT = 'localController.Online';
 
+/** System event: a setup code was used on a controller that signed in with a certificate. */
+export const LOCAL_CONTROLLER_SETUP_CODE_USED_EVENT = 'localController.SetupCodeUsed';
+
 export type LocalControllerAlertEvent =
+  | typeof LOCAL_CONTROLLER_SETUP_CODE_USED_EVENT
   | typeof LOCAL_CONTROLLER_CERTIFICATE_EXPIRING_EVENT
   | typeof LOCAL_CONTROLLER_UNREGISTERED_EVENT
   | typeof LOCAL_CONTROLLER_OFFLINE_EVENT
@@ -49,56 +48,14 @@ export async function notifyLocalControllerOperators(
       WHERE cs.id = ${stationDbId}
     `;
     if (place == null) return 0;
-    const rows = await client<
-      {
-        id: string;
-        email: string;
-        phone: string | null;
-        first_name: string | null;
-        last_name: string | null;
-        language: string;
-        timezone: string;
-        access_scope: string | null;
-        role_name: string | null;
-      }[]
-    >`
-      SELECT u.id, u.email, u.phone, u.first_name, u.last_name, u.language, u.timezone,
-        u.access_scope, r.name AS role_name
-      FROM users u
-      LEFT JOIN roles r ON r.id = u.role_id
-      WHERE u.is_active
-        AND EXISTS (SELECT 1 FROM user_permissions p
-          WHERE p.user_id = u.id AND p.permission = 'stations:write')
-        AND (u.has_all_site_access
-          OR EXISTS (SELECT 1 FROM user_site_assignments a
-            WHERE a.user_id = u.id AND a.site_id = ${place.site_id}))
-      ORDER BY u.id
-    `;
-    // A stored row outside the user's role ceiling (fleet user list, Finance
-    // Manager list) counts for nothing, as in the API.
-    const recipients = rows.filter(
-      (user) =>
-        withinRoleCeilings(
-          ['stations:write'],
-          roleCeilings({
-            fleetUser: user.access_scope === 'fleets',
-            financeRole: user.role_name === FINANCE_ROLE_NAME,
-          }),
-        ).length > 0,
+    const recipients = (await readOperatorRecipients(client, 'stations:write')).filter((user) =>
+      maySeeSite(user, place.site_id),
     );
-    for (const user of recipients) {
+    for (const recipient of recipients) {
       await dispatchSystemNotification(
         client,
         event,
-        {
-          email: user.email,
-          phone: user.phone ?? undefined,
-          firstName: user.first_name ?? undefined,
-          lastName: user.last_name ?? undefined,
-          language: user.language,
-          timezone: user.timezone,
-          userId: user.id,
-        },
+        recipient,
         { stationId: place.station_id, siteName: place.site_name ?? '', ...variables },
         [...templatesDirs],
       );

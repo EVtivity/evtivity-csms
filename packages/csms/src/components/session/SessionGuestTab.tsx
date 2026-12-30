@@ -24,6 +24,8 @@ interface GuestSessionInfo {
 
 interface SessionGuestTabProps {
   guest: GuestSessionInfo;
+  /** False without the right to see payments: the rows about the payment are left out. */
+  showPayment?: boolean;
   currency: string;
   timezone: string;
   formatCents: (cents: number | null | undefined, currency: string) => string;
@@ -40,6 +42,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }):
 
 export function SessionGuestTab({
   guest,
+  showPayment = true,
   currency,
   timezone,
   formatCents,
@@ -67,23 +70,29 @@ export function SessionGuestTab({
       <Row label={t('common.status')}>
         <Badge variant="secondary">{stateText(t, guest.status)}</Badge>
       </Row>
-      <Row label={t('sessions.guestPreAuthAmount')}>
-        {guest.preAuthAmountCents != null ? formatCents(guest.preAuthAmountCents, currency) : '-'}
-      </Row>
-      <Row label={t('sessions.guestPaymentProvider')}>
-        {guest.provider != null && guest.provider !== '' ? (
-          <Badge variant="secondary">{providerLabel(guest.provider, t)}</Badge>
-        ) : (
-          '-'
-        )}
-      </Row>
-      <Row label={t('sessions.guestProviderPayment')}>
-        {guest.providerPaymentId != null && guest.providerPaymentId !== '' ? (
-          <CopyableId id={guest.providerPaymentId} />
-        ) : (
-          '-'
-        )}
-      </Row>
+      {showPayment && (
+        <>
+          <Row label={t('sessions.guestPreAuthAmount')}>
+            {guest.preAuthAmountCents != null
+              ? formatCents(guest.preAuthAmountCents, currency)
+              : '-'}
+          </Row>
+          <Row label={t('sessions.guestPaymentProvider')}>
+            {guest.provider != null && guest.provider !== '' ? (
+              <Badge variant="secondary">{providerLabel(guest.provider, t)}</Badge>
+            ) : (
+              '-'
+            )}
+          </Row>
+          <Row label={t('sessions.guestProviderPayment')}>
+            {guest.providerPaymentId != null && guest.providerPaymentId !== '' ? (
+              <CopyableId id={guest.providerPaymentId} />
+            ) : (
+              '-'
+            )}
+          </Row>
+        </>
+      )}
       <Row label={t('sessions.guestCreatedAt')}>{formatDateTime(guest.createdAt, timezone)}</Row>
       <Row label={t('sessions.guestExpiresAt')}>{formatDateTime(guest.expiresAt, timezone)}</Row>
     </TabPanel>

@@ -4,6 +4,7 @@
 import { desc, sql } from 'drizzle-orm';
 import { chargingSessions, chargingStations, drivers } from '@evtivity/database';
 import { defineListSort, sortablePersonName } from '../list-sort.js';
+import { sessionPausedBySql } from '../session-list-state.js';
 
 /** The station a session row shows (its OCPP id); the lists join `charging_stations`. */
 export const sessionStationSort = chargingStations.stationId;
@@ -29,6 +30,22 @@ export const sessionSortOptions = {
 };
 
 /**
+ * The status a session row shows (`operatorSessionLabel` in the CSMS): a running session that is
+ * paused reads by who paused it. Built when the query renders, like the station status.
+ */
+const shownStatus = sql`${{
+  getSQL: () => sql`CASE ${sessionPausedBySql()}
+    WHEN 'charger' THEN 'suspended_evse'
+    WHEN 'vehicle' THEN 'idle'
+    ELSE ${chargingSessions.status}::text END`,
+}}`;
+
+export const sessionStatusWords = {
+  worded: ['status' as const],
+  shownAs: { status: shownStatus },
+};
+
+/**
  * The sortable columns of the session lists of one station, site, token or driver
  * (`GET /v1/stations/:id/sessions`, `/v1/sites/:id/sessions`, `/v1/tokens/:id/sessions`,
  * `/v1/drivers/:id/sessions`), which join `charging_stations` and `drivers`.
@@ -44,7 +61,7 @@ export const sessionListSort = defineListSort(
     energy: chargingSessions.energyDeliveredWh,
     cost: sessionCostSort,
   },
-  sessionSortOptions,
+  { ...sessionSortOptions, ...sessionStatusWords },
 );
 
 /** The sortable columns of `GET /v1/fleets/:id/sessions`, which joins no driver. */
@@ -58,5 +75,5 @@ export const fleetSessionListSort = defineListSort(
     energy: chargingSessions.energyDeliveredWh,
     cost: sessionCostSort,
   },
-  sessionSortOptions,
+  { ...sessionSortOptions, ...sessionStatusWords },
 );

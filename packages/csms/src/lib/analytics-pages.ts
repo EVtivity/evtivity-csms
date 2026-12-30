@@ -95,6 +95,8 @@ export const ANALYTICS_PAGES = [
   '/station-configuration-pushes/:pushId',
   '/conformance/:runId',
   '/certificates',
+  '/certificates/batches/new',
+  '/certificates/batches/:id',
   '/notifications',
   '/logs',
   '/audit',

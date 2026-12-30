@@ -44,11 +44,11 @@ function row(id: string, accountBilling: Record<string, unknown> | null): Record
   };
 }
 
-function renderPage(): void {
+function renderPage(path = '/activity/statement?month=2026-03'): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/activity/statement?month=2026-03']}>
+      <MemoryRouter initialEntries={[path]}>
         <MonthlyStatement />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -158,5 +158,20 @@ describe('MonthlyStatement', () => {
     expect(await screen.findByText('Jane Doe')).toBeDefined();
     expect(screen.queryByText(/statement\.otherCurrencyNote/)).toBeNull();
     expect(screen.queryByText(/fleetBilling\.billedTo/)).toBeNull();
+  });
+});
+
+describe('the month of a statement opened without one', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('is the month in the zone of the driver, not of the browser', () => {
+    vi.stubEnv('TZ', 'Europe/Berlin');
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T02:00:00Z') });
+    getMock.mockReturnValue(new Promise(() => {}));
+    renderPage('/activity/statement');
+    expect(getMock).toHaveBeenCalledWith('/v1/portal/sessions/monthly-statement?month=2026-12');
   });
 });

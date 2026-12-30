@@ -9,7 +9,8 @@ import { EntityLink } from '@/components/entity-link';
 import { useCanOpenPath } from '@/navigation/route-access';
 import { ChartBody, type QueryState } from '@/components/charts/ChartBody';
 import { formatCents } from '@/lib/formatting';
-import { formatDate, useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { formatDate } from '@/lib/timezone';
 import type { FleetSummaryInvoice } from '@/hooks/use-fleet-dashboard';
 import { ChartCard } from '@/components/charts/ChartCard';
 
@@ -29,7 +30,7 @@ export function FleetInvoicesWidget({
   viewAllTo,
 }: FleetInvoicesWidgetProps): React.JSX.Element {
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
+  const timezone = useCompanyTimezone();
   const canOpen = useCanOpenPath();
   return (
     <ChartCard

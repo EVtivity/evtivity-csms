@@ -46,6 +46,14 @@ export function formatNumberUpTo(value: number, maxFractionDigits: number): stri
   }).format(value);
 }
 
+/** A percent value with up to `digits` decimals as the UI language writes it: "80%", "80 %". */
+export function formatPercentUpTo(value: number, digits: number): string {
+  return new Intl.NumberFormat(resolveLocale(uiLocale()), {
+    style: 'percent',
+    maximumFractionDigits: digits,
+  }).format(value / 100);
+}
+
 /** Connector maximum power in kW in the UI language, at most 2 decimals. */
 export function formatConnectorPowerKw(value: number): string {
   return formatNumberUpTo(value, CONNECTOR_POWER_KW_DECIMALS);

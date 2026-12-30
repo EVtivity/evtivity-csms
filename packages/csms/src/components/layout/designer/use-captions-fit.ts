@@ -26,7 +26,10 @@ function roomOf(bar: HTMLElement): number {
   );
 }
 
-/** What a bar needs in one row: its children side by side, those that only fill the rest left out. */
+/**
+ * What a bar needs in one row: its children side by side. One that fills the rest needs what is in
+ * it, and nothing while it is empty.
+ */
 function neededBy(bar: HTMLElement): number {
   const px = (...values: string[]): number =>
     values.reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
@@ -34,7 +37,12 @@ function neededBy(bar: HTMLElement): number {
   let needed = px(own.paddingLeft, own.paddingRight, own.borderLeftWidth, own.borderRightWidth);
   for (const child of bar.children) {
     const style = getComputedStyle(child);
-    if (style.flexBasis === '0px') continue;
+    if (style.flexBasis === '0px') {
+      if (child.children.length === 0) continue;
+      needed += px(style.paddingLeft, style.paddingRight);
+      for (const part of child.children) needed += part.getBoundingClientRect().width;
+      continue;
+    }
     needed += child.getBoundingClientRect().width + px(style.marginLeft, style.marginRight);
   }
   return needed;

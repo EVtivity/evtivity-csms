@@ -12,6 +12,8 @@ const GAP = 4;
 const EDGE = 8;
 /** The tallest the list grows (15rem, the `max-h-60` of the shared lists). */
 const MAX_HEIGHT = 240;
+/** Room for a few options: enough for a longer list to stay on its side and scroll. */
+const ENOUGH = 160;
 
 interface Placement {
   left: number;
@@ -33,15 +35,40 @@ function samePlacement(a: Placement | null, b: Placement): boolean {
 }
 
 /**
+ * The buttons of the dialog a field is in, when they lie under it: the list ends above them, or it
+ * would take the click meant for Cancel.
+ */
+function buttonsBelow(field: HTMLElement, anchor: DOMRect): number | null {
+  const footer = field.closest('[role="dialog"]')?.querySelector('[data-dialog-footer]');
+  if (footer == null || footer.contains(field)) return null;
+  const { top } = footer.getBoundingClientRect();
+  return top >= anchor.bottom ? top : null;
+}
+
+/**
  * Where the list of a field opens: under the field, or above it when the room
  * below is shorter than the list and the room above is larger. The height is
  * capped by the room on the chosen side, so the list never runs off screen.
+ * In a dialog the room below ends at its buttons (`buttons`), where a few
+ * options are room enough; with too little on both sides the buttons do not
+ * count. A list that is open above stays there while typing makes it shorter.
  */
-function placeBeside(anchor: DOMRect, listHeight: number, viewportHeight: number): Placement {
-  const below = viewportHeight - anchor.bottom - GAP - EDGE;
+function placeBeside(
+  anchor: DOMRect,
+  listHeight: number,
+  viewportHeight: number,
+  buttons: number | null,
+  isAbove: boolean,
+): Placement {
   const above = anchor.top - GAP - EDGE;
   const wanted = Math.min(listHeight, MAX_HEIGHT);
-  const flip = below < wanted && above > below;
+  const few = Math.min(wanted, ENOUGH);
+  const toEdge = viewportHeight - anchor.bottom - GAP - EDGE;
+  const toButtons = buttons == null ? toEdge : buttons - anchor.bottom - GAP - EDGE;
+  const clear = toButtons >= few || above >= few;
+  const below = clear ? toButtons : toEdge;
+  const needed = clear && buttons != null ? few : wanted;
+  const flip = isAbove ? above >= few || above > below : below < needed && above > below;
   const maxHeight = Math.max(0, Math.min(MAX_HEIGHT, flip ? above : below));
   return flip
     ? {
@@ -63,7 +90,8 @@ export interface PopoverListboxProps extends React.HTMLAttributes<HTMLUListEleme
  * file as the CSMS copy): one surface (popover color, border, radius, shadow) in a
  * portal, fixed to the field and moved with it on scroll and resize, so a
  * dialog body or a card that scrolls or hides overflow never clips it. It
- * opens above the field when there is no room below. Inside a dialog it
+ * opens above the field when there is no room below, and never over the
+ * buttons of the dialog the field is in. Inside a dialog it
  * renders into the dialog element (still outside its scrolling body), so the
  * options stay inside the modal for screen readers, focus and outside-click
  * checks; elsewhere it renders into `document.body`. Render `role="option"`
@@ -88,12 +116,13 @@ export const PopoverListbox = React.forwardRef<HTMLUListElement, PopoverListboxP
       const anchor = anchorRef.current;
       const list = listRef.current;
       if (anchor == null || list == null) return;
-      const next = placeBeside(
-        anchor.getBoundingClientRect(),
-        list.scrollHeight,
-        window.innerHeight,
-      );
-      setPlacement((prev) => (samePlacement(prev, next) ? prev : next));
+      const box = anchor.getBoundingClientRect();
+      const buttons = buttonsBelow(anchor, box);
+      setPlacement((prev) => {
+        const isAbove = prev?.bottom != null;
+        const next = placeBeside(box, list.scrollHeight, window.innerHeight, buttons, isAbove);
+        return samePlacement(prev, next) ? prev : next;
+      });
     }, [anchorRef]);
 
     React.useLayoutEffect(() => {
@@ -139,6 +168,11 @@ export const PopoverListbox = React.forwardRef<HTMLUListElement, PopoverListboxP
           ...style,
         }}
         {...props}
+        // A press in the list (an option, its scrollbar) keeps the focus in the field, which
+        // closes the list when it loses it.
+        onMouseDown={(e) => {
+          e.preventDefault();
+        }}
       >
         {children}
       </ul>,

@@ -18,6 +18,8 @@ import {
   fleetReservationsKey,
   fleetSessionsKey,
   siteWebPaymentsKey,
+  SITES_FILTER_OPTIONS_KEY,
+  SITES_LIST_KEY,
   tokenSessionsKey,
 } from '../../lib/list-query-keys';
 
@@ -43,6 +45,22 @@ function isPrefix(prefix: readonly unknown[], key: readonly unknown[]): boolean 
 const PAGE = [1, 25, {}];
 
 const ROWS: { list: string; event: CsmsEvent; queryKey: readonly unknown[] }[] = [
+  {
+    list: 'Sites page',
+    event: event('site.changed'),
+    queryKey: [...SITES_LIST_KEY, '/v1/sites?page=1'],
+  },
+  {
+    list: 'Sites page (sites created by an import)',
+    event: event('site.changed', { siteId: null }),
+    queryKey: [...SITES_LIST_KEY, '/v1/sites?page=1'],
+  },
+  {
+    list: 'Sites page, location filter',
+    event: event('site.changed'),
+    queryKey: SITES_FILTER_OPTIONS_KEY,
+  },
+  { list: 'site page', event: event('site.changed'), queryKey: ['sites', 'site-1'] },
   ...['station.webPayments', 'station.status', 'station.configurations'].map((type) => ({
     list: `site QR Codes tab, dynamic QR status (${type})`,
     event: event(type),
@@ -189,6 +207,22 @@ const ROWS: { list: string; event: CsmsEvent; queryKey: readonly unknown[] }[] =
     queryKey: ['ocpi-sync-log', '/v1/ocpi/sync-log?page=1'],
   },
   {
+    list: 'Payment Terminals page',
+    event: event('paymentTerminal.changed', { terminalId: 'pt-1' }),
+    queryKey: ['payment-terminals', '/v1/payment-terminals?page=1'],
+  },
+  {
+    list: 'payment terminal page',
+    event: event('paymentTerminal.changed', { terminalId: 'pt-1' }),
+    // paymentTerminalKey('pt-1') (payment-terminal-types.ts loads UI code).
+    queryKey: ['payment-terminals', 'pt-1'],
+  },
+  {
+    list: 'payment terminals of a station',
+    event: event('paymentTerminal.changed', { terminalId: 'pt-1' }),
+    queryKey: ['payment-terminals', 'station', 'sta-1', '/v1/payment-terminals?stationId=sta-1'],
+  },
+  {
     list: 'payment terminal Payments tab',
     event: event('paymentTerminal.transactionChanged', { terminalId: 'pt-1' }),
     // paymentTerminalKey('pt-1') + 'transactions' (payment-terminal-types.ts loads UI code).
@@ -207,8 +241,11 @@ describe('SSE refresh coverage of every list', () => {
     expect(keys.some((k) => isPrefix(k, queryKey))).toBe(true);
   });
 
-  it('a webhook or log notification refreshes no tab', () => {
-    expect(getQueryKeysForEvent(event('notification.logged', { channel: 'webhook' }))).toEqual([]);
+  it('a webhook notification refreshes the webhook log, a log one no tab', () => {
+    expect(getQueryKeysForEvent(event('notification.logged', { channel: 'webhook' }))).toEqual([
+      ['webhook-logs'],
+    ]);
+    expect(getQueryKeysForEvent(event('notification.logged', { channel: 'log' }))).toEqual([]);
   });
 
   it('no event invalidates the removed transactions key', () => {

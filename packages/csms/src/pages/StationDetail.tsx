@@ -7,6 +7,7 @@ import { useTab } from '@/hooks/use-tab';
 import { stationAvailabilityActions } from '@/lib/station-availability-actions';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
@@ -21,6 +22,7 @@ import { StationCommands } from '@/components/StationCommands';
 import { OcppMessageLog } from '@/components/OcppMessageLog';
 import { StationSecurity } from '@/components/StationSecurity';
 import { StationDisplayMessages } from '@/components/StationDisplayMessages';
+import { StationCertificateCard } from '@/components/charger-certificates/StationCertificateCard';
 import { StationCertificates } from '@/components/StationCertificates';
 import { StationConfigDrift } from '@/components/StationConfigDrift';
 import { StationLocalAuthList } from '@/components/StationLocalAuthList';
@@ -51,6 +53,7 @@ import { SiteTimeZone } from '@/lib/site-timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { api } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { useReservationsShown } from '@/hooks/use-reservations-shown';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DisableButton } from '@/components/disable-button';
 import { EnableButton } from '@/components/enable-button';
@@ -60,10 +63,8 @@ import { StationStatusBadge } from '@/components/StationStatusBadge';
 import { StationChargingNeedsTab } from '@/components/StationChargingNeedsTab';
 import { useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
-import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import type { StationUnit } from '@/lib/station-units';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
-import { SaveError } from '@/components/ui/field-error';
 import {
   StationLocalControllerAction,
   StationLocalControllerNotice,
@@ -104,6 +105,8 @@ interface Station {
   securityProfile: number;
   pendingSecurityProfile: number | null;
   hasPassword: boolean;
+  certificateSignIn: 'yes' | 'no' | 'unknown';
+  offeredPassword: { since: string; restartNeeded: boolean } | null;
   latitude: string | null;
   longitude: string | null;
   reservationsEnabled: boolean;
@@ -149,6 +152,7 @@ export function StationDetail(): React.JSX.Element {
   const canReadAuthorizeLog = useHasPermission('tokens:read');
   const canReadSessions = useHasPermission('sessions:read');
   const canReadAudit = useHasPermission('audit:read');
+  const canReadCertificates = useHasPermission('certificates:read');
   const canWriteStations = useHasPermission('stations:write');
   const { toast } = useToast();
   const [availabilityConfirm, setAvailabilityConfirm] = useState<
@@ -159,20 +163,25 @@ export function StationDetail(): React.JSX.Element {
   const {
     flags: {
       guestChargingEnabled,
-      reservationEnabled,
       aiInsightsEnabled,
       simEnabled,
       simStationSignalEnabled,
       localControllerEnabled,
     },
   } = useFeatureFlags();
+  const reservationsShown = useReservationsShown();
   const showInsightsTab = useHasPermission('aiInsights:read') && aiInsightsEnabled;
   const canReadTerminals = useHasPermission('paymentTerminals:read');
   const canReadSmartCharging = useHasPermission('smartCharging:read');
   const { available: terminalsAvailable } = usePaymentTerminalFeature();
   const showTerminalsTab = canReadTerminals && terminalsAvailable;
 
-  const { data: station, isLoading } = useQuery({
+  const {
+    data: station,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['stations', id],
     queryFn: () => api.get<Station>(`/v1/stations/${id ?? ''}`),
     enabled: id != null,
@@ -259,7 +268,14 @@ export function StationDetail(): React.JSX.Element {
   }
 
   if (station == null) {
-    return <SaveError>{t('stations.stationNotFound')}</SaveError>;
+    return (
+      <DetailLoadError
+        backTo="/stations"
+        title={t('stations.title')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const siteTimezone = station.siteTimezone ?? userTimezone;
@@ -278,7 +294,7 @@ export function StationDetail(): React.JSX.Element {
     ...tab('meter-values', t('sessions.meterValuesTab')),
     ...tab('smart-charging', t('stations.smartChargingTab'), canReadSmartCharging),
     ...tab('charging-needs', t('stations.chargingNeedsTab'), !isOcpp16),
-    ...tab('reservations', t('reservations.title'), reservationEnabled),
+    ...tab('reservations', t('reservations.title'), reservationsShown),
     ...tab('commands', t('stations.ocppCommands')),
     ...tab('simulate', t('simulate.tab'), station.isSimulator && canWriteStations),
     ...tab('messages', t('stations.displayMessages'), !isOcpp16),
@@ -293,7 +309,7 @@ export function StationDetail(): React.JSX.Element {
     ...tab('data-plan', t('dataPlan.title')),
     ...tab('firmware-history', t('stations.firmwareUpdates')),
     ...tab('security', t('stations.security')),
-    ...tab('certificates', t('pnc.certificates'), isOcpp2x(station.ocppProtocol)),
+    ...tab('certificates', t('pnc.certificates'), canReadCertificates),
     ...tab('ai-insights', t('aiInsights.list.title'), showInsightsTab),
     ...tab('history', t('audit.history'), canReadAudit),
   ];
@@ -423,7 +439,11 @@ export function StationDetail(): React.JSX.Element {
           <Alert variant="warning" className="flex-col items-stretch sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <AlertDescription>{t('stations.pendingApproval')}</AlertDescription>
+              <AlertDescription>
+                {canWriteStations
+                  ? t('stations.pendingApproval')
+                  : t('stations.pendingApprovalReadOnly')}
+              </AlertDescription>
             </div>
             {canWriteStations && (
               <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0 sm:shrink-0">
@@ -454,7 +474,9 @@ export function StationDetail(): React.JSX.Element {
           <Alert variant="destructive" className="justify-between">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <AlertDescription>{t('stations.blockedInfo')}</AlertDescription>
+              <AlertDescription>
+                {canWriteStations ? t('stations.blockedInfo') : t('stations.blockedInfoReadOnly')}
+              </AlertDescription>
             </div>
             {canWriteStations && (
               <Button
@@ -563,14 +585,17 @@ export function StationDetail(): React.JSX.Element {
               securityProfile={station.securityProfile}
               pendingSecurityProfile={station.pendingSecurityProfile}
               hasPassword={station.hasPassword}
+              certificateSignIn={station.certificateSignIn}
+              offeredPassword={station.offeredPassword}
               isOnline={station.isOnline}
               timezone={siteTimezone}
               ocppProtocol={station.ocppProtocol}
             />
           </TabsContent>
 
-          {isOcpp2x(station.ocppProtocol) && (
+          {canReadCertificates && (
             <TabsContent value="certificates">
+              <StationCertificateCard stationId={station.id} timezone={siteTimezone} />
               <StationCertificates stationId={station.id} ocppProtocol={station.ocppProtocol} />
             </TabsContent>
           )}
@@ -680,7 +705,7 @@ export function StationDetail(): React.JSX.Element {
             </TabsContent>
           )}
 
-          {reservationEnabled && (
+          {reservationsShown && (
             <TabsContent value="reservations">
               <StationReservationsTab station={station} timezone={siteTimezone} />
             </TabsContent>

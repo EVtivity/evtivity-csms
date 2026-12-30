@@ -5,11 +5,11 @@ import { X509Certificate } from 'node:crypto';
 import { z } from 'zod';
 import {
   FIRMWARE_SIGNATURE_MAX_LENGTH,
+  FIRMWARE_SIGNATURE_REASONS,
   FIRMWARE_SIGNING_CERTIFICATE_MAX_LENGTH,
   ValidationError,
   validateFirmwareSignature,
 } from '@evtivity/lib';
-import type { FirmwareSignatureError } from '@evtivity/lib';
 
 /** Request body field: the Firmware Signing certificate of a secure firmware update. */
 export const firmwareSigningCertificateField = z
@@ -27,18 +27,10 @@ export const firmwareSignatureField = z
     'Base64 encoded firmware signature the station verifies with the signing certificate. Set together with signingCertificate.',
   );
 
-const MESSAGES: Record<FirmwareSignatureError, string> = {
-  incomplete: 'signingCertificate and signature must be set together',
-  invalidCertificate: 'signingCertificate is not a PEM encoded X.509 certificate',
-  certificateTooLong: `signingCertificate exceeds ${String(FIRMWARE_SIGNING_CERTIFICATE_MAX_LENGTH)} characters`,
-  invalidSignature: 'signature is not base64 encoded',
-  signatureTooLong: `signature exceeds ${String(FIRMWARE_SIGNATURE_MAX_LENGTH)} characters`,
-};
-
 /**
  * Validates the signing fields of a firmware update: both or neither, a PEM
  * certificate that parses as X.509, and a base64 signature. Throws a 400
- * VALIDATION_ERROR naming the failing field.
+ * VALIDATION_ERROR naming the failing field (`field`), so a form can mark it.
  */
 export function assertFirmwareSignature(
   signingCertificate: string | null | undefined,
@@ -53,5 +45,13 @@ export function assertFirmwareSignature(
       error = 'invalidCertificate';
     }
   }
-  if (error != null) throw new ValidationError(MESSAGES[error]);
+  if (error != null) {
+    const aboutSignature =
+      error === 'invalidSignature' ||
+      error === 'signatureTooLong' ||
+      (error === 'incomplete' && signingCertificate != null && signingCertificate !== '');
+    throw new ValidationError(FIRMWARE_SIGNATURE_REASONS[error], {
+      field: aboutSignature ? 'signature' : 'signingCertificate',
+    });
+  }
 }

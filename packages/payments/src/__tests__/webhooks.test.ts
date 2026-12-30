@@ -105,7 +105,10 @@ vi.mock('drizzle-orm', () => ({
   and: (...args: unknown[]) => ({ op: 'and', args }),
   eq: (col: unknown, value: unknown) => ({ op: 'eq', col, value }),
 }));
-vi.mock('../payment-records.js', () => ({
+vi.mock('../payment-records.js', async () => ({
+  inPaymentTransaction: (await import('./helpers/payment-tx.js')).paymentTransactionOf(
+    h.transaction as never,
+  ),
   findByPaymentId: h.findByPaymentId,
   isSessionOnInvoice: () => Promise.resolve(false),
   findByChargePaymentId: h.findByChargePaymentId,

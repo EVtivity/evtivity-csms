@@ -63,7 +63,7 @@ export function DriverCombobox({
       getLabel={driverName}
       renderItem={(driver) => (
         <>
-          <span className="font-medium">{driverName(driver)}</span>
+          <span className="font-medium">{driverName(driver)}</span>{' '}
           {driver.email && <span className="ml-2 text-muted-foreground">{driver.email}</span>}
         </>
       )}

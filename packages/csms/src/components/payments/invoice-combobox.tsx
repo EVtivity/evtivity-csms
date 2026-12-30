@@ -42,10 +42,10 @@ export function InvoiceCombobox({
       getLabel={(invoice) => invoice.invoiceNumber}
       renderItem={(invoice) => (
         <>
-          <span className="font-medium">{invoice.invoiceNumber}</span>
+          <span className="font-medium">{invoice.invoiceNumber}</span>{' '}
           <span className="ml-2 text-muted-foreground">
             {invoice.recipientName ?? invoice.driverName ?? invoice.fleetName ?? ''}
-          </span>
+          </span>{' '}
           <span className="ml-2 text-muted-foreground">
             {t('finance.payments.outstanding', {
               amount: formatCents(invoice.outstandingCents, invoice.currency),

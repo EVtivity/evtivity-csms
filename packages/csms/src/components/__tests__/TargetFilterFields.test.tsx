@@ -71,6 +71,24 @@ describe('TargetFilterFields', () => {
     expect(onChange).toHaveBeenLastCalledWith({ siteId: 'site_1' });
   });
 
+  it('ties what is wrong with the target to the field Site', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TargetFilterFields
+          endpoint="/v1/config-templates/filter-options"
+          queryKeyPrefix={['test-filter-error']}
+          value={{}}
+          onChange={vi.fn()}
+          siteError="Pick one"
+        />
+      </QueryClientProvider>,
+    );
+    const site = screen.getByLabelText('configTemplates.site');
+    expect(site.getAttribute('aria-invalid')).toBe('true');
+    const described = (site.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(described.map((id) => document.getElementById(id)?.textContent)).toContain('Pick one');
+  });
+
   it('has no data plan filter by default', () => {
     renderFields();
     expect(screen.queryByLabelText('dataPlan.title')).toBeNull();

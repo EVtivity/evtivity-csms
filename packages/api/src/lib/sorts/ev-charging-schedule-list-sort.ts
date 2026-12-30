@@ -20,5 +20,6 @@ export const evChargingScheduleListSort = defineListSort(
   {
     tieBreaker: evChargingSchedules.id,
     defaultOrder: [desc(evChargingSchedules.createdAt), desc(evChargingSchedules.id)],
+    worded: ['withinLimits'],
   },
 );

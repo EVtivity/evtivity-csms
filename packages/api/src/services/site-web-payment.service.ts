@@ -287,7 +287,11 @@ export async function getSiteWebPayments(
   query: SiteWebPaymentsQuery,
 ): Promise<SiteWebPaymentsView> {
   const [{ stations, changes }, settings, resolvedPortalUrl] = await Promise.all([
-    describeSite(siteId, { sort: query.sort, order: query.order }),
+    describeSite(siteId, {
+      sort: query.sort,
+      order: query.order,
+      valueOrder: query.valueOrder,
+    }),
     getWebPaymentSettings(),
     portalUrl(),
   ]);

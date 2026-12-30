@@ -1,0 +1,36 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>更换证书后充电桩未恢复上线</h2>
+{{#if chargers}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>您有 {{chargerCount}} 个充电桩在切换到新证书后未恢复上线：</p>
+<p
+  style="color:#1a1a1a;line-height:1.8;margin:0 0 16px 0;font-size:15px;white-space:pre-line;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{chargers}}</p>
+{{#if moreCount}}
+<p
+  style="color:#1a1a1a;line-height:1.6;margin:0 0 16px 0;font-size:15px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>另有 {{moreCount}} 个</p>
+{{/if}}
+{{else}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>在您无权查看的充电站，有充电桩在切换到新证书后未恢复上线。需要由能查看该充电站的人检查。</p>
+{{/if}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if onlyControllers}}在有人检查之前，其他本地控制器不会更换证书。即将到期的续期会继续进行。{{else}}在有人检查之前，批次不会更改其他充电桩。自动续期也会等待，最多 3 天；如果有证书即将到期，等待时间更短。之后先续期一个充电桩，只要每个充电桩都恢复上线，就会逐步同时续期更多。{{/if}}</p>
+{{#if chargers}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>请到现场检查该充电桩。如果只有它出现问题，请选择“仍然继续”。</p>
+{{/if}}
+<p style="margin:0 0 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+><a
+    href="{{chargersUrl}}"
+    style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:16px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+  >显示证书</a></p>

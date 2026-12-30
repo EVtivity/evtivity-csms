@@ -15,6 +15,7 @@ import {
   formatNumber,
 } from '@/lib/utils';
 import { useDriverTimezone } from '@/lib/timezone';
+import { zonedDay } from '@evtivity/lib/timezone';
 import { useAuth } from '@/lib/auth';
 import { costContainsTax } from '@evtivity/lib/price-display';
 import {
@@ -90,10 +91,8 @@ export function MonthlyStatement(): React.JSX.Element {
   const distanceUnit = useAuth((s) => s.driver?.distanceUnit ?? 'miles');
   const [searchParams] = useSearchParams();
 
-  const now = new Date();
-  const month =
-    searchParams.get('month') ??
-    `${String(now.getFullYear())}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  // The month in the driver's zone, as the API counts it, never the browser's.
+  const month = searchParams.get('month') ?? zonedDay(new Date(), timezone).slice(0, 7);
 
   const {
     data,
@@ -120,7 +119,7 @@ export function MonthlyStatement(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('statement.title')} />
+      <PageHeader title={t('statement.title')} fallbackTo="/activity" />
 
       {isLoading && <LoadingState />}
 

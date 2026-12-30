@@ -48,6 +48,9 @@ const shape: OverlayShape = {
   ghost: false,
 };
 
+/** The classes of the box that places a label on the canvas. */
+const boxOf = (el: HTMLElement) => el.closest('[data-designer-ui]')?.className.split(' ') ?? [];
+
 describe('labels over the canvas', () => {
   const label = () => screen.getByRole('button', { name: 'layoutDesigner.editMeasure' });
   const open = () => screen.queryByRole('textbox') != null;
@@ -81,13 +84,29 @@ describe('labels over the canvas', () => {
   });
 
   it('lets the pointer through while its item is dragged, so a drop reaches the canvas', () => {
-    const box = () => label().closest('[data-designer-ui]')?.className ?? '';
     draw(true);
-    expect(box()).toContain('pointer-events-none');
-    expect(box()).not.toContain('pointer-events-auto');
+    expect(boxOf(label())).toContain('pointer-events-none');
+    expect(label().className).toContain('disabled:pointer-events-none');
+    expect(label().hasAttribute('disabled')).toBe(true);
     cleanup();
     draw();
-    expect(box()).toContain('pointer-events-auto');
+    expect(label().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('leaves a press just beside its button to the canvas, and takes each press while typed in', () => {
+    draw();
+    expect(boxOf(label())).toContain('pointer-events-none');
+    expect(label().className.split(' ')).toContain('pointer-events-auto');
+    fireEvent.pointerDown(label());
+    fireEvent.click(label(), { detail: 1 });
+    expect(boxOf(screen.getByRole('textbox'))).toContain('pointer-events-auto');
+  });
+
+  it('never has its text marked by a drag, but what is typed in it can be', () => {
+    const { container } = draw();
+    expect(container.firstElementChild?.className.split(' ')).toEqual(
+      expect.arrayContaining(['select-none', '[&_input]:select-text']),
+    );
   });
 
   it('stands at least a finger away from the item, however small the distance', () => {
@@ -159,6 +178,15 @@ describe('a text on an item', () => {
     fireEvent.pointerDown(text());
     expect(onTextDown).toHaveBeenCalledTimes(1);
   });
+
+  it('leaves a press just beside it to the canvas', () => {
+    draw();
+    expect(boxOf(text())).toContain('pointer-events-none');
+    expect(text().className.split(' ')).toContain('pointer-events-auto');
+    fireEvent.pointerDown(text());
+    fireEvent.click(text(), { detail: 1 });
+    expect(boxOf(screen.getByRole('textbox'))).toContain('pointer-events-auto');
+  });
 });
 
 describe('the name of a floor', () => {
@@ -183,6 +211,8 @@ describe('a count on an item', () => {
     const chinese = lang.startsWith('zh');
     expect(units.count_one === units.count_other).toBe(chinese);
     expect(siteLayout.tooFew_one === siteLayout.tooFew_other).toBe(chinese);
+    // A site with one station has a sentence without a number of stations.
+    expect(siteLayout.tooFewForOne_other).not.toContain('{{stations}}');
   });
 
   it('asks for the word of its number', () => {

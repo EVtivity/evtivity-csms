@@ -19,5 +19,6 @@ export const ocpiSyncLogListSort = defineListSort(
   {
     tieBreaker: ocpiSyncLog.id,
     defaultOrder: [desc(ocpiSyncLog.createdAt), desc(ocpiSyncLog.id)],
+    worded: ['status'],
   },
 );

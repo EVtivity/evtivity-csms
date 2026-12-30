@@ -140,6 +140,133 @@ describe('RecordPaymentDialog', () => {
     });
   });
 
+  it('offers only Close once nothing is outstanding, and sends nothing', () => {
+    renderDialog({ ...INVOICE, outstandingCents: 0 });
+    expect(screen.getByText('invoices.nothingOutstanding')).toBeDefined();
+    expect(screen.queryByLabelText(/invoices\.paymentAmount/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'invoices.recordPayment' })).toBeNull();
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('says that the payment may be recorded when the answer of the first try was lost', async () => {
+    h.post.mockRejectedValue(new Error('network'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dialog = (outstandingCents: number) => (
+      <QueryClientProvider client={queryClient}>
+        <RecordPaymentDialog invoice={{ ...INVOICE, outstandingCents }} onOpenChange={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(1190));
+    submit();
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalled();
+    });
+    rerender(dialog(0));
+    expect(screen.getByText('invoices.maybeRecorded')).toBeDefined();
+    expect(screen.queryByText('invoices.nothingOutstanding')).toBeNull();
+  });
+
+  /** The dialog as the page keeps it open while what the invoice owes changes. */
+  function openDialog(): { owes: (outstandingCents: number) => void } {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dialog = (outstandingCents: number) => (
+      <QueryClientProvider client={queryClient}>
+        <RecordPaymentDialog invoice={{ ...INVOICE, outstandingCents }} onOpenChange={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(1190));
+    return {
+      owes: (outstandingCents) => {
+        rerender(dialog(outstandingCents));
+      },
+    };
+  }
+  async function answered(times: number): Promise<void> {
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalledTimes(times);
+    });
+  }
+
+  it('still says that the payment may be recorded after a changed reference is refused', async () => {
+    h.post
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new ApiError(409, { code: 'PAYMENT_REQUEST_ID_REUSED' }));
+    const { owes } = openDialog();
+    submit();
+    await answered(1);
+    fireEvent.change(screen.getByLabelText('invoices.paymentReference'), {
+      target: { value: 'BANK-78' },
+    });
+    submit();
+    await answered(2);
+    expect(postedBodies()[1]).toMatchObject({ reference: 'BANK-78' });
+    expect(h.toast).toHaveBeenLastCalledWith({
+      variant: 'destructive',
+      title: 'finance.payments.firstTrySaved',
+    });
+    owes(0);
+    expect(screen.getByText('invoices.maybeRecorded')).toBeDefined();
+    expect(screen.queryByText('invoices.nothingOutstanding')).toBeNull();
+  });
+
+  it('says that the payment may be recorded when the same one was recorded minutes ago', async () => {
+    h.post.mockRejectedValueOnce(new ApiError(409, { code: 'PAYMENT_SIMILAR_RECORDED' }));
+    const { owes } = openDialog();
+    submit();
+    await screen.findByRole('button', { name: 'invoices.paymentAgain' });
+    owes(0);
+    expect(screen.getByText('invoices.maybeRecorded')).toBeDefined();
+  });
+
+  it('sends the same request after a lost answer, also when the invoice owes less by then', async () => {
+    h.post.mockRejectedValueOnce(new ApiError(504, null)).mockResolvedValue({ id: 'rpy_1' });
+    const { owes } = openDialog();
+    submit();
+    await answered(1);
+    owes(500);
+    submit();
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(2);
+    });
+    expect(postedBodies()[1]).toEqual(postedBodies()[0]);
+    expect(postedBodies()[1]).toMatchObject({ allocations: [{ amountCents: 1190 }] });
+  });
+
+  it('assigns what the invoice owes now after a refusal', async () => {
+    h.post
+      .mockRejectedValueOnce(new ApiError(409, { code: 'INVOICE_PAYMENT_EXCEEDS_OUTSTANDING' }))
+      .mockResolvedValue({ id: 'rpy_1' });
+    const { owes } = openDialog();
+    submit();
+    await answered(1);
+    owes(500);
+    submit();
+    fireEvent.click(await screen.findByRole('button', { name: /invoices\.paymentOverConfirm/ }));
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(2);
+    });
+    expect(postedBodies()[1]).toMatchObject({ allocations: [{ amountCents: 500 }] });
+  });
+
+  it('reads the invoice again after a refusal and says that it was paid meanwhile', async () => {
+    h.post.mockRejectedValue(new ApiError(409, { code: 'INVOICE_PAYMENT_EXCEEDS_OUTSTANDING' }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const dialog = (outstandingCents: number) => (
+      <QueryClientProvider client={queryClient}>
+        <RecordPaymentDialog invoice={{ ...INVOICE, outstandingCents }} onOpenChange={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(1190));
+    submit();
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['invoices'] });
+    });
+    rerender(dialog(0));
+    expect(screen.getByText('invoices.nothingOutstanding')).toBeDefined();
+    expect(screen.queryByText('invoices.maybeRecorded')).toBeNull();
+  });
+
   it('refuses an empty amount before posting', async () => {
     renderDialog();
     fireEvent.change(screen.getByLabelText(/invoices\.paymentAmount/), { target: { value: '' } });

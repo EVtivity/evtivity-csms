@@ -11,6 +11,8 @@ import { removePrintedPdf } from './print-pdf';
 import { queryClient } from './query';
 import { broadcastAuth, listenAuthBroadcast } from './auth-broadcast';
 import { useAiPanelStore } from '../components/ai/use-ai-panel-store';
+import { useAiUsageNotices } from '../components/ai/usage/usage-notices';
+import { refundTries } from '../components/payments/refund-tries';
 import { clearDesignerBrowserData } from '../components/layout/designer/designer-browser-data';
 import { loadLanguage } from '../i18n';
 import {
@@ -239,13 +241,15 @@ function adoptCacheFor(userId: string): void {
 }
 
 /**
- * Drops every cached query, closes the AI panel, as the portal does at
+ * Drops every cached query, the remembered refunds and the AI budget notices, closes the AI panel, as the portal does at
  * sign-out, removes the last printed file from the page, and deletes the layout designer's unsaved changes and floor plan
  * pictures kept in this browser.
  */
 function clearClientData(): void {
   queryClient.clear();
   useAiPanelStore.getState().reset();
+  useAiUsageNotices.getState().clear();
+  refundTries.clear();
   removePrintedPdf();
   void clearDesignerBrowserData();
   cachedUserId = null;

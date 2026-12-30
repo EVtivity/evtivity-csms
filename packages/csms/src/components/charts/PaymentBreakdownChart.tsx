@@ -7,9 +7,8 @@ import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
 import { EmptyDonut } from './EmptyDonut';
-import { formatNumber } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { PAYMENT_STATUS_COLORS } from '@/lib/chart-theme';
+import { COMPACT_CHART_HEIGHT, donutOptions, PAYMENT_STATUS_COLORS } from '@/lib/chart-theme';
 import { ChartCard } from '@/components/charts/ChartCard';
 
 interface PaymentBreakdownChartProps {
@@ -37,26 +36,7 @@ export function PaymentBreakdownChart({
   );
 
   const options = useMemo<ApexOptions>(
-    () => ({
-      chart: {
-        type: 'donut',
-        fontFamily: 'inherit',
-        background: 'transparent',
-      },
-      theme: { mode: isDark ? 'dark' : 'light' },
-      labels,
-      colors,
-      legend: { position: 'bottom' },
-      dataLabels: { formatter: (val: number) => `${formatNumber(val, 1)}%` },
-      responsive: [
-        {
-          breakpoint: 768,
-          options: {
-            chart: { height: 250 },
-          },
-        },
-      ],
-    }),
+    () => donutOptions(isDark, labels, colors, { height: COMPACT_CHART_HEIGHT }),
     [isDark, labels, colors, i18n.language],
   );
 

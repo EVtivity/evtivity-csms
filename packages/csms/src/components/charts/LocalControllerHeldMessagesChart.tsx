@@ -8,12 +8,14 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
   CHART_COLORS,
-  categoryChartResponsive,
   escapeChartText,
   getGridColor,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import type { LocalControllerDashboardData } from './local-controller-dashboard-data';
 
@@ -37,28 +39,6 @@ export function LocalControllerHeldMessagesChart({
   const controllers = useMemo(() => data?.controllers ?? [], [data]);
   const labels = useMemo(() => controllers.map((c) => escapeChartText(c.stationId)), [controllers]);
 
-  const options = useMemo<ApexOptions>(
-    () => ({
-      chart: {
-        type: 'bar',
-        toolbar: { show: false },
-        fontFamily: 'inherit',
-        background: 'transparent',
-      },
-      theme: { mode: isDark ? 'dark' : 'light' },
-      grid: { borderColor: getGridColor(isDark) },
-      plotOptions: { bar: { borderRadius: 4, columnWidth: '60%' } },
-      dataLabels: { enabled: false },
-      legend: { show: true, position: 'top', horizontalAlign: 'left' },
-      xaxis: { type: 'category', categories: labels },
-      yaxis: { labels: { formatter: (val: number) => formatNumber(val, 0) } },
-      tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
-      colors: [CHART_COLORS.warning, CHART_COLORS.destructive],
-      responsive: categoryChartResponsive(labels.length),
-    }),
-    [isDark, labels, i18n.language],
-  );
-
   const series = useMemo(
     () => [
       {
@@ -71,6 +51,38 @@ export function LocalControllerHeldMessagesChart({
       },
     ],
     [t, controllers],
+  );
+
+  const options = useMemo<ApexOptions>(
+    () => ({
+      chart: {
+        type: 'bar',
+        toolbar: { show: false },
+        fontFamily: 'inherit',
+        background: 'transparent',
+      },
+      theme: { mode: isDark ? 'dark' : 'light' },
+      grid: { borderColor: getGridColor(isDark) },
+      // The names stand beside their bars: under them long names were cut off.
+      plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '70%' } },
+      dataLabels: { enabled: false },
+      legend: { show: true, position: 'top', horizontalAlign: 'left' },
+      xaxis: {
+        type: 'category',
+        ...valueAxis(series.flatMap((s) => s.data)),
+        categories: labels,
+        labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
+      },
+      yaxis: { labels: { maxWidth: 200 } },
+      tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
+      colors: [CHART_COLORS.warning, CHART_COLORS.destructive],
+      responsive: barRowsResponsive(
+        labels.length,
+        series.flatMap((s) => s.data),
+        { rowHeight: 40 },
+      ),
+    }),
+    [isDark, labels, series, i18n.language],
   );
 
   return (
@@ -90,7 +102,7 @@ export function LocalControllerHeldMessagesChart({
           options={options}
           series={series}
           type="bar"
-          height={CHART_HEIGHT}
+          height={barRowsHeight(labels.length, 40)}
         />
       </ChartBody>
     </ChartCard>

@@ -93,6 +93,7 @@ function station(withUnits: boolean): Record<string, unknown> {
 }
 
 let busyCheckHours: number | undefined;
+let reservationsOff = false;
 
 /** Quotes to answer in order; without one a free reservation. */
 const quotes: Array<Promise<unknown>> = [];
@@ -100,6 +101,9 @@ const quotes: Array<Promise<unknown>> = [];
 function renderAt(path: string, data: Record<string, unknown>): void {
   getMock.mockImplementation((url: string) => {
     if (url === '/v1/portal/chargers/EM4-MASTER') return Promise.resolve(data);
+    if (url === '/v1/portal/features' && reservationsOff) {
+      return Promise.resolve({ reservationEnabled: false });
+    }
     if (url === '/v1/portal/features' && busyCheckHours != null) {
       return Promise.resolve({ reservationBusyCheckHours: busyCheckHours });
     }
@@ -134,6 +138,16 @@ afterEach(() => {
   getMock.mockReset();
   postMock.mockReset();
   busyCheckHours = undefined;
+  reservationsOff = false;
+});
+
+describe('ChargerDetail while new reservations are off', () => {
+  it('says so instead of the reservation form', async () => {
+    reservationsOff = true;
+    renderAt('/reservations/new/EM4-MASTER', station(false));
+    expect(await screen.findByText('reservations.newTurnedOff')).toBeDefined();
+    expect(screen.queryByTestId('reserve-timezone')).toBeNull();
+  });
 });
 
 describe('ChargerDetail station units', () => {

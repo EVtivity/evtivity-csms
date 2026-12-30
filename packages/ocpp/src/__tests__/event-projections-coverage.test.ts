@@ -23,6 +23,8 @@ function createSqlMock() {
   sqlCountOverrides = new Map();
 
   const sqlFn = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
+    // The time limit of a transaction takes none of the queued results.
+    if (strings.join('?').includes("set_config('lock_timeout'")) return Promise.resolve([]);
     sqlCalls.push({ strings: [...strings], values });
     // The session end notice claims answer by text (claimed), outside the
     // queued results, since the settlement runs beside the Ended projection.
@@ -66,7 +68,7 @@ function createSqlMock() {
   (sqlFn as unknown as { begin: (fn: (tx: unknown) => unknown) => unknown }).begin = (fn) =>
     fn(sqlFn);
 
-  return sqlFn as unknown;
+  return Object.assign(sqlFn, { options: { max: 20 } }) as unknown;
 }
 
 class MockPostgresError extends Error {
@@ -103,6 +105,8 @@ vi.mock('postgres', () => {
 const mockIsRoamingEnabled = vi.fn().mockResolvedValue(false);
 const mockMarkSitePlanStale = vi.fn().mockResolvedValue(true);
 const mockRequestRecompute = vi.fn().mockResolvedValue([]);
+/** Replaces the row write of a recompute request (a held site row). */
+const recomputeRow = vi.hoisted(() => ({ write: null as (() => Promise<string[]>) | null }));
 
 // The payment service (@evtivity/payments): the gate's hold and the
 // settlement on Ended. The mode classification stays real.
@@ -229,7 +233,10 @@ vi.mock('@evtivity/database', async () => ({
   // The depot plan stale mark (tested in transaction-rerun.test.ts).
   markSitePlanStale: (...args: unknown[]) => mockMarkSitePlanStale(...args) as unknown,
   // The load management recompute request (tested in the database package).
-  requestLoadManagementRecompute: (...args: unknown[]) => mockRequestRecompute(...args) as unknown,
+  storeLoadManagementRecompute: (_sql: unknown, target: { stationOcppIds: string[] }) =>
+    recomputeRow.write?.() ?? Promise.resolve(target.stationOcppIds),
+  addLoadManagementRecomputeJobs: (stationOcppIds: string[], trigger: string) =>
+    mockRequestRecompute(null, stationOcppIds, trigger) as unknown,
   // The session site sub-select (lib/session-site.ts), a plain value here.
   sessionSiteIdSql: vi.fn(() => 'site-of-station'),
   // AC and DC tariffs: the session kind stamp (tested in the database package).
@@ -246,6 +253,9 @@ vi.mock('@evtivity/database', async () => ({
   // The real firmware update and campaign progress writes, on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/firmware-updates.js',
+  )),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/firmware-campaign-endings.js',
   )),
   // The real load management state writes (a station's reply to its load
   // management limit, a resend after a clear or boot), on the mocked client.
@@ -286,6 +296,9 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/raw-timestamp.js')),
   // The real Postgres error readers (the projection retry classifies errors).
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/pg-lock-timeout.js',
+  )),
   getCompanyTaxBasis: vi.fn().mockResolvedValue('net'),
   priceSessionAt: (...args: unknown[]) => mockPriceSessionAt(...args) as unknown,
   storeRunningCost: (...args: unknown[]) => mockStoreRunningCost(...args) as unknown,
@@ -363,6 +376,12 @@ vi.mock('../services/pki/certificate-projections.js', () => ({
 vi.mock('../services/pki/station-certificate-signing.js', () => ({
   recordCertificateSignedAnswer: mockRecordCertificateSignedAnswer,
 }));
+const mockRecordInstalledCertificates = vi.fn().mockResolvedValue(undefined);
+const mockRecordDeletedCertificate = vi.fn().mockResolvedValue(undefined);
+vi.mock('../services/pki/installed-certificates.js', () => ({
+  recordInstalledCertificates: mockRecordInstalledCertificates,
+  recordDeletedCertificate: mockRecordDeletedCertificate,
+}));
 
 const mockComputeAndSendChargingProfile = vi.fn().mockResolvedValue(undefined);
 
@@ -410,6 +429,8 @@ vi.mock('../services/charging-profile-computer.js', () => ({
 
 function createMockEventBus() {
   const subscribers = new Map<string, Array<(event: DomainEvent) => Promise<void>>>();
+  // Work no projection waits for (a recompute request); `emit` waits for it too.
+  const tracked = new Set<Promise<unknown>>();
   return {
     subscribe(eventType: string, handler: (event: DomainEvent) => Promise<void>) {
       const handlers = subscribers.get(eventType) ?? [];
@@ -421,8 +442,14 @@ function createMockEventBus() {
       for (const handler of handlers) {
         await handler(event);
       }
+      while (tracked.size > 0) await Promise.all(tracked);
     },
-    track: <T>(work: Promise<T>) => work,
+    track: <T>(work: Promise<T>) => {
+      tracked.add(work);
+      const end = () => tracked.delete(work);
+      work.then(end, end);
+      return work;
+    },
     publish: vi.fn(),
     subscribers,
   } as unknown as EventBus & {
@@ -557,6 +584,9 @@ describe('Event projections - coverage expansion', () => {
       expect(triggers()).toHaveLength(0);
     });
 
+    const limitStation = [
+      { id: 'sta_000000000001', station_id: 'CS-001', site_id: 'sit_1', on_circuit: true },
+    ];
     // The station's site row with the limit `commandId` awaits (the lost limit moves it).
     const siteRow = (commandId: string) => [
       {
@@ -577,7 +607,13 @@ describe('Event projections - coverage expansion', () => {
 
     it('asks for none after a limit the station never decided on: the next cycle sends again', async () => {
       await setup();
-      setupSqlResults([{ id: 'sta_000000000001' }], siteRow('cmd-n'), []);
+      setupSqlResults(
+        [{ id: 'sta_000000000001' }],
+        [{ site_id: 'sit_1' }], // the site's queue
+        limitStation,
+        siteRow('cmd-n'),
+        [],
+      );
       await eventBus.emit(
         'command.SetChargingProfile',
         makeDomainEvent('command.SetChargingProfile', 'CS-001', {
@@ -690,10 +726,11 @@ describe('Event projections - coverage expansion', () => {
       );
 
       // Should stop after connection_logs insert returned 0 (the load
-      // management resend and recompute are their own subscription).
+      // management resend and recompute are their own subscription, and the
+      // last two lookups are theirs: the site whose queue they join).
       expect(
         sqlCalls.filter((c) => !c.strings.join('').includes('site_load_management')).length,
-      ).toBe(3);
+      ).toBe(5);
     });
   });
 
@@ -707,10 +744,25 @@ describe('Event projections - coverage expansion', () => {
         makeDomainEvent('station.Connected', 'CS-URL', {
           ocppProtocol: 'ocpp2.0.1',
           endpointUrl: 'ws://csms.example.com:7103',
+          securityProfile: 3,
+          clientCertificateId: 12,
+          directTls: true,
+          serverRoot: 'AB:CD',
+          throughController: true,
         }),
       );
       const update = findSql(/UPDATE charging_stations[\s\S]*ocpp_endpoint_url/);
-      expect(update?.values).toContain('ws://csms.example.com:7103');
+      expect(update?.values).toEqual([
+        'ocpp2.0.1',
+        'ws://csms.example.com:7103',
+        expect.any(Number),
+        3,
+        12,
+        true,
+        'AB:CD',
+        true,
+        'sta_000000000001',
+      ]);
 
       setupSqlResults([{ id: 'sta_000000000001' }], [], EMPTY_INSERT);
       await eventBus.emit(
@@ -718,7 +770,15 @@ describe('Event projections - coverage expansion', () => {
         makeDomainEvent('station.Connected', 'CS-URL', { ocppProtocol: 'ocpp2.0.1' }),
       );
       const second = findSql(/UPDATE charging_stations[\s\S]*ocpp_endpoint_url/);
-      expect(second?.values.at(-2)).toBeNull();
+      expect(second?.values.slice(1, -1)).toEqual([
+        null,
+        expect.any(Number),
+        null,
+        null,
+        false,
+        null,
+        false,
+      ]);
     });
   });
 
@@ -819,7 +879,8 @@ describe('Event projections - coverage expansion', () => {
         makeDomainEvent('station.Disconnected', 'CS-FK', {}),
       );
 
-      expect(sqlCalls.length).toBe(3);
+      // The last one is the site lookup of the recompute request.
+      expect(sqlCalls.length).toBe(4);
     });
   });
 
@@ -1054,7 +1115,8 @@ describe('Event projections - coverage expansion', () => {
         }),
       );
 
-      expect(sqlCalls.length).toBe(1);
+      // The last one is the site lookup of the recompute request.
+      expect(sqlCalls.length).toBe(2);
     });
   });
 
@@ -2632,13 +2694,28 @@ describe('Event projections - coverage expansion', () => {
               endDateTime: '2024-01-01T01:00:00Z',
               transactionId: 'tx-display',
               message: { content: 'Charging in progress', format: 'ASCII', language: 'en' },
-              display: { evse: { evseId: 2 } },
+              display: { name: 'Display', evse: { id: 2 } },
             },
           ],
         }),
       );
 
-      expect(sqlCalls.length).toBeGreaterThanOrEqual(2);
+      expect(findSql(/INSERT INTO display_messages/)?.values.at(-2)).toBe(2);
+    });
+
+    it('stores no row for an automatic station message', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }], [{ site_id: null }]);
+      await eventBus.emit(
+        'ocpp.NotifyDisplayMessages',
+        makeDomainEvent('ocpp.NotifyDisplayMessages', 'CS-001', {
+          requestId: 1,
+          messageInfo: [
+            { id: 9000, priority: 'NormalCycle', message: { content: 'Welcome', format: 'UTF8' } },
+          ],
+        }),
+      );
+      expect(findSql(/INSERT INTO display_messages/)).toBeUndefined();
     });
   });
 
@@ -2912,6 +2989,24 @@ describe('Event projections - coverage expansion', () => {
   // ---- pnc.InstallCertificateResult ----
 
   describe('pnc.InstallCertificateResult', () => {
+    it.each([
+      ['command.GetInstalledCertificateIds', mockRecordInstalledCertificates],
+      ['command.DeleteCertificate', mockRecordDeletedCertificate],
+    ])('%s updates the certificate list of the station', async (eventType, record) => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }], [{ site_id: 'site-cert' }]);
+      const askedAt = '2026-12-28T10:00:00.123Z';
+      const payload = { request: { a: 1 }, response: { status: 'Accepted' }, askedAt };
+      await eventBus.emit(eventType, makeDomainEvent(eventType, 'CS-CERT', payload));
+      expect(record).toHaveBeenCalledWith(
+        expect.anything(),
+        'sta_000000000001',
+        payload.request,
+        payload.response,
+        askedAt,
+      );
+    });
+
     it('calls handleInstallCertificateResult and notifies change', async () => {
       await setup();
 
@@ -2993,6 +3088,7 @@ describe('Event projections - coverage expansion', () => {
       [], // UPDATE charging_sessions SET tariff_id
       [], // INSERT session_tariff_segments
       [], // reservation link candidates (no hold on the station)
+      [{ site_id: 'site-pay' }], // the recompute request, which nobody waits for
       [{ site_id: 'site-pay' }], // resolveSiteId
       [{ name: 'Site Pay' }], // resolveSiteName
       // runPaymentGate: no SQL of its own, the hold goes through the service
@@ -3064,10 +3160,32 @@ describe('Event projections - coverage expansion', () => {
 
       const started = mockRequestRecompute.mock.calls.findIndex((c) => c[2] === 'session_started');
       expect(started).toBeGreaterThanOrEqual(0);
-      expect(mockRequestRecompute.mock.calls[started]?.[1]).toEqual({ stationOcppId: 'CS-001' });
+      expect(mockRequestRecompute.mock.calls[started]?.[1]).toEqual(['CS-001']);
       expect(mockRequestRecompute.mock.invocationCallOrder[started]).toBeLessThan(
         mockAuthorizeSessionHold.mock.invocationCallOrder[0] ?? 0,
       );
+    });
+
+    it('reaches the payment gate while the recompute request still waits for the site row', async () => {
+      await setup();
+      setupSqlResults(...driverStartedResults());
+      let free!: () => void;
+      recomputeRow.write = () =>
+        new Promise((resolve) => {
+          free = () => {
+            resolve([]);
+          };
+        });
+      const started = emitDriverStarted('tx-held-row');
+      try {
+        await vi.waitFor(() => {
+          expect(mockAuthorizeSessionHold).toHaveBeenCalledTimes(1);
+        });
+      } finally {
+        recomputeRow.write = null;
+        free();
+        await started;
+      }
     });
 
     it('leaves the session running when the hold already exists', async () => {
@@ -4880,6 +4998,7 @@ describe('Event projections - coverage expansion', () => {
           evseId: 1,
           transactionId: 'tx-1',
         }),
+        expect.objectContaining({ requestRecompute: expect.any(Function) }),
       );
     });
 
@@ -4915,7 +5034,7 @@ describe('Event projections - coverage expansion', () => {
       await vi.advanceTimersByTimeAsync(0);
       const calls = mockRequestRecompute.mock.calls.filter((c) => c[2] === 'iso15118_needs');
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.[1]).toEqual({ stationOcppId: 'CS-TEST' });
+      expect(calls[0]?.[1]).toEqual(['CS-TEST']);
     });
 
     it('leaves the recompute to the profile computer when it addresses a transaction', async () => {

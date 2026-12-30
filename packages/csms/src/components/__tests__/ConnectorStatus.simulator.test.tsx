@@ -12,17 +12,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/lib/api', () => {
-  class ApiError extends Error {
-    constructor(
-      public readonly status: number,
-      public readonly body: unknown,
-    ) {
-      super(`API error ${String(status)}`);
-    }
-  }
-  return { api: { get: vi.fn(), post: postMock, patch: vi.fn(), delete: vi.fn() }, ApiError };
-});
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { get: vi.fn(), post: postMock, patch: vi.fn(), delete: vi.fn() },
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');

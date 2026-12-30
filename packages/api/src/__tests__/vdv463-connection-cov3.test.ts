@@ -88,6 +88,7 @@ function setup(overrides: Partial<ConnectionDeps> = {}, row: DepotSystem = syste
     applyRequests: () => Promise.resolve(),
     recordBoot: () => Promise.resolve(),
     recordMessage: () => Promise.resolve(),
+    recordConnection: () => Promise.resolve(),
     recheck: () => Promise.resolve(row),
     setTimeout: (fn, ms) => {
       timeouts.push({ fn, ms, cleared: false });

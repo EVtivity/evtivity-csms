@@ -3,28 +3,22 @@
 
 import { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { LoadingLogo } from '@/components/loading-logo';
 import { PricingGroupPickList } from '@/components/pricing/PricingGroupPickList';
 import { Card, CardContent } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ErrorState } from '@/components/ui/content-state';
 import { DetailPage } from '@/components/ui/detail-page';
-import { FieldError, SaveError } from '@/components/ui/field-error';
-import { api, ApiError } from '@/lib/api';
+import { SaveError } from '@/components/ui/field-error';
+import { api } from '@/lib/api';
 import type { PricingGroup } from '@/lib/types';
-
-const NOT_FOUND = {
-  sites: 'sites.siteNotFound',
-  stations: 'stations.stationNotFound',
-  drivers: 'drivers.driverNotFound',
-  fleets: 'fleets.fleetNotFound',
-} as const;
 
 export interface AssignPricingGroupPageProps {
   /** What gets the pricing group: the API resource and the page path. */
-  resource: keyof typeof NOT_FOUND;
+  resource: 'sites' | 'stations' | 'drivers' | 'fleets';
   /** Whether the user may assign; without it the Pricing tab opens instead. */
   canAssign: boolean;
 }
@@ -59,7 +53,7 @@ export function AssignPricingGroupPage({
     enabled: record.data != null,
   });
 
-  const assignMutation = useMutation({
+  const assignMutation = useCreateMutation({
     mutationFn: (pricingGroupId: string) => api.post(assignUrl, { pricingGroupId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: [resource, id, 'pricing-group'] });
@@ -70,14 +64,12 @@ export function AssignPricingGroupPage({
   if (!canAssign) return <Navigate replace to={pricingTab} />;
   if (record.isLoading) return <LoadingLogo />;
   if (record.data == null) {
-    const missing = record.error instanceof ApiError && record.error.status === 404;
-    return missing || !record.isLoadingError ? (
-      <FieldError>{t(NOT_FOUND[resource])}</FieldError>
-    ) : (
-      <ErrorState
-        onRetry={() => {
-          void record.refetch();
-        }}
+    return (
+      <DetailLoadError
+        backTo={pricingTab}
+        title={t(`${resource}.assignPricingGroup`)}
+        error={record.error}
+        onRetry={record.refetch}
       />
     );
   }

@@ -23,5 +23,6 @@ export const matchingStationListSort = defineListSort(
   {
     tieBreaker: chargingStations.id,
     defaultOrder: [asc(chargingStations.stationId)],
+    worded: ['status'],
   },
 );

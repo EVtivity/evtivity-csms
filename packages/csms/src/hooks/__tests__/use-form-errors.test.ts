@@ -108,4 +108,23 @@ describe('useFormErrors', () => {
     form.rerender({ error, submittedAt: 5, values: { ratedKva: 75, kind: 'service' } });
     expect(form.result.current).toEqual({ errors: {}, saveError: null });
   });
+
+  it('shows the own text of the form for a code at its field, and nothing beside the buttons', () => {
+    const error = new ApiError(404, { error: 'Template not found', code: 'TEMPLATE_NOT_FOUND' });
+    const own = (values: Record<string, unknown>) =>
+      renderHook(
+        (current: Record<string, unknown>) =>
+          useFormErrors({ error, submittedAt: 5 }, {}, current, {
+            TEMPLATE_NOT_FOUND: ['targetFilter', 'choose a site'],
+          }),
+        { initialProps: values },
+      );
+    const form = own({ targetFilter: {}, name: 'A' });
+    expect(form.result.current).toEqual({
+      errors: { targetFilter: 'choose a site' },
+      saveError: null,
+    });
+    form.rerender({ targetFilter: { siteId: 'sit_1' }, name: 'A' });
+    expect(form.result.current).toEqual({ errors: {}, saveError: null });
+  });
 });

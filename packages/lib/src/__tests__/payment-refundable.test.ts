@@ -2,9 +2,24 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import { canRefundPayment, refundableCents } from '../payment-refundable.js';
+import { canRefundPayment, capturedCents, refundableCents } from '../payment-refundable.js';
 
 const payment = { capturedAmountCents: 5000, refundedAmountCents: 1000 };
+
+describe('capturedCents', () => {
+  it.each([
+    ['captured', 450, 450],
+    ['partially_refunded', 450, 450],
+    ['refunded', 450, 450],
+    // The amount that failed stays on the record.
+    ['failed', 450, 0],
+    ['failed', null, null],
+    ['pre_authorized', null, null],
+    ['cancelled', 0, 0],
+  ])('%s with %s on the record took %s', (status, capturedAmountCents, expected) => {
+    expect(capturedCents({ status, capturedAmountCents })).toBe(expected);
+  });
+});
 
 describe('refundableCents', () => {
   it('takes off what was refunded, what is pending and what has no answer', () => {

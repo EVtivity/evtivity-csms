@@ -1,12 +1,18 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ACCESS_LOG_SEARCH_DAYS } from '@evtivity/lib/access-log-search';
+import { WORKER_LOG_QUEUES } from '@evtivity/lib/worker-queues';
 import { stateText } from '@/lib/state-text';
 import { useState, useMemo, Fragment } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { EntityLink } from '@/components/entity-link';
 import { PlainName } from '@/components/ui/plain-name';
-import { accessLogActionName } from '@/lib/plain-names';
+import {
+  accessLogActionName,
+  accessLogActionsNamed,
+  accessLogActionTexts,
+} from '@/lib/plain-names';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTab } from '@/hooks/use-tab';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -29,6 +35,7 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
+import { stateTexts } from '@/lib/sort-texts';
 import { useUrlDateRange, type UrlDateRange } from '@/hooks/use-url-date-range';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { httpMethodVariant, httpStatusVariant, workerStatusVariant } from '@/lib/status-variants';
@@ -110,15 +117,20 @@ function LogFilterCard({
   onClearAll,
   range,
   onRangeChange,
+  searchDays = ACCESS_LOG_SEARCH_DAYS,
+  placeholder,
 }: {
   search: string;
   setSearch: (value: string) => void;
-  resultCount: number;
+  resultCount: number | null;
   filters?: React.ReactNode;
   activeCount: number;
   onClearAll: () => void;
   range: UrlDateRange;
   onRangeChange: () => void;
+  /** How many days a search reads without From (before To, else until now); null for all. */
+  searchDays?: number | null;
+  placeholder?: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const searchInput = (
@@ -126,7 +138,7 @@ function LogFilterCard({
       value={search}
       onDebouncedChange={setSearch}
       resultCount={resultCount}
-      placeholder={t('logs.searchPlaceholder')}
+      placeholder={placeholder ?? t('logs.searchPlaceholder')}
       className="w-full"
     />
   );
@@ -135,6 +147,7 @@ function LogFilterCard({
       {filters}
       <DateRangeControl
         layout="fields"
+        filter
         from={range.from}
         to={range.to}
         onFromChange={(value) => {
@@ -166,8 +179,14 @@ function LogFilterCard({
             range.clear();
             onRangeChange();
           }}
-          gridClassName={filters != null ? 'md:grid-cols-3 lg:grid-cols-5' : 'md:grid-cols-3'}
         />
+        {searchDays != null && search !== '' && range.from === '' && (
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t(range.to === '' ? 'logs.searchPeriod' : 'logs.searchPeriodBefore', {
+              days: searchDays,
+            })}
+          </p>
+        )}
       </CardContent>
     </Card>
   );
@@ -196,7 +215,7 @@ const WORKER_LOG_SORT_KEYS = ['startedAt', 'jobName', 'queue', 'status', 'durati
 /** The filter values each API list accepts; another value in the URL reads as unset. */
 const API_METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] as const;
 const API_STATUS_CLASSES = ['2xx', '3xx', '4xx', '5xx'] as const;
-const WORKER_QUEUES = ['cron-jobs', 'load-management', 'guest-session-events'] as const;
+
 const WORKER_STATUSES = ['started', 'completed', 'failed'] as const;
 
 /** The URL filters of the tabs, dropped on a tab change like the search and sort. */
@@ -229,17 +248,26 @@ function BrowserLogTab(): React.JSX.Element {
   const { t } = useTranslation();
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
-  const listSort = useListSort(ACCESS_LOG_UI_SORT_KEYS);
+  const actionTexts = useMemo(() => ({ action: accessLogActionTexts(t) }), [t]);
+  const listSort = useListSort(ACCESS_LOG_UI_SORT_KEYS, actionTexts);
   const range = useUrlDateRange();
-  const extraParams = useMemo(
-    () => ({ category: 'csms', ...range.apiParams, ...listSort.params }),
-    [range.apiParams, listSort.params],
-  );
-
   const listSearch = useUrlSearch();
+  const searchActions = useMemo(
+    () => accessLogActionsNamed(t, listSearch.value).join(','),
+    [t, listSearch.value],
+  );
+  const extraParams = useMemo(
+    () => ({
+      category: 'csms',
+      ...(searchActions !== '' ? { searchActions } : {}),
+      ...range.apiParams,
+      ...listSort.params,
+    }),
+    [searchActions, range.apiParams, listSort.params],
+  );
   const {
     data: logs,
-    total,
+    resultCount,
     isLoading,
     isError,
     refetch,
@@ -257,7 +285,7 @@ function BrowserLogTab(): React.JSX.Element {
       <LogFilterCard
         search={search}
         setSearch={setSearch}
-        resultCount={total}
+        resultCount={resultCount}
         activeCount={0}
         onClearAll={() => undefined}
         range={range}
@@ -288,11 +316,9 @@ function BrowserLogTab(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={4} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={4}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={4}>
@@ -340,17 +366,26 @@ function PortalLogTab(): React.JSX.Element {
   const { t } = useTranslation();
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
-  const listSort = useListSort(ACCESS_LOG_UI_SORT_KEYS);
+  const actionTexts = useMemo(() => ({ action: accessLogActionTexts(t) }), [t]);
+  const listSort = useListSort(ACCESS_LOG_UI_SORT_KEYS, actionTexts);
   const range = useUrlDateRange();
-  const extraParams = useMemo(
-    () => ({ category: 'portal', ...range.apiParams, ...listSort.params }),
-    [range.apiParams, listSort.params],
-  );
-
   const listSearch = useUrlSearch();
+  const searchActions = useMemo(
+    () => accessLogActionsNamed(t, listSearch.value).join(','),
+    [t, listSearch.value],
+  );
+  const extraParams = useMemo(
+    () => ({
+      category: 'portal',
+      ...(searchActions !== '' ? { searchActions } : {}),
+      ...range.apiParams,
+      ...listSort.params,
+    }),
+    [searchActions, range.apiParams, listSort.params],
+  );
   const {
     data: logs,
-    total,
+    resultCount,
     isLoading,
     isError,
     refetch,
@@ -368,7 +403,7 @@ function PortalLogTab(): React.JSX.Element {
       <LogFilterCard
         search={search}
         setSearch={setSearch}
-        resultCount={total}
+        resultCount={resultCount}
         activeCount={0}
         onClearAll={() => undefined}
         range={range}
@@ -399,11 +434,9 @@ function PortalLogTab(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={4} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={4}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={4}>
@@ -453,7 +486,7 @@ function ApiLogTab(): React.JSX.Element {
   const [filterMethod, setFilterMethod] = useUrlFilter('method', API_METHODS);
   const [filterStatus, setFilterStatus] = useUrlFilter('statusClass', API_STATUS_CLASSES);
 
-  const listSort = useListSort(ACCESS_LOG_API_SORT_KEYS);
+  const listSort = useListSort(ACCESS_LOG_API_SORT_KEYS, { method: null });
   const range = useUrlDateRange();
   const extraParams = useMemo(() => {
     const params: Record<string, string> = {
@@ -468,7 +501,7 @@ function ApiLogTab(): React.JSX.Element {
 
   const listSearch = useUrlSearch();
   const {
-    total,
+    resultCount,
     data: logs,
     isLoading,
     isError,
@@ -528,7 +561,7 @@ function ApiLogTab(): React.JSX.Element {
       <LogFilterCard
         search={search}
         setSearch={setSearch}
-        resultCount={total}
+        resultCount={resultCount}
         filters={filters}
         activeCount={activeFilterCount}
         onClearAll={() => {
@@ -572,11 +605,9 @@ function ApiLogTab(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={7}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={7}>
@@ -647,10 +678,12 @@ function WorkerLogTab(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [filterQueue, setFilterQueue] = useUrlFilter('queue', WORKER_QUEUES);
+  const [filterQueue, setFilterQueue] = useUrlFilter('queue', WORKER_LOG_QUEUES);
   const [filterStatus, setFilterStatus] = useUrlFilter('status', WORKER_STATUSES);
 
-  const listSort = useListSort(WORKER_LOG_SORT_KEYS);
+  const listSort = useListSort(WORKER_LOG_SORT_KEYS, {
+    status: stateTexts(t, ['started', 'completed', 'failed']),
+  });
   const range = useUrlDateRange();
   const extraParams = useMemo(() => {
     const params: Record<string, string> = { ...range.apiParams, ...listSort.params };
@@ -661,7 +694,7 @@ function WorkerLogTab(): React.JSX.Element {
 
   const listSearch = useUrlSearch();
   const {
-    total,
+    resultCount,
     data: logs,
     isLoading,
     isError,
@@ -687,7 +720,7 @@ function WorkerLogTab(): React.JSX.Element {
           }}
         >
           <option value="">{t('logs.allQueues')}</option>
-          {WORKER_QUEUES.map((q) => (
+          {WORKER_LOG_QUEUES.map((q) => (
             <option key={q} value={q}>
               {q}
             </option>
@@ -721,7 +754,7 @@ function WorkerLogTab(): React.JSX.Element {
       <LogFilterCard
         search={search}
         setSearch={setSearch}
-        resultCount={total}
+        resultCount={resultCount}
         filters={filters}
         activeCount={activeFilterCount}
         onClearAll={() => {
@@ -730,6 +763,8 @@ function WorkerLogTab(): React.JSX.Element {
           setPage(1);
         }}
         range={range}
+        searchDays={null}
+        placeholder={t('logs.workerSearchPlaceholder')}
         onRangeChange={() => {
           setPage(1);
         }}
@@ -759,11 +794,9 @@ function WorkerLogTab(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={5}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={5}>

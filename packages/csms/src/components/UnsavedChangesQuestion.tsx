@@ -73,6 +73,9 @@ export function UnsavedChangesQuestion(): React.JSX.Element {
       cancelLabel={t('common.keepEditing')}
       onConfirm={() => {
         if (blocker.state === 'blocked') blocker.proceed();
+        // The question closes with the blocker. Closing it here too would call `reset`, and Back,
+        // which leaves a moment later, would be stopped again.
+        return false;
       }}
     />
   );

@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   deleteStationUnit: vi.fn(),
   setEvseUnit: vi.fn(),
   readStationUnits: vi.fn(),
+  readUnitsWithoutRatings: vi.fn(),
   writeAudit: vi.fn(),
   publishStationStatusChanged: vi.fn(),
   isStationUnitsFeatureEnabled: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock('@evtivity/database', () => {
     deleteStationUnit: m.deleteStationUnit,
     setEvseUnit: m.setEvseUnit,
     readStationUnits: m.readStationUnits,
+    readUnitsWithoutRatings: m.readUnitsWithoutRatings,
     isStationUnitsFeatureEnabled: m.isStationUnitsFeatureEnabled,
     writeAudit: m.writeAudit,
   };
@@ -54,6 +56,7 @@ import {
   checkUnitDetails,
   createUnit,
   deleteUnit,
+  listUnits,
   unitUpdateNote,
   updateUnit,
 } from '../services/station-unit.service.js';
@@ -334,6 +337,26 @@ describe('station unit service', () => {
       });
     }
     expect(m.writeAudit).not.toHaveBeenCalled();
+  });
+
+  it('names the EVSEs that lack the value the budget of the unit counts', async () => {
+    m.isStationUnitsFeatureEnabled.mockResolvedValue(true);
+    m.selectRows = [[{ id: 'evs_2' }]];
+    m.setEvseUnit.mockResolvedValueOnce({ ok: false, reason: 'rating_missing', evseNumbers: [2] });
+    await expect(assignEvseUnit('sta_1', 2, 'unt_1', ctx)).rejects.toMatchObject({
+      code: 'UNIT_RATING_NEEDS_EVSE_VALUES',
+      statusCode: 400,
+      evseNumbers: [2],
+    });
+    expect(m.writeAudit).not.toHaveBeenCalled();
+
+    m.readStationUnits.mockResolvedValue([{ id: 'unt_1' }, { id: 'unt_2' }]);
+    m.readUnitsWithoutRatings.mockResolvedValue([{ unitId: 'unt_2', evseNumbers: [3] }]);
+    expect(await listUnits('sta_1')).toEqual([
+      { id: 'unt_1', evsesWithoutRating: [] },
+      { id: 'unt_2', evsesWithoutRating: [3] },
+    ]);
+    expect(m.readUnitsWithoutRatings).toHaveBeenCalledWith(['sta_1']);
   });
 
   it('audits and announces nothing for a write that changed nothing', async () => {

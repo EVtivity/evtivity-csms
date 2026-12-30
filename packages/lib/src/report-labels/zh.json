@@ -10,6 +10,9 @@
     "summaryLabel": "{label}：",
     "noSite": "无充电站",
     "unknown": "未知",
+    "notAvailable": "无数据",
+    "noData": "此期间没有数据。",
+    "noStations": "此报告不包含任何充电桩。等待批准或已被封锁的充电桩不计入。",
     "yes": "是",
     "no": "否",
     "minutes": "{value} 分钟",
@@ -186,7 +189,8 @@
     "summary": {
       "averageUptime": "平均在线率",
       "stationsReported": "统计的充电桩"
-    }
+    },
+    "noUptime": "此期间没有记录充电桩状态，因此无法显示在线率。"
   },
   "sustainability": {
     "title": "可持续发展报告",
@@ -346,5 +350,74 @@
       "failed": "失败"
     },
     "total": "合计"
+  },
+  "values": {
+    "paymentStatuses": {
+      "pending": "待处理",
+      "pre_authorized": "已预授权",
+      "captured": "已扣款",
+      "failed": "失败",
+      "cancelled": "已取消",
+      "refunded": "已退款",
+      "partially_refunded": "部分退款"
+    },
+    "sessionStatuses": {
+      "active": "活跃",
+      "completed": "已完成",
+      "invalid": "无效",
+      "faulted": "故障",
+      "failed": "失败"
+    },
+    "portStatuses": {
+      "faulted": "故障",
+      "unavailable": "不可用"
+    },
+    "stopReasons": {
+      "DeAuthorized": "RFID 卡不再被接受",
+      "EmergencyStop": "按下急停按钮",
+      "EnergyLimitReached": "已达到电量限制",
+      "EVDisconnected": "车辆已拔出",
+      "GroundFault": "接地故障",
+      "ImmediateReset": "充电桩已重启",
+      "HardReset": "充电桩已重启",
+      "SoftReset": "充电桩已重启",
+      "Reboot": "充电桩已重启",
+      "MasterPass": "用主 RFID 卡停止",
+      "Local": "在充电桩上停止",
+      "LocalOutOfCredit": "余额已用完",
+      "Other": "其他原因",
+      "OvercurrentFault": "过流",
+      "PowerLoss": "充电桩断电",
+      "PowerQuality": "电能质量差",
+      "Remote": "远程停止",
+      "SOCLimitReached": "已达到电池限制",
+      "StoppedByEV": "由车辆停止",
+      "TimeLimitReached": "已达到时间限制",
+      "Timeout": "未及时连接车辆",
+      "EVConnectTimeout": "未及时连接车辆",
+      "ReqEnergyTransferRejected": "能量传输被拒绝",
+      "UnlockCommand": "连接器已解锁",
+      "EndRequestFailed": "CSMS 在充电桩无回复时结束",
+      "OperatorEnded": "由运营人员结束",
+      "PaymentFailed": "付款失败",
+      "MissingPaymentMethod": "无付款方式",
+      "PaymentProviderUnavailable": "支付服务商不可用",
+      "PreAuthDeclined": "付款授权被拒绝",
+      "PreAuthRecordFailed": "付款授权失败",
+      "GuestHoldExhausted": "访客付款已用完",
+      "PrepaidCreditExhausted": "预付余额已用完",
+      "AccountCreditLimit": "已达到车队信用额度",
+      "CardMonthlyLimit": "RFID 卡已达每月限额",
+      "UsageLimit": "已达到车队使用限额",
+      "AnonymousSession": "无已知驾驶员或访客",
+      "RemoteStartTimeout": "充电桩未及时开始",
+      "RemoteStartRejected": "充电桩拒绝开始",
+      "GhostRecovered": "连接丢失后关闭",
+      "StaleSession": "充电桩无报告后关闭",
+      "Superseded": "被新会话取代",
+      "AbnormalCondition": "充电桩故障",
+      "GuestPaymentNotAuthorized": "访客付款未获授权",
+      "Maintenance": "充电桩进入维护"
+    }
   }
 }

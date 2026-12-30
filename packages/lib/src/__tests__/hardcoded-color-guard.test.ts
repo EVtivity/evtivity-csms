@@ -116,8 +116,10 @@ const ALLOWED: Record<string, { max: number; reason: string }> = {
   'csms/src/components/layout/site-layout-scene-templates.ts': { max: 2, reason: SCENE },
   'csms/src/components/layout/site-layout-scene.ts': { max: 4, reason: SCENE },
   'csms/src/components/charts/PaymentBreakdownChart.tsx': { max: 1, reason: CHART },
-  'csms/src/components/charts/PeakUsageChart.tsx': { max: 2, reason: CHART },
-  'csms/src/components/charts/StationStatusChart.tsx': { max: 1, reason: CHART },
+  'csms/src/components/severity-badge.tsx': {
+    max: 2,
+    reason: 'the orange of the severity High, as in the ring of the Security Events chart',
+  },
   'csms/src/lib/chart-theme.ts': { max: 78, reason: CHART },
   'portal/src/lib/chart-theme.ts': { max: 3, reason: CHART },
   'csms/src/lib/css-color.ts': {

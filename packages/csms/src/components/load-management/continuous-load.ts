@@ -10,6 +10,7 @@ import {
   type ContinuousLoad,
 } from '@evtivity/load-rules/load-allocation';
 import { api } from '@/lib/api';
+import { formatPercentUpTo } from '@/lib/formatting';
 
 /**
  * The Continuous Load (%) default of a site's country, read from the site
@@ -74,5 +75,5 @@ export function continuousLoadSourceText(t: TFunction, cl: ContinuousLoad): stri
 
 /** "80% (default for the site's country)", the percent and where it comes from. */
 export function continuousLoadTerm(t: TFunction, cl: ContinuousLoad): string {
-  return `${String(cl.percent)}% (${continuousLoadSourceText(t, cl)})`;
+  return `${formatPercentUpTo(cl.percent, 2)} (${continuousLoadSourceText(t, cl)})`;
 }

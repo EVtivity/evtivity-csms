@@ -10,7 +10,7 @@ import {
   INVOICE_DESCRIPTION_SEPARATOR_MAX_LENGTH,
 } from './invoice-line-description.js';
 import { DEFAULT_INVOICE_NUMBERING, invoiceNumberingSchema } from './invoice-number-pattern.js';
-import { richTextSchema } from './invoice-rich-text.js';
+import { INVOICE_RICH_TEXT_MAX_CHARS, richTextSchema } from './invoice-rich-text.js';
 import { INVOICE_RULES_CHOICES } from './invoice-rules/types.js';
 import type { RichText } from './invoice-rich-text.js';
 import {
@@ -145,6 +145,15 @@ export const INVOICE_TEMPLATE_LABEL_MAX_LENGTH = 300;
 export const INVOICE_ZERO_RATE_NOTE_MAX_LENGTH = 500;
 /** Space kept free for a letterhead at the top and the bottom of a page, in mm. */
 export const INVOICE_LETTERHEAD_MARGIN_MAX_MM = 100;
+/** What the upload takes out of a letterhead PDF; the page says so after the upload. */
+export const LETTERHEAD_REMOVED_KINDS = [
+  'links',
+  'forms',
+  'scripts',
+  'attachments',
+  'annotations',
+] as const;
+export type LetterheadRemovedKind = (typeof LETTERHEAD_REMOVED_KINDS)[number];
 
 export {
   SESSION_TABLE_COLUMNS,
@@ -398,7 +407,7 @@ export function parseInvoiceTemplateDocument(input: unknown): InvoiceTemplateDoc
     input != null && typeof input === 'object' && (input as { version?: unknown }).version === 1;
   if (versionOne) {
     const parsed = invoiceTemplateDocumentV1Schema.safeParse(input);
-    if (!parsed.success) return { ok: false, problems: issueProblems(parsed.error) };
+    if (!parsed.success) return { ok: false, problems: issueProblems(parsed.error, input) };
     return {
       ok: true,
       document: {
@@ -411,11 +420,52 @@ export function parseInvoiceTemplateDocument(input: unknown): InvoiceTemplateDoc
   }
   const parsed = invoiceTemplateDocumentSchema.safeParse(input);
   if (parsed.success) return { ok: true, document: parsed.data };
-  return { ok: false, problems: issueProblems(parsed.error) };
+  return { ok: false, problems: issueProblems(parsed.error, input) };
 }
 
-function issueProblems(error: z.ZodError): string[] {
-  return error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+/** The rule of a text over its limit: `text_too_long:<subject>` names the field. */
+export const INVOICE_TEXT_TOO_LONG = 'text_too_long';
+
+function issueProblems(error: z.ZodError, input: unknown): string[] {
+  const problems = error.issues.map((issue) => {
+    const subject = tooLongTextSubject(issue, input);
+    return subject != null
+      ? `${INVOICE_TEXT_TOO_LONG}:${subject}`
+      : `${issue.path.join('.')}: ${issue.message}`;
+  });
+  return [...new Set(problems)];
+}
+
+/**
+ * The text field an issue finds too long, named like the other template codes:
+ * `<language>.<label key>`, `<language>.<text field>`, `<language>.<custom column>`,
+ * `<custom column>.text` or `description.separator`. Null for any other issue.
+ */
+function tooLongTextSubject(issue: z.core.$ZodIssue, input: unknown): string | null {
+  const path = issue.path.map(String);
+  const [area, first, second, third] = path;
+  // The limit of a rich text counts all its runs, in a rule on the whole text.
+  const wholeText = issue.code === 'custom' && area === 'texts' && path.length === 3;
+  if (!wholeText && !(issue.code === 'too_big' && issue.origin === 'string')) return null;
+  if (first == null) return null;
+  if (area === 'description') return `description.${first}`;
+  if (second == null) return null;
+  if (area === 'labels' || area === 'texts') return `${first}.${second}`;
+  if (area !== 'columns') return null;
+  const columns = (input as { columns: { key: string }[] }).columns;
+  const key = columns[Number(first)]?.key;
+  if (key == null) return null;
+  return second === 'label' && third != null ? `${third}.${key}` : `${key}.${second}`;
+}
+
+/** The most characters of the text field a `text_too_long` code names. */
+export function invoiceTextMaxLength(subject: string): number {
+  if (subject === 'description.separator') return INVOICE_DESCRIPTION_SEPARATOR_MAX_LENGTH;
+  if (subject.endsWith('.text')) return INVOICE_CUSTOM_TEXT_MAX_LENGTH;
+  if (subject.endsWith('.zeroRateNote')) return INVOICE_ZERO_RATE_NOTE_MAX_LENGTH;
+  return /\.(intro|closing|footer)$/.test(subject)
+    ? INVOICE_RICH_TEXT_MAX_CHARS
+    : INVOICE_TEMPLATE_LABEL_MAX_LENGTH;
 }
 
 /** Today's seller details: every field in the seller block, in the order version 1 printed. */

@@ -13,6 +13,7 @@ import { PermissionEditor } from '@/components/PermissionEditor';
 import { rolePermissionCeiling } from '@/lib/permission-ceiling';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { explainUserRefusal } from '@/lib/user-write';
 import { SaveError } from '@/components/ui/field-error';
 import {
   FactorProofField,
@@ -32,6 +33,8 @@ export interface UserPermissionsTabProps {
   /** The user's role: a Finance Manager is offered only the finance allow-list. */
   roleName?: string | undefined;
 }
+
+const NONE: string[] = [];
 
 export function UserPermissionsTab({
   userId,
@@ -53,7 +56,7 @@ export function UserPermissionsTab({
   const [proofRound, setProofRound] = useState(0);
 
   const {
-    data: userPermissions = [],
+    data: loadedPermissions,
     isLoading,
     isLoadingError: isError,
     refetch,
@@ -61,6 +64,9 @@ export function UserPermissionsTab({
     queryKey: ['users', userId, 'permissions'],
     queryFn: () => api.get<string[]>(`/v1/users/${userId}/permissions`),
   });
+
+  const userPermissions = loadedPermissions ?? NONE;
+  const loaded = loadedPermissions != null;
 
   const [editPermissions, setEditPermissions, , base] = useLoadedValues<string[]>(
     userPermissions,
@@ -73,11 +79,12 @@ export function UserPermissionsTab({
   const permissionsMutation = useMutation({
     // The API applies the difference from the loaded list (`base`): a
     // permission another user gave or took meanwhile stays.
-    mutationFn: (body: { permissions: string[]; proof?: FactorProof }) =>
-      api.put<string[]>(`/v1/users/${userId}/permissions`, {
-        ...body,
-        base: { permissions: base },
-      }),
+    mutationFn: (body: { permissions: string[]; proof?: FactorProof }) => {
+      const path = `/v1/users/${userId}/permissions`;
+      return api
+        .put<string[]>(path, { ...body, base: { permissions: base } })
+        .catch(explainUserRefusal(path));
+    },
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
     },
@@ -110,9 +117,9 @@ export function UserPermissionsTab({
   return (
     <TabPanel
       title={t('users.permissions')}
-      description={t('users.writeImpliesRead')}
+      description={loaded ? t('users.writeImpliesRead') : undefined}
       actions={
-        canEdit && !editingPermissions ? (
+        loaded && canEdit && !editingPermissions ? (
           <EditButton
             access="users:write"
             label={t('common.edit')}

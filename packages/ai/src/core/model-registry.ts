@@ -321,11 +321,25 @@ export function resolveModelCapabilities(provider: ProviderId, model: string): M
   return getModelEntry(provider, model)?.capabilities ?? UNKNOWN_MODEL_CAPABILITIES;
 }
 
-/** The configured model, or the provider default when the setting is empty. */
+/** The AI surfaces that have a model setting (`<surface>Ai.model`). */
+export type AiModelSurface = 'chatbot' | 'support' | 'ops' | 'driver';
+
+/**
+ * The model a surface uses when its model setting is empty: the provider's default for the
+ * surfaces a person works with, its lowest-cost model for the runs nobody starts (`ops`) and
+ * for drivers. The model fields of the dashboard mark this one as the default.
+ */
+export function surfaceDefaultModel(provider: ProviderId, surface: AiModelSurface): string {
+  const entry = REGISTRY[provider];
+  return surface === 'ops' || surface === 'driver' ? entry.routerModel : entry.defaultModel;
+}
+
+/** The configured model, or the default of the surface when the setting is empty. */
 export function resolveModelId(
   provider: ProviderId,
   configured: string | null | undefined,
+  surface: AiModelSurface = 'chatbot',
 ): string {
   const trimmed = configured?.trim() ?? '';
-  return trimmed === '' ? REGISTRY[provider].defaultModel : trimmed;
+  return trimmed === '' ? surfaceDefaultModel(provider, surface) : trimmed;
 }

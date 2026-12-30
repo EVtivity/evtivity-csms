@@ -19,6 +19,7 @@ import {
 import { StationNotConnectedError } from './command-dispatcher.js';
 import type { CommandDispatcher } from './command-dispatcher.js';
 import {
+  CommandNotSentError,
   CommandQueueTimeoutError,
   CommandReplyLostError,
   CommandReplacedError,
@@ -65,6 +66,8 @@ function readsSignalStrengthMonitor(payload: Record<string, unknown>): boolean {
 }
 
 const RESULTS_CHANNEL = OCPP_COMMAND_RESULTS_CHANNEL;
+/** A process registers a station that connects to it within this time. */
+const REGISTRATION_WAIT_MS = 500;
 
 interface CommandPayload {
   commandId?: string;
@@ -74,6 +77,8 @@ interface CommandPayload {
   version?: string;
   /** Never queue for an offline station (publishOcppCommand `noQueue`). */
   noQueue?: boolean;
+  /** The caller handles a refused ReserveNow (publishOcppCommand `callerSettles`). */
+  callerSettles?: boolean;
   /** Publish a sent marker when the CALL goes out (publishOcppCommand `notifySent`). */
   notifySent?: boolean;
   /** A queued CALL with this key is replaced by this one (publishOcppCommand `replaceKey`). */
@@ -85,7 +90,14 @@ interface CommandPayload {
 export interface CommandListenerOptions {
   registry?: ConnectionRegistry;
   instanceId?: string;
+  /** The clock of the database, which also stamps the rows an answer is compared with. */
+  databaseNow?: () => Promise<Date>;
 }
+
+/** How long a command waits for the time of the database; without it, it is sent all the same. */
+const DATABASE_TIME_LIMIT_MS = 2000;
+/** Commands whose answer is about the certificates the station had when it was asked. */
+const CERTIFICATE_LIST_ACTIONS = ['GetInstalledCertificateIds', 'DeleteCertificate'];
 
 /** The reason a 2.x station gives with its answer (statusInfo), or null. */
 function statusReason(response: Record<string, unknown>): string | null {
@@ -113,6 +125,9 @@ export class CommandListener {
   private readonly eventBus: EventBus;
   private readonly registry: ConnectionRegistry | null;
   private readonly instanceId: string | null;
+  private readonly databaseNow: (() => Promise<Date>) | null;
+  /** The time read a station's next commands wait for, so they keep their order. */
+  private readonly timeReads = new Map<string, Promise<string | null>>();
   private subscription: Subscription | null = null;
 
   constructor(
@@ -128,6 +143,47 @@ export class CommandListener {
     this.eventBus = eventBus;
     this.registry = options?.registry ?? null;
     this.instanceId = options?.instanceId ?? null;
+    this.databaseNow = options?.databaseNow ?? null;
+  }
+
+  /**
+   * The moment before the question; null when unknown: the answer then removes no certificate.
+   * Every later command of the station waits for it, so none overtakes the question.
+   */
+  private async askedAt(stationId: string, action: string): Promise<string | null> {
+    const earlier = this.timeReads.get(stationId);
+    if (this.databaseNow == null || !CERTIFICATE_LIST_ACTIONS.includes(action)) {
+      if (earlier != null) await earlier;
+      return null;
+    }
+    const read = this.readDatabaseTime(this.databaseNow, earlier, stationId, action);
+    this.timeReads.set(stationId, read);
+    const askedAt = await read;
+    if (this.timeReads.get(stationId) === read) this.timeReads.delete(stationId);
+    return askedAt;
+  }
+
+  private async readDatabaseTime(
+    databaseNow: () => Promise<Date>,
+    earlier: Promise<unknown> | undefined,
+    stationId: string,
+    action: string,
+  ): Promise<string | null> {
+    await earlier;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const limit = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('The database did not answer in time'));
+        }, DATABASE_TIME_LIMIT_MS);
+      });
+      return (await Promise.race([databaseNow(), limit])).toISOString();
+    } catch (err: unknown) {
+      this.logger.warn({ err, stationId, action }, 'Database time not read before the command');
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async publishSentMarker(stationId: string, commandId: string): Promise<void> {
@@ -221,25 +277,35 @@ export class CommandListener {
     // Log the outbound CALL when it is sent: a CALL can wait behind the
     // station's outstanding CALL, so the log follows the wire order. It is
     // logged under its message id on the wire, as the reply is (ocpp-server.ts);
-    // a CALL that never went out has only the id of its command.
+    // a CALL that never went out has only the id of its command. The log holds
+    // the action and payload the station got: a 2.1 command to a 1.6 station is
+    // sent in its 1.6 form.
     let messageId = commandId ?? crypto.randomUUID();
+    let sentAction = action;
     const sendOptions = {
       ...(replaceKey != null ? { replaceKey } : {}),
-      onSend: (wireMessageId: string): void => {
+      onSend: (
+        wireMessageId: string,
+        wireAction: string,
+        wirePayload: Record<string, unknown>,
+      ): void => {
         messageId = wireMessageId;
+        sentAction = wireAction;
         publishMessageLog(this.eventBus, {
           stationId,
           direction: 'outbound',
           messageType: MESSAGE_TYPE_CALL,
           messageId,
-          action,
-          payload,
+          action: sentAction,
+          payload: wirePayload,
         });
         // The caller measures its reply wait from here: the CALL may have
         // waited behind the station's outstanding CALL.
         if (notifySent && commandId != null) void this.publishSentMarker(stationId, commandId);
       },
     };
+
+    const askedAt = await this.askedAt(stationId, action);
 
     try {
       // When version is present, the frontend sent a version-native payload -- dispatch directly.
@@ -273,6 +339,14 @@ export class CommandListener {
           String(response['status']),
           statusReason(response),
         );
+      } else if (CERTIFICATE_LIST_ACTIONS.includes(action)) {
+        // The projection updates the station's certificate list.
+        void this.eventBus.publish({
+          eventType: `command.${action}`,
+          aggregateType: 'ChargingStation',
+          aggregateId: stationId,
+          payload: { request: payload, response, askedAt },
+        });
       }
 
       // Command tracking: publish events so projections can persist results
@@ -340,7 +414,11 @@ export class CommandListener {
           eventType: 'command.ReserveNow',
           aggregateType: 'ChargingStation',
           aggregateId: stationId,
-          payload: { request: payload, response },
+          payload: {
+            request: payload,
+            response,
+            ...(command.callerSettles === true ? { callerSettles: true } : {}),
+          },
         });
       } else if (action === 'ClearChargingProfile') {
         // The projection removes the stored copies of the cleared profiles,
@@ -428,6 +506,15 @@ export class CommandListener {
         return;
       }
 
+      // Told as offline at once instead of queued: the caller asks what became of it.
+      let notSentMark: { notSent?: true } = {};
+      if (notConnected && (noQueue || holdsStationCredential(payload))) {
+        const holder = await this.otherHolder(stationId);
+        // Another process has the station and answers itself.
+        if (holder === 'other') return;
+        if (holder === 'none') notSentMark = { notSent: true };
+      }
+
       // Queue command for later delivery if station is offline
       // A station credential change is never queued: the queue row and its
       // domain event would hold the password, and a late delivery would set a
@@ -444,6 +531,7 @@ export class CommandListener {
               commandId,
               error: 'Station offline, a station credential change is not queued',
               offline: true,
+              ...notSentMark,
             }),
           );
         }
@@ -495,6 +583,7 @@ export class CommandListener {
               commandId,
               error: 'Station offline, command not queued',
               offline: true,
+              ...notSentMark,
             }),
           );
         }
@@ -566,7 +655,7 @@ export class CommandListener {
             direction: 'inbound',
             messageType: MESSAGE_TYPE_CALLERROR,
             messageId,
-            action,
+            action: sentAction,
             errorCode: 'InternalError',
             errorDescription: errorMessage,
           });
@@ -596,7 +685,12 @@ export class CommandListener {
           eventType: 'command.ReserveNow',
           aggregateType: 'ChargingStation',
           aggregateId: stationId,
-          payload: { request: payload, error: errorMessage, code: OCPP_VERSION_MISMATCH },
+          payload: {
+            request: payload,
+            error: errorMessage,
+            code: OCPP_VERSION_MISMATCH,
+            ...(command.callerSettles === true ? { callerSettles: true } : {}),
+          },
         });
       }
       // A low signal monitor without an answer is read back (a timeout: the
@@ -668,22 +762,48 @@ export class CommandListener {
         // timedOut tells the caller the station did not answer (504), as
         // opposed to a send error or CALLERROR (502). replyLost tells it the
         // CALL went out and its reply was lost: the station may have acted on it.
-        // callError tells it the station refused the command.
+        // callError tells it the station refused the command. notSent tells it the station never
+        // saw the command.
         await this.pubsub.publish(
           RESULTS_CHANNEL,
           JSON.stringify(
             timedOut
               ? { commandId, error: errorMessage, timedOut }
               : versionMismatch
-                ? { commandId, error: errorMessage, code: OCPP_VERSION_MISMATCH }
+                ? { commandId, error: errorMessage, code: OCPP_VERSION_MISMATCH, notSent: true }
                 : err instanceof CommandReplyLostError
                   ? { commandId, error: errorMessage, replyLost: true }
                   : err instanceof StationCallError
                     ? { commandId, error: errorMessage, callError: true }
-                    : { commandId, error: errorMessage },
+                    : err instanceof CommandNotSentError || err instanceof CommandQueueTimeoutError
+                      ? { commandId, error: errorMessage, notSent: true }
+                      : { commandId, error: errorMessage },
           ),
         );
       }
+    }
+  }
+
+  /**
+   * Whether another process holds a station this one does not. A station that has just connected
+   * elsewhere may not be registered yet, so the entry is read again a moment later. Without an entry
+   * then, nobody has it only when no other process listened as the command came.
+   */
+  private async otherHolder(stationId: string): Promise<'other' | 'none' | 'unknown'> {
+    if (this.registry == null || this.instanceId == null) return 'none';
+    try {
+      const listeners = this.registry.countListeners?.() ?? Promise.resolve(NaN);
+      const [alone] = await Promise.all([
+        listeners.then((count) => count === 1),
+        new Promise((resolve) => setTimeout(resolve, REGISTRATION_WAIT_MS)),
+      ]);
+      const now = await this.registry.getInstanceId(stationId);
+      if (now != null && now !== this.instanceId) return 'other';
+      return alone ? 'none' : 'unknown';
+    } catch (err) {
+      // fail-open: the caller is told that the command may have arrived.
+      this.logger.debug({ err, stationId }, 'Connection registry lookup failed after an offline');
+      return 'unknown';
     }
   }
 

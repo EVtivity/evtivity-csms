@@ -1571,6 +1571,42 @@
         "graphMode": "area",
         "justifyMode": "auto"
       }
+    },
+    {
+      "type": "stat",
+      "title": "Audit Notes Not Stored (24 h)",
+      "description": "Changes that were made but whose entry in the history could not be stored, in the API and the worker. The log line 'audit insert failed' names the record. The OCPP server and the OCPI server have no metrics endpoint: their lost entries are in the log only.",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 104 },
+      "id": 64,
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(audit_notes_lost_total[24h])) or vector(0)",
+          "legendFormat": "Not stored",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
     }
   ]
 }

@@ -26,15 +26,19 @@ import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { useUrlFilters } from '@/hooks/use-url-filters';
+import { URL_IDS, useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { reservationStatusTexts } from '@/lib/reservation-status-label';
+import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { ReservationsOffNote } from '@/components/reservation/ReservationsOffNote';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { RESERVATION_SORT_KEYS } from '@/components/ReservationsTable';
 import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
 interface Reservation {
   id: string;
@@ -56,20 +60,25 @@ interface Reservation {
   sessionStartedAt?: string | null;
 }
 
-const FILTER_KEYS = ['status', 'siteId', 'stationId'] as const;
+const FILTERS = {
+  status: ['scheduled', 'active', 'in_use', 'used', 'cancelled', 'expired'],
+  siteId: URL_IDS.site,
+  stationId: URL_IDS.station,
+} as const;
 
 export function Reservations(): React.JSX.Element {
   const { t } = useTranslation();
   const canPickSites = useCanPickSites();
   const canPickStations = useCanPickStations();
   const timezone = useUserTimezone();
+  const { reservationEnabled } = useFeatureFlags().flags;
   const navigate = useNavigate();
-  const urlFilters = useUrlFilters(FILTER_KEYS);
+  const urlFilters = useUrlFilters(FILTERS);
 
-  const sort = useListSort(RESERVATION_SORT_KEYS);
+  const sort = useListSort(RESERVATION_SORT_KEYS, { status: reservationStatusTexts(t) });
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: reservations,
     isLoading,
     isError,
@@ -97,22 +106,25 @@ export function Reservations(): React.JSX.Element {
         title={t('reservations.title')}
         subtitle={t('reservations.subtitle')}
         actions={
-          <CreateButton
-            access="reservations:write"
-            label={t('reservations.create')}
-            onClick={() => {
-              void navigate('/reservations/new');
-            }}
-          />
+          reservationEnabled ? (
+            <CreateButton
+              access="reservations:write"
+              label={t('reservations.create')}
+              onClick={() => {
+                void navigate('/reservations/new');
+              }}
+            />
+          ) : undefined
         }
       />
+      <ReservationsOffNote />
 
       {(() => {
         const searchInput = (
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('reservations.searchPlaceholder')}
             className="w-full"
           />
@@ -182,7 +194,6 @@ export function Reservations(): React.JSX.Element {
                   urlFilters.clear();
                   setPage(1);
                 }}
-                gridClassName="md:grid-cols-2 lg:grid-cols-4"
               />
             </CardContent>
           </Card>
@@ -292,11 +303,7 @@ export function Reservations(): React.JSX.Element {
                     )}
                   </TableCell>
                   <TableCell>
-                    {r.startsAt != null ? (
-                      formatDateTime(r.startsAt, r.siteTimezone ?? timezone)
-                    ) : (
-                      <span className="text-muted-foreground">-</span>
-                    )}
+                    {formatDateTime(reservationStart(r), r.siteTimezone ?? timezone)}
                   </TableCell>
                   <TableCell>{formatDateTime(r.expiresAt, r.siteTimezone ?? timezone)}</TableCell>
                   <TableCell>{formatDateTime(r.createdAt, r.siteTimezone ?? timezone)}</TableCell>

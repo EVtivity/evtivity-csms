@@ -24,17 +24,17 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { apiFieldErrors } from '@evtivity/lib/api-field-errors';
+import { api, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { isoWeekdayNames } from '@/lib/depot-time';
 import { useSavedToast } from '@/components/saved-message';
 import {
   fleetDepartureKeys,
-  vehicleLabel,
   type DepartureSchedule,
   type DepartureTargetKind,
-  type FleetVehicleOption,
 } from './departure-types';
+import { FleetVehicleCombobox } from './FleetVehicleCombobox';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { CancelButton } from '@/components/cancel-button';
 import { FieldError, SaveError } from '@/components/ui/field-error';
@@ -86,6 +86,15 @@ export function targetBody(values: TargetFormValues): Record<string, unknown> {
       : { targetSocPercent: value, targetSocMaxPercent: max === '' ? null : Number(max) }),
     priority: Number(values.priority),
   };
+}
+
+/** Why a departure or a schedule was not saved. */
+export function departureSaveError(error: unknown, t: TFunction): string {
+  // The missing battery size is a field of the vehicle, not of this form.
+  const refused = error instanceof ApiError ? apiFieldErrors(error.body) : {};
+  return 'batteryCapacityKwh' in refused
+    ? t('fleets.departures.batteryMissing')
+    : getErrorMessage(error, t, 'fleets.departures.saveFailed');
 }
 
 /** The edited target fields: the kind with its values (the API takes them together), the priority alone. */
@@ -220,7 +229,6 @@ interface DepartureScheduleDialogProps {
   onOpenChange: (open: boolean) => void;
   /** The schedule to edit; absent for a new one. */
   schedule?: DepartureSchedule | null | undefined;
-  vehicles: readonly FleetVehicleOption[];
 }
 
 /** Add or edit a weekly departure schedule (times are local to the depot). */
@@ -229,7 +237,6 @@ export function DepartureScheduleDialog({
   open,
   onOpenChange,
   schedule,
-  vehicles,
 }: DepartureScheduleDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
@@ -247,7 +254,6 @@ export function DepartureScheduleDialog({
           <ScheduleForm
             fleetId={fleetId}
             schedule={schedule ?? null}
-            vehicles={vehicles}
             onDone={() => {
               onOpenChange(false);
             }}
@@ -286,12 +292,10 @@ function scheduleBody(form: ReturnType<typeof scheduleForm>) {
 function ScheduleForm({
   fleetId,
   schedule,
-  vehicles,
   onDone,
 }: {
   fleetId: string;
   schedule: DepartureSchedule | null;
-  vehicles: readonly FleetVehicleOption[];
   onDone: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
@@ -364,24 +368,15 @@ function ScheduleForm({
           label={t('fleets.departures.vehicle')}
           error={shown('vehicle') != null ? shown('vehicle') : undefined}
         >
-          <Select
+          <FleetVehicleCombobox
             id="schedule-vehicle"
+            fleetId={fleetId}
             value={vehicleId}
+            vehicle={vehicleId === schedule?.vehicleId ? schedule.vehicle : null}
             disabled={editing}
-            onChange={(e) => {
-              setVehicleId(e.target.value);
-            }}
-          >
-            <option value="">{t('fleets.departures.selectVehicle')}</option>
-            {schedule?.vehicle != null && !vehicles.some((v) => v.id === vehicleId) && (
-              <option value={vehicleId}>{vehicleLabel(schedule.vehicle)}</option>
-            )}
-            {vehicles.map((v) => (
-              <option key={v.id} value={v.id}>
-                {vehicleLabel(v)}
-              </option>
-            ))}
-          </Select>
+            onChange={setVehicleId}
+            invalid={shown('vehicle') != null}
+          />
         </FormField>
         <FormField
           id="schedule-site"
@@ -482,9 +477,7 @@ function ScheduleForm({
         />
       </FormField>
 
-      {mutation.isError && (
-        <SaveError>{getErrorMessage(mutation.error, t, 'fleets.departures.saveFailed')}</SaveError>
-      )}
+      {mutation.isError && <SaveError>{departureSaveError(mutation.error, t)}</SaveError>}
 
       <DialogFooter>
         <CancelButton onClick={onDone} />

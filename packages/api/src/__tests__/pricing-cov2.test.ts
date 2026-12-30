@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 
 vi.mock('../lib/ocpi-location-push.js', () => ({
   publishedSitesOfPricingGroup: vi.fn(async () => ['sit_000000000001']),
@@ -51,6 +51,7 @@ function makeChain(kind: string) {
     'returning',
     'set',
     'onConflictDoUpdate',
+    'for',
   ];
   for (const m of methods) {
     chain[m] = vi.fn((...args: unknown[]) => {
@@ -76,6 +77,10 @@ function argsOf(kind: string, method: string): unknown[][] {
 const { executeMock, sqlCalls } = vi.hoisted(() => ({
   executeMock: vi.fn(),
   sqlCalls: [] as Array<{ text: string; values: unknown[] }>,
+}));
+
+vi.mock('../lib/pricing-group-lookup.js', () => ({
+  pricingGroupExists: () => Promise.resolve(true),
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
@@ -126,12 +131,20 @@ vi.mock('@evtivity/database', () => {
     sites: { id: 'id' },
     pricingGroupStations: { id: 'id', pricingGroupId: 'pricingGroupId' },
     pricingGroupSites: { id: 'id', pricingGroupId: 'pricingGroupId' },
+    pricingGroupDrivers: { id: 'id', pricingGroupId: 'pricingGroupId' },
+    pricingGroupFleets: { id: 'id', pricingGroupId: 'pricingGroupId' },
     ocpiTariffMappings: { ocpiTariffId: 'ocpiTariffId', pricingGroupId: 'pricingGroupId' },
     loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
     sessionTariffSegments: { tariffId: 'tariffId' },
     pricingGroupAuditLog: { name: 'pricingGroupAuditLog' },
     tariffAuditLog: { name: 'tariffAuditLog' },
     writeAudit: vi.fn().mockResolvedValue(undefined),
+    insertAudits: vi.fn().mockResolvedValue(undefined),
+    pricingAssignmentAuditLog: { name: 'pricingAssignmentAuditLog' },
+    siteAuditLog: { name: 'siteAuditLog' },
+    stationAuditLog: { name: 'stationAuditLog' },
+    driverAuditLog: { name: 'driverAuditLog' },
+    fleetAuditLog: { name: 'fleetAuditLog' },
     resolveGroupTariffs: vi.fn(),
     pickTariff: vi.fn(() => null),
     getSystemTimezone: vi.fn(() => Promise.resolve('Europe/Berlin')),
@@ -159,10 +172,14 @@ vi.mock('drizzle-orm', () => {
     sql,
     desc: vi.fn(),
     count: vi.fn(),
+    or: vi.fn(),
+    inArray: vi.fn(),
+    getTableColumns: vi.fn(() => ({})),
   };
 });
 
 import { registerAuth } from '../plugins/auth.js';
+import { frameworkClientError } from '../lib/framework-error.js';
 import { pricingRoutes } from '../routes/pricing.js';
 import {
   writeAudit,
@@ -220,6 +237,13 @@ describe('pricing routes, uncovered paths', () => {
 
   beforeAll(async () => {
     app = Fastify();
+    // The app's reply for a refused request, which names the field.
+    app.setErrorHandler((error: unknown, _request, reply) => {
+      const client = frameworkClientError(error);
+      void reply
+        .status(client?.status ?? 500)
+        .send(client?.body ?? { error: 'Internal server error', code: 'INTERNAL_ERROR' });
+    });
     await registerAuth(app);
     pricingRoutes(app);
     await app.ready();
@@ -236,7 +260,156 @@ describe('pricing routes, uncovered paths', () => {
     executeMock.mockReset();
   });
 
+  describe('GET /pricing-groups/:id usage', () => {
+    afterEach(() => {
+      resetSiteAccessMock();
+    });
+
+    it('counts who uses the group for an all-site user', async () => {
+      const n = (count: number) => [{ count }];
+      setupDbResults([group], n(1), n(2), n(3), n(4), n(5), [{ name: 'Standard' }]);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/pricing-groups/${GROUP_ID}`,
+        headers: auth,
+      });
+      expect(res.json().usage).toEqual({
+        stations: 1,
+        sites: 2,
+        drivers: 3,
+        fleets: 4,
+        roamingTariffs: 5,
+        defaultGroupName: 'Standard',
+      });
+    });
+
+    it('never tells a user of some sites who uses the group', async () => {
+      setMockUserSiteIds(['sit_000000000001']);
+      setupDbResults([group]);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/pricing-groups/${GROUP_ID}`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).not.toHaveProperty('usage');
+    });
+  });
+
+  describe('tariff price limits', () => {
+    const PRICES = [
+      'pricePerKwh',
+      'pricePerMinute',
+      'pricePerSession',
+      'idleFeePricePerMinute',
+      'reservationFeePerMinute',
+    ];
+    const cases = PRICES.flatMap((field) =>
+      ['1000000', '0.12345', '-1'].flatMap((value) => [
+        ['POST', field, value] as const,
+        ['PATCH', field, value] as const,
+      ]),
+    );
+
+    it.each(cases)('%s refuses %s %s', async (method, field, value) => {
+      const res = await app.inject({
+        method,
+        url: `/pricing-groups/${GROUP_ID}/tariffs${method === 'PATCH' ? `/${TARIFF_ID}` : ''}`,
+        headers: auth,
+        payload: { ...(method === 'POST' ? { name: 'Day' } : {}), [field]: value },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(JSON.stringify(res.json())).toContain(field);
+    });
+  });
+
   describe('DELETE /pricing-groups/:id', () => {
+    // Under the lock: the group, then its stations, sites, drivers, fleets and roaming tariffs.
+    const LOCKED = [{ isDefault: false }];
+    const NONE = [{ count: 0 }];
+    const UNUSED = [LOCKED, [], [], [], [], []];
+
+    it('never deletes the default group', async () => {
+      setupDbResults([{ ...group, isDefault: true }]);
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/pricing-groups/${GROUP_ID}?confirmedStations=9`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('PRICING_GROUP_IS_DEFAULT');
+      expect(argsOf('delete', 'where')).toHaveLength(0);
+    });
+
+    it('never deletes a group that became the default before the lock', async () => {
+      setupDbResults([group], NONE, NONE, [], [{ isDefault: true }]);
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/pricing-groups/${GROUP_ID}?confirmedStations=9`,
+        headers: auth,
+      });
+      expect(res.json().code).toBe('PRICING_GROUP_IS_DEFAULT');
+      expect(argsOf('delete', 'where')).toHaveLength(0);
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    const KINDS = ['stations', 'sites', 'drivers', 'fleets', 'roamingTariffs'];
+    const usedBy = (kind: string, ids: string[]) =>
+      KINDS.map((k) => (k === kind ? ids.map((id) => ({ id })) : []));
+
+    it.each(KINDS)('asks before it deletes a group that %s use', async (kind) => {
+      setupDbResults([group], NONE, NONE, [], LOCKED, ...usedBy(kind, ['a']));
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/pricing-groups/${GROUP_ID}`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('PRICING_GROUP_IN_USE');
+      expect(argsOf('delete', 'where')).toHaveLength(0);
+      expect(writeAudit).not.toHaveBeenCalled();
+      expect(publishPricingChanged).not.toHaveBeenCalled();
+    });
+
+    it('refuses when more use the group than were shown', async () => {
+      setupDbResults([group], NONE, NONE, [], LOCKED, ...usedBy('sites', ['a', 'b', 'c']));
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/pricing-groups/${GROUP_ID}?confirmedStations=9&confirmedSites=2`,
+        headers: auth,
+      });
+      expect(res.json().code).toBe('PRICING_GROUP_IN_USE');
+      expect(argsOf('delete', 'where')).toHaveLength(0);
+    });
+
+    it('deletes a group in use once confirmed, and the history names who lost it', async () => {
+      setupDbResults([group], NONE, NONE, [], LOCKED, ...usedBy('sites', ['sit_1', 'sit_2']));
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/pricing-groups/${GROUP_ID}?confirmedSites=2`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(204);
+      expect(argsOf('delete', 'where')).toHaveLength(2);
+      expect(vi.mocked(writeAudit).mock.calls.at(-1)?.[1]).toMatchObject({
+        action: 'deleted',
+        before: { ...group, siteIds: ['sit_1', 'sit_2'] },
+      });
+    });
+
+    it('answers 404 without a history row when another delete was first', async () => {
+      setupDbResults([group], NONE, NONE, [], []);
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/pricing-groups/${GROUP_ID}`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().code).toBe('PRICING_GROUP_NOT_FOUND');
+      expect(writeAudit).not.toHaveBeenCalled();
+      expect(publishPricingChanged).not.toHaveBeenCalled();
+    });
+
     it('returns 409 when a tariff of the group is used only by a session segment', async () => {
       setupDbResults([group], [{ count: 0 }], [{ count: 2 }]);
       const res = await app.inject({
@@ -251,7 +424,7 @@ describe('pricing routes, uncovered paths', () => {
 
     it('maps a foreign key violation during the delete race to 409', async () => {
       const fkError = Object.assign(new Error('fk'), { code: '23503' });
-      setupDbResults([group], [{ count: 0 }], [{ count: 0 }], [tariffRow()], fkError);
+      setupDbResults([group], [{ count: 0 }], [{ count: 0 }], [tariffRow()], ...UNUSED, fkError);
       const res = await app.inject({
         method: 'DELETE',
         url: `/pricing-groups/${GROUP_ID}`,
@@ -265,7 +438,7 @@ describe('pricing routes, uncovered paths', () => {
 
     it('rethrows a delete error that is not a foreign key violation', async () => {
       const other = Object.assign(new Error('boom'), { code: '40001' });
-      setupDbResults([group], [{ count: 0 }], [{ count: 0 }], [], other);
+      setupDbResults([group], [{ count: 0 }], [{ count: 0 }], [], ...UNUSED, other);
       const res = await app.inject({
         method: 'DELETE',
         url: `/pricing-groups/${GROUP_ID}`,
@@ -277,7 +450,7 @@ describe('pricing routes, uncovered paths', () => {
     it('audits every cascaded tariff and the group, then publishes group.deleted', async () => {
       const t1 = tariffRow({ id: 'trf_000000000001' });
       const t2 = tariffRow({ id: 'trf_000000000002' });
-      setupDbResults([group], [{ count: 0 }], [{ count: 0 }], [t1, t2], [], []);
+      setupDbResults([group], [{ count: 0 }], [{ count: 0 }], [t1, t2], ...UNUSED, [], []);
       const res = await app.inject({
         method: 'DELETE',
         url: `/pricing-groups/${GROUP_ID}`,
@@ -313,11 +486,15 @@ describe('pricing routes, uncovered paths', () => {
 
   describe('GET /pricing/tariffs', () => {
     it('returns every tariff in a page envelope', async () => {
-      setupDbResults([tariffRow(), tariffRow({ id: 'trf_000000000002', isDefault: false })]);
+      setupDbResults([
+        { ...tariffRow(), pricingGroupName: 'Default group' },
+        tariffRow({ id: 'trf_000000000002', isDefault: false }),
+      ]);
       const res = await app.inject({ method: 'GET', url: '/pricing/tariffs', headers: auth });
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.total).toBe(2);
+      expect(body.data[0].pricingGroupName).toBe('Default group');
       expect(body.data.map((t: { id: string }) => t.id)).toEqual([
         'trf_000000000001',
         'trf_000000000002',

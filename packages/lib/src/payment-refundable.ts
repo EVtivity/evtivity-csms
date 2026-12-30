@@ -20,6 +20,18 @@ export interface RefundableParts {
 }
 
 /**
+ * What a payment took, for a reply or a page. A failed payment keeps the amount that failed in
+ * `captured_amount_cents`; nothing of it was taken. Null before anything was asked for.
+ */
+export function capturedCents(payment: {
+  status: string;
+  capturedAmountCents: number | null;
+}): number | null {
+  if (payment.capturedAmountCents == null) return null;
+  return payment.status === 'failed' ? 0 : payment.capturedAmountCents;
+}
+
+/**
  * Captured, minus what was refunded, what is on its way (pending at the provider) and what was
  * asked for without an answer. A stopped request is over: an operator looks at it and may ask again.
  */

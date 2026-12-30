@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import type { TFunction } from 'i18next';
+import { createInstance } from 'i18next';
 import en from '@/i18n/locales/en.json';
 import { commandResultJson, commandResultLines } from '../ocpp-command-result';
 
-const t = ((key: string, options: { replace?: Record<string, unknown> } = {}) => {
-  const value = key
-    .split('.')
-    .reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], en) as string;
-  return value.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(options.replace?.[name]));
-}) as unknown as TFunction;
+const i18n = createInstance({
+  lng: 'en',
+  resources: { en: { translation: en } },
+  interpolation: { escapeValue: false },
+});
+await i18n.init();
+const { t } = i18n;
 
 function lines(response: Record<string, unknown> | undefined, status = 'accepted') {
   return commandResultLines(response != null ? { status, response } : { status }, t);
@@ -40,6 +41,34 @@ describe('commandResultLines', () => {
     expect(lines({ status: 'Scheduled' })[0]?.tone).toBe('warning');
     expect(lines({ status: 'NoProfiles' })[0]?.tone).toBe('info');
     expect(lines({})[0]?.text).toBe('The station confirmed the command.');
+  });
+
+  it('reads the answer of each monitor', () => {
+    expect(lines({ setMonitoringResult: [{ status: 'Rejected' }] })).toEqual([
+      { tone: 'destructive', text: 'The station rejected the command.' },
+    ]);
+    const accepted = { status: 'Accepted' };
+    expect(lines({ setMonitoringResult: [accepted, accepted] })).toEqual([
+      { tone: 'success', text: 'The station accepted the command.' },
+    ]);
+    // Some of them: never the plain line of an accepted command.
+    expect(lines({ setMonitoringResult: [accepted, { status: 'Rejected' }, accepted] })).toEqual([
+      { tone: 'warning', text: 'The station accepted 2 of 3 entries.' },
+      { tone: 'destructive', text: 'The station rejected the command.' },
+    ]);
+    expect(
+      lines({ clearMonitoringResult: [accepted, { status: 'NotFound' }] }).map((line) => line.tone),
+    ).toEqual(['warning', 'info']);
+  });
+
+  it('says that an OCPP 1.6 station does not know the configuration key', () => {
+    const answer = { status: 'accepted', response: { status: 'NotSupported' } };
+    expect(commandResultLines({ ...answer, action: 'ChangeConfiguration' }, t)[0]?.text).toBe(
+      'The station does not know this configuration key.',
+    );
+    expect(commandResultLines({ ...answer, action: 'ReserveNow' }, t)[0]?.text).toBe(
+      'The station does not support this command.',
+    );
   });
 
   it('adds the reason the station gave', () => {
@@ -102,6 +131,13 @@ describe('commandResultLines', () => {
     ]);
   });
 
+  it('counts the settings of an OCPP 1.6 configuration answer', () => {
+    const configurationKey = [{ key: 'A' }, { key: 'B' }];
+    expect(lines({ configurationKey })).toEqual([
+      { tone: 'success', text: 'The station sent 2 settings.' },
+    ]);
+  });
+
   it.each([
     [{ listVersion: 3 }, 'success', 'The local list on the station has version 3.'],
     [{ versionNumber: 3 }, 'success', 'The local list on the station has version 3.'],
@@ -129,6 +165,17 @@ describe('commandResultLines', () => {
     expect(commandResultLines({ status: 'error', error: 'Socket closed' }, t)[0]?.text).toBe(
       'Socket closed',
     );
+  });
+
+  it('says what an OCPP error means, with the reason of the station on its own line', () => {
+    const answered = (error: string) => commandResultLines({ status: 'error', error }, t);
+    expect(answered('CALLERROR InternalError: disk full')).toEqual([
+      { tone: 'destructive', text: 'The station could not carry out the command.' },
+      { tone: 'info', text: 'Reason the station gave: disk full' },
+    ]);
+    expect(answered('CALLERROR NotImplemented: ')).toEqual([
+      { tone: 'destructive', text: 'The station does not support this command.' },
+    ]);
   });
 });
 

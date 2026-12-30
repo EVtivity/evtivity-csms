@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, or, count, inArray, ilike, gte, lte, type SQL } from 'drizzle-orm';
+import { sql, eq, and, or, count, inArray, ilike, gte, lte, type SQL } from 'drizzle-orm';
 import {
   db,
   client,
@@ -26,6 +26,7 @@ import {
   invoiceRecipientTypeIs,
   INVOICE_RECIPIENT_TYPES,
   getSystemTimezone,
+  loadFleetBillingContacts,
 } from '@evtivity/database';
 import {
   dispatchDriverNotification,
@@ -36,6 +37,7 @@ import {
   ValidationError,
   zonedDayRange,
 } from '@evtivity/lib';
+import { FINALIZED_INVOICES, OPEN_INVOICES } from '@evtivity/lib/finance-lists';
 import { isIsoDay } from '@evtivity/lib/calendar-date';
 import type { ServiceLogger } from '@evtivity/lib';
 import { driverInvoiceEmailExtras } from '@evtivity/services/invoice-email-branding';
@@ -44,12 +46,7 @@ import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import { invoiceListSort } from '../lib/sorts/invoice-list-sort.js';
-import {
-  paginatedResponse,
-  itemResponse,
-  errorWith,
-  successResponse,
-} from '../lib/response-schemas.js';
+import { paginatedResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { getObjectStorage } from '../services/storage.service.js';
@@ -402,6 +399,13 @@ export const invoiceDetailItem = z
       .describe(
         'On a fleet invoice or its credit note: the billed fleet. Null otherwise. Present on the detail response.',
       ),
+    fleetBillingContacts: z
+      .array(z.string())
+      .nullable()
+      .optional()
+      .describe(
+        'On a fleet invoice or its credit note: the email addresses of the fleet billing contacts, the recipients of an email of it. Null on every other invoice and for a fleet user. Present on the detail response.',
+      ),
     creditedInvoice: invoiceReference
       .nullable()
       .optional()
@@ -449,7 +453,7 @@ export const invoiceDetailItem = z
   })
   .loose();
 import { authorize } from '../middleware/rbac.js';
-import { sendAccountInvoiceEmail } from '@evtivity/services/fleet-invoice-notice';
+import { sendAccountInvoiceEmail, wasEmailed } from '@evtivity/services/fleet-invoice-notice';
 import {
   createSessionInvoice,
   createAggregatedInvoice,
@@ -468,6 +472,7 @@ import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
 import { einvoiceStatus, invoiceFileStem } from '@evtivity/services/einvoice-store';
 import { INVOICE_DOWNLOADS_PER_MINUTE, perUserRateLimit } from '../lib/per-user-rate-limit.js';
 import { EINVOICE_FORMATS } from '@evtivity/lib/einvoice-countries';
+import { LIST_SEARCH_MAX } from '@evtivity/lib/list-search';
 import { sendEInvoice } from '../lib/einvoice-download.js';
 import {
   INVOICE_COMPLIANCE_PROBLEMS,
@@ -491,20 +496,25 @@ const sessionIdParams = z.object({
 const invoiceListQuery = paginationQuery.extend({
   search: z
     .string()
-    .max(64)
+    .max(LIST_SEARCH_MAX)
     .optional()
     .describe(
-      'Start of an invoice or credit note number, or part of the recipient, driver or fleet name, ignoring case (at most 64 characters)',
+      'Start of an invoice or credit note number, or part of the recipient, driver or fleet name, ignoring case (at most 200 characters)',
     ),
   driverId: ID_PARAMS.driverId.optional().describe('Filter by driver ID'),
   fleetId: ID_PARAMS.fleetId.optional().describe('Filter by fleet ID (fleet invoices)'),
-  status: z.enum(invoiceStatusEnum.enumValues).optional().describe('Filter by invoice status'),
-  kind: z.enum(INVOICE_KINDS).optional().describe('Filter by kind: invoice or credit_note'),
-  paymentState: z
-    .enum(INVOICE_PAYMENT_STATES)
+  status: z
+    .enum([...invoiceStatusEnum.enumValues, FINALIZED_INVOICES])
     .optional()
     .describe(
-      'Filter by payment state (unpaid, partially_paid, paid, overdue). Credit notes and draft, void or credited invoices have none',
+      'Filter by invoice status; finalized: issued, paid or credited (no drafts, no void ones)',
+    ),
+  kind: z.enum(INVOICE_KINDS).optional().describe('Filter by kind: invoice or credit_note'),
+  paymentState: z
+    .enum([...INVOICE_PAYMENT_STATES, OPEN_INVOICES])
+    .optional()
+    .describe(
+      'Filter by payment state (unpaid, partially_paid, paid, overdue, or open for every invoice with money outstanding). Credit notes and draft, void or credited invoices have none',
     ),
   recipientType: z
     .enum(INVOICE_RECIPIENT_TYPES)
@@ -548,7 +558,7 @@ const invoiceListQuery = paginationQuery.extend({
     .string()
     .regex(/^[A-Z]{3}$/)
     .optional()
-    .describe('Only invoices in this ISO 4217 currency (the payment allocation picker)'),
+    .describe('Only invoices in this ISO 4217 currency'),
   ...invoiceListSort.query,
 });
 
@@ -717,7 +727,8 @@ async function auditDriverInvoiceGenerated(
 /**
  * Sends a driver invoice (invoice.Sent) or credit note (invoice.CreditNote)
  * to its driver and audits it as `invoice_sent` when a provider accepted it.
- * The dispatcher is fail-open (warn and continue).
+ * True when a mail server accepted an email. The dispatcher is fail-open (warn
+ * and continue).
  */
 async function sendToDriver(
   detail: InvoiceDetail,
@@ -726,7 +737,7 @@ async function sendToDriver(
   variables: Record<string, unknown>,
   actor: InvoiceAuditActor,
   log: InvoiceAuditLogger & ServiceLogger,
-): Promise<void> {
+): Promise<boolean> {
   const { invoice } = detail;
   // The logo, accent color and (when the setting is on) the PDF; a PDF that fails fails the send.
   const extras = await driverInvoiceEmailExtras(detail, { loadStorage: getObjectStorage }, log);
@@ -751,7 +762,19 @@ async function sendToDriver(
     },
     log,
   );
+  return wasEmailed(delivered);
 }
+
+const sendInvoiceResponse = z
+  .object({
+    success: z.literal(true),
+    emailed: z
+      .boolean()
+      .describe(
+        'Whether a mail server accepted at least one email. False when the event is off, the driver takes no email or the mail server refused.',
+      ),
+  })
+  .loose();
 
 /**
  * Sends the invoice.CreditNote notification of a credit note to its driver.
@@ -762,14 +785,14 @@ async function notifyCreditNote(
   detail: InvoiceDetail,
   actor: InvoiceAuditActor,
   log: InvoiceAuditLogger & ServiceLogger,
-): Promise<void> {
+): Promise<boolean> {
   const { invoice, creditedInvoice } = detail;
   const { driverId } = invoice;
-  if (driverId == null) return;
+  if (driverId == null) return false;
   // A credit note of a fleet invoice goes to the fleet billing contacts (notifyFleetDocument).
-  if (invoice.fleetId != null) return;
+  if (invoice.fleetId != null) return false;
   const creditedCents = Math.abs(invoice.totalCents);
-  await sendToDriver(
+  return sendToDriver(
     detail,
     driverId,
     'invoice.CreditNote',
@@ -835,11 +858,9 @@ async function notifyAccountCreditNote(
       { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
       { actor, log },
     );
-    if (result.status !== 'sent' && result.status !== 'already_sent') {
-      log.warn(
-        { invoiceId: invoice.id, reason: result.status },
-        `${kind} credit note not sent: no recipient address or Fleets is off`,
-      );
+    const reason = result.status === 'sent' && !result.emailed ? 'not_emailed' : result.status;
+    if (reason !== 'sent' && reason !== 'already_sent') {
+      log.warn({ invoiceId: invoice.id, reason }, `${kind} credit note not emailed`);
     }
   } catch (err) {
     log.warn({ err, invoiceId: invoice.id }, `${kind} credit note email failed; continuing`);
@@ -905,6 +926,15 @@ function withoutDriverContact<
   };
 }
 
+/** Who an email of this fleet invoice goes to; null for a driver or member invoice and for a fleet user. */
+async function fleetContactsOf(
+  access: UserAccess,
+  invoice: InvoiceDetail['invoice'],
+): Promise<string[] | null> {
+  if (access.kind !== 'sites' || invoice.fleetId == null || invoice.memberBilled) return null;
+  return (await loadFleetBillingContacts(client, invoice.fleetId)).emails;
+}
+
 const invoiceNotFound = errorWith('Invoice not found, or the user is restricted to some sites', [
   ERROR_CODES.INVOICE_NOT_FOUND,
 ]);
@@ -940,9 +970,13 @@ function invoiceListWhere(query: z.infer<typeof invoiceListQuery>): SQL | undefi
   }
   if (query.driverId != null) conditions.push(eq(invoices.driverId, query.driverId));
   if (query.fleetId != null) conditions.push(eq(invoices.fleetId, query.fleetId));
-  if (query.status != null) conditions.push(eq(invoices.status, query.status));
+  if (query.status === FINALIZED_INVOICES) {
+    conditions.push(inArray(invoices.status, ['issued', 'paid', 'credited']));
+  } else if (query.status != null) conditions.push(eq(invoices.status, query.status));
   if (query.kind != null) conditions.push(eq(invoices.kind, query.kind));
-  if (query.paymentState != null) {
+  if (query.paymentState === OPEN_INVOICES) {
+    conditions.push(inArray(invoicePaymentStateSql(), ['unpaid', 'partially_paid', 'overdue']));
+  } else if (query.paymentState != null) {
     conditions.push(eq(invoicePaymentStateSql(), query.paymentState));
   }
   if (query.recipientType != null) conditions.push(invoiceRecipientTypeIs(query.recipientType));
@@ -953,7 +987,7 @@ function invoiceListWhere(query: z.infer<typeof invoiceListQuery>): SQL | undefi
   if (query.periodFrom != null) conditions.push(gte(invoices.periodEnd, query.periodFrom));
   if (query.periodTo != null) conditions.push(lte(invoices.periodStart, query.periodTo));
   if (query.paymentMethod != null) conditions.push(invoicePaidByMethodSql(query.paymentMethod));
-  if (query.currency != null) conditions.push(eq(invoices.currency, query.currency));
+  if (query.currency != null) conditions.push(sql`upper(${invoices.currency}) = ${query.currency}`);
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
@@ -1062,6 +1096,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
             ? { ...einvoice, reason: snapshot.einvoice.reason }
             : null,
         einvoiceNotApplicable: snapshot?.einvoice?.notApplicable ?? null,
+        fleetBillingContacts: await fleetContactsOf(access, result.invoice),
       };
     },
   );
@@ -1422,12 +1457,12 @@ export function invoiceRoutes(app: FastifyInstance): void {
         tags: ['Invoices'],
         summary: 'Email an invoice to its driver or fleet',
         description:
-          'Renders the invoice.Sent driver notification (invoice.CreditNote for a credit note) and dispatches it via the configured channels. A fleet invoice (invoice.FleetInvoice) or its credit note (invoice.FleetCreditNote) goes to the fleet billing contacts with the PDF attached and sets sentAt; 400 FLEET_BILLING_CONTACT_REQUIRED when the fleet has none. A member invoice (invoice.MemberInvoice) or its credit note (invoice.MemberCreditNote) goes to its driver only, by email with the PDF attached and by push, and sets sentAt; 400 INVOICE_NO_DRIVER when the driver no longer exists, 400 INVOICE_NO_DRIVER_EMAIL when the driver has no email address, 403 FLEET_DISABLED while Fleets is off (nothing is sent). Safe to call repeatedly; each call sends again (deliberate resend semantics). A send a provider accepted is recorded in the invoice audit log (invoice_sent).',
+          'Renders the invoice.Sent driver notification (invoice.CreditNote for a credit note) and dispatches it via the configured channels. A fleet invoice (invoice.FleetInvoice) or its credit note (invoice.FleetCreditNote) goes to the fleet billing contacts with the PDF attached and sets sentAt; 400 FLEET_BILLING_CONTACT_REQUIRED when the fleet has none. A member invoice (invoice.MemberInvoice) or its credit note (invoice.MemberCreditNote) goes to its driver only, by email with the PDF attached and by push, and sets sentAt; 400 INVOICE_NO_DRIVER when the driver no longer exists, 400 INVOICE_NO_DRIVER_EMAIL when the driver has no email address, 403 FLEET_DISABLED while Fleets is off (nothing is sent). A driver invoice whose driver has no email address answers 400 INVOICE_NO_DRIVER_EMAIL and nothing is sent. `emailed` says whether a mail server accepted an email. Safe to call repeatedly; each call sends again (deliberate resend semantics). A send a provider accepted is recorded in the invoice audit log (invoice_sent).',
         operationId: 'sendInvoice',
         security: [{ bearerAuth: [] }],
         params: zodSchema(invoiceIdParams),
         response: {
-          200: successResponse,
+          200: itemResponse(sendInvoiceResponse),
           400: errorWith(
             'Invoice has no recipient: no driver, no driver email or no billing contact',
             [
@@ -1477,7 +1512,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
             .send({ error: 'Fleet management is turned off', code: 'FLEET_DISABLED' });
           return;
         }
-        return { success: true };
+        return { success: true, emailed: sent.status === 'sent' && sent.emailed };
       }
       const { driverId } = invoice;
       if (driverId == null) {
@@ -1485,12 +1520,18 @@ export function invoiceRoutes(app: FastifyInstance): void {
         return;
       }
 
-      if (invoice.kind === 'credit_note') {
-        await notifyCreditNote(result, actor, request.log);
-        return { success: true };
+      // Refused before anything goes out: a push or an SMS with each try would tell the driver
+      // again while the page says that nothing was sent.
+      if ((result.driver?.email ?? '') === '') {
+        await reply.status(400).send(ACCOUNT_SEND_REFUSALS.no_email);
+        return;
       }
 
-      await sendToDriver(
+      if (invoice.kind === 'credit_note') {
+        return { success: true, emailed: await notifyCreditNote(result, actor, request.log) };
+      }
+
+      const emailed = await sendToDriver(
         result,
         driverId,
         'invoice.Sent',
@@ -1508,8 +1549,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         actor,
         request.log,
       );
-
-      return { success: true };
+      return { success: true, emailed };
     },
   );
 

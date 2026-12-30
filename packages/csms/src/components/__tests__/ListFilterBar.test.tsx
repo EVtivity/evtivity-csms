@@ -25,7 +25,6 @@ function renderBar(props: Partial<React.ComponentProps<typeof ListFilterBar>> = 
       activeCount={0}
       onClearAll={onClearAll}
       columns={<button type="button">columns</button>}
-      gridClassName="md:grid-cols-3"
       {...props}
     />,
   );
@@ -47,7 +46,9 @@ describe('ListFilterBar', () => {
     expect(desktop.className).toContain('md:flex');
     expect(within(desktop).getByText('Search')).toBeDefined();
     expect(within(desktop).getByLabelText('status')).toBeDefined();
-    expect(desktop.querySelector('.md\\:grid-cols-3')).not.toBeNull();
+    // Every field takes the width of its text and the row wraps: no fixed columns cut a text.
+    expect(desktop.firstElementChild?.className).toContain('flex-wrap');
+    expect(desktop.firstElementChild?.className).not.toContain('grid');
     expect(within(phone).queryByLabelText('status')).toBeNull();
   });
 

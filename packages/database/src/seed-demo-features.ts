@@ -36,6 +36,7 @@ import { seedEm4DemoTariffs } from './seed-demo-em4-tariffs.js';
 import { seedDemoTariffTaxRates } from './seed-demo-tariff-tax.js';
 import { seedSitePower } from './seed-site-power.js';
 import { seedDemoStatusHistory } from './seed-demo-status-history.js';
+import { seedDemoCertificates } from './seed-demo-certificates.js';
 import { seedDemoOfflineStationsOffCircuits } from './seed-demo-offline-circuits.js';
 import { seedDemoAcRatings } from './seed-demo-ac-ratings.js';
 import { seedDemoCssSupply } from './seed-demo-css-supply.js';
@@ -636,13 +637,17 @@ export function simSessionPlan(now: Date, simNumber: number): SimSessionPlan[] {
   return plans;
 }
 
+/** Hologram, the demo provider, counts data in decimal megabytes. */
+const MEGABYTE = 1_000_000;
+
 /** The status a Refresh stored for demo SIM `simNumber`; the second SIM is near its data limit. */
 export function simStatusOf(
   now: Date,
   simNumber: number,
   lastSessionAt: Date | null,
 ): StoredSimStatus {
-  const limitBytes = 500 * 1024 * 1024;
+  // A plan of 500 MB as Hologram counts it: 1 MB is 1,000,000 bytes.
+  const limitBytes = 500 * MEGABYTE;
   const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
   const inSession = simNumber % 2 === 1;
   return {
@@ -654,7 +659,7 @@ export function simStatusOf(
     profileName: 'Hologram Global',
     lastSessionAt: lastSessionAt?.toISOString() ?? null,
     usage: {
-      bytes: simNumber === 2 ? Math.round(limitBytes * 0.86) : (60 + simNumber * 35) * 1024 * 1024,
+      bytes: simNumber === 2 ? Math.round(limitBytes * 0.86) : (60 + simNumber * 35) * MEGABYTE,
       periodEnd: periodEnd.toISOString(),
       limitBytes,
     },
@@ -1387,6 +1392,8 @@ export interface DemoFeatureCounts {
   securityEvents: number;
   /** Demo Local Controllers, members and delegated panels this run created. */
   localControllers: DemoLocalControllerCounts;
+  /** Charger certificates in every status (seed-demo-certificates.ts). */
+  chargerCertificates: number;
 }
 
 /**
@@ -1432,6 +1439,8 @@ export async function seedDemoFeatures(
   const offlineOffCircuits = await seedDemoOfflineStationsOffCircuits(sql, ctx);
   // After the power equipment: members move onto a delegated zone of their panel.
   const localControllers = await seedDemoLocalControllers(sql, ctx);
+  // After the controllers: a member gets its certificate for the controller, not for the CSMS.
+  const chargerCertificates = await seedDemoCertificates(sql, ctx.now);
   // After every demo station exists, so the uptime does not start at the first demo fault.
   const statusHistory = await seedDemoStatusHistory(sql, ctx);
   const vehicleLooks = await seedDemoVehicleLooks(sql, ctx.actorUserId);
@@ -1472,5 +1481,6 @@ export async function seedDemoFeatures(
     departureSchedules: layout.departureSchedules,
     securityEvents: layout.securityEvents,
     localControllers,
+    chargerCertificates,
   };
 }

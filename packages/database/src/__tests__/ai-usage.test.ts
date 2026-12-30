@@ -222,6 +222,16 @@ describe('evaluateAiBudgets', () => {
     ).toEqual({ allowed: true });
   });
 
+  it('the user daily budget applies to an insight a user regenerates, never to an automatic one', async () => {
+    const ctx = context({ userDaily: 1_000, used: { userDay: { usr_1: 1_000 } } });
+    expect(
+      await evaluateAiBudgets({ surface: 'insight', userId: 'usr_1', siteId: 's', now: NOW }, ctx),
+    ).toMatchObject({ allowed: false, code: 'AI_BUDGET_EXCEEDED', scope: 'user', period: 'day' });
+    expect(await evaluateAiBudgets({ surface: 'insight', siteId: 's', now: NOW }, ctx)).toEqual({
+      allowed: true,
+    });
+  });
+
   it('TC-AI-DR-16 the driver daily budget applies to driver support only, per driver', async () => {
     const ctx = context({ driverDaily: 40_000, used: { driverDay: { drv_1: 40_000 } } });
     expect(

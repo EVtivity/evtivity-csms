@@ -6,6 +6,8 @@ import { isOpenReservation } from '@evtivity/lib/record-status';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
+  operatorCancellationFeeNow,
+  operatorCancellationFeeNowSchema,
   reservationCancellationFeeSchema,
   reservationCancellationFeeView,
 } from '../lib/reservation-fee-view.js';
@@ -26,7 +28,7 @@ import {
   users,
 } from '@evtivity/database';
 import { notificationMoney } from '@evtivity/lib';
-import { zodSchema, rejectUnknownBodyKeys } from '../lib/zod-schema.js';
+import { OPTIONAL_BODY, zodSchema, rejectUnknownBodyKeys } from '../lib/zod-schema.js';
 import { ocppPayloadRedaction, redactOcppPayload } from '../lib/ocpp-log-redaction.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -48,11 +50,17 @@ import {
 import type { ReservationRow } from '@evtivity/services/reservation.service';
 import { isReservationCancelled } from '@evtivity/services/reservation-cancel';
 import { notifyReservationDriver } from '@evtivity/services/reservation-notify';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { containsPattern } from '../lib/like-pattern.js';
 import { stationIdMatches } from '../lib/station-id-search.js';
 import { fullNameMatches } from '../lib/person-search.js';
+import {
+  cancellationFeeCurrencySql,
+  connectorOfReservation,
+  reservationNumberMatches,
+  sessionOfReservation,
+} from '../lib/reservation-columns.js';
 
 const reservationListItem = z
   .object({
@@ -166,6 +174,14 @@ const reservationDetailItem = z
       .describe(
         'Cancellation fee charged in cents, tax included (0 when waived or no payment method)',
       ),
+    cancellationFeeCurrency: z
+      .string()
+      .length(3)
+      .nullable()
+      .optional()
+      .describe(
+        'ISO 4217 currency the cancellation fee was charged in, from its payment record; null when there is none',
+      ),
     sessionId: z
       .string()
       .nullable()
@@ -198,6 +214,7 @@ const reservationDetailItem = z
       .optional()
       .describe('Timestamp the linked session stopped charging'),
     cancellationFee: reservationCancellationFeeSchema,
+    cancellationFeeNow: operatorCancellationFeeNowSchema,
   })
   .loose();
 
@@ -213,7 +230,19 @@ const cancelReservationResponse = z
       .boolean()
       .optional()
       .describe(
-        'True when a fee was attempted but the Stripe charge threw. Audit row shows 0; reconcile via Stripe.',
+        'True when a fee was due and not taken. It is not tried again. With feeUnconfirmed the outcome is not known',
+      ),
+    feeUnconfirmed: z
+      .boolean()
+      .optional()
+      .describe(
+        'True while nobody knows whether the fee was taken, because the payment provider did not answer. The settlement job asks again and stores the fee on the reservation. Do not collect it another way before',
+      ),
+    alreadyCancelled: z
+      .boolean()
+      .optional()
+      .describe(
+        'True when the reservation was already cancelled when this request came to it, by another person or the system. This request changed and charged nothing; the payments of the reservation show a fee',
       ),
     warning: z
       .string()
@@ -225,20 +254,44 @@ const cancelReservationResponse = z
   .loose();
 
 /**
- * Body shape for DELETE /v1/reservations/:id. The route schema deliberately
- * does NOT declare this as a Zod body validator (Fastify rejects empty
- * payloads on .optional() schemas, which breaks existing clients that send
- * DELETE without a body). The handler casts request.body to this shape at
- * runtime instead.
- *
- * - chargeCancellationFee: operator opt-in. Defaults to false; system and
- *   driver-initiated paths ignore this.
- * - reason: free-text note explaining why the operator cancelled.
+ * Body of DELETE /v1/reservations/:id, for the OpenAPI document only (`x-optional-body`,
+ * plugins/openapi.ts). It is no Fastify body schema: Fastify then refuses a DELETE without a
+ * body, which existing clients send. The handler checks the fields itself.
  */
-interface CancelReservationBody {
-  chargeCancellationFee?: boolean;
-  reason?: string;
-}
+const cancelReservationBody = z.object({
+  chargeCancellationFee: z
+    .boolean()
+    .optional()
+    .describe('Charge the cancellation fee when one is due (default false)'),
+  agreedFeeCents: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      'With chargeCancellationFee: the fee the operator was shown (cancellationFeeNow.grossCents). When the cancel costs another amount, nothing is cancelled (409 RESERVATION_CANCEL_FEE_CHANGED)',
+    ),
+  agreedCurrency: z
+    .string()
+    .length(3)
+    .optional()
+    .describe('The currency agreedFeeCents was shown in (cancellationFeeNow.currency)'),
+  agreedDriverId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'With chargeCancellationFee: the driver the operator was shown. When the reservation has another one, nothing is cancelled (409 RESERVATION_CHANGED)',
+    ),
+  agreedStationId: z
+    .string()
+    .optional()
+    .describe(
+      'With chargeCancellationFee: the station (stationId) the operator was shown. When the reservation is at another one, nothing is cancelled (409 RESERVATION_CHANGED)',
+    ),
+  reason: z.string().max(500).optional().describe('Why the operator cancelled, as free text'),
+});
+type CancelReservationBody = z.infer<typeof cancelReservationBody>;
 
 const reassignReservationResponse = z
   .object({
@@ -419,6 +472,7 @@ export function reservationRoutes(app: FastifyInstance): void {
         const pattern = containsPattern(query.search);
         conditions.push(
           or(
+            reservationNumberMatches(query.search),
             ilike(reservations.id, pattern),
             stationIdMatches(chargingStations.stationId, query.search),
             ilike(drivers.firstName, pattern),
@@ -470,7 +524,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           .leftJoin(sites, eq(chargingStations.siteId, sites.id))
           .leftJoin(drivers, eq(reservations.driverId, drivers.id))
           .leftJoin(evses, eq(reservations.evseId, evses.id))
-          .leftJoin(chargingSessions, eq(chargingSessions.reservationId, reservations.id))
+          .leftJoin(chargingSessions, sessionOfReservation)
           .where(where)
           .orderBy(...reservationListSort.orderBy(query))
           .limit(limit)
@@ -537,6 +591,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           cancelReason: reservations.cancelReason,
           cancelNote: reservations.cancelNote,
           cancellationFeeCents: reservations.cancellationFeeCents,
+          cancellationFeeCurrency: cancellationFeeCurrencySql,
           feeTaxBasis: reservations.feeTaxBasis,
           feeTaxRate: reservations.feeTaxRate,
           feePerMinute: reservations.feePerMinute,
@@ -554,8 +609,8 @@ export function reservationRoutes(app: FastifyInstance): void {
         .leftJoin(drivers, eq(reservations.driverId, drivers.id))
         .leftJoin(driverTokens, eq(reservations.tokenId, driverTokens.id))
         .leftJoin(evses, eq(reservations.evseId, evses.id))
-        .leftJoin(connectors, eq(connectors.evseId, evses.id))
-        .leftJoin(chargingSessions, eq(chargingSessions.reservationId, reservations.id))
+        .leftJoin(connectors, connectorOfReservation)
+        .leftJoin(chargingSessions, sessionOfReservation)
         .where(eq(reservations.id, id));
 
       if (reservation == null) {
@@ -577,21 +632,28 @@ export function reservationRoutes(app: FastifyInstance): void {
       // The fee terms columns stay internal; the response carries the priced fee.
       const { feeTaxBasis, feeTaxRate, feePerMinute, feeCancellationCents, ...detail } =
         reservation;
-      return {
-        ...detail,
-        cancellationFee: await reservationCancellationFeeView(
-          {
-            status: reservation.status,
-            stationId: reservation.stationId,
-            driverId: reservation.driverId,
-            feeTaxBasis,
-            feeTaxRate,
-            feePerMinute,
-            feeCancellationCents,
-          },
+      const feeRow = {
+        status: reservation.status,
+        stationId: reservation.stationId,
+        driverId: reservation.driverId,
+        startsAt: reservation.startsAt,
+        createdAt: reservation.createdAt,
+        feeTaxBasis,
+        feeTaxRate,
+        feePerMinute,
+        feeCancellationCents,
+      };
+      const readsPayments = await requestHasPermission(request, 'payments:read');
+      const [cancellationFee, cancellationFeeNow] = await Promise.all([
+        reservationCancellationFeeView(feeRow, request.log),
+        operatorCancellationFeeNow(
+          { ...feeRow, siteId: reservation.siteId },
+          paymentContext(request.log, getAuditActor(request)),
+          readsPayments,
           request.log,
         ),
-      };
+      ]);
+      return { ...detail, cancellationFee, cancellationFeeNow };
     },
   );
 
@@ -916,6 +978,7 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.DRIVER_INACTIVE,
             ERROR_CODES.EVSE_ALREADY_RESERVED,
             ERROR_CODES.EVSE_IN_USE,
             ERROR_CODES.EVSE_OUT_OF_SERVICE,
@@ -990,13 +1053,18 @@ export function reservationRoutes(app: FastifyInstance): void {
           await reply.status(400).send({
             error: `Station rejected reservation: ${outcome.status}`,
             code: 'RESERVATION_REJECTED',
+            details: { stationAnswer: outcome.status },
           });
           return;
         case 'no_response':
           await reply.status(504).send({ error: outcome.error, code: 'RESERVATION_TIMEOUT' });
           return;
         case 'failed':
-          await reply.status(502).send({ error: outcome.error, code: 'RESERVATION_REJECTED' });
+          await reply.status(502).send({
+            error: outcome.error,
+            code: 'RESERVATION_REJECTED',
+            details: { stationAnswer: outcome.error },
+          });
           return;
       }
     },
@@ -1013,7 +1081,7 @@ export function reservationRoutes(app: FastifyInstance): void {
         tags: ['Reservations'],
         summary: 'Update an active reservation',
         description:
-          'Updates the driver, token, EVSE, start, or expiration of an active or scheduled reservation. A new start or expiration follows the create rules. The start moves only while the reservation is scheduled, with the create checks (reservation switches, maintenance, busy EVSE, station online for a start that is due), and the driver gets the confirmation with the new times; once the station holds the reservation a new start answers 409 RESERVATION_START_FIXED, because OCPP ReserveNow has no start time. The overlap check (scheduled and station-wide reservations included) and the update run under a per-station lock with a status guard. An edit of an active reservation that changes what the station holds re-sends ReserveNow with the same id; when the station refuses (502 RESERVATION_REJECTED) or does not answer (504 RESERVATION_TIMEOUT) the reservation keeps its previous values. Returns 409 RESERVATION_CONFLICT when the new window overlaps another reservation and 409 RESERVATION_NOT_ACTIVE when the reservation ended meanwhile.',
+          'Updates the driver, token, EVSE, start, or expiration of an active or scheduled reservation. A new start or expiration follows the create rules. The start moves only while the reservation is scheduled, with the create checks (site and station reservation switches, maintenance, busy EVSE, station online for a start that is due), and the driver gets the confirmation with the new times. A change of a scheduled reservation that starts within a minute is sent to the station first and stored, as active, only once it accepts; refused, unanswered or offline, the reservation stays as it was. Once the station holds the reservation a new start answers 409 RESERVATION_START_FIXED, because OCPP ReserveNow has no start time. The overlap check (scheduled and station-wide reservations included) and the update run under a per-station lock with a status guard. An edit of an active reservation that changes what the station holds re-sends ReserveNow with the same id; when the station refuses (502 RESERVATION_REJECTED) or does not answer (504 RESERVATION_TIMEOUT) the reservation keeps its previous values. Returns 409 RESERVATION_CONFLICT when the new window overlaps another reservation and 409 RESERVATION_NOT_ACTIVE when the reservation ended meanwhile.',
         operationId: 'updateReservation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(reservationIdParams),
@@ -1037,6 +1105,7 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.EVSE_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.DRIVER_INACTIVE,
             ERROR_CODES.EVSE_ALREADY_RESERVED,
             ERROR_CODES.EVSE_IN_USE,
             ERROR_CODES.EVSE_OUT_OF_SERVICE,
@@ -1098,6 +1167,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           reservationId: reservations.reservationId,
           stationId: reservations.stationId,
           stationOcppId: chargingStations.stationId,
+          siteId: chargingStations.siteId,
           evseId: reservations.evseId,
           evseOcppId: evses.evseId,
           driverId: reservations.driverId,
@@ -1115,6 +1185,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           cancelReason: reservations.cancelReason,
           cancelNote: reservations.cancelNote,
           cancellationFeeCents: reservations.cancellationFeeCents,
+          cancellationFeeCurrency: cancellationFeeCurrencySql,
           feeTaxBasis: reservations.feeTaxBasis,
           feeTaxRate: reservations.feeTaxRate,
           feePerMinute: reservations.feePerMinute,
@@ -1131,27 +1202,34 @@ export function reservationRoutes(app: FastifyInstance): void {
         .leftJoin(drivers, eq(reservations.driverId, drivers.id))
         .leftJoin(driverTokens, eq(reservations.tokenId, driverTokens.id))
         .leftJoin(evses, eq(reservations.evseId, evses.id))
-        .leftJoin(chargingSessions, eq(chargingSessions.reservationId, reservations.id))
+        .leftJoin(chargingSessions, sessionOfReservation)
         .where(eq(reservations.id, id));
 
       if (updated == null) return updated;
       // The fee terms columns stay internal; the response carries the priced fee.
       const { feeTaxBasis, feeTaxRate, feePerMinute, feeCancellationCents, ...detail } = updated;
-      return {
-        ...detail,
-        cancellationFee: await reservationCancellationFeeView(
-          {
-            status: updated.status,
-            stationId: updated.stationId,
-            driverId: updated.driverId,
-            feeTaxBasis,
-            feeTaxRate,
-            feePerMinute,
-            feeCancellationCents,
-          },
+      const feeRow = {
+        status: updated.status,
+        stationId: updated.stationId,
+        driverId: updated.driverId,
+        startsAt: updated.startsAt,
+        createdAt: updated.createdAt,
+        feeTaxBasis,
+        feeTaxRate,
+        feePerMinute,
+        feeCancellationCents,
+      };
+      const readsPayments = await requestHasPermission(request, 'payments:read');
+      const [cancellationFee, cancellationFeeNow] = await Promise.all([
+        reservationCancellationFeeView(feeRow, request.log),
+        operatorCancellationFeeNow(
+          { ...feeRow, siteId: updated.siteId },
+          paymentContext(request.log, getAuditActor(request)),
+          readsPayments,
           request.log,
         ),
-      };
+      ]);
+      return { ...detail, cancellationFee, cancellationFeeNow };
     },
   );
 
@@ -1164,13 +1242,11 @@ export function reservationRoutes(app: FastifyInstance): void {
         tags: ['Reservations'],
         summary: 'Cancel an active reservation',
         description:
-          'Marks the reservation cancelled with actor=operator, then sends CancelReservation to the station and waits for the answer (skipped for scheduled reservations not yet pushed). When chargeCancellationFee=true and the driver has a default payment method, a fee charge is attempted and reflected in the response. Sends a reservation.Cancelled notification to the driver when this caller wins the cancellation race. When the station refuses the cancel or does not answer, the reservation stays cancelled and the response carries warning station_cancel_failed.',
+          'Marks the reservation cancelled with actor=operator, then sends CancelReservation to the station and waits for the answer (skipped for scheduled reservations not yet pushed). When chargeCancellationFee=true and the driver has a default payment method, a fee charge is attempted and reflected in the response. Send agreedFeeCents (cancellationFeeNow.grossCents of GET /v1/reservations/{id}) with it: when the cancel costs another amount now, nothing is cancelled or charged and the reply is 409 RESERVATION_CANCEL_FEE_CHANGED with the amount of now in details. When its driver or station changed meanwhile, nothing is cancelled or charged either and the reply is 409 RESERVATION_CHANGED. Sends a reservation.Cancelled notification to the driver when this caller wins the cancellation race. When the station refuses the cancel or does not answer, the reservation stays cancelled and the response carries warning station_cancel_failed.',
         operationId: 'cancelReservation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(reservationIdParams),
-        // Body schema deliberately not declared at the route level so existing
-        // clients that send no payload still work. The shape is documented on
-        // cancelReservationBody and parsed manually in the handler.
+        [OPTIONAL_BODY]: zodSchema(cancelReservationBody),
         response: {
           200: itemResponse(cancelReservationResponse),
           400: errorWith('Bad request', [
@@ -1178,6 +1254,22 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.RESERVATION_NOT_ACTIVE,
           ]),
           404: errorWith('Reservation not found', [ERROR_CODES.RESERVATION_NOT_FOUND]),
+          409: errorWith(
+            'The cancel costs another amount than the operator was shown, or the driver or the station of the reservation changed meanwhile',
+            [ERROR_CODES.RESERVATION_CANCEL_FEE_CHANGED, ERROR_CODES.RESERVATION_CHANGED],
+            {
+              details: z
+                .object({
+                  grossCents: z.number().int().min(0).describe('What the cancel costs now'),
+                  taxRate: z.number().min(0).describe('Tax rate in grossCents, as a fraction'),
+                  currency: z.string().length(3).describe('ISO 4217 currency of grossCents'),
+                })
+                .optional()
+                .describe(
+                  'RESERVATION_CANCEL_FEE_CHANGED: what the cancel costs now, to ask the operator again',
+                ),
+            },
+          ),
         },
       },
     },
@@ -1186,6 +1278,10 @@ export function reservationRoutes(app: FastifyInstance): void {
       const rawBody = request.body as CancelReservationBody | null;
       const chargeCancellationFee = rawBody?.chargeCancellationFee === true;
       const operatorReason = rawBody?.reason;
+      const agreedFeeCents = chargeCancellationFee ? rawBody.agreedFeeCents : undefined;
+      const agreedCurrency = chargeCancellationFee ? rawBody.agreedCurrency : undefined;
+      const agreedDriverId = chargeCancellationFee ? rawBody.agreedDriverId : undefined;
+      const agreedStationId = chargeCancellationFee ? rawBody.agreedStationId : undefined;
       // Defensive runtime validation: the route-level Zod body validator was
       // dropped to keep DELETE-without-payload working, so enforce length and
       // type checks here.
@@ -1193,6 +1289,24 @@ export function reservationRoutes(app: FastifyInstance): void {
         await reply
           .status(400)
           .send({ error: 'reason must be a string', code: 'VALIDATION_ERROR' });
+        return;
+      }
+      if (agreedFeeCents != null && (!Number.isInteger(agreedFeeCents) || agreedFeeCents < 0)) {
+        await reply.status(400).send({
+          error: 'agreedFeeCents must be a whole number of cents',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+      if (
+        (agreedCurrency != null && typeof agreedCurrency !== 'string') ||
+        (agreedDriverId != null && typeof agreedDriverId !== 'string') ||
+        (agreedStationId != null && typeof agreedStationId !== 'string')
+      ) {
+        await reply.status(400).send({
+          error: 'agreedCurrency, agreedDriverId and agreedStationId must be strings',
+          code: 'VALIDATION_ERROR',
+        });
         return;
       }
       if (operatorReason != null && operatorReason.length > 500) {
@@ -1208,6 +1322,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           id: reservations.id,
           reservationId: reservations.reservationId,
           status: reservations.status,
+          stationId: reservations.stationId,
           stationOcppId: chargingStations.stationId,
           siteId: chargingStations.siteId,
           driverId: reservations.driverId,
@@ -1241,6 +1356,22 @@ export function reservationRoutes(app: FastifyInstance): void {
         return;
       }
 
+      const refuseChanged = async (): Promise<void> => {
+        await reply.status(409).send({
+          error: 'The driver or the station of the reservation changed meanwhile',
+          code: 'RESERVATION_CHANGED',
+        });
+      };
+      // Another reservation than the operator agreed to charge; the cancel compares it again
+      // under the row lock (`asShown`).
+      if (
+        (agreedDriverId !== undefined && agreedDriverId !== reservation.driverId) ||
+        (agreedStationId != null && agreedStationId !== reservation.stationId)
+      ) {
+        await refuseChanged();
+        return;
+      }
+
       // Database first (G7): the guarded cancel flips the row (one winner,
       // which audits and may charge the fee when the operator opts in), then
       // the winner of an active hold sends CancelReservation and waits for the
@@ -1255,12 +1386,28 @@ export function reservationRoutes(app: FastifyInstance): void {
         reason: 'operator_manual',
         note: operatorReason,
         chargeFee: chargeCancellationFee,
+        agreedFeeCents,
+        agreedCurrency,
+        asShown: { driverId: reservation.driverId, stationOcppId: reservation.stationOcppId },
         payments: paymentContext(request.log, getAuditActor(request)),
         logger: request.log,
         stationOcppId: reservation.stationOcppId,
         reservationOcppId: reservation.reservationId,
         waitForStation: true,
       });
+
+      if (result.changed === true) {
+        await refuseChanged();
+        return;
+      }
+      if (result.feeNow != null) {
+        await reply.status(409).send({
+          error: 'Cancelling costs another amount than the operator agreed to',
+          code: 'RESERVATION_CANCEL_FEE_CHANGED',
+          details: result.feeNow,
+        });
+        return;
+      }
 
       // Only the caller that flipped the row notifies: a concurrent cancel
       // that won already sent its own notice.
@@ -1297,6 +1444,8 @@ export function reservationRoutes(app: FastifyInstance): void {
         status: 'cancelled',
         cancellationFeeChargedCents: result.feeChargedCents,
         ...(result.feeChargeFailed ? { feeChargeFailed: true } : {}),
+        ...(result.feeUnconfirmed === true ? { feeUnconfirmed: true } : {}),
+        ...(result.cancelled ? {} : { alreadyCancelled: true }),
         ...(result.warning != null ? { warning: result.warning } : {}),
       };
     },
@@ -1311,7 +1460,7 @@ export function reservationRoutes(app: FastifyInstance): void {
         tags: ['Reservations'],
         summary: 'Move an active reservation to a different station',
         description:
-          'Moves a reservation to a different station and optionally a different EVSE. The new station gets the create checks (online for an active reservation, eligibility, maintenance, EVSE, busy EVSE, overlap). For scheduled reservations the move is a guarded database update; the worker dispatches ReserveNow at startsAt. For active reservations, ReserveNow is sent to the new station first; on success the row moves under a status guard and a best-effort CancelReservation is sent to the old station. Returns 400 if the new station rejects the ReserveNow, 409 RESERVATION_CONFLICT when the window overlaps another reservation on the new station, and 409 RESERVATION_NOT_ACTIVE when the reservation ended meanwhile (the new station then gets CancelReservation).',
+          'Moves a reservation to a different station and optionally a different EVSE. The new station gets the create checks (online for an active reservation, eligibility, maintenance, EVSE, busy EVSE, overlap). For scheduled reservations the move is a guarded database update; the worker dispatches ReserveNow at startsAt. For active reservations, ReserveNow is sent to the new station first; on success the row moves under a status guard and a best-effort CancelReservation is sent to the old station. A scheduled reservation that starts within a minute is sent to the new station first too, and is active there once it accepts. Returns 400 if the new station rejects the ReserveNow and 504 when it does not answer: the reservation then stays where it was. Returns 409 RESERVATION_CONFLICT when the window overlaps another reservation on the new station, and 409 RESERVATION_NOT_ACTIVE when the reservation ended meanwhile (the new station then gets CancelReservation).',
         operationId: 'reassignReservation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(reservationIdParams),
@@ -1336,6 +1485,7 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.DRIVER_INACTIVE,
             ERROR_CODES.EVSE_ALREADY_RESERVED,
             ERROR_CODES.EVSE_IN_USE,
             ERROR_CODES.EVSE_OUT_OF_SERVICE,
@@ -1344,6 +1494,9 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
             ERROR_CODES.RESERVATION_NOT_ACTIVE,
             ERROR_CODES.STATION_UNAVAILABLE,
+          ]),
+          504: errorWith('The new station did not answer; the reservation stays where it was', [
+            ERROR_CODES.RESERVATION_TIMEOUT,
           ]),
         },
       },

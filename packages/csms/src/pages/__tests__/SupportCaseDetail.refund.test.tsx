@@ -5,11 +5,12 @@
 // route does: the Refund button is hidden without either.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
-const { perms, getMock } = vi.hoisted(() => ({
+const { perms, getMock, postMock } = vi.hoisted(() => ({
+  postMock: vi.fn(),
   perms: new Set<string>(),
   getMock: vi.fn<(url: string) => Promise<unknown>>(),
 }));
@@ -25,7 +26,7 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
-  return { ...actual, api: { get: getMock, post: vi.fn().mockResolvedValue({}), patch: vi.fn() } };
+  return { ...actual, api: { get: getMock, post: postMock, patch: vi.fn() } };
 });
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
@@ -46,6 +47,9 @@ vi.mock('@/components/ai/insights/SupportCaseInsights', () => ({
 vi.mock('@/components/EntityHistoryTab', () => ({ EntityHistoryTab: () => null }));
 vi.mock('@/components/entity-nav-buttons', () => ({ EntityNavButtons: () => null }));
 
+import { ApiError } from '@/lib/api';
+import { refundTries } from '@/components/payments/refund-tries';
+import { ToastProvider } from '@/components/ui/toast';
 import { SupportCaseDetail } from '../SupportCaseDetail';
 
 const CASE = {
@@ -89,6 +93,7 @@ const PAYMENT = {
 };
 
 beforeEach(() => {
+  postMock.mockReset().mockResolvedValue({});
   perms.clear();
   getMock.mockImplementation((url: string) => {
     if (url === '/v1/support-cases/case_1?page=1&limit=10') return Promise.resolve(CASE);
@@ -101,19 +106,23 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  refundTries.clear();
 });
 
-function renderPage(): void {
+function renderPage(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/support-cases/case_1']}>
-        <Routes>
-          <Route path="/support-cases/:id" element={<SupportCaseDetail />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/support-cases/case_1']}>
+          <Routes>
+            <Route path="/support-cases/:id" element={<SupportCaseDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 describe('SupportCaseDetail refund', () => {
@@ -122,6 +131,57 @@ describe('SupportCaseDetail refund', () => {
     perms.add('payments:write');
     renderPage();
     expect(await screen.findByText(/supportCases\.refundSession/)).toBeDefined();
+  });
+
+  it.each([
+    ['succeeded', 'supportCases.refundIssued'],
+    ['pending', 'supportCases.refundPending'],
+  ])('says what became of a refund: %s', async (refundStatus, message) => {
+    perms.add('support:write');
+    perms.add('payments:write');
+    postMock.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/refund') ? { refundStatus } : {}),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /refundSession 10\.00 USD/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'supportCases.issueRefund' }));
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it('sends a refund whose answer was lost again as the same request', async () => {
+    perms.add('support:write');
+    perms.add('payments:write');
+    const sent: unknown[] = [];
+    postMock.mockImplementation((url: string, body: unknown) => {
+      if (!url.endsWith('/refund')) return Promise.resolve({});
+      sent.push(body);
+      return sent.length === 1
+        ? Promise.reject(new ApiError(0, { code: 'OFFLINE' }))
+        : Promise.resolve({ refundStatus: 'succeeded' });
+    });
+    renderPage();
+    const press = async (): Promise<void> => {
+      fireEvent.click(await screen.findByRole('button', { name: /refundSession 10\.00 USD/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'supportCases.issueRefund' }));
+    };
+    await press();
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+      expect(
+        screen.getByRole('button', { name: 'supportCases.issueRefund' }).hasAttribute('disabled'),
+      ).toBe(false);
+    });
+    // Left for the list, and opened again.
+    cleanup();
+    renderPage();
+    await press();
+    expect(await screen.findByText('supportCases.refundIssued')).toBeTruthy();
+    expect(sent[0]).toEqual({
+      sessionId: 'ses_1',
+      amountCents: 1000,
+      requestId: expect.any(String) as unknown,
+    });
+    expect(sent[1]).toEqual(sent[0]);
   });
 
   it('hides the refund without payments:write', async () => {
@@ -154,5 +214,64 @@ describe('SupportCaseDetail refund', () => {
       expect(getMock).toHaveBeenCalledWith('/v1/sessions/ses_1/payment');
     });
     expect(screen.queryByRole('button', { name: /refundSession/ })).toBeNull();
+  });
+
+  const refundsSent = (): number =>
+    postMock.mock.calls.filter(([url]) => String(url).endsWith('/refund')).length;
+
+  /** From now on the case is read without its session. */
+  function takeSessionOut(): void {
+    const reply = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    getMock.mockImplementation((url: string) =>
+      url === '/v1/support-cases/case_1?page=1&limit=10'
+        ? Promise.resolve({ ...CASE, sessions: [] })
+        : reply(url),
+    );
+  }
+
+  it('says that the session left the case while the window was open, and offers no refund', async () => {
+    perms.add('support:write');
+    perms.add('payments:write');
+    const client = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /refundSession 10\.00 USD/ }));
+    await screen.findByRole('button', { name: 'supportCases.issueRefund' });
+    expect(screen.queryByText('supportCases.refundSessionGone')).toBeNull();
+    takeSessionOut();
+    await client.invalidateQueries({ queryKey: ['support-cases'] });
+    expect(await screen.findByText('supportCases.refundSessionGone')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'supportCases.issueRefund' })).toBeNull();
+    expect(document.querySelector('#support-case-refund-amount')).toBeNull();
+    expect(refundsSent()).toBe(0);
+  });
+
+  it('says so too when only the refused refund tells the page', async () => {
+    perms.add('support:write');
+    perms.add('payments:write');
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /refundSession 10\.00 USD/ }));
+    takeSessionOut();
+    postMock.mockRejectedValue(new ApiError(400, { code: 'SESSION_NOT_LINKED' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'supportCases.issueRefund' }));
+    expect(await screen.findByText('supportCases.refundSessionGone')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'supportCases.issueRefund' })).toBeNull();
+  });
+
+  it('says that the payment did not load instead of doing nothing', async () => {
+    perms.add('support:write');
+    perms.add('payments:write');
+    const client = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /refundSession 10\.00 USD/ }));
+    const confirm = await screen.findByRole('button', { name: 'supportCases.issueRefund' });
+    const reply = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    getMock.mockImplementation((url: string) =>
+      url === '/v1/sessions/ses_1/payment' ? Promise.reject(new Error('down')) : reply(url),
+    );
+    await client.resetQueries({ queryKey: ['session-payment', 'ses_1'] });
+    await waitFor(() => {
+      expect(screen.queryByText(/refundSession 10\.00 USD/)).toBeNull();
+    });
+    fireEvent.click(confirm);
+    expect(await screen.findByText('common.loadError')).toBeTruthy();
+    expect(refundsSent()).toBe(0);
   });
 });

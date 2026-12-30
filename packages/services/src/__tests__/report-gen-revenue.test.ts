@@ -7,6 +7,7 @@
 // site filter and scope joins, and the XLSX and PDF outputs.
 
 import ExcelJS from 'exceljs';
+import { UI_LANGUAGES } from '@evtivity/lib/languages';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbCall, FakeDb } from './helpers/fake-db.js';
 import { opArgs, sqlParams } from './helpers/fake-db.js';
@@ -248,5 +249,18 @@ describe('generateRevenueReport', () => {
       pl.number(3),
     ]);
     expect(h.pdfs[0]!.tables.map((t) => t.rows.length)).toEqual([2, 3, 1]);
+  });
+
+  it.each(UI_LANGUAGES)('names the payment status in the PDF in %s', async (language) => {
+    h.fake.queue(selects('status', 'totalCents'), [
+      { status: 'captured', count: 3, totalCents: 4070 },
+      { status: 'partially_refunded', count: 1, totalCents: 100 },
+    ]);
+    await generateRevenueReport({}, 'pdf', language, null);
+    const names = reportLocale(language, 'pdf').labels.values.paymentStatuses;
+    expect(h.pdfs[0]!.tables[2]!.rows.map((row) => row[0])).toEqual([
+      names.captured,
+      names.partially_refunded,
+    ]);
   });
 });

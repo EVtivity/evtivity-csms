@@ -25,7 +25,7 @@ import type { FastifyInstance } from 'fastify';
 import { Ajv } from 'ajv';
 import type { ValidateFunction } from 'ajv';
 import { runWithAuditViaAi } from '@evtivity/database';
-import { aiArgsHash, tryParseJson } from '@evtivity/lib';
+import { aiArgsHash } from '@evtivity/lib';
 import type { AiToolRefusalReason } from '@evtivity/lib/ai-stream';
 import type { AiAuditVia, AiProposalRefusalReason } from '@evtivity/lib/ai-proposals';
 import type { AiToolDefinition } from '@evtivity/ai/core';
@@ -36,7 +36,7 @@ import { AI_TOOL_CATALOG } from './catalog.js';
 import { knownOcppProtocol, mapOcppCommand, toolOcppVersion } from './ocpp-version.js';
 import { surfaceOffers, toolPolicy } from './policy.js';
 import type { AiSurface } from './policy.js';
-import { redactToolText, redactToolValue } from '@evtivity/ai/redact';
+import { redactToolBody } from './redacted-fields.js';
 import type { AiSearchResult } from '@evtivity/ai/core';
 import {
   DOCS_SEARCH_OPERATION_ID,
@@ -340,22 +340,11 @@ async function injectToolCall(
     inFlight.delete(token);
   }
   const latencyMs = Math.round(performance.now() - started);
-  const parsed = tryParseJson(response.body);
-  if (parsed !== undefined) {
-    const redacted = redactToolValue(parsed, ctx.surface);
-    return {
-      httpStatus: response.statusCode,
-      value: redacted.value,
-      text: JSON.stringify(redacted.value),
-      redactionCounts: redacted.counts,
-      latencyMs,
-      request,
-    };
-  }
-  const redacted = redactToolText(response.body, ctx.surface);
+  // The one place every tool result passes: chat, support, MCP and confirmed calls.
+  const redacted = redactToolBody(call.entry.tool.operationId, response.body, ctx.surface);
   return {
     httpStatus: response.statusCode,
-    value: redacted.text,
+    value: redacted.value,
     text: redacted.text,
     redactionCounts: redacted.counts,
     latencyMs,

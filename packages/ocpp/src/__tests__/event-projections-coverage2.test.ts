@@ -15,12 +15,21 @@ let sqlResults: Array<unknown[]> = [];
 let sqlCallIndex = 0;
 let sqlErrors: Map<number, Error> = new Map();
 let sqlCountOverrides: Map<number, number> = new Map();
+// The kind and site a boot reads to find a Local Controller, by text; null: queued results.
+let bootedKind: Record<string, unknown> | null = null;
 
 /** Marker for results whose `.count` should be 0 (no-match insert/update). */
 const EMPTY = Object.assign([] as unknown[], { __zeroCount: true });
 
+/** Fails the lock of the load management row of a site. */
+let lockedRowError: Error | null = null;
+/** The locked load management row of a site; null: the queued results answer. */
+let lockedRow: Record<string, unknown> | null = null;
+
 function createSqlMock() {
   const sqlFn = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
+    // The time limit of a transaction takes none of the queued results.
+    if (strings.join('?').includes("set_config('lock_timeout'")) return Promise.resolve([]);
     sqlCalls.push({ strings: [...strings], values });
     // The resend check (TransactionProjector.isResentEvent) answers by text,
     // outside the queued results: no event is a resend unless a test says so.
@@ -31,6 +40,26 @@ function createSqlMock() {
     // same way: no session has ended through another Ended.
     if (strings.join('?').includes("te.event_type = 'ended'")) {
       return Promise.resolve(Object.assign([], { count: 0 }));
+    }
+    if (bootedKind != null && strings.join('?').includes('SELECT kind, site_id')) {
+      return Promise.resolve(Object.assign([bootedKind], { count: 1 }));
+    }
+    if (lockedRowError != null && strings.join('?').includes('FOR UPDATE OF slm')) {
+      return Promise.reject(lockedRowError);
+    }
+    if (lockedRow != null && strings.join('?').includes('FOR UPDATE OF slm')) {
+      return Promise.resolve(Object.assign([lockedRow], { count: 1 }));
+    }
+    // The stations of load management events (applyStationLimitEvents), outside the
+    // queued results too: every station named is at sit_1, on a circuit.
+    if (strings.join('?').includes('AS on_circuit')) {
+      const named = (values[0] as string[]).map((id) => ({
+        id,
+        station_id: 'CS-1',
+        site_id: 'sit_1',
+        on_circuit: true,
+      }));
+      return Promise.resolve(Object.assign(named, { count: named.length }));
     }
     // One statement stores every sample of a message; the queued results hold one each.
     const samples = storedSamples(strings, values);
@@ -53,7 +82,7 @@ function createSqlMock() {
   // Transactions run on the same mock, so their statements are recorded in order.
   (sqlFn as unknown as { begin: (fn: (tx: unknown) => unknown) => unknown }).begin = (fn) =>
     fn(sqlFn);
-  return sqlFn as unknown;
+  return Object.assign(sqlFn, { options: { max: 20 } }) as unknown;
 }
 
 class MockPostgresError extends Error {
@@ -86,6 +115,12 @@ vi.mock('../server/inventory-report.js', () => ({
   },
   recordInventoryReportAnswer: inventoryReports.recordAnswer,
   recordInventoryReportPart: inventoryReports.recordPart,
+}));
+// What the controller is asked after its boot has its own tests (local-controller.test.ts).
+const mockSyncLocalController = vi.hoisted(() => vi.fn());
+vi.mock('../server/local-controller.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/local-controller.js')>()),
+  syncLocalControllerAfterBoot: mockSyncLocalController,
 }));
 const queuedJobs = vi.hoisted(() => [] as Array<[string, string]>);
 vi.mock('@evtivity/lib/job-queues', () => ({
@@ -274,6 +309,9 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/firmware-updates.js',
   )),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/firmware-campaign-endings.js',
+  )),
   // The real load management state writes (a station's reply to its load
   // management limit, a resend after a clear or boot), on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>(
@@ -313,6 +351,9 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/raw-timestamp.js')),
   // The real Postgres error readers (the projection retry classifies errors).
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/pg-lock-timeout.js',
+  )),
   getCompanyTaxBasis: vi.fn().mockResolvedValue('net'),
   priceSessionAt: (...args: unknown[]) => mockPriceSessionAt(...args) as unknown,
   storeRunningCost: (...args: unknown[]) => mockStoreRunningCost(...args) as unknown,
@@ -394,6 +435,8 @@ vi.mock('../services/charging-profile-computer.js', () => ({
 
 function createMockEventBus() {
   const subscribers = new Map<string, Array<(event: DomainEvent) => Promise<void>>>();
+  // Work no projection waits for (a recompute request); `emit` waits for it too.
+  const tracked = new Set<Promise<unknown>>();
   return {
     subscribe(eventType: string, handler: (event: DomainEvent) => Promise<void>) {
       const handlers = subscribers.get(eventType) ?? [];
@@ -405,8 +448,14 @@ function createMockEventBus() {
       for (const handler of handlers) {
         await handler(event);
       }
+      while (tracked.size > 0) await Promise.all(tracked);
     },
-    track: <T>(work: Promise<T>) => work,
+    track: <T>(work: Promise<T>) => {
+      tracked.add(work);
+      const end = () => tracked.delete(work);
+      work.then(end, end);
+      return work;
+    },
     publish: vi.fn(),
     subscribers,
   } as unknown as EventBus & {
@@ -761,6 +810,37 @@ describe('Event projections - coverage round 2', () => {
   // ---- ocpp.BootNotification ----
 
   describe('ocpp.BootNotification', () => {
+    it('refreshes the open pages once the report of a booted Local Controller is stored', async () => {
+      await setup();
+      setupSqlResults(STA);
+      bootedKind = { kind: 'local_controller', site_id: 'sit_0001' };
+      const statusEvents = (): unknown[] =>
+        (mockPubSub.publish as ReturnType<typeof vi.fn>).mock.calls
+          .filter(([channel]) => channel === 'csms_events')
+          .map(([, payload]) => JSON.parse(payload as string) as { eventType: string })
+          .filter((event) => event.eventType === 'station.status');
+      let stored = (): void => undefined;
+      mockSyncLocalController.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          stored = resolve;
+        }),
+      );
+      try {
+        await emit('ocpp.BootNotification', 'LC-1', {});
+        const before = statusEvents().length;
+        stored();
+        await vi.waitFor(() => {
+          expect(statusEvents()).toHaveLength(before + 1);
+        });
+        expect(statusEvents().at(-1)).toMatchObject({
+          stationId: 'sta_0001',
+          siteId: 'sit_0001',
+        });
+      } finally {
+        bootedKind = null;
+      }
+    });
+
     it('returns when station unresolvable', async () => {
       await setup();
       setupSqlResults([]);
@@ -788,11 +868,28 @@ describe('Event projections - coverage round 2', () => {
       expect(stale).toBeGreaterThan(records);
     });
 
+    it('marks the site for a resend also when the boot could not be recorded', async () => {
+      await setup();
+      setupSqlResults(STA);
+      lockedRowError = Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' });
+      try {
+        await emit('ocpp.BootNotification', 'CS-1', {});
+      } finally {
+        lockedRowError = null;
+      }
+      const statements = sqlCalls.map((c) => c.strings.join(' '));
+      expect(statements.some((s) => /SET applied_allocations/.test(s))).toBe(false);
+      expect(statements.some((s) => /SET applied_at = NULL\s+FROM charging_stations/.test(s))).toBe(
+        true,
+      );
+    });
+
     it('marks the Charging Limit Check out of date when a boot reports another firmware', async () => {
       planProtocol = 'ocpp2.1';
       await setup();
       setupSqlResults(
         STA,
+        [],
         [{ onboarding_status: 'accepted', firmware_version: '0.9' }],
         [],
         [],
@@ -820,6 +917,7 @@ describe('Event projections - coverage round 2', () => {
       await setup();
       setupSqlResults(
         STA, // resolveStationUuid
+        [], // UPDATE charging_stations started_at
         [{ onboarding_status: 'accepted', firmware_version: '1.0' }], // SELECT onboarding_status
         [], // UPDATE charging_stations (accepted)
         [], // reset the status report timestamps (new ordering epoch)
@@ -835,6 +933,7 @@ describe('Event projections - coverage round 2', () => {
         model: 'M',
         vendorName: 'Acme',
       });
+      expect(findSql(/SET started_at = now\(\)/)?.values).toContain('sta_0001');
       expect(mockMarkLimitChecksOutOfDate).not.toHaveBeenCalled();
       // A reboot marks the station's active sessions for the boot check.
       expect(findSql(/SET boot_check_at = now\(\) - make_interval/)?.values).toContain('sta_0001');
@@ -1093,6 +1192,28 @@ describe('Event projections - coverage round 2', () => {
       expect(ins?.values).toContain(9);
       expect(ins?.values).toContain('EMS');
     });
+
+    it('keeps the created time of profiles the station still holds', async () => {
+      await setup();
+      setupSqlResults(
+        STA,
+        [
+          { created_at: '2026-12-02 00:00:00+00', same: false },
+          { created_at: '2026-12-01 00:00:00+00', same: true },
+        ],
+        [],
+      );
+      await emit('ocpp.ReportChargingProfiles', 'CS-1', {
+        evseId: 0,
+        requestId: 9,
+        chargingLimitSource: 'CSO',
+        tbc: false,
+        chargingProfile: [{ id: 4242 }],
+      });
+      const ins = findSql(/INSERT INTO charging_profiles .* 'station_reported'/s);
+      expect(ins?.values).toContain('2026-12-01 00:00:00+00');
+      expect(ins?.values).not.toContain('2026-12-02 00:00:00+00');
+    });
   });
 
   // ---- ocpp.NotifyChargingLimit / ocpp.ClearedChargingLimit (K27) ----
@@ -1183,6 +1304,39 @@ describe('Event projections - coverage round 2', () => {
       });
       expect(findSql(/DELETE FROM charging_profiles/)).toBeUndefined();
     });
+  });
+
+  it('gives a kept profile its first time after a clear removed the row it shared', async () => {
+    await setup();
+    const kept = { id: 4242, chargingProfilePurpose: 'ChargingStationExternalConstraints' };
+    const row = {
+      source: 'station_reported',
+      evse_id: 0,
+      profile_data: [{ id: 5 }, kept],
+      created_at: '2026-12-01 00:00:00+00',
+    };
+    setupSqlResults(STA, [row, { ...row, source: 'csms_set', created_at: 'x' }], []);
+    await emit('command.ClearChargingProfile', 'CS-1', {
+      request: { chargingProfileCriteria: { chargingProfilePurpose: 'ChargingStationMaxProfile' } },
+      response: { status: 'Accepted' },
+    });
+    setupSqlResults([], []);
+    await emit('command.GetChargingProfiles', 'CS-1', {
+      request: { requestId: 9, chargingProfile: {} },
+      response: { status: 'Accepted' },
+    });
+    setupSqlResults([], [], []);
+    await emit('ocpp.ReportChargingProfiles', 'CS-1', {
+      evseId: 0,
+      requestId: 9,
+      chargingLimitSource: 'CSO',
+      tbc: false,
+      chargingProfile: [kept],
+    });
+    // The rows the times are looked up in: only what the station had reported.
+    const looked = findSql(/jsonb_to_recordset/);
+    expect(JSON.stringify(looked?.values)).toContain('2026-12-01 00:00:00+00');
+    expect(JSON.stringify(looked?.values)).not.toContain('csms_set');
   });
 
   // ---- command.GetChargingProfiles ----
@@ -1618,6 +1772,7 @@ describe('Event projections - coverage round 2', () => {
       await setup();
       setupSqlResults(
         STA,
+        [{ site_id: 'sit_1' }], // the site's queue
         [
           {
             site_id: 'sit_1',
@@ -1639,7 +1794,7 @@ describe('Event projections - coverage round 2', () => {
         request: loadManagementRequest('W'),
         commandId: 'cmd-1',
       });
-      expect(findSql(/FOR UPDATE OF slm/)?.values).toContain('sta_0001');
+      expect(findSql(/FOR UPDATE OF slm/)?.values).toContainEqual(['sit_1']);
       // A refusal waits for its backoff: it nulls no applied_at and asks for no recompute.
       const upd = findSql(/UPDATE site_load_management/);
       expect(upd?.strings.join('')).not.toContain('applied_at');
@@ -1665,6 +1820,7 @@ describe('Event projections - coverage round 2', () => {
       await setup();
       setupSqlResults(
         STA,
+        [{ site_id: 'sit_1' }], // the site's queue
         [
           {
             site_id: 'sit_1',
@@ -1866,6 +2022,7 @@ describe('Event projections - coverage round 2', () => {
       await setup();
       setupSqlResults(
         STA,
+        [{ site_id: 'sit_1' }], // the site's queue
         [
           {
             site_id: 'sit_1',
@@ -1979,11 +2136,11 @@ describe('Event projections - coverage round 2', () => {
         // A further site row read would let a station limit reset write a second time.
         setupSqlResults(
           STA,
+          [{ site_id: 'sit_1' }], // the site's queue
           clearingCredit,
           [],
           [],
           [],
-          [{ site_id: 'sit_1' }],
           clearingCredit,
           [],
         );
@@ -2006,7 +2163,7 @@ describe('Event projections - coverage round 2', () => {
 
     it('refuses an unknown credit with a backoff when its clear fails (B3, R6)', async () => {
       await setup();
-      setupSqlResults(STA, clearingCredit, []);
+      setupSqlResults(STA, [{ site_id: 'sit_1' }], clearingCredit, []);
       await emit('command.ClearChargingProfile', 'CS-1', {
         request: { chargingProfileId: 1_000_000_001 },
         error: 'CALLERROR InternalError: busy',
@@ -2127,7 +2284,34 @@ describe('Event projections - coverage round 2', () => {
       await emit('ocpp.BootNotification', 'CS-1', {});
       const upd = findSql(/UPDATE site_load_management/);
       expect(upd?.strings.join('')).toContain('cs.circuit_id IS NOT NULL');
-      expect(upd?.values).toContain('CS-1');
+      expect(upd?.values).toContainEqual(['CS-1']);
+    });
+
+    it('a boot that changed its record asks for no second mark', async () => {
+      await setup();
+      setupSqlResults(STA);
+      lockedRow = {
+        site_id: 'sit_1',
+        applied_allocations: [
+          {
+            stationId: 'CS-1',
+            stationDbId: 'sta_0001',
+            allocatedKw: 7,
+            limit: { state: 'accepted', commandId: 'cmd-1', sentKw: 7, mightKw: 7 },
+          },
+        ],
+        now_ms: 0,
+      };
+      try {
+        await emit('ocpp.BootNotification', 'CS-1', {});
+      } finally {
+        lockedRow = null;
+      }
+      const updates = sqlCalls
+        .map((c) => c.strings.join(' '))
+        .filter((s) => /SET applied_at = NULL|applied_at = NULL/.test(s));
+      expect(updates).toHaveLength(1);
+      expect(updates[0]).toContain('SET applied_allocations');
     });
   });
 
@@ -2292,15 +2476,36 @@ describe('Event projections - coverage round 2', () => {
       expect(findSql(/UPDATE firmware_campaign_stations/)).toBeUndefined();
     });
 
-    it('leaves an accepted update open', async () => {
+    it.each([
+      ['Accepted', { requestId: 7, firmware: { location: 'https://fw' } }, { status: 'Accepted' }],
+      ['the empty answer of OCPP 1.6', { location: 'ftp://fw' }, {}],
+    ])('records an accepted update (%s), leaves it open and tells the pages', async (...args) => {
+      const [, request, response] = args;
+      await setup();
+      const noReport = 'requestId' in request ? [] : [EMPTY];
+      setupSqlResults(STA, ...noReport, [], [{ campaign_id: 'fwc_1' }]);
+      await emit('command.UpdateFirmware', 'CS-1', { request, response });
+      expect(findSql(/SET accepted_at = now\(\)/)?.values).toContain(
+        'requestId' in request ? 7 : null,
+      );
+      expect(findSql(/SET status = 'Rejected'/)).toBeUndefined();
+      expect(findSql(/firmware_campaign_stations/)).toBeUndefined();
+      expect(csmsEvents('firmwareCampaign.stationUpdated')).toHaveLength(1);
+    });
+
+    it.each([
+      ['a refusal', { response: { status: 'Rejected' } }],
+      ['an error', { error: 'NotSupported' }],
+      ['no answer', { timedOut: true }],
+      ['a command still queued', {}],
+    ])('records no acceptance for %s', async (_name, result) => {
       await setup();
       setupSqlResults(STA, []);
       await emit('command.UpdateFirmware', 'CS-1', {
         request: { requestId: 7, firmware: { location: 'https://fw' } },
-        response: { status: 'Accepted' },
+        ...result,
       });
-      expect(findSql(/SET status = 'Rejected'/)).toBeUndefined();
-      expect(findSql(/firmware_campaign_stations/)).toBeUndefined();
+      expect(findSql(/SET accepted_at/)).toBeUndefined();
     });
 
     it('fails the campaign station of the update an AcceptedCanceled cancelled', async () => {
@@ -2308,6 +2513,7 @@ describe('Event projections - coverage round 2', () => {
       setupSqlResults(
         STA,
         [], // upsert firmware_updates
+        [], // UPDATE firmware_updates SET accepted_at
         [{ campaign_id: 'fwc_old' }], // open campaign updates of the station
         [], // UPDATE firmware_campaign_stations
         EMPTY, // UPDATE firmware_campaigns
@@ -2601,7 +2807,8 @@ describe('Event projections - coverage round 2', () => {
         connectorId: 1,
         connectorStatus: 'Available',
       });
-      expect(sqlCalls.length).toBe(1);
+      // The last one is the site lookup of the recompute request.
+      expect(sqlCalls.length).toBe(2);
     });
 
     it('auto-creates EVSE + connector when EVSE missing', async () => {
@@ -3688,6 +3895,32 @@ describe('Event projections - coverage round 2', () => {
       expect(findSql(/SET firmware_state = /)?.values[0]).toBe('failed');
     });
 
+    // The clock ended the update (CommandTimeout), but the station runs it.
+    it.each([
+      ['Installing', 'installing', false],
+      ['InstallationFailed', 'failed', false],
+      ['Installed', null, true],
+    ])('sets the station state on a late %s and changes no campaign', async (...args) => {
+      const [status, state, outOfDate] = args;
+      await setup();
+      mockMarkLimitChecksOutOfDate.mockClear();
+      // The upsert finds a finished update, the late report is recorded.
+      setupSqlResults(STA, EMPTY, [{}], [], []);
+      await emit('ocpp.FirmwareStatusNotification', 'CS-1', { status, requestId: 9 });
+      expect(findSql(/lateStatus/)?.values).toContain(status);
+      expect(findSql(/SET firmware_state = /)?.values[0]).toBe(state);
+      expect(mockMarkLimitChecksOutOfDate).toHaveBeenCalledTimes(outOfDate ? 1 : 0);
+      expect(findSql(/UPDATE firmware_campaign_stations/)).toBeUndefined();
+    });
+
+    it('ignores a late report on an update that finished', async () => {
+      await setup();
+      setupSqlResults(STA, EMPTY, EMPTY);
+      await emit('ocpp.FirmwareStatusNotification', 'CS-1', { status: 'Installing', requestId: 9 });
+      expect(findSql(/lateStatus/)).toBeDefined();
+      expect(findSql(/SET firmware_state = /)).toBeUndefined();
+    });
+
     it('records an install in progress on Installing', async () => {
       await setup();
       setupSqlResults(STA, [{ campaign_id: null }], [], []);
@@ -3735,8 +3968,8 @@ describe('Event projections - coverage round 2', () => {
 
     it('ignores a late report for a finished update (P5)', async () => {
       await setup();
-      // The upsert's terminal guard matched nothing: the row already finished.
-      setupSqlResults(STA, []);
+      // The upsert's terminal guard matched nothing: the row already finished, and not by the clock.
+      setupSqlResults(STA, [], EMPTY);
       await emit('ocpp.FirmwareStatusNotification', 'CS-1', {
         status: 'Installing',
         requestId: 13,
@@ -3769,7 +4002,7 @@ describe('Event projections - coverage round 2', () => {
 
     it('1.6 path: updates most recent non-terminal firmware row', async () => {
       await setup();
-      setupSqlResults(STA, [{ campaign_id: null }]); // UPDATE returns a row
+      setupSqlResults(STA, EMPTY, [{ campaign_id: null }]); // no late report, UPDATE returns a row
       await emit('ocpp.FirmwareStatusNotification', 'CS-1', { status: 'Downloading' });
       expect(findSql(/UPDATE firmware_updates\s+SET status/)).toBeDefined();
       expect(findSql(/INSERT INTO firmware_updates/)).toBeUndefined();
@@ -3777,7 +4010,7 @@ describe('Event projections - coverage round 2', () => {
 
     it('1.6 path: inserts when no non-terminal row exists', async () => {
       await setup();
-      setupSqlResults(STA, []); // UPDATE returns empty (length 0)
+      setupSqlResults(STA, EMPTY, []); // no late report, UPDATE returns empty (length 0)
       await emit('ocpp.FirmwareStatusNotification', 'CS-1', { status: 'Downloaded' });
       expect(findSql(/INSERT INTO firmware_updates/)).toBeDefined();
     });

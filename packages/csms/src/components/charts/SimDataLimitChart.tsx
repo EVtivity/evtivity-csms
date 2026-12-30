@@ -6,10 +6,17 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
-import { formatNumber, formatNumberUpTo } from '@/lib/formatting';
-import { formatDataBytes, maskIccid } from '@/components/sim/sim-connectivity';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
+} from '@/lib/chart-theme';
+import { formatNumber, formatPercentFixed, formatPercentUpTo } from '@/lib/formatting';
+import { formatSimData, maskIccid } from '@/components/sim/sim-connectivity';
+import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import {
   SIM_NEAR_LIMIT_PERCENT,
@@ -63,8 +70,9 @@ export function SimDataLimitChart({
       },
       xaxis: {
         type: 'category',
+        ...valueAxis(sims.map((s) => s.usedPercent)),
         categories,
-        labels: { formatter: (val: string) => `${formatNumber(Number(val), 0)} %` },
+        labels: { formatter: (val: string) => formatPercentFixed(Number(val), 0) },
       },
       yaxis: { labels: { maxWidth: 200 } },
       dataLabels: { enabled: false },
@@ -73,20 +81,25 @@ export function SimDataLimitChart({
         y: {
           formatter: (val: number, opts?: { dataPointIndex?: number }) => {
             const sim = sims[opts?.dataPointIndex ?? -1];
-            const share = `${formatNumberUpTo(val, 2)} %`;
+            const share = formatPercentUpTo(val, 2);
             return sim == null
               ? share
               : escapeChartText(
                   t('dashboard.sims.usedOfLimit', {
                     share,
-                    used: formatDataBytes(sim.usedBytes),
-                    limit: formatDataBytes(sim.limitBytes),
+                    used: formatSimData(sim.usedBytes, sim.provider),
+                    limit: formatSimData(sim.limitBytes, sim.provider),
                   }),
                 );
           },
         },
       },
       colors: sims.map((s) => simLimitColor(s.usedPercent)),
+      responsive: barRowsResponsive(
+        sims.length,
+        sims.map((s) => s.usedPercent),
+        { label: (val) => formatPercentFixed(val, 0) },
+      ),
     }),
     [isDark, categories, sims, t, i18n.language],
   );
@@ -122,7 +135,7 @@ export function SimDataLimitChart({
           options={options}
           series={series}
           type="bar"
-          height={CHART_HEIGHT}
+          height={barRowsHeight(sims.length)}
         />
       </ChartBody>
     </ChartCard>

@@ -6,6 +6,10 @@ import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import { getPkiProvider } from '../../services/pki/index.js';
 import { isValidCsr, markCsrFailed, recordCsrRequest } from '../../services/pki/csr-requests.js';
 import { isLcCertificateRequest, lcCsrProblem } from '../../services/pki/lc-certificate.js';
+import { decideChargerCsr } from '../../services/pki/charger-auto-sign.js';
+import type { RequestConnection } from '../../services/pki/charger-auto-sign.js';
+import { readChargerCsr } from '../../services/pki/charger-ca.js';
+import { logConnectionFailure } from '../../server/middleware/connection-log.js';
 import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
 
 /**
@@ -13,7 +17,9 @@ import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
  * only `csr`, so the type defaults to ChargingStationCertificate). Every CSR
  * the CSMS accepts is recorded in pki_csr_requests with its requestId, then
  * handed to the PKI provider. A CSR that does not parse or verify is Rejected
- * (A02.FR.12): no provider can sign it.
+ * (A02.FR.12): no provider can sign it. With a charger certificate authority the
+ * CSMS signs a ChargingStationCertificate itself, after this answer
+ * (charger-auto-sign.ts), or refuses it.
  */
 export async function handleSignCertificate(ctx: HandlerContext): Promise<Record<string, unknown>> {
   const request = ctx.payload as {
@@ -47,6 +53,19 @@ export async function handleSignCertificate(ctx: HandlerContext): Promise<Record
     return { status: 'Rejected' };
   }
 
+  const connection: RequestConnection = {
+    securityProfile: ctx.session.securityProfile ?? 0,
+    clientCertificateId: ctx.session.clientCertificate?.id ?? null,
+  };
+  const decision =
+    certificateType === 'ChargingStationCertificate' && ctx.stationDbId != null
+      ? await decideChargerCsr(client, ctx.stationDbId, request.csr, connection)
+      : null;
+  if (decision?.sign === false) {
+    await logRefusedChargerRequest(ctx, request.csr, decision.reason);
+    if (decision.answer === 'Rejected') return { status: 'Rejected' };
+  }
+
   await ctx.eventBus.publish({
     eventType: 'ocpp.SignCertificate',
     aggregateType: 'ChargingStation',
@@ -65,7 +84,19 @@ export async function handleSignCertificate(ctx: HandlerContext): Promise<Record
     csr: request.csr,
     certificateType,
     requestId,
+    securityProfile: connection.securityProfile,
+    ...(decision?.sign === false ? { refusal: decision.reason } : {}),
   });
+
+  if (decision?.sign === true) {
+    await ctx.eventBus.publish({
+      eventType: 'certificate.ChargerRequested',
+      aggregateType: 'ChargingStation',
+      aggregateId: ctx.stationId,
+      payload: { stationId: ctx.stationId, stationDbId: ctx.stationDbId, csrId, ...connection },
+    });
+    return { status: 'Accepted' };
+  }
 
   // Attempt sync signing via provider. Only dispatch CertificateSigned when
   // the provider actually returns a signed chain.
@@ -117,6 +148,31 @@ export async function handleSignCertificate(ctx: HandlerContext): Promise<Record
   }
 
   return { status: 'Accepted' };
+}
+
+/**
+ * The Security Event Log row of a charger certificate request the CSMS did not sign, counted per
+ * reason and minute. A request without a run or a password is no event: it waits for the operator
+ * as it always did.
+ */
+async function logRefusedChargerRequest(
+  ctx: HandlerContext,
+  csr: string,
+  reason: string,
+): Promise<void> {
+  if (reason === 'no_open_run' || reason === 'no_credentials' || ctx.stationDbId == null) return;
+  const names = readChargerCsr(csr)
+    .commonNames.slice(0, 3)
+    .map((name) => name.slice(0, 64));
+  ctx.logger.warn({ stationId: ctx.stationId, reason, names }, 'Charger certificate not signed');
+  await logConnectionFailure(
+    client,
+    ctx.stationDbId,
+    'certificate_request_refused',
+    null,
+    { reason, names },
+    ctx.logger,
+  );
 }
 
 /**

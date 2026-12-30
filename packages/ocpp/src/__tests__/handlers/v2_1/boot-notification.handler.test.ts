@@ -123,6 +123,7 @@ describe('v2_1 BootNotification handler', () => {
         firmwareVersion: '1.2.3',
         iccid: 'ICC-1',
         imsi: 'IMSI-1',
+        reason: 'PowerUp',
       },
     });
   });

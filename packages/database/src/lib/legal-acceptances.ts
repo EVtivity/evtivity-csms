@@ -9,7 +9,18 @@
 // (FOR SHARE: a publish takes FOR UPDATE, so it waits for the answer, and the
 // answer never names a version a publish replaced a moment earlier).
 
-import { and, asc, countDistinct, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  countDistinct,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
 import {
   legalAcceptanceKind,
@@ -102,6 +113,15 @@ export async function currentLegalDocumentStates(
   return [...(await getCurrentLegalVersions(options)).values()];
 }
 
+/**
+ * The answers that count: those of the driver's current round (a reclaimed
+ * email address starts a new round). Every query that counts answers uses this
+ * condition, with `drivers` joined.
+ */
+export function inCurrentAnswersRound(): SQL {
+  return sql`${driverLegalAcceptances.answersRound} = ${drivers.legalAnswersRound}`;
+}
+
 /** Every version number the driver answered, per document, with the kind of each answer. */
 export async function driverLegalAcceptanceFacts(driverId: string): Promise<LegalAcceptanceFact[]> {
   const rows = await db
@@ -117,13 +137,7 @@ export async function driverLegalAcceptanceFacts(driverId: string): Promise<Lega
     )
     .innerJoin(legalDocuments, eq(legalDocuments.id, driverLegalAcceptances.documentId))
     .innerJoin(drivers, eq(drivers.id, driverLegalAcceptances.driverId))
-    // Only the driver's current round of answers counts (a reclaimed address starts a new one).
-    .where(
-      and(
-        eq(driverLegalAcceptances.driverId, driverId),
-        eq(driverLegalAcceptances.answersRound, drivers.legalAnswersRound),
-      ),
-    );
+    .where(and(eq(driverLegalAcceptances.driverId, driverId), inCurrentAnswersRound()));
   return rows.map((r) => ({
     documentKey: r.documentKey,
     versionNumber: r.versionNumber,
@@ -297,8 +311,11 @@ async function insertAnswers(
   return answers.filter((a) => written.has(a.versionId));
 }
 
+/**
+ * The history row of answers, after their commit: the stored answers are the evidence, and the row
+ * only repeats them. A problem with the audit table never keeps a driver out of the portal.
+ */
 async function auditAnswers(
-  tx: Tx,
   driverId: string,
   written: readonly AnswerToWrite[],
   versionNumbers: ReadonlyMap<string, number>,
@@ -324,7 +341,7 @@ async function auditAnswers(
         })),
       },
     },
-    tx,
+    db,
     logger,
   );
 }
@@ -345,7 +362,7 @@ export async function acceptLegalDocumentVersion(input: {
   /** The `sv` claim of the driver's access token: refused when the session has ended since. */
   sessionVersion?: number;
 }): Promise<{ recorded: boolean; versionNumber: number; kind: LegalAcceptanceKind }> {
-  return db.transaction(async (tx) => {
+  const { written, versionNumber, kind } = await db.transaction(async (tx) => {
     const [state] = await lockedDocumentStates(tx, input.documentKey);
     // An archived document is never shown for acceptance (L6).
     if (state == null || state.archived) throw new LegalDocumentNotFoundError(input.documentKey);
@@ -356,23 +373,23 @@ export async function acceptLegalDocumentVersion(input: {
       );
     }
     const kind = legalAcceptanceKind(state.requirement);
-    const written = await insertAnswers(
+    const stored = await insertAnswers(
       tx,
       input.driverId,
       [{ key: state.key, documentId: state.documentId, versionId: current.id, kind }],
       input.evidence,
       input.sessionVersion,
     );
-    await auditAnswers(
-      tx,
-      input.driverId,
-      written,
-      new Map([[current.id, current.number]]),
-      input.evidence,
-      input.actor,
-    );
-    return { recorded: written.length > 0, versionNumber: current.number, kind };
+    return { written: stored, versionNumber: current.number, kind };
   });
+  await auditAnswers(
+    input.driverId,
+    written,
+    new Map([[input.versionId, versionNumber]]),
+    input.evidence,
+    input.actor,
+  );
+  return { recorded: written.length > 0, versionNumber, kind };
 }
 
 /**
@@ -380,28 +397,25 @@ export async function acceptLegalDocumentVersion(input: {
  * the documents' row locks every owed document's current version must be in
  * `given`, else `LegalAcceptanceRequiredError` (the caller's transaction rolls
  * back, so no driver row stays). Answers to documents that are not owed are
- * not recorded.
+ * not recorded. `audit` writes the history row: call it after the commit.
  */
 export async function recordRegistrationLegalAcceptances(
   tx: Tx,
   driverId: string,
   given: readonly LegalAcceptanceInput[],
   evidence: LegalAcceptanceEvidence,
-): Promise<OwedLegalDocument[]> {
+): Promise<{ owed: OwedLegalDocument[]; audit: () => Promise<void> }> {
   const states = activeStates(await lockedDocumentStates(tx));
   const owed = owedLegalDocuments(states, []);
   const uncovered = uncoveredLegalDocuments(owed, given);
   if (uncovered.length > 0) throw new LegalAcceptanceRequiredError(uncovered);
   const written = await insertAnswers(tx, driverId, answersFor(owed, states), evidence);
-  await auditAnswers(
-    tx,
-    driverId,
-    written,
-    new Map(owed.map((o) => [o.versionId, o.versionNumber])),
-    evidence,
-    { actor: 'driver', actorDriverId: driverId },
-  );
-  return owed;
+  const versionNumbers = new Map(owed.map((o) => [o.versionId, o.versionNumber]));
+  const actor = { actor: 'driver', actorDriverId: driverId } as const;
+  return {
+    owed,
+    audit: () => auditAnswers(driverId, written, versionNumbers, evidence, actor),
+  };
 }
 
 /** One version a guest accepted, as stored on the guest session. */
@@ -475,7 +489,7 @@ export async function listDriverLegalAcceptances(
       ipAddress: driverLegalAcceptances.ipAddress,
       userAgent: driverLegalAcceptances.userAgent,
       acceptedAt: driverLegalAcceptances.acceptedAt,
-      counts: sql<boolean>`${driverLegalAcceptances.answersRound} = ${drivers.legalAnswersRound}`,
+      counts: sql<boolean>`${inCurrentAnswersRound()}`,
     })
     .from(driverLegalAcceptances)
     .innerJoin(
@@ -506,12 +520,7 @@ export async function legalVersionAcceptanceCounts(
     })
     .from(driverLegalAcceptances)
     .innerJoin(drivers, eq(drivers.id, driverLegalAcceptances.driverId))
-    .where(
-      and(
-        eq(driverLegalAcceptances.documentId, documentId),
-        eq(driverLegalAcceptances.answersRound, drivers.legalAnswersRound),
-      ),
-    )
+    .where(and(eq(driverLegalAcceptances.documentId, documentId), inCurrentAnswersRound()))
     .groupBy(driverLegalAcceptances.versionId);
   return new Map(rows.map((r) => [r.versionId, r.drivers]));
 }

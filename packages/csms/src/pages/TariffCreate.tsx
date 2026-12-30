@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -13,12 +14,13 @@ import { TaxPriceHint } from '@/components/pricing/TaxPriceHint';
 import { TariffRestrictionFields } from '@/components/pricing/TariffRestrictionFields';
 import { TariffSaveQuestion, useTariffQuestions } from '@/components/pricing/TariffSaveQuestion';
 import { TaxRateInput } from '@/components/ui/tax-rate-input';
-import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
+import { DEFAULT_TAX_BASIS, TARIFF_PRICE_DECIMALS } from '@evtivity/lib/price-display';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
+import { tariffPriceError } from '@/lib/tariff-price-error';
 import {
   buildRestrictions,
   EMPTY_RESTRICTION_FIELDS,
@@ -40,7 +42,7 @@ import {
   tariffLoadPriorityError,
   tariffLoadPriorityInput,
 } from '@/components/pricing/TariffLoadPriorityField';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface Tariff {
@@ -94,7 +96,7 @@ export function TariffCreate(): React.JSX.Element {
   });
   const siteAvailabilityAllowed = group?.siteAvailabilityAllowed === true;
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: {
       name: string;
       pricePerKwh?: string;
@@ -129,9 +131,8 @@ export function TariffCreate(): React.JSX.Element {
       reservationFeePerMinute,
     };
     for (const [field, value] of Object.entries(prices)) {
-      if (value.trim() !== '' && !Number.isFinite(Number(value))) {
-        errors[field] = t('validation.invalidNumber');
-      }
+      const problem = tariffPriceError(value, t);
+      if (problem != null) errors[field] = problem;
     }
     // Typed in percent, kept as the fraction the API stores, capped at 1 (100 %).
     if (taxRate.trim() !== '') {
@@ -249,10 +250,10 @@ export function TariffCreate(): React.JSX.Element {
                 id="tariff-kwh"
                 value={pricePerKwh}
                 onChange={setPricePerKwh}
+                decimalScale={TARIFF_PRICE_DECIMALS}
                 placeholder="0.25"
                 invalid={hasSubmitted && errors.pricePerKwh != null}
               />
-              {hasSubmitted && errors.pricePerKwh && <FieldError>{errors.pricePerKwh}</FieldError>}
               <TaxPriceHint price={pricePerKwh} taxRate={taxRate} />
             </FormField>
             <FormField
@@ -265,12 +266,10 @@ export function TariffCreate(): React.JSX.Element {
                 id="tariff-min"
                 value={pricePerMinute}
                 onChange={setPricePerMinute}
+                decimalScale={TARIFF_PRICE_DECIMALS}
                 placeholder="0.05"
                 invalid={hasSubmitted && errors.pricePerMinute != null}
               />
-              {hasSubmitted && errors.pricePerMinute && (
-                <FieldError>{errors.pricePerMinute}</FieldError>
-              )}
               <TaxPriceHint price={pricePerMinute} taxRate={taxRate} />
             </FormField>
             <FormField
@@ -283,12 +282,10 @@ export function TariffCreate(): React.JSX.Element {
                 id="tariff-session"
                 value={pricePerSession}
                 onChange={setPricePerSession}
+                decimalScale={TARIFF_PRICE_DECIMALS}
                 placeholder="1.00"
                 invalid={hasSubmitted && errors.pricePerSession != null}
               />
-              {hasSubmitted && errors.pricePerSession && (
-                <FieldError>{errors.pricePerSession}</FieldError>
-              )}
               <TaxPriceHint price={pricePerSession} taxRate={taxRate} />
             </FormField>
             <FormField
@@ -301,12 +298,10 @@ export function TariffCreate(): React.JSX.Element {
                 id="tariff-idle-fee"
                 value={idleFeePricePerMinute}
                 onChange={setIdleFeePricePerMinute}
+                decimalScale={TARIFF_PRICE_DECIMALS}
                 placeholder="0.10"
                 invalid={hasSubmitted && errors.idleFeePricePerMinute != null}
               />
-              {hasSubmitted && errors.idleFeePricePerMinute && (
-                <FieldError>{errors.idleFeePricePerMinute}</FieldError>
-              )}
               <TaxPriceHint price={idleFeePricePerMinute} taxRate={taxRate} />
             </FormField>
             <FormField
@@ -319,12 +314,10 @@ export function TariffCreate(): React.JSX.Element {
                 id="tariff-reservation-fee"
                 value={reservationFeePerMinute}
                 onChange={setReservationFeePerMinute}
+                decimalScale={TARIFF_PRICE_DECIMALS}
                 placeholder="0.05"
                 invalid={hasSubmitted && errors.reservationFeePerMinute != null}
               />
-              {hasSubmitted && errors.reservationFeePerMinute && (
-                <FieldError>{errors.reservationFeePerMinute}</FieldError>
-              )}
               <p className="text-xs text-muted-foreground">{t('pricing.reservationFeeHelper')}</p>
               <TaxPriceHint price={reservationFeePerMinute} taxRate={taxRate} />
             </FormField>

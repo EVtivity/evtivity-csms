@@ -84,6 +84,63 @@ export async function embeddedFileLetterhead(): Promise<Buffer> {
   return save(doc);
 }
 
+/** Nothing a reader would miss: an empty annotation list, an opening view and an empty form. */
+export async function harmlessLetterhead(): Promise<Buffer> {
+  const doc = await document([LETTERHEAD_PAGE_1]);
+  const page = doc.getPage(0);
+  page.node.set(PDFName.of('Annots'), doc.context.obj([]));
+  doc.catalog.set(PDFName.of('OpenAction'), doc.context.obj([page.ref, 'Fit']));
+  doc.catalog.set(PDFName.of('AcroForm'), doc.context.obj({ Fields: [] }));
+  doc.catalog.set(PDFName.of('Names'), doc.context.obj({ Dests: { Names: [] } }));
+  return save(doc);
+}
+
+/** A link that runs a script, a form field, and a comment with its window, each on page 2. */
+export async function mixedLetterhead(): Promise<Buffer> {
+  const doc = await document([LETTERHEAD_PAGE_1, LETTERHEAD_PAGE_2]);
+  const Rect = [40, 700, 300, 720];
+  doc.getPage(1).node.set(
+    PDFName.of('Annots'),
+    doc.context.obj([
+      { Subtype: 'Link', Rect, A: { S: 'JavaScript', JS: PDFString.of('app.alert("x")') } },
+      { Subtype: 'Widget', Rect },
+      { Subtype: 'Text', Rect },
+      { Subtype: 'Popup', Rect },
+    ]),
+  );
+  return save(doc);
+}
+
+/** Annotations that are no dictionary, name a missing object or have no kind. */
+export async function damagedAnnotationsLetterhead(): Promise<Buffer> {
+  const doc = await document([LETTERHEAD_PAGE_1]);
+  doc
+    .getPage(0)
+    .node.set(
+      PDFName.of('Annots'),
+      doc.context.obj([7, doc.context.nextRef(), { Rect: [0, 0, 1, 1], A: 5, AA: 5 }]),
+    );
+  return save(doc);
+}
+
+/** `annotations` links that all name one action dictionary of `events` page actions. */
+export async function sharedActionsLetterhead(
+  annotations: number,
+  events: number,
+): Promise<Buffer> {
+  const doc = await document([LETTERHEAD_PAGE_1]);
+  const { context } = doc;
+  const jump = context.register(context.obj({ S: 'GoTo' }));
+  const shared = context.obj({});
+  for (let i = 0; i < events; i++) shared.set(PDFName.of(`E${String(i)}`), jump);
+  const actions = context.register(shared);
+  const links = Array.from({ length: annotations }, () =>
+    context.obj({ Subtype: 'Link', AA: actions }),
+  );
+  doc.getPage(0).node.set(PDFName.of('Annots'), context.obj(links));
+  return save(doc);
+}
+
 export async function threePageLetterhead(): Promise<Buffer> {
   return save(await document(['P1', 'P2', 'P3']));
 }

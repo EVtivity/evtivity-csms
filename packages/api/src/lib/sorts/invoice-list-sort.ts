@@ -34,5 +34,6 @@ export const invoiceListSort = defineListSort(
     tieBreaker: invoices.id,
     // The date the list shows, drafts first.
     defaultOrder: [desc(invoices.issuedAt), desc(invoices.createdAt), desc(invoices.id)],
+    worded: ['kind', 'status', 'paymentState', 'paymentMethod'],
   },
 );

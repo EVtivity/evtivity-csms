@@ -1,10 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from './dialog';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CancelButton } from '@/components/cancel-button';
+import { FieldError } from './field-error';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -46,22 +49,40 @@ export function ConfirmDialog({
   asForm = false,
   children,
 }: ConfirmDialogProps): React.JSX.Element {
+  const { t } = useTranslation();
+  // Confirmed without a connection: the notice of the caller goes away, the window says it itself.
+  const [notSent, setNotSent] = useState(false);
+  if (!open && notSent) setNotSent(false);
+
+  function settle(result: unknown): void {
+    if (result !== false) onOpenChange(false);
+    setNotSent(result === false && !navigator.onLine);
+  }
+
   function confirm(): void {
     const result = onConfirm();
     // A synchronous confirm closes at once; an async one closes when it settles.
     if (!(result instanceof Promise)) {
-      if (result !== false) onOpenChange(false);
+      settle(result);
       return;
     }
-    void result.then((settled) => {
-      if (settled !== false) onOpenChange(false);
-    });
+    void result.then(settle);
   }
 
   const body = (
     <>
       {children}
       <DialogDescription>{description}</DialogDescription>
+      {notSent && !isPending && (
+        // A window that shows the failed request itself says it once.
+        <div
+          role="alert"
+          data-testid="confirm-not-sent"
+          className="group-has-[[data-slot=save-error]]/confirm:hidden"
+        >
+          <FieldError>{t('common.notSent')}</FieldError>
+        </div>
+      )}
       <DialogFooter>
         {!hideCancel && (
           <CancelButton
@@ -91,7 +112,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} dismissible={!isPending}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="group/confirm max-w-sm">
         <DialogTitle>{title}</DialogTitle>
         {asForm ? (
           <form

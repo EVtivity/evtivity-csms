@@ -16,6 +16,7 @@ import {
   formatMonthDay,
   formatMonthYear,
   formatNumber,
+  formatPercentUpTo,
   formatStationDistance,
   formatTaxPercent,
   formatUnitPrice,
@@ -273,6 +274,18 @@ describe('formatStationDistance', () => {
   it('uses the separators of the selected language', async () => {
     await i18next.changeLanguage('de');
     expect(formatStationDistance(1234.5, 'km')).toBe('1.234,5');
+  });
+});
+
+describe('formatPercentUpTo', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en');
+  });
+
+  it('writes a percent as the language does', async () => {
+    expect(formatPercentUpTo(80.4, 0)).toBe('80%');
+    await i18next.changeLanguage('es');
+    expect(formatPercentUpTo(80.4, 1).replace(/\s/, ' ')).toBe('80,4 %');
   });
 });
 

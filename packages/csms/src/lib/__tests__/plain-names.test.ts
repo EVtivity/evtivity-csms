@@ -12,6 +12,7 @@ import zh from '@/i18n/locales/zh.json';
 import { DRIVER_EVENT_TYPES, OPERATOR_EVENT_TYPES } from '../template-variables';
 import {
   accessLogActionName,
+  accessLogActionsNamed,
   codeWords,
   eventName,
   stopReasonName,
@@ -89,6 +90,26 @@ describe('plain names', () => {
     ['POST', '/v1/users', 'user.create', 'User: Sent or Created'],
   ])('names %s %s', (method, path, action, name) => {
     expect(accessLogActionName(t, action, { method, path })).toBe(name);
+  });
+
+  it('names a change of the account the browser logged, new and old', () => {
+    expect(accessLogActionName(t, 'account.passkeyAdded')).toBe('Passkey Added');
+    expect(accessLogActionName(t, 'account.signInUnlocked')).toBe('Sign-In Unlocked');
+    const metadata = { path: '/v1/users/usr_1/unlock' };
+    expect(accessLogActionName(t, 'user.create', { metadata })).toBe('Sign-In Unlocked');
+    expect(accessLogActionName(t, 'user.create', { metadata: null })).toBe('User: Sent or Created');
+  });
+
+  it('finds the action codes by their shown name', () => {
+    expect(accessLogActionsNamed(t, 'passkey')).toEqual([
+      'account.passkeyAdded',
+      'account.passkeyRemoved',
+    ]);
+    expect(accessLogActionsNamed(t, 'Simulator: Ch')).toEqual(['cs.update']);
+    expect(accessLogActionsNamed(t, 'signed in')).toEqual(['login']);
+    expect(accessLogActionsNamed(t, 'p')).toEqual([]);
+    expect(accessLogActionsNamed(t, 'no such name')).toEqual([]);
+    expect(accessLogActionsNamed(t, 'changed').length).toBeLessThanOrEqual(200);
   });
 
   it('names what a user did, and reads an unknown code as its words', () => {

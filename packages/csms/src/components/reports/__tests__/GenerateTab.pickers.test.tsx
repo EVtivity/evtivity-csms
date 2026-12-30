@@ -25,7 +25,10 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock } }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { get: getMock, post: postMock },
+}));
 vi.mock('@/hooks/use-report-types', () => ({
   useReportTypes: () => ({
     offered: [{ type: 'sessions', formats: ['csv'], filters: ['siteId', 'stationId'] }],
@@ -57,6 +60,11 @@ describe('GenerateTab site and station filters', () => {
       }
       if (url.startsWith('/v1/stations?')) {
         return Promise.resolve({ data: [{ id: 'sta_7', stationId: 'CS-7' }], total: 1 });
+      }
+      // The pickers hold the ids only and read the names of their picks.
+      if (url === '/v1/sites/sit_7') return Promise.resolve({ id: 'sit_7', name: 'Harbor' });
+      if (url === '/v1/stations/sta_7') {
+        return Promise.resolve({ id: 'sta_7', stationId: 'CS-7' });
       }
       return Promise.reject(new Error(`unexpected ${url}`));
     });

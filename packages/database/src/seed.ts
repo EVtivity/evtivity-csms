@@ -15,7 +15,7 @@
 
 import { backfillInvoiceSnapshots } from './lib/invoice-snapshot-backfill.js';
 import { allocateInvoiceNumber } from './lib/invoice-number.js';
-import { randomUUID } from 'node:crypto';
+import { X509Certificate, randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -737,8 +737,10 @@ async function seed(): Promise<void> {
     // extenders). Off until an operator turns it on.
     'stationUnits.enabled': false,
     'localController.enabled': false,
+    'localController.installCertificates': true,
     'localController.operatorCaEnc': '',
     'localController.csmsRootCa': '',
+    'chargerCertificates.renewAutomatically': true,
     // Mobile device attestation. When enabled, native portal clients prove
     // themselves with Apple App Attest (iOS) or Google Play Integrity (Android)
     // on the pre-auth endpoints instead of reCAPTCHA. Disabled by default so the
@@ -2705,10 +2707,12 @@ async function seed(): Promise<void> {
 
     if (clientCertPem.length > 0 && caCert != null) {
       const sp3Stations = createdStations.slice(950, 1000);
+      const { fingerprint256: fingerprint } = new X509Certificate(clientCertPem);
       const certRows = sp3Stations.map((station) => ({
         stationId: station.id,
         certificateType: 'ChargingStationCertificate',
         certificate: clientCertPem,
+        fingerprint,
         subject: 'CN=SP3 Test Client,O=EVtivity Test,C=US',
         issuer: 'CN=EVtivity Test CA,O=EVtivity Test,C=US',
         hashAlgorithm: 'SHA256',
@@ -2980,7 +2984,7 @@ async function seed(): Promise<void> {
       actorUserId: featureActor?.id ?? null,
     });
     console.log(
-      `  Demo features created (${String(features.powerSites)} sites with sized power equipment, ${String(features.pncSessions)} Plug and Charge sessions, ${String(features.freeVendSessions)} free vend sessions, ${String(features.sims)} SIMs, ${String(features.terminalPayments)} terminal payments, ${String(features.layoutStations)} site layout demo stations, ${String(features.stationUnits)} station units, ${String(features.driverAvatars)} demo driver avatars, ${String(features.vehicleLooks)} demo vehicle looks, ${String(features.vehicleAcPhases)} demo vehicle AC phases, ${String(features.vehicleSessions)} sessions linked to their vehicle, ${String(features.departureSchedules)} depot departure schedules, ${String(features.securityEvents)} station security events, ${String(features.localControllers.controllers)} local controllers).`,
+      `  Demo features created (${String(features.powerSites)} sites with sized power equipment, ${String(features.pncSessions)} Plug and Charge sessions, ${String(features.freeVendSessions)} free vend sessions, ${String(features.sims)} SIMs, ${String(features.terminalPayments)} terminal payments, ${String(features.layoutStations)} site layout demo stations, ${String(features.stationUnits)} station units, ${String(features.driverAvatars)} demo driver avatars, ${String(features.vehicleLooks)} demo vehicle looks, ${String(features.vehicleAcPhases)} demo vehicle AC phases, ${String(features.vehicleSessions)} sessions linked to their vehicle, ${String(features.departureSchedules)} depot departure schedules, ${String(features.securityEvents)} station security events, ${String(features.localControllers.controllers)} local controllers, ${String(features.chargerCertificates)} charger certificates).`,
     );
   }
 

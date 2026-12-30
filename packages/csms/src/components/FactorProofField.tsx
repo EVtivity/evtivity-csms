@@ -88,6 +88,13 @@ export function usableProofKinds(kinds: readonly string[]): FactorProofKind[] {
   return PROOF_ORDER.filter((k) => kinds.includes(k) && (k !== 'passkey' || passkeys));
 }
 
+/** The refusals of what was typed; any other failure says nothing about the field. */
+const WRONG_ENTRY = new Set<string | null>([
+  'INVALID_PASSWORD',
+  'MFA_CODE_INVALID',
+  'MFA_CHALLENGE_EXHAUSTED',
+]);
+
 const SIX_DIGITS = /^\d{6}$/;
 
 async function factorProofCode(): Promise<{ challengeId?: number | string }> {
@@ -271,6 +278,13 @@ export function FactorProofField({
     setChallengeId(undefined);
   }
 
+  const missing = showMissing && proof == null && !refused && error === '';
+  const missingId = `${idPrefix}-missing`;
+  const entry = {
+    invalid: missing || (refused && proof == null && WRONG_ENTRY.has(rejection?.code ?? null)),
+    'aria-describedby': missing ? missingId : undefined,
+  };
+
   if (kinds.length === 0) return null;
   if (usable.length === 0) {
     return (
@@ -314,6 +328,7 @@ export function FactorProofField({
         <FormField id={`${idPrefix}-password`} label={t('profile.currentPassword')}>
           <PasswordInput
             id={`${idPrefix}-password`}
+            {...entry}
             value={password}
             onChange={(e) => {
               setPassword(e.target.value);
@@ -326,6 +341,7 @@ export function FactorProofField({
         <FormField id={`${idPrefix}-recovery-code`} label={t('factorProof.recoveryCodeLabel')}>
           <Input
             id={`${idPrefix}-recovery-code`}
+            {...entry}
             value={recoveryCode}
             onChange={(e) => {
               setRecoveryCode(e.target.value);
@@ -358,6 +374,7 @@ export function FactorProofField({
           </Label>
           <Input
             id={`${idPrefix}-code`}
+            {...entry}
             value={code}
             onChange={(e) => {
               setCode(e.target.value.trim());
@@ -423,9 +440,7 @@ export function FactorProofField({
         className={kind === 'passkey' && credential != null ? 'text-success' : undefined}
       />
       {error !== '' && <SaveError>{error}</SaveError>}
-      {showMissing && proof == null && !refused && error === '' && (
-        <SaveError>{t('factorProof.confirmFirst')}</SaveError>
-      )}
+      {missing && <SaveError id={missingId}>{t('factorProof.confirmFirst')}</SaveError>}
     </div>
   );
 }

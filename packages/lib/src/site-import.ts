@@ -1,7 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { CONNECTOR_MAX_POWER_REQUIRED_MESSAGE, CONNECTOR_TYPES } from './connector-power.js';
+import {
+  CONNECTOR_MAX_POWER_REQUIRED_MESSAGE,
+  OPERATOR_CONNECTOR_TYPES,
+} from './connector-power.js';
 
 /**
  * The columns of the site import and what each takes. The API checks every row by itself with
@@ -32,7 +35,7 @@ export const SITE_IMPORT_COLUMNS = {
   evseId: { kind: 'number', min: 1, max: HIGHEST_ID, decimals: 0 },
   connectorId: { kind: 'number', min: 1, max: HIGHEST_ID, decimals: 0 },
   // An export names the type a station never reported; it comes back as no type.
-  connectorType: { kind: 'text', max: 50, oneOf: [...CONNECTOR_TYPES, 'Unknown'] },
+  connectorType: { kind: 'text', max: 50, oneOf: OPERATOR_CONNECTOR_TYPES },
   maxPowerKw: { kind: 'number', min: 0, max: 10_000 },
   maxCurrentAmps: { kind: 'number', min: 0, max: 1000, decimals: 1 },
   stationVendor: { kind: 'text', max: 100 },
@@ -40,6 +43,14 @@ export const SITE_IMPORT_COLUMNS = {
 } as const satisfies Record<string, TextColumn | NumberColumn>;
 
 export type SiteImportColumn = keyof typeof SITE_IMPORT_COLUMNS;
+
+/** Whether a column of the file holds numbers. */
+export function isSiteImportNumber(column: string): boolean {
+  return (
+    Object.hasOwn(SITE_IMPORT_COLUMNS, column) &&
+    SITE_IMPORT_COLUMNS[column as SiteImportColumn].kind === 'number'
+  );
+}
 
 /** Why a row, or a part of it, was not imported. The CSMS has a text for each in every language. */
 export const SITE_IMPORT_REASONS = [
@@ -52,6 +63,7 @@ export const SITE_IMPORT_REASONS = [
   'tooSmall',
   'tooLarge',
   'powerNeeded',
+  'ratingNeeded',
   'evseWithoutStation',
   'connectorWithoutEvse',
   'usesUnitsValue',
@@ -152,6 +164,7 @@ export function siteImportProblemText(problem: SiteImportProblem): string {
     tooSmall: `${column}: ${value} is below ${n}`,
     tooLarge: `${column}: ${value} is above ${n}`,
     powerNeeded: `maxPowerKw: ${CONNECTOR_MAX_POWER_REQUIRED_MESSAGE}`,
+    ratingNeeded: `connector ${n} of ${value} needs a maxPowerKw or a maxCurrentAmps above 0`,
     evseWithoutStation: 'evseId provided without stationId',
     connectorWithoutEvse: 'connectorId provided without evseId',
     usesUnitsValue: 'stationUsesUnits must be true, false or empty',

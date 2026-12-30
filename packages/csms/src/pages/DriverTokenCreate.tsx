@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -15,6 +16,7 @@ import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
+import { tokenValueError } from '@/lib/token-value-error';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { driverTokensKey } from '@/lib/list-query-keys';
@@ -40,7 +42,7 @@ export function DriverTokenCreate(): React.JSX.Element {
   const [label, setLabel] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: { idToken: string; tokenType: string; label?: string }) =>
       api.post<DriverToken>(`/v1/drivers/${id ?? ''}/tokens`, body),
     onSuccess: () => {
@@ -52,7 +54,8 @@ export function DriverTokenCreate(): React.JSX.Element {
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
-    if (!idToken.trim()) errors.idToken = t('validation.required');
+    const valueError = tokenValueError(tokenType, idToken);
+    if (valueError != null) errors.idToken = t(valueError);
     if (!tokenType.trim()) errors.tokenType = t('validation.required');
     return errors;
   }

@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
@@ -13,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
 import { useFormErrors } from '@/hooks/use-form-errors';
+import { TEMPLATE_NAME_MAX_LENGTH } from '@evtivity/lib/template-limits';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import {
@@ -20,12 +22,14 @@ import {
   duplicateVariableIndexes,
   isBootOwnedRefusal,
   templateVariablesForSave,
+  tooLongVariableFields,
+  unfinishedVariableIndexes,
 } from '@/components/config-template/TemplateVariableRows';
 import { useCreatedToast } from '@/components/saved-message';
 import type { TemplateVariable } from '@/components/config-template/TemplateVariableRows';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface ConfigTemplate {
@@ -54,7 +58,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
   const [filter, setFilter] = useState<TargetFilterValue>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: {
       name: string;
       description?: string;
@@ -72,6 +76,9 @@ export function ConfigTemplateCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!name.trim()) errors.name = t('validation.required');
+    else if (name.length > TEMPLATE_NAME_MAX_LENGTH) {
+      errors.name = t('validation.maxLength', { max: TEMPLATE_NAME_MAX_LENGTH });
+    }
     // A template without a site or station targets every site.
     if (!hasAllSiteAccess && filter.siteId == null && filter.stationId == null) {
       errors.targetFilter = t('validation.selectRequired');
@@ -79,17 +86,29 @@ export function ConfigTemplateCreate(): React.JSX.Element {
     if (duplicateVariableIndexes(variables, ocppVersion).size > 0) {
       errors.variables = t('configTemplates.duplicateVariable');
     }
+    if (variables.some((v) => tooLongVariableFields(v).length > 0)) {
+      errors.variables = t('validation.invalidValue');
+    }
+    if (unfinishedVariableIndexes(variables, ocppVersion).size > 0) {
+      errors.variables = t('configTemplates.unfinishedVariable');
+    }
     return errors;
   }
 
   const clientErrors = getValidationErrors();
-  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
-    name,
-    description,
-    ocppVersion,
-    variables,
-    targetFilter: filter,
-  });
+  // Access to every site can end while the form is open: the API answers like for an unknown record.
+  const { errors, saveError } = useFormErrors(
+    createMutation,
+    clientErrors,
+    {
+      name,
+      description,
+      ocppVersion,
+      variables,
+      targetFilter: filter,
+    },
+    { TEMPLATE_NOT_FOUND: ['targetFilter', t('configTemplates.siteNeeded')] },
+  );
 
   function addVariable(): void {
     setVariables((prev) => [...prev, { component: '', variable: '', value: '' }]);
@@ -188,11 +207,12 @@ export function ConfigTemplateCreate(): React.JSX.Element {
                 variables={variables}
                 onChange={setVariables}
                 bootOwnedRefused={isBootOwnedRefusal(createMutation.error)}
-                showDuplicates={hasSubmitted}
+                showErrors={hasSubmitted}
               />
             </div>
 
             <TargetFilterFields
+              siteError={hasSubmitted && errors.targetFilter}
               endpoint="/v1/config-templates/filter-options"
               queryKeyPrefix={['config-template-filter-options']}
               value={filter}
@@ -200,7 +220,6 @@ export function ConfigTemplateCreate(): React.JSX.Element {
               idPrefix="ct-create-filter"
               showDataPlan
             />
-            {hasSubmitted && errors.targetFilter && <FieldError>{errors.targetFilter}</FieldError>}
 
             {createMutation.isError && <SaveError error={saveError} />}
 

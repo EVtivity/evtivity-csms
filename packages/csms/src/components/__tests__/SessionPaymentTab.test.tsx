@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -23,6 +24,8 @@ vi.mock('@/lib/auth', async () => {
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { ApiError } from '@/lib/api';
+import { refundTries } from '../payments/refund-tries';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { SessionPaymentTab, type PaymentRecord } from '../session/SessionPaymentTab';
 
 const base: PaymentRecord = {
@@ -53,6 +56,7 @@ function renderTab(payment: PaymentRecord, canRefund = true): void {
 
 afterEach(() => {
   cleanup();
+  refundTries.clear();
   postMock.mockReset();
   toastMock.mockReset();
 });
@@ -187,6 +191,16 @@ describe('SessionPaymentTab', () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>('sessions.refundReason').value).toBe('Late');
   });
 
+  it('takes an emptied amount for an error, never for the full amount', () => {
+    renderTab(base);
+    fireEvent.click(screen.getByText('sessions.refund'));
+    fireEvent.change(screen.getByLabelText('sessions.refundAmount'), { target: { value: ' ' } });
+    fireEvent.change(screen.getByLabelText('sessions.refundReason'), { target: { value: 'Late' } });
+    fireEvent.click(screen.getAllByText('sessions.refundConfirm').at(-1) as HTMLElement);
+    expect(screen.getByText('validation.required')).toBeDefined();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
   it('tells the operator a pending refund is confirmed later', async () => {
     postMock.mockResolvedValue({ ...base, refundStatus: 'pending' });
     renderTab(base);
@@ -207,6 +221,140 @@ describe('SessionPaymentTab', () => {
     expect(postMock).toHaveBeenCalledWith('/v1/sessions/sess_1/refund', {
       amountCents: 3000,
       reason: 'Goodwill',
+      requestId: expect.any(String) as unknown,
+    });
+  });
+
+  describe('a refund whose answer was lost', () => {
+    const bodies = () => postMock.mock.calls.map((call) => call[1] as Record<string, unknown>);
+    const press = (): void => {
+      fireEvent.click(screen.getAllByText('sessions.refundConfirm').at(-1) as HTMLElement);
+    };
+    const enter = (amount: string, reason: string): void => {
+      fireEvent.change(screen.getByLabelText('sessions.refundAmount'), {
+        target: { value: amount },
+      });
+      fireEvent.change(screen.getByLabelText('sessions.refundReason'), {
+        target: { value: reason },
+      });
+    };
+
+    it('is sent again as the same request, also when the refund left less than its amount', async () => {
+      const client = new QueryClient();
+      const tab = (payment: PaymentRecord) => (
+        <QueryClientProvider client={client}>
+          <SessionPaymentTab
+            sessionId="sess_1"
+            payment={payment}
+            canRefund
+            formatCents={(cents) => `$${String(cents)}`}
+            timezone="UTC"
+          />
+        </QueryClientProvider>
+      );
+      postMock.mockRejectedValueOnce(new ApiError(0, { code: 'OFFLINE' }));
+      const { rerender } = render(tab(base));
+      fireEvent.click(screen.getByText('sessions.refund'));
+      enter('20', 'Late');
+      press();
+      await screen.findByRole('alert');
+
+      // The page read the payment again: the refund was made.
+      rerender(tab({ ...base, status: 'partially_refunded', refundableCents: 1000 }));
+      postMock.mockResolvedValue({ ...base, refundStatus: 'pending' });
+      press();
+      await waitFor(() => {
+        expect(postMock).toHaveBeenCalledTimes(2);
+      });
+      expect(bodies()[1]).toEqual(bodies()[0]);
+
+      // The window closed with the answer: the next refund is a new one.
+      await waitFor(() => {
+        expect(screen.queryByLabelText('sessions.refundAmount')).toBeNull();
+      });
+      fireEvent.click(screen.getByText('sessions.refund'));
+      enter('5', 'Late');
+      press();
+      await waitFor(() => {
+        expect(postMock).toHaveBeenCalledTimes(3);
+      });
+      expect(bodies()[2]?.['requestId']).not.toBe(bodies()[0]?.['requestId']);
+    });
+
+    it('is the same request after another tab was open, which unmounts this one', async () => {
+      function Page(): React.JSX.Element {
+        const [tab, setTab] = useState('payment');
+        return (
+          <QueryClientProvider client={client}>
+            <Tabs value={tab} onValueChange={setTab}>
+              <TabsList>
+                <TabsTrigger value="payment">Payment</TabsTrigger>
+                <TabsTrigger value="other">Other</TabsTrigger>
+              </TabsList>
+              <TabsContent value="payment">
+                <SessionPaymentTab
+                  sessionId="sess_1"
+                  payment={base}
+                  canRefund
+                  formatCents={(cents) => `$${String(cents)}`}
+                  timezone="UTC"
+                />
+              </TabsContent>
+              <TabsContent value="other">Elsewhere</TabsContent>
+            </Tabs>
+          </QueryClientProvider>
+        );
+      }
+      const client = new QueryClient();
+      postMock.mockRejectedValue(new ApiError(0, { code: 'OFFLINE' }));
+      render(<Page />);
+      fireEvent.click(screen.getByText('sessions.refund'));
+      enter('10', 'Late');
+      press();
+      await screen.findByRole('alert');
+
+      fireEvent.click(screen.getByText('Other'));
+      expect(screen.queryByText('sessions.refund')).toBeNull();
+      fireEvent.click(screen.getByText('Payment'));
+      fireEvent.click(screen.getByText('sessions.refund'));
+      enter('10', 'Late');
+      press();
+      await waitFor(() => {
+        expect(postMock).toHaveBeenCalledTimes(2);
+      });
+      expect(bodies()[1]).toEqual(bodies()[0]);
+    });
+
+    it('says that the first try is saved when other values are refused', async () => {
+      postMock.mockRejectedValueOnce(new ApiError(0, { code: 'OFFLINE' }));
+      renderTab(base);
+      fireEvent.click(screen.getByText('sessions.refund'));
+      enter('10', 'Late');
+      press();
+      await screen.findByRole('alert');
+      postMock.mockRejectedValueOnce(new ApiError(409, { code: 'PAYMENT_REQUEST_ID_REUSED' }));
+      enter('12', 'Late');
+      press();
+      expect(await screen.findByText('finance.payments.firstTrySaved')).toBeTruthy();
+      expect(bodies()[1]?.['requestId']).toBe(bodies()[0]?.['requestId']);
+    });
+
+    it('confirms an RFID card that cannot be used with the same request', async () => {
+      postMock.mockRejectedValueOnce(
+        new ApiError(409, {
+          code: 'PREPAID_CARD_UNUSABLE',
+          details: { idToken: 'A1', state: 'inactive' },
+        }),
+      );
+      renderTab(base);
+      fireEvent.click(screen.getByText('sessions.refund'));
+      enter('10', 'Late');
+      press();
+      fireEvent.click(await screen.findByText('payments.unusableCard.confirm'));
+      await waitFor(() => {
+        expect(postMock).toHaveBeenCalledTimes(2);
+      });
+      expect(bodies()[1]).toEqual({ ...bodies()[0], acceptUnusableCard: true });
     });
   });
 });

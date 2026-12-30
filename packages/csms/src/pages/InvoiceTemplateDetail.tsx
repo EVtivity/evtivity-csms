@@ -6,6 +6,7 @@ import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Archive, ArchiveRestore } from 'lucide-react';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -15,7 +16,6 @@ import { MakeDefaultButton } from '@/components/make-default-button';
 import { Button } from '@/components/ui/button';
 import { DetailPage } from '@/components/ui/detail-page';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ErrorState } from '@/components/ui/content-state';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
@@ -30,16 +30,11 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
   const { id = '' } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('settings.invoiceTemplates:write');
+  const canReadAudit = useHasPermission('audit:read');
   const [tab, setTab] = useTab('editor');
   const [confirmArchive, setConfirmArchive] = useState(false);
 
-  const {
-    data,
-    isLoading,
-    isLoadingError: isError,
-    error,
-    refetch,
-  } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: [...INVOICE_TEMPLATES_KEY, id],
     queryFn: () => api.get<Detail>(`/v1/invoice-templates/${id}`),
     enabled: id !== '',
@@ -57,13 +52,13 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
   });
 
   if (isLoading) return <LoadingLogo />;
-  if (isError || data == null) {
+  if (data == null) {
     return (
-      <ErrorState
+      <DetailLoadError
+        backTo="/settings/invoice-templates"
+        title={t('invoiceTemplates.title')}
         error={error}
-        onRetry={() => {
-          void refetch();
-        }}
+        onRetry={refetch}
       />
     );
   }
@@ -99,6 +94,7 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
                 variant="destructive"
                 disabled={action.isPending}
                 onClick={() => {
+                  action.reset();
                   setConfirmArchive(true);
                 }}
               >
@@ -125,8 +121,8 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
     >
       <p className="text-sm text-muted-foreground">
         {t('invoiceTemplates.assignedCount', {
-          fleets: data.assignedFleets,
-          drivers: data.assignedDrivers,
+          fleets: t('invoiceTemplates.assignedFleets', { count: data.assignedFleets }),
+          drivers: t('invoiceTemplates.assignedDrivers', { count: data.assignedDrivers }),
         })}
       </p>
       {action.isError && !confirmArchive && <SaveError error={action.error} />}
@@ -134,22 +130,24 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="editor">{t('invoiceTemplates.tabs.editor')}</TabsTrigger>
-          <TabsTrigger value="history">{t('invoiceTemplates.tabs.history')}</TabsTrigger>
+          {canReadAudit && (
+            <TabsTrigger value="history">{t('invoiceTemplates.tabs.history')}</TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="editor" keepMounted>
           <TemplateEditor key={data.id} template={data} canWrite={canWrite} />
         </TabsContent>
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="invoice_template" entityId={data.id} />
-        </TabsContent>
+        {canReadAudit && (
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="invoice_template" entityId={data.id} />
+          </TabsContent>
+        )}
       </Tabs>
 
       <ConfirmDialog
         open={confirmArchive}
-        onOpenChange={(open) => {
-          setConfirmArchive(open);
-          if (!open) action.reset();
-        }}
+        // Confirm closes the dialog too, so the error of the archive is never cleared here.
+        onOpenChange={setConfirmArchive}
         title={t('invoiceTemplates.archiveTitle')}
         description={t('invoiceTemplates.archiveConfirm')}
         confirmLabel={t('invoiceTemplates.archive')}

@@ -9,6 +9,8 @@ import {
   dayInRange,
   daysInMonth,
   firstDayOfWeek,
+  hourCycleOf,
+  hourOfDayLabel,
   isIsoDay,
   localeDayOrder,
   monthWeeks,
@@ -16,6 +18,25 @@ import {
   todayIsoDay,
   weekdayOf,
 } from '../calendar-date.js';
+
+describe('hours of the day on a chart', () => {
+  it('counts to 12 with AM and PM in English', () => {
+    expect([0, 1, 11, 12, 13, 23].map((h) => hourOfDayLabel(h, 'en'))).toEqual([
+      '12 AM',
+      '1 AM',
+      '11 AM',
+      '12 PM',
+      '1 PM',
+      '11 PM',
+    ]);
+    expect(hourCycleOf('en-US')).toBe('h12');
+  });
+
+  it.each(['de', 'es', 'zh', 'zh-TW'])('counts to 24 in %s', (locale) => {
+    expect([0, 9, 13].map((h) => hourOfDayLabel(h, locale))).toEqual(['00:00', '09:00', '13:00']);
+    expect(hourCycleOf(locale)).toBe('h23');
+  });
+});
 
 describe('calendar days', () => {
   it('accepts real days only', () => {

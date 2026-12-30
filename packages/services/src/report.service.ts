@@ -27,7 +27,7 @@ import type {
   ReportUiFilter,
 } from './report-registry.js';
 import type { ReportSiteScope } from './report-scope.js';
-import type { ReportAuditActor } from './report-audit.js';
+import { scheduleAuditScope, withReportAccess, type ReportAuditActor } from './report-audit.js';
 import { generateNeviReport, neviFiltersError } from './report-generators/nevi-report.js';
 import { reportDay } from './report-generators/report-dates.js';
 import { generateRevenueReport } from './report-generators/revenue-report.js';
@@ -57,63 +57,72 @@ import { financeFiltersError } from './report-generators/finance-filters.js';
 
 const log = createLogger('reports');
 
+/** What a schedule has done already, so that it does not run twice. */
+export interface PastRun {
+  /**
+   * The due time of the run just done. The next one comes after it, also while the clock of the
+   * worker is ahead of the database.
+   */
+  dueAt?: Date | null;
+  /** When the schedule, unchanged in its frequency, last ran: at most one run a month. */
+  lastRunAt?: Date | null;
+}
+
 /**
- * Compute the next-run-at timestamp for a report schedule, anchored at 6 AM in
- * the system timezone. Delegated to Postgres so date arithmetic (DST, end-of-
- * month clamp) is correct regardless of the API/worker host's timezone — JS
- * `Date#setHours` runs in the host's local tz, and `setMonth + setDate` walks
- * off the end of short months (Jan 31 + 1 month → Mar 3 in JS, vs Feb 28 in
- * Postgres).
+ * The next run of a report schedule: the first day of its frequency whose 6 AM
+ * in the company time zone is still to come, today included. A month without
+ * the day (29 to 31 of older schedules) takes its last day. Computed by
+ * Postgres, so daylight saving and month ends are right whatever the time zone
+ * of the API or worker host.
  */
 export async function computeNextRunAtInTz(
   frequency: string,
   dayOfWeek: number | null,
   dayOfMonth: number | null,
+  past: PastRun = {},
 ): Promise<Date> {
   const tz = await getSystemTimezone();
   const dow = dayOfWeek ?? 1;
   const dom = dayOfMonth ?? 1;
+  const dueAt = past.dueAt?.toISOString() ?? null;
+  const lastRunAt = past.lastRunAt?.toISOString() ?? null;
+  // 62 days hold a run of every frequency, also when this month is left out.
   const rows = await db.execute(sql`
-    SELECT (
-      CASE ${frequency}::text
-        WHEN 'daily' THEN
-          (date_trunc('day', (now() AT TIME ZONE ${tz}) + interval '1 day') + interval '6 hours')
-            AT TIME ZONE ${tz}
-        WHEN 'weekly' THEN (
-          -- Postgres dow: 0=Sun..6=Sat, matching JS getDay()
-          date_trunc('day', now() AT TIME ZONE ${tz})
-            + interval '1 day' * (
-                ((${dow}::int - extract(dow from now() AT TIME ZONE ${tz})::int + 7) % 7 + 6) % 7 + 1
-              )
-            + interval '6 hours'
-        ) AT TIME ZONE ${tz}
-        WHEN 'monthly' THEN (
-          -- Last day of NEXT month (date_trunc('month', +2mo) - 1 day) gives
-          -- the max-clamp for dom; then add (dom-1) days to land on the
-          -- requested day of the next month.
-          date_trunc('month', (now() AT TIME ZONE ${tz}) + interval '1 month')
-            + interval '1 day' * (
-                LEAST(
-                  ${dom}::int,
-                  extract(day from
-                    date_trunc('month', (now() AT TIME ZONE ${tz}) + interval '2 month')
-                      - interval '1 day'
-                  )::int
-                ) - 1
-              )
-            + interval '6 hours'
-        ) AT TIME ZONE ${tz}
-        ELSE
-          (date_trunc('day', (now() AT TIME ZONE ${tz}) + interval '1 day') + interval '6 hours')
-            AT TIME ZONE ${tz}
+    SELECT min(run.at) AS next_run_at
+    FROM (SELECT GREATEST(now(), ${dueAt}::timestamptz) AS at) after
+    CROSS JOIN LATERAL generate_series(
+      date_trunc('day', after.at AT TIME ZONE ${tz}),
+      date_trunc('day', after.at AT TIME ZONE ${tz}) + interval '62 days',
+      interval '1 day'
+    ) AS d(day)
+    CROSS JOIN LATERAL (SELECT (d.day + interval '6 hours') AT TIME ZONE ${tz} AS at) run
+    WHERE run.at > after.at
+      AND CASE ${frequency}::text
+        -- Postgres dow: 0=Sun..6=Sat, matching JS getDay()
+        WHEN 'weekly' THEN extract(dow from d.day) = ${dow}::int
+        WHEN 'monthly' THEN
+          extract(day from d.day) = LEAST(
+            ${dom}::int,
+            extract(day from date_trunc('month', d.day) + interval '1 month' - interval '1 day')
+          )
+          AND (
+            ${lastRunAt}::timestamptz IS NULL
+            OR date_trunc('month', d.day)
+              > date_trunc('month', ${lastRunAt}::timestamptz AT TIME ZONE ${tz})
+          )
+        ELSE true
       END
-    ) AS next_run_at
+      -- A changed time zone or day never repeats the run of a few hours ago.
+      AND (
+        ${lastRunAt}::timestamptz IS NULL
+        OR run.at > ${lastRunAt}::timestamptz + interval '12 hours'
+      )
   `);
   // db.execute returns timestamptz columns as strings rather than Date
   // objects (unlike the type-aware db.select path). Drizzle's INSERT path
   // calls .toISOString() on the value, so we have to coerce to Date here.
-  const row = (rows as unknown as Array<{ next_run_at: Date | string }>)[0];
-  if (row == null) {
+  const row = (rows as unknown as Array<{ next_run_at: Date | string | null }>)[0];
+  if (row?.next_run_at == null) {
     throw new Error('Failed to compute next_run_at');
   }
   return row.next_run_at instanceof Date ? row.next_run_at : new Date(row.next_run_at);
@@ -326,6 +335,10 @@ export async function rescheduleReportSchedules(actor: ReportAuditActor): Promis
       dayOfWeek: reportSchedules.dayOfWeek,
       dayOfMonth: reportSchedules.dayOfMonth,
       nextRunAt: reportSchedules.nextRunAt,
+      lastRunAt: reportSchedules.lastRunAt,
+      siteScope: reportSchedules.siteScope,
+      reportType: reportSchedules.reportType,
+      filters: reportSchedules.filters,
     })
     .from(reportSchedules)
     .where(eq(reportSchedules.isEnabled, true));
@@ -335,6 +348,7 @@ export async function rescheduleReportSchedules(actor: ReportAuditActor): Promis
       schedule.frequency,
       schedule.dayOfWeek,
       schedule.dayOfMonth,
+      { lastRunAt: schedule.lastRunAt },
     );
     if (schedule.nextRunAt?.getTime() === nextRunAt.getTime()) continue;
     const [updated] = await db
@@ -351,8 +365,8 @@ export async function rescheduleReportSchedules(actor: ReportAuditActor): Promis
         entityIdSnapshot: String(schedule.id),
         action: 'updated',
         ...actor,
-        before: { nextRunAt: schedule.nextRunAt },
-        after: { nextRunAt },
+        before: withReportAccess({ nextRunAt: schedule.nextRunAt }, scheduleAuditScope(schedule)),
+        after: withReportAccess({ nextRunAt }, scheduleAuditScope(schedule)),
         notes: 'Next run moved to the new company time zone',
       },
       db,

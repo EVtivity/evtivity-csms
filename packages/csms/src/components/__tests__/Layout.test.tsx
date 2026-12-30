@@ -71,17 +71,17 @@ function has(perms: string[], required: string): boolean {
 /** The filter Layout applied before the nav became an entry list. */
 function expectedNav(settings: Settings, perms: string[]): string[] {
   const roaming = settings != null && settings['roaming.enabled'] === true;
-  const pnc = settings != null && settings['pnc.enabled'] === true;
   const reservation = settings == null || settings['reservation.enabled'] !== false;
   const support = settings == null || settings['support.enabled'] !== false;
   const fleet = settings == null || settings['fleet.enabled'] !== false;
   const settingsReads = permissionCatalog
     .groups()
     .filter((g) => g.kind === 'settings')
-    .map((g) => `${g.resource}:read`);
+    .map((g) => `${g.resource}:read`)
+    // Two tabs of Settings open with the right of their own page.
+    .concat('legalDocuments:read', 'conformance:read');
   return ALL_ROUTES.filter(([to, required]) => {
     if (to === '/roaming' && !roaming) return false;
-    if (to === '/certificates' && !pnc) return false;
     if (to === '/reservations' && !reservation) return false;
     if (to === '/support-cases' && !support) return false;
     if (to === '/fleets' && !fleet) return false;
@@ -164,6 +164,7 @@ async function renderLayout(
   settings: Settings,
   branding: Record<string, string> = {},
   sims?: { simEnabled: boolean; total: number },
+  openReservations?: { scheduled: number; active: number },
 ): Promise<HTMLElement> {
   getMock.mockImplementation((url: string) => {
     if (url === '/v1/portal/features') {
@@ -176,6 +177,10 @@ async function renderLayout(
     }
     if (url === '/v1/sims?limit=1' && sims != null) {
       return Promise.resolve({ data: [], total: sims.total });
+    }
+    const status = /^\/v1\/reservations\?status=(scheduled|active)&limit=1$/.exec(url)?.[1];
+    if (openReservations != null && (status === 'scheduled' || status === 'active')) {
+      return Promise.resolve({ data: [], total: openReservations[status] });
     }
     if (url === '/v1/portal/branding') return Promise.resolve(branding);
     if (url === '/v1/support-cases/unassigned-count') return Promise.resolve({ count: 0 });
@@ -266,6 +271,45 @@ describe('Layout navigation', () => {
     });
     const container = await renderLayout({});
     expect(navHrefs(container)).toEqual(['/', '/audit']);
+  });
+
+  describe('Reservations entry while reservations are off', () => {
+    const OFF = { 'reservation.enabled': false };
+    const asked = (): string[] =>
+      getMock.mock.calls
+        .map((call) => String(call[0]))
+        .filter((url) => url.startsWith('/v1/reservations'));
+
+    it.each([
+      { scheduled: 1, active: 0 },
+      { scheduled: 0, active: 1 },
+    ])('stays with an open reservation: %o', async (open) => {
+      useAuth.setState({ permissions: ['reservations:read'] });
+      const container = await renderLayout(OFF, {}, undefined, open);
+      await waitFor(() => {
+        expect(navHrefs(container)).toEqual(['/reservations']);
+      });
+    });
+
+    it('leaves without an open reservation', async () => {
+      useAuth.setState({ permissions: ['reservations:read'] });
+      const container = await renderLayout(OFF, {}, undefined, { scheduled: 0, active: 0 });
+      await waitFor(() => {
+        expect(asked()).toHaveLength(2);
+      });
+      expect(navHrefs(container)).toEqual([]);
+    });
+
+    it('asks nothing without reservations:read and while reservations are on', async () => {
+      useAuth.setState({ permissions: ['dashboard:read'] });
+      await renderLayout(OFF, {}, undefined, { scheduled: 1, active: 1 });
+      expect(asked()).toEqual([]);
+      cleanup();
+      getMock.mockReset();
+      useAuth.setState({ permissions: ['reservations:read'] });
+      await renderLayout({}, {}, undefined, { scheduled: 1, active: 1 });
+      expect(asked()).toEqual([]);
+    });
   });
 
   describe('SIM Cards entry', () => {

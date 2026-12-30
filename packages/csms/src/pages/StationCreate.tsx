@@ -4,7 +4,8 @@
 import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import { useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -60,7 +61,7 @@ export function StationCreate(): React.JSX.Element {
   // Set by Save and Create Another: the form stays open for the next station.
   const another = useRef(false);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: {
       stationId: string;
       model?: string;
@@ -82,7 +83,7 @@ export function StationCreate(): React.JSX.Element {
             ? `/sites/${encodeURIComponent(siteId)}?tab=layout`
             : `/stations/${created.id}`,
         );
-        return;
+        return true;
       }
       // The next station of the same kind: only what belongs to one station is empty again.
       setStationId('');
@@ -90,6 +91,7 @@ export function StationCreate(): React.JSX.Element {
       setLongitude('');
       setHasSubmitted(false);
       document.getElementById('stationId')?.focus();
+      return false;
     },
     onError: (err) => {
       // The name is taken: ready to type another one.

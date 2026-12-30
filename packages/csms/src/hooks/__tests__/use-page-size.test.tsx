@@ -130,6 +130,26 @@ describe('useListPage', () => {
     expect(result.current.pageCount(0)).toBe(1);
   });
 
+  it('leaves a page that lost its last row for the last page with rows', () => {
+    viewport(1440);
+    const { wrapper } = wrapperWith(SIZES);
+    const { result, rerender } = renderHook(
+      ({ total }) => {
+        const list = useListPage();
+        return { ...list, pages: list.pageCount(total) };
+      },
+      { wrapper, initialProps: { total: SIZES.desktop * 2 + 1 } },
+    );
+    act(() => {
+      result.current.setPage(3);
+    });
+    // While the page loads its total is not known.
+    rerender({ total: 0 });
+    expect(result.current.page).toBe(3);
+    rerender({ total: SIZES.desktop * 2 });
+    expect(result.current).toMatchObject({ page: 2, pages: 2 });
+  });
+
   it('starts at page 1 on a new reset key and keeps setPage stable', () => {
     viewport(1440);
     const { wrapper } = wrapperWith(SIZES);

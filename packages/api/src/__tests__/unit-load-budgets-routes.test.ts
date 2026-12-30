@@ -282,6 +282,21 @@ describe('Station Unit budget routes', () => {
     expect(tree.setUnitLoadBudget).not.toHaveBeenCalled();
   });
 
+  it('PUT names the EVSEs without the value the budget counts', async () => {
+    tree.setUnitLoadBudget.mockResolvedValue({
+      ok: false,
+      reason: 'rating_missing',
+      evseNumbers: [1, 3],
+    });
+    const payload = { kind: 'ac', maxCurrentA: 32 };
+    const res = await app.inject({ method: 'PUT', url: BUDGET_URL, headers: auth, payload });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      code: 'UNIT_RATING_NEEDS_EVSE_VALUES',
+      details: { evses: ['1', '3'] },
+    });
+  });
+
   it.each([
     ['mixed_unit', 400, 'UNIT_LOAD_BUDGET_MIXED_UNIT'],
     ['kind_mismatch', 400, 'UNIT_LOAD_BUDGET_KIND_MISMATCH'],

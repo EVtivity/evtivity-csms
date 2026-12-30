@@ -17,6 +17,7 @@ import {
   type SessionSortKey,
 } from '@/components/SessionsTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts } from '@/lib/sort-texts';
 import { api } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
@@ -47,6 +48,10 @@ interface SessionRow {
   currency: string;
   freeVend: boolean | null;
   co2AvoidedKg: number | null;
+  vehicleId?: string | null;
+  vehicleName?: string | null;
+  vehicleCapture?: { value: string; type: string; source: string } | null;
+  autocharge?: boolean;
 }
 
 interface FleetSessionsTabProps {
@@ -60,7 +65,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
   const isFleetUser = useIsFleetUser();
   const canReadPayments = useHasPermission('payments:read');
   const canReadCards = useHasPermission('fleetCards:read');
-  const canExport = useHasPermission('sessions:read');
+  const canReadSessions = useHasPermission('sessions:read');
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const range = useUrlDateRange();
@@ -87,7 +92,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
     ...(memberId != null ? { driverId: memberId } : {}),
     ...(cardId != null ? { tokenId: cardId } : {}),
   };
-  const listSort = useListSort<SessionSortKey>(FLEET_SESSION_SORT_KEYS);
+  const listSort = useListSort<SessionSortKey>(FLEET_SESSION_SORT_KEYS, sessionSortTexts(t));
   // A new sort starts again at page 1.
   const sessionsSort: ListSort<SessionSortKey> = {
     ...listSort,
@@ -148,7 +153,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
       <TabPanel
         title={t('sessions.title')}
         actions={
-          canExport ? (
+          canReadSessions ? (
             <SessionExportButton
               path={`/v1/fleets/${fleetId}/sessions/export`}
               params={new URLSearchParams(filterParams)}
@@ -185,6 +190,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
           )}
           <DateRangeControl
             layout="fields"
+            filter
             from={range.from}
             to={range.to}
             onFromChange={(value) => {
@@ -239,11 +245,16 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
                   co2Avoided: false,
                   cost: canReadPayments,
                 },
-                onRowClick: (session: { id: string }): void => {
-                  setOpenSessionId(session.id);
-                },
+                // The session itself needs sessions:read, the list does not.
+                ...(canReadSessions
+                  ? {
+                      onRowClick: (session: { id: string }): void => {
+                        setOpenSessionId(session.id);
+                      },
+                    }
+                  : {}),
               }
-            : {})}
+            : { visibility: { vehicle: canReadSessions } })}
         />
         <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </TabPanel>

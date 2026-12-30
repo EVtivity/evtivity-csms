@@ -6,11 +6,18 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  unitAxisLabel,
+  valueAxis,
+  barRowsResponsive,
+} from '@/lib/chart-theme';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
-import { workerQueueChartHeight } from './WorkerJobsByQueueChart';
+import { QUEUE_ROW_HEIGHT, workerQueueChartHeight } from './WorkerJobsByQueueChart';
 import type { WorkerDashboardData } from './worker-dashboard-data';
 
 /** Seconds from milliseconds, to two decimals. */
@@ -36,36 +43,6 @@ export function WorkerJobDurationChart({
     [data],
   );
   const categories = useMemo(() => queues.map((q) => escapeChartText(q.queue)), [queues]);
-  const options = useMemo<ApexOptions>(
-    () => ({
-      chart: {
-        type: 'bar',
-        toolbar: { show: false },
-        fontFamily: 'inherit',
-        background: 'transparent',
-      },
-      theme: { mode: isDark ? 'dark' : 'light' },
-      grid: { borderColor: getGridColor(isDark) },
-      plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '70%' } },
-      xaxis: {
-        type: 'category',
-        categories,
-        labels: { formatter: (val: string) => formatNumberUpTo(Number(val), 2) },
-      },
-      yaxis: { labels: { maxWidth: 200 } },
-      dataLabels: { enabled: false },
-      legend: { show: true, position: 'top', horizontalAlign: 'left' },
-      tooltip: {
-        y: {
-          formatter: (val: number) =>
-            t('dashboard.worker.seconds', { value: formatNumberUpTo(val, 2) }),
-        },
-      },
-      colors: [CHART_COLORS.primary, CHART_COLORS.violet],
-    }),
-    [isDark, categories, i18n.language, t],
-  );
-
   const series = useMemo(
     () => [
       {
@@ -79,6 +56,49 @@ export function WorkerJobDurationChart({
     ],
     [t, queues],
   );
+
+  const options = useMemo<ApexOptions>(() => {
+    const seconds = (value: number): string =>
+      t('dashboard.worker.seconds', { value: formatNumberUpTo(value, 2) });
+    return {
+      chart: {
+        type: 'bar',
+        toolbar: { show: false },
+        fontFamily: 'inherit',
+        background: 'transparent',
+      },
+      theme: { mode: isDark ? 'dark' : 'light' },
+      grid: { borderColor: getGridColor(isDark) },
+      plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '70%' } },
+      xaxis: {
+        type: 'category',
+        ...valueAxis(
+          series.flatMap((s) => s.data),
+          { smallestStep: 0.01 },
+        ),
+        categories,
+        labels: { formatter: unitAxisLabel(seconds) },
+      },
+      yaxis: { labels: { maxWidth: 200 } },
+      dataLabels: { enabled: false },
+      legend: { show: true, position: 'top', horizontalAlign: 'left' },
+      tooltip: {
+        y: {
+          formatter: seconds,
+        },
+      },
+      colors: [CHART_COLORS.primary, CHART_COLORS.violet],
+      responsive: barRowsResponsive(
+        categories.length,
+        series.flatMap((s) => s.data),
+        {
+          smallestStep: 0.01,
+          rowHeight: QUEUE_ROW_HEIGHT,
+          label: seconds,
+        },
+      ),
+    };
+  }, [isDark, categories, series, i18n.language, t]);
 
   const height = workerQueueChartHeight(queues.length);
   return (

@@ -14,6 +14,12 @@ z.config({ customError: validationMessage });
 type JsonNode = Record<string, unknown>;
 
 /**
+ * The key of a route schema that holds a body the client may leave out, as a JSON Schema. It is
+ * published and not checked by Fastify: a route with a body schema refuses a request without one.
+ */
+export const OPTIONAL_BODY = 'x-optional-body';
+
+/**
  * The JSON Schema (OpenAPI 3.0) of a Zod schema, for Fastify: Ajv validates
  * requests with it, fast-json-stringify writes responses with it, and
  * @fastify/swagger publishes it. It is the request (input) side of the schema:

@@ -28,7 +28,13 @@ export interface LayoutTerminal {
   online: boolean | null;
 }
 
-/** Active terminals paired to a station, keyed by the station's internal ID. */
+/** In the order of the EVSEs, a terminal of the whole station last, then by name. */
+function byEvse(a: LayoutTerminal, b: LayoutTerminal): number {
+  const evseOf = (t: LayoutTerminal): number => t.evseNumber ?? Number.MAX_SAFE_INTEGER;
+  return evseOf(a) - evseOf(b) || a.name.localeCompare(b.name, undefined, { numeric: true });
+}
+
+/** Active terminals paired to a station, keyed by the station's internal ID, in EVSE order. */
 export function terminalsByStation(
   terminals: readonly PaymentTerminal[],
   tr: TFunction,
@@ -47,6 +53,7 @@ export function terminalsByStation(
     });
     out.set(t.stationId, list);
   }
+  for (const list of out.values()) list.sort(byEvse);
   return out;
 }
 

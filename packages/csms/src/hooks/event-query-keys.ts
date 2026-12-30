@@ -1,7 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { siteWebPaymentsKey } from '@/lib/list-query-keys';
+import {
+  SITES_FILTER_OPTIONS_KEY,
+  SITES_LIST_KEY,
+  siteWebPaymentsKey,
+} from '@/lib/list-query-keys';
 
 export interface CsmsEvent {
   eventType: string;
@@ -14,7 +18,7 @@ export interface CsmsEvent {
   driverId?: string | null;
   fleetId?: string | null;
   category?: string | null;
-  /** paymentTerminal.transactionChanged: the transaction's terminal. */
+  /** paymentTerminal.changed and .transactionChanged: the terminal, or that of the transaction. */
   terminalId?: string | null;
   /** notification.logged: the channel of the recorded notification. */
   channel?: string | null;
@@ -48,6 +52,8 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['dashboard', 'load-management']);
       // The Local Controller charts: a controller or member went online or offline.
       keys.push(['dashboard', 'local-controllers']);
+      // The Local Controller list and pages, their members included.
+      keys.push(['local-controllers']);
       keys.push(['dashboard', 'station-status']);
       keys.push(['dashboard', 'uptime']);
       keys.push(['dashboard', 'ocpp-health']);
@@ -63,6 +69,13 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
         keys.push(siteWebPaymentsKey(siteId));
         keys.push(['sites', siteId, 'layout']);
       }
+      break;
+
+    // A site was created, changed or deleted (no site ID: an import created sites). Only its own
+    // page and the list read again, never an open page of another site.
+    case 'site.changed':
+      keys.push(SITES_LIST_KEY, SITES_FILTER_OPTIONS_KEY);
+      if (siteId != null) keys.push(['sites', siteId]);
       break;
 
     // ISO 15118 charging needs and the EV schedules checked against them.
@@ -150,6 +163,12 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['finance', 'payments']);
       // A reservation fee refund confirmed by webhook (no session).
       keys.push(['reservation-fee-payments']);
+      break;
+
+    // Any payment event for a person without payments:read: the pages that show a session.
+    case 'payment.changed':
+      keys.push(['dashboard', 'stats']);
+      if (event.sessionId != null) keys.push(['sessions', event.sessionId]);
       break;
 
     // The payment gate refused or could not hold a payment: the session page
@@ -279,13 +298,22 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       keys.push(['ai', 'alerts']);
       break;
 
+    // An installation went on or ended, a certificate was revoked, or the authority changed.
+    case 'certificate.changed':
     case 'certificate.signed':
     case 'certificate.expiring':
       keys.push(['pnc-ca-certificates']);
       keys.push(['pnc-station-certificates']);
       keys.push(['pnc-csr-requests']);
+      keys.push(['charger-certificates']);
       if (stationId != null) {
         keys.push(['stations', stationId, 'certificates']);
+        // The run changes the security profile of the station too.
+        if (event.eventType === 'certificate.changed') {
+          keys.push(['stations', stationId]);
+          // Perhaps it is a Local Controller, whose page shows the security profile.
+          keys.push(['local-controllers', stationId]);
+        }
       }
       break;
 
@@ -368,6 +396,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       if (event.channel === 'email') keys.push(['email-logs']);
       else if (event.channel === 'sms') keys.push(['sms-logs']);
       else if (event.channel === 'push') keys.push(['push-logs']);
+      else if (event.channel === 'webhook') keys.push(['webhook-logs']);
       break;
 
     // An audit row was written (audit:read, all-site users only): the Audit
@@ -389,6 +418,13 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
     case 'ledger.changed':
       keys.push(['finance', 'payments']);
       keys.push(['invoices']);
+      break;
+
+    // A terminal was created, changed, paired, deleted, or went online or offline
+    // (paymentTerminals:read, site of the terminal): the list, the terminal's page
+    // and the card on the station page. Its test payments need payments:read.
+    case 'paymentTerminal.changed':
+      keys.push(['payment-terminals']);
       break;
 
     // A terminal card payment changed (paymentTerminals:read and payments:read,

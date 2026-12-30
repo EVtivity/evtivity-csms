@@ -43,7 +43,7 @@ import {
   WebhookNotConfiguredError,
 } from './errors.js';
 import { terminalAuthKey, terminalCaptureKey, terminalVoidKey } from './idempotency-keys.js';
-import { recordTerminalCapture } from './payment-records.js';
+import { inPaymentTransaction, recordTerminalCapture } from './payment-records.js';
 import type { PaymentRecord } from './payment-records.js';
 import { Outages } from './outages.js';
 import { callErrorOutcome, isNoAnswer } from './provider-failure.js';
@@ -113,6 +113,8 @@ export type StartTerminalPaymentOutcome =
   | { kind: 'not_paired' }
   | { kind: 'hardware' }
   | { kind: 'busy' }
+  /** An approved hold nobody has used waits for the same connector (`unusedHoldConnectors`). */
+  | { kind: 'hold_unused' }
   | { kind: 'invalid_amount' }
   | { kind: 'not_configured'; provider: string }
   | { kind: 'provider_error'; error: TerminalProviderError; transaction: TerminalTransaction };
@@ -121,7 +123,10 @@ export type StartTerminalPaymentOutcome =
  * Opens a hold on the terminal: the transaction row first (`requested`, with
  * the site, station and EVSE of the pairing stamped), then the provider call
  * keyed by the row id. One open payment per device: a terminal with a
- * payment `requested` or `presenting` answers `busy`. A provider failure whose
+ * payment `requested` or `presenting` answers `busy`. An approved hold nobody
+ * has used keeps its connector: a payment for it answers `hold_unused`, and a
+ * station-wide terminal offers only the other connectors: they are stored on the
+ * row, and `applyTerminalTxnResult` accepts no other one. A provider failure whose
  * outcome is unknown (timeout, 5xx) leaves the row `requested` for the
  * reconciliation (never a second start with a new key); a refusal fails it.
  */
@@ -152,6 +157,14 @@ export async function startTerminalPayment(
       )
       .limit(1);
     if (open != null) return { kind: 'busy' as const };
+    const evseChoices = connectorsWithoutUnusedHold(
+      input,
+      await unusedHoldConnectors(tx, terminal.id, terminal.stationId),
+    );
+    if (evseChoices == null) return { kind: 'hold_unused' as const };
+    // One connector left: the payment is for it, whatever the reply says about a connector.
+    const evseNumber =
+      input.evseNumber ?? (evseChoices.length === 1 ? (evseChoices[0] ?? null) : null);
     // The site's hold amount (the payout account is not involved: the
     // operator's own merchant account at the gateway takes the money).
     const siteHold = (await holdTerms(ctx, terminal.siteId)).preAuthAmountCents;
@@ -167,7 +180,8 @@ export async function startTerminalPayment(
         provider: terminal.provider,
         siteId: terminal.siteId,
         stationId: terminal.stationId,
-        evseNumber: input.evseNumber,
+        evseNumber,
+        offeredEvses: evseChoices.length > 0 ? [...evseChoices] : null,
         state: 'requested',
         currency,
         requestedCents: amount,
@@ -178,10 +192,10 @@ export async function startTerminalPayment(
       .returning();
     if (row == null) throw new Error('Terminal transaction insert returned no row');
     announceTerminalTransactionChange(row);
-    return { kind: 'ready' as const, row, deviceId: terminal.providerDeviceId };
+    return { kind: 'ready' as const, row, deviceId: terminal.providerDeviceId, evseChoices };
   });
   if (prepared.kind !== 'ready') return prepared;
-  const { row, deviceId } = prepared;
+  const { row, deviceId, evseChoices } = prepared;
   const provider = await providerOf(ctx, row.provider);
   if (provider == null) {
     await failTxn(row.id, ['requested'], 'provider_not_configured');
@@ -196,7 +210,7 @@ export async function startTerminalPayment(
       idempotencyKey: terminalAuthKey(row.id),
       reference: row.id,
       timeoutSeconds: PAYMENT_TERMINAL_CARD_TIMEOUT_SECONDS,
-      evseChoices: input.evseChoices,
+      evseChoices,
     });
   } catch (err: unknown) {
     const error =
@@ -217,6 +231,95 @@ export async function startTerminalPayment(
   }
   const applied = await applyTerminalTxnResult(row.id, result, ctx);
   return { kind: 'started', transaction: applied.transaction ?? row };
+}
+
+/**
+ * An approved hold that has not paid for a session: no charging session on the
+ * row nor on its guest session (the link of the row can be missing).
+ */
+export function isUnusedHold(
+  txn: Pick<TerminalTransaction, 'state' | 'sessionId'>,
+  guestChargingSessionId: string | null,
+): boolean {
+  return txn.state === 'authorized' && txn.sessionId == null && guestChargingSessionId == null;
+}
+
+/**
+ * The connectors the unused holds of a terminal wait for at its station: the
+ * OCPP EVSE id, null for a hold that any connector can use (EVSE 0, or none
+ * chosen). A hold of an earlier pairing cannot be used here and is left out;
+ * the reconciliation releases it.
+ */
+async function unusedHoldConnectors(
+  tx: Tx,
+  terminalId: string,
+  stationId: string,
+): Promise<(number | null)[]> {
+  const rows = await tx
+    .select({
+      state: paymentTerminalTransactions.state,
+      sessionId: paymentTerminalTransactions.sessionId,
+      evseNumber: paymentTerminalTransactions.evseNumber,
+      guestChargingSessionId: guestSessions.chargingSessionId,
+    })
+    .from(paymentTerminalTransactions)
+    .leftJoin(guestSessions, eq(guestSessions.id, paymentTerminalTransactions.guestSessionId))
+    .where(
+      and(
+        eq(paymentTerminalTransactions.paymentTerminalId, terminalId),
+        eq(paymentTerminalTransactions.stationId, stationId),
+        eq(paymentTerminalTransactions.state, 'authorized'),
+      ),
+    );
+  return rows
+    .filter((row) => isUnusedHold(row, row.guestChargingSessionId))
+    .map((row) => (row.evseNumber === 0 ? null : row.evseNumber));
+}
+
+/**
+ * The connectors a new payment may offer beside the unused holds, or null when
+ * it has to be refused: its connector, or every connector it could offer, is
+ * waited for by an approved payment.
+ */
+export function connectorsWithoutUnusedHold(
+  input: Pick<StartTerminalPaymentInput, 'evseNumber' | 'evseChoices'>,
+  unused: readonly (number | null)[],
+): readonly number[] | null {
+  if (unused.length === 0) return input.evseChoices;
+  if (unused.includes(null)) return null;
+  if (input.evseNumber != null) {
+    return unused.includes(input.evseNumber) ? null : input.evseChoices;
+  }
+  const free = input.evseChoices.filter((evse) => !unused.includes(evse));
+  return free.length > 0 ? free : null;
+}
+
+/** Why an approved payment cannot have a connector and is given back at once. */
+export type TerminalConnectorRefusal =
+  /** The reply names a connector the payment did not offer. */
+  | 'connector_not_offered'
+  /** The reply names none, and another approved payment waits for one of them. */
+  | 'connector_not_chosen'
+  /** Another approved payment waits for the same connector. */
+  | 'connector_waited_for';
+
+/**
+ * Whether an approved payment may have its connector: the one stamped at the
+ * start, else the one the provider reports. `unused` are the connectors the
+ * other approved payments of the terminal wait for (`unusedHoldConnectors`).
+ */
+export function terminalConnectorRefusal(
+  txn: Pick<TerminalTransaction, 'evseNumber' | 'offeredEvses'>,
+  picked: number | null,
+  unused: readonly (number | null)[],
+): TerminalConnectorRefusal | null {
+  if (picked != null && txn.offeredEvses != null && !txn.offeredEvses.includes(picked)) {
+    return 'connector_not_offered';
+  }
+  if (unused.length === 0) return null;
+  const evse = txn.evseNumber ?? picked;
+  if (evse == null) return 'connector_not_chosen';
+  return unused.includes(evse) || unused.includes(null) ? 'connector_waited_for' : null;
 }
 
 async function failTxn(
@@ -248,6 +351,8 @@ export type TerminalTransition =
   | 'failed'
   | 'voided'
   | 'captured'
+  /** Approved, but given back at once: a wrong amount, or no connector (`terminalConnectorRefusal`). */
+  | 'not_usable'
   /** An authorization for a row that had already ended: voided at the provider (P5). */
   | 'late_void'
   | 'none';
@@ -262,9 +367,13 @@ export interface AppliedTerminalResult {
 /**
  * Applies a provider answer with compare-and-set (P5). An authorization is
  * accepted only for 1 cent up to the requested hold, in the row's currency
- * (case 102 and 106 rules); anything else is failed and voided. An
+ * (case 102 and 106 rules); anything else is voided. An
  * authorization for a row that already ended (voided, expired, failed,
- * declined) never revives it: the hold is voided at the provider.
+ * declined) never starts charging: the row goes to `void_requested`, so the
+ * reconciliation asks until the provider confirms the void. An approval that
+ * cannot have its connector (`terminalConnectorRefusal`) is voided too; that is
+ * decided under the lock of the terminal, as the start is. Every path stores
+ * that money was held (`approvedHold`).
  */
 export async function applyTerminalTxnResult(
   txnId: string,
@@ -297,8 +406,9 @@ export async function applyTerminalTxnResult(
   const set = async (
     states: TerminalTransaction['state'][],
     values: Partial<typeof paymentTerminalTransactions.$inferInsert>,
+    executor: Pick<typeof db, 'update'> = db,
   ): Promise<TerminalTransaction | null> => {
-    const [updated] = await db
+    const [updated] = await executor
       .update(paymentTerminalTransactions)
       .set({ providerTxnRef: ref, updatedAt: now, ...values })
       .where(guard(states))
@@ -313,38 +423,68 @@ export async function applyTerminalTxnResult(
     }
     case 'authorized': {
       const authorized = result.authorizedCents ?? row.requestedCents;
-      if (!isTerminalAmount(authorized) || authorized > row.requestedCents) {
-        ctx.logger.error(
-          { terminalTransactionId: txnId, authorized, requested: row.requestedCents },
-          'Terminal authorized an amount outside the hold; voiding it',
+      const held = approvedHold(row, authorized, result, now);
+      const outOfRange = !isTerminalAmount(authorized) || authorized > row.requestedCents;
+      const picked = result.evseId != null && result.evseId > 0 ? result.evseId : null;
+      const { updated, refusal } = await db.transaction(async (tx) => {
+        // The lock the start takes: no other payment of the terminal is approved meanwhile.
+        await tx
+          .select({ id: paymentTerminals.id })
+          .from(paymentTerminals)
+          .where(eq(paymentTerminals.id, row.paymentTerminalId))
+          .for('update');
+        const unused =
+          row.stationId == null
+            ? []
+            : await unusedHoldConnectors(tx, row.paymentTerminalId, row.stationId);
+        const refused = outOfRange
+          ? 'authorized_amount_out_of_range'
+          : terminalConnectorRefusal(row, picked, unused);
+        const changed = await set(
+          ['requested', 'presenting'],
+          {
+            ...held,
+            ...(refused != null
+              ? { state: 'void_requested', failureReason: refused, pendingOperationAt: now }
+              : {
+                  state: 'authorized',
+                  ...(row.evseNumber == null && picked != null ? { evseNumber: picked } : {}),
+                }),
+            ...(result.receiptUrl != null ? { receiptUrl: result.receiptUrl } : {}),
+          },
+          tx,
         );
-        await set(['requested', 'presenting'], {
-          state: 'void_requested',
-          failureReason: 'authorized_amount_out_of_range',
-          pendingOperationAt: now,
-        });
-        const voided = await voidTerminalTransaction(txnId, 'authorized_amount_out_of_range', ctx);
-        return { transition: 'late_void', transaction: voided.transaction };
-      }
-      const updated = await set(['requested', 'presenting'], {
-        state: 'authorized',
-        authorizedCents: authorized,
-        authorizedAt: now,
-        cardLast4: result.cardLast4,
-        cardBin: result.cardBin,
-        cardBrand: result.cardBrand,
-        ...(row.evseNumber == null && result.evseId != null ? { evseNumber: result.evseId } : {}),
-        ...(result.receiptUrl != null ? { receiptUrl: result.receiptUrl } : {}),
+        return { updated: changed, refusal: refused };
       });
+      if (updated != null && refusal != null) {
+        ctx.logger.warn(
+          { terminalTransactionId: txnId, refusal, picked, authorized },
+          'An approved terminal payment cannot be used; voiding the hold',
+        );
+        const voided = await voidTerminalTransaction(txnId, refusal, ctx);
+        return { transition: 'not_usable', transaction: voided.transaction ?? updated };
+      }
       if (updated != null) return { transition: 'authorized', transaction: updated };
       const current = (await readTxn(txnId)) ?? row;
+      if (current.state === 'void_requested') {
+        // Approved while the void was asked for: the void now has money to release.
+        const noted = await set(['void_requested'], approvedHold(current, authorized, result, now));
+        return { transition: 'none', transaction: noted ?? current };
+      }
       if (['voided', 'expired', 'failed', 'declined'].includes(current.state)) {
         ctx.logger.warn(
           { terminalTransactionId: txnId, state: current.state },
           'Terminal authorization arrived after the payment ended; voiding the hold',
         );
-        await voidAtProvider(current.provider, ref, ctx);
-        return { transition: 'late_void', transaction: current };
+        const reason = current.failureReason ?? 'late_authorization';
+        await set([current.state], {
+          state: 'void_requested',
+          failureReason: reason,
+          pendingOperationAt: now,
+          ...approvedHold(current, authorized, result, now),
+        });
+        const voided = await voidTerminalTransaction(txnId, reason, ctx);
+        return { transition: 'late_void', transaction: voided.transaction ?? current };
       }
       return { transition: 'none', transaction: current };
     }
@@ -356,7 +496,10 @@ export async function applyTerminalTxnResult(
       return { transition: updated != null ? 'declined' : 'none', transaction: updated ?? row };
     }
     case 'expired': {
-      const updated = await set(['requested', 'presenting', 'authorized'], { state: 'expired' });
+      const updated = await set(['requested', 'presenting', 'authorized'], {
+        state: 'expired',
+        ...approvedHold(row, result.authorizedCents, result, now),
+      });
       return { transition: updated != null ? 'expired' : 'none', transaction: updated ?? row };
     }
     case 'failed': {
@@ -367,10 +510,17 @@ export async function applyTerminalTxnResult(
       return { transition: updated != null ? 'failed' : 'none', transaction: updated ?? row };
     }
     case 'voided': {
+      const held = approvedHold(row, result.authorizedCents, result, now);
       const updated = await set(['void_requested', 'authorized', 'presenting', 'requested'], {
         state: 'voided',
         voidedAt: now,
+        ...held,
       });
+      if (updated == null && Object.keys(held).length > 0) {
+        // Confirmed before without the amount: now it is known that money was held.
+        const noted = await set(['voided', 'expired'], held);
+        return { transition: 'none', transaction: noted ?? row };
+      }
       return { transition: updated != null ? 'voided' : 'none', transaction: updated ?? row };
     }
     case 'captured': {
@@ -383,6 +533,28 @@ export async function applyTerminalTxnResult(
     default:
       return { transition: 'none', transaction: row };
   }
+}
+
+/**
+ * The columns that say a hold was approved, for every path an approval can be
+ * learned on: `authorizedAt` always, the amount only within the hold (the
+ * CHECK of the table). What is stored already stays. Nothing without an amount.
+ */
+function approvedHold(
+  row: TerminalTransaction,
+  authorizedCents: number | null,
+  result: TerminalTxnResult,
+  now: Date,
+): Partial<typeof paymentTerminalTransactions.$inferInsert> {
+  if (authorizedCents == null || (authorizedCents <= 0 && result.state !== 'authorized')) return {};
+  const storable = isTerminalAmount(authorizedCents) && authorizedCents <= row.requestedCents;
+  return {
+    ...(row.authorizedAt == null ? { authorizedAt: now } : {}),
+    ...(row.authorizedCents == null && storable ? { authorizedCents } : {}),
+    ...(result.cardLast4 != null
+      ? { cardLast4: result.cardLast4, cardBin: result.cardBin, cardBrand: result.cardBrand }
+      : {}),
+  };
 }
 
 /** Voids a provider reference with the void key, for a hold no row tracks any more. Fail-open (warn). */
@@ -501,6 +673,43 @@ export async function linkTerminalSession(
 // Void
 // ---------------------------------------------------------------------------
 
+/** What became of the hold of a payment that was voided. */
+export type TerminalRelease = 'released' | 'nothing_to_release' | 'not_confirmed';
+
+/**
+ * What the provider really did, read from the stored payment. Null for a
+ * payment that was not voided (still open, or paid). Only a confirmed end of an
+ * approved hold is `released`; a missing answer is never taken for a yes. A hold
+ * was approved when `authorizedAt` is set: the amount is missing when it was not
+ * one the CSMS asked for (`approvedHold`).
+ */
+export function terminalRelease(
+  txn: Pick<
+    TerminalTransaction,
+    'state' | 'authorizedCents' | 'authorizedAt' | 'providerTxnRef' | 'failureReason'
+  >,
+): TerminalRelease | null {
+  const approved = txn.authorizedCents != null || txn.authorizedAt != null;
+  switch (txn.state) {
+    case 'voided':
+      return approved ? 'released' : 'nothing_to_release';
+    case 'void_requested':
+      return 'not_confirmed';
+    case 'expired':
+      // Without a reference the start was never answered: the card may have been asked for.
+      if (txn.providerTxnRef == null) return 'not_confirmed';
+      return approved ? 'released' : 'nothing_to_release';
+    case 'declined':
+      return 'nothing_to_release';
+    case 'failed':
+      return approved || txn.failureReason === 'void_not_found'
+        ? 'not_confirmed'
+        : 'nothing_to_release';
+    default:
+      return null;
+  }
+}
+
 /**
  * Releases a hold: `void_requested` first (P4), then the provider void keyed
  * by the reference. A row without a reference yet (the start never answered)
@@ -561,7 +770,13 @@ export async function voidTerminalTransaction(
     if (result.state === 'voided' || result.state === 'expired') {
       const [voided] = await db
         .update(paymentTerminalTransactions)
-        .set({ state: 'voided', voidedAt: new Date(), updatedAt: new Date() })
+        .set({
+          state: 'voided',
+          voidedAt: new Date(),
+          updatedAt: new Date(),
+          // The card was approved just before the void: a hold was released after all.
+          ...approvedHold(row, result.authorizedCents, result, new Date()),
+        })
         .where(
           and(
             eq(paymentTerminalTransactions.id, txnId),
@@ -570,9 +785,10 @@ export async function voidTerminalTransaction(
         )
         .returning();
       if (voided != null) announceTerminalTransactionChange(voided);
-      return { transition: 'voided', transaction: voided ?? row };
+      // Another process may have finished it meanwhile: answer what is stored now.
+      return { transition: 'voided', transaction: voided ?? (await readTxn(txnId)) ?? row };
     }
-    return { transition: 'none', transaction: row };
+    return { transition: 'none', transaction: (await readTxn(txnId)) ?? row };
   } catch (err: unknown) {
     const kind = err instanceof TerminalProviderError ? err.kind : 'unavailable';
     if (kind === 'not_found') {
@@ -748,7 +964,7 @@ export async function settleTerminalSession(
     }
     const kind = err instanceof TerminalProviderError ? err.kind : 'refused';
     const reason = `capture_${kind}`;
-    const failed = await db.transaction(async (tx) => {
+    const failed = await inPaymentTransaction(ctx, async (tx, ctx) => {
       const record = await recordTerminalCapture(
         {
           sessionId,
@@ -837,7 +1053,7 @@ async function finishCapture(
   if (row.providerTxnRef == null || row.authorizedCents == null) return null;
   const ref = row.providerTxnRef;
   const authorized = row.authorizedCents;
-  return db.transaction(async (tx) => {
+  return inPaymentTransaction(ctx, async (tx, ctx) => {
     const record = await recordTerminalCapture(
       {
         sessionId: row.sessionId,
@@ -1274,7 +1490,7 @@ async function reconcileTransaction(
             idempotencyKey: terminalAuthKey(txn.id),
             reference: txn.id,
             timeoutSeconds: PAYMENT_TERMINAL_CARD_TIMEOUT_SECONDS,
-            evseChoices: [],
+            evseChoices: txn.offeredEvses ?? [],
           });
           await db
             .update(paymentTerminalTransactions)
@@ -1341,9 +1557,12 @@ async function reconcileTransaction(
   return false;
 }
 
-/** True when an authorized hold exists on a terminal transaction with a provider reference (the operator void button). */
+/** The states in which a person can still void a terminal payment. */
+export const VOIDABLE_TERMINAL_STATES = ['requested', 'presenting', 'authorized'] as const;
+
+/** True while a terminal payment is open and not being settled (the operator void button). */
 export function isVoidable(txn: Pick<TerminalTransaction, 'state'>): boolean {
-  return txn.state === 'authorized' || txn.state === 'requested' || txn.state === 'presenting';
+  return (VOIDABLE_TERMINAL_STATES as readonly string[]).includes(txn.state);
 }
 
 /** The open transactions of a terminal that hold money now (for a deactivation warning). */

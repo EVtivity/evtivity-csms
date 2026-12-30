@@ -40,9 +40,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
 });
 vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   return {
     ...actual,
     useHasPermission: (perm: string) => authState.permissions.includes(perm),
+    useAuth: mockUseAuth({
+      useHasPermission: (perm) => authState.permissions.includes(perm),
+    }),
   };
 });
 vi.mock('@/lib/write-access', async (importOriginal) => {
@@ -92,7 +96,7 @@ afterEach(() => {
 
 describe('StationLocalControllerAction', () => {
   it('joins the station to the controller picked from its site', async () => {
-    authState.permissions = ['stations:write', 'settings.stationConfig:write'];
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
     apiMock.get.mockResolvedValue({
       data: [{ id: 'sta_lc', stationId: 'LC01', dnsName: 'lc01.site.example' }],
     });
@@ -100,11 +104,9 @@ describe('StationLocalControllerAction', () => {
     renderAction(STATION);
 
     fireEvent.click(screen.getByRole('button', { name: 'localControllers.station.join' }));
-    await screen.findByRole('option', { name: 'LC01 (lc01.site.example)' });
-    expect(apiMock.get).toHaveBeenCalledWith('/v1/local-controllers?limit=100&siteId=sit_1');
-    fireEvent.change(screen.getByLabelText('localControllers.station.controller'), {
-      target: { value: 'sta_lc' },
-    });
+    fireEvent.focus(screen.getByLabelText('localControllers.station.controller'));
+    fireEvent.click(await screen.findByRole('option', { name: 'LC01 (lc01.site.example)' }));
+    expect(apiMock.get).toHaveBeenCalledWith('/v1/local-controllers?page=1&limit=10&siteId=sit_1');
     const confirm = screen.getAllByRole('button', { name: 'localControllers.station.join' }).at(-1);
     if (confirm == null) throw new Error('no confirm button');
     fireEvent.click(confirm);
@@ -115,18 +117,31 @@ describe('StationLocalControllerAction', () => {
     });
   });
 
+  it('marks a missing controller and network interface instead of doing nothing', async () => {
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
+    apiMock.get.mockResolvedValue({ data: [] });
+    renderAction({ ...STATION, ocppProtocol: 'ocpp2.0.1' });
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.station.join' }));
+    expect(screen.queryByText('validation.selectRequired')).toBeNull();
+    fireEvent.click(
+      screen
+        .getAllByRole('button', { name: 'localControllers.station.join' })
+        .at(-1) as HTMLElement,
+    );
+    expect(await screen.findAllByText('validation.selectRequired')).toHaveLength(2);
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
   it('says that the web address follows when the controller never connected (N5)', async () => {
-    authState.permissions = ['stations:write', 'settings.stationConfig:write'];
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
     apiMock.get.mockResolvedValue({
       data: [{ id: 'sta_lc', stationId: 'LC01', dnsName: 'lc01.site.example' }],
     });
     apiMock.post.mockResolvedValue({ endpoint: 'manual', lcUrl: null });
     renderAction(STATION);
     fireEvent.click(screen.getByRole('button', { name: 'localControllers.station.join' }));
-    await screen.findByRole('option', { name: 'LC01 (lc01.site.example)' });
-    fireEvent.change(screen.getByLabelText('localControllers.station.controller'), {
-      target: { value: 'sta_lc' },
-    });
+    fireEvent.focus(screen.getByLabelText('localControllers.station.controller'));
+    fireEvent.click(await screen.findByRole('option', { name: 'LC01 (lc01.site.example)' }));
     fireEvent.click(
       screen
         .getAllByRole('button', { name: 'localControllers.station.join' })
@@ -140,8 +155,30 @@ describe('StationLocalControllerAction', () => {
     });
   });
 
+  it.each([
+    ['rejected', 'localControllers.station.listRefused'],
+    ['unreachable', 'localControllers.station.listNotReached'],
+  ])('says what to do when the member list was %s', async (memberList, title) => {
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
+    apiMock.post.mockResolvedValue({
+      endpoint: 'manual',
+      csmsUrl: 'wss://csms.example',
+      memberList,
+    });
+    renderAction({ ...STATION, localControllerId: 'sta_lc', localControllerStationId: 'LC01' });
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.station.leave' }));
+    fireEvent.click(
+      screen
+        .getAllByRole('button', { name: 'localControllers.station.leave' })
+        .at(-1) as HTMLElement,
+    );
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({ title, variant: 'warning' });
+    });
+  });
+
   it('offers a member a direct connection back to the CSMS', async () => {
-    authState.permissions = ['stations:write', 'settings.stationConfig:write'];
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
     apiMock.post.mockResolvedValue({ endpoint: 'manual', csmsUrl: 'wss://csms.example' });
     renderAction({ ...STATION, localControllerId: 'sta_lc', localControllerStationId: 'LC01' });
 
@@ -160,12 +197,16 @@ describe('StationLocalControllerAction', () => {
     });
   });
 
-  it('warns when the leaving station password could not be changed (AUTH-L1)', async () => {
-    authState.permissions = ['stations:write', 'settings.stationConfig:write'];
+  // N2: after RebootRequired a restart is what is missing, not another password.
+  it.each([
+    ['change_required', 'localControllers.station.passwordChangeRequired'],
+    ['restart_required', 'localControllers.station.passwordRestartRequired'],
+  ])('warns when the leaving station keeps its password: %s (AUTH-L1)', async (password, title) => {
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
     apiMock.post.mockResolvedValue({
       endpoint: 'sent',
       csmsUrl: 'wss://csms.example',
-      password: 'change_required',
+      password,
     });
     renderAction({ ...STATION, localControllerId: 'sta_lc', localControllerStationId: 'LC01' });
     fireEvent.click(screen.getByRole('button', { name: 'localControllers.station.leave' }));
@@ -176,14 +217,14 @@ describe('StationLocalControllerAction', () => {
     fireEvent.click(confirm);
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith({
-        title: 'localControllers.station.passwordChangeRequired',
+        title,
         variant: 'warning',
       });
     });
   });
 
   it('shows nothing for profile 1, for a controller and without the station configuration permission', () => {
-    authState.permissions = ['stations:write', 'settings.stationConfig:write'];
+    authState.permissions = ['stations:read', 'stations:write', 'settings.stationConfig:write'];
     renderAction({ ...STATION, securityProfile: 1 });
     expect(screen.queryByRole('button')).toBeNull();
     cleanup();
@@ -200,6 +241,9 @@ describe('StationLocalControllerAction', () => {
     expect(screen.getByText('localControllers.station.unregisteredTitle')).toBeTruthy();
     // No stations:write: no clear action.
     expect(screen.queryByRole('button', { name: 'localControllers.station.clearFlag' })).toBeNull();
+    expect(
+      screen.getByText('localControllers.station.unregisteredDescriptionReadOnly'),
+    ).toBeTruthy();
   });
 
   it('clears the flag after a confirmation (CSMS review L3)', async () => {

@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
@@ -24,7 +25,7 @@ export function FleetAddDriver(): React.JSX.Element {
   const addAccess = useFleetMemberAddAccess(id);
   const [driver, setDriver] = useState<{ id: string; name: string } | null>(null);
 
-  const addDriverMutation = useMutation({
+  const addDriverMutation = useCreateMutation({
     mutationFn: (driverId: string) => api.post(`/v1/fleets/${id ?? ''}/drivers`, { driverId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'drivers'] });

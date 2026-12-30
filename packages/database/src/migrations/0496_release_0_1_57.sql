@@ -966,3 +966,519 @@ ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_incomple
 -- v0.1.57 reservation cancel reason block: a reservation cancelled for a maintenance window names
 -- it. Stored rows keep `system_cleanup`; no statement of this file uses the new value.
 ALTER TYPE "reservation_cancel_reason" ADD VALUE IF NOT EXISTS 'maintenance';
+--> statement-breakpoint
+
+-- v0.1.57 charger certificates block: the authorities that sign the client certificates of
+-- stations, the installation runs and their batches. The tables start empty. The new columns of
+-- station_certificates and charging_stations are null or a constant default. One data pass gives the
+-- certificates stations sign in with their fingerprint.
+DO $$ BEGIN
+  CREATE TYPE "charger_certificate_authority_status" AS ENUM ('signing', 'trusted', 'removed');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  CREATE TYPE "certificate_install_state" AS ENUM ('queued', 'preparing', 'requested', 'signed', 'installed', 'switching', 'returning', 'not_back', 'done', 'failed', 'cancelled');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  CREATE TYPE "certificate_batch_status" AS ENUM ('running', 'paused', 'stopped', 'cancelled', 'completed');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "charger_certificate_authorities" (
+  "id" text PRIMARY KEY NOT NULL,
+  "status" "charger_certificate_authority_status" NOT NULL,
+  "source" varchar(16) NOT NULL,
+  "organization_name" varchar(64) NOT NULL,
+  "certificate" text NOT NULL,
+  "chain" text,
+  "private_key_enc" text,
+  "fingerprint" varchar(95) NOT NULL,
+  "subject" varchar(500) NOT NULL,
+  "serial_number" varchar(255) NOT NULL,
+  "valid_from" timestamp with time zone NOT NULL,
+  "valid_to" timestamp with time zone NOT NULL,
+  "alert_step" integer,
+  "rsa_only" boolean DEFAULT false NOT NULL,
+  "created_by" text,
+  "removed_by" text,
+  "removed_at" timestamp with time zone,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "ck_charger_certificate_authorities_source" CHECK (source IN ('generated', 'imported')),
+  -- Only an imported authority may sign by hand, outside of the CSMS.
+  CONSTRAINT "ck_charger_certificate_authorities_signing_key"
+    CHECK (status <> 'signing' OR private_key_enc IS NOT NULL OR source = 'imported')
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "charger_server_roots" (
+  "id" text PRIMARY KEY NOT NULL,
+  "root_for" varchar(16) NOT NULL,
+  "certificate" text NOT NULL,
+  "server_certificate" text,
+  "fingerprint" varchar(95) NOT NULL,
+  "subject" varchar(500) NOT NULL,
+  "valid_to" timestamp with time zone NOT NULL,
+  "created_by" text,
+  "removed_by" text,
+  "removed_at" timestamp with time zone,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "ck_charger_server_roots_root_for" CHECK (root_for IN ('server', 'gateway'))
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "charger_root_checks" (
+  "root_id" text NOT NULL,
+  "station_id" text NOT NULL,
+  "checked_by" text,
+  "checked_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "charger_root_checks_root_id_station_id_pk" PRIMARY KEY("root_id", "station_id")
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "certificate_batches" (
+  "id" text PRIMARY KEY NOT NULL,
+  "kind" varchar(16) NOT NULL,
+  "server_root_id" text,
+  "status" "certificate_batch_status" DEFAULT 'running' NOT NULL,
+  "scope" jsonb NOT NULL,
+  "group_size" integer DEFAULT 10 NOT NULL,
+  "current_group" integer DEFAULT 1 NOT NULL,
+  "stopped_by_station_id" text,
+  "created_by" text,
+  "pause_reason" varchar(16),
+  "alerted_at" timestamp with time zone,
+  "finished_at" timestamp with time zone,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "ck_certificate_batches_kind" CHECK (kind IN ('install', 'renewal', 'server_root')),
+  CONSTRAINT "ck_certificate_batches_server_root" CHECK ((kind = 'server_root') = (server_root_id IS NOT NULL)),
+  CONSTRAINT "ck_certificate_batches_group_size" CHECK (group_size BETWEEN 1 AND 100),
+  CONSTRAINT "ck_certificate_batches_pause_reason" CHECK (pause_reason IN ('operator', 'group_failed'))
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "certificate_installs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "station_id" text NOT NULL,
+  "batch_id" text,
+  "group_number" integer,
+  "kind" varchar(16) NOT NULL,
+  "started_by" varchar(16) NOT NULL,
+  "user_id" text,
+  "state" "certificate_install_state" DEFAULT 'queued' NOT NULL,
+  "state_since" timestamp with time zone DEFAULT now() NOT NULL,
+  "progress" jsonb DEFAULT '{}'::jsonb NOT NULL,
+  "version" integer DEFAULT 0 NOT NULL,
+  "errors" integer DEFAULT 0 NOT NULL,
+  "tries" integer DEFAULT 0 NOT NULL,
+  "deadline_at" timestamp with time zone,
+  "next_action_at" timestamp with time zone DEFAULT now(),
+  "lease_until" timestamp with time zone,
+  "reason" varchar(64),
+  "reason_detail" text,
+  "authority_id" text,
+  "csr_id" integer,
+  "certificate_id" integer,
+  "ocpp_interface" varchar(20),
+  "previous_network_priority" text,
+  "network_slot" integer,
+  "restart_sent_at" timestamp with time zone,
+  "excused_at" timestamp with time zone,
+  "loss_alerted_at" timestamp with time zone,
+  "requested_at" timestamp with time zone,
+  "signed_at" timestamp with time zone,
+  "installed_at" timestamp with time zone,
+  "finished_at" timestamp with time zone,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "ck_certificate_installs_kind" CHECK (kind IN ('install', 'renewal', 'server_root')),
+  CONSTRAINT "ck_certificate_installs_started_by"
+    CHECK (started_by IN ('operator', 'batch', 'automatic', 'setup_code'))
+);
+--> statement-breakpoint
+ALTER TABLE "station_certificates"
+  ADD COLUMN IF NOT EXISTS "authority_id" text,
+  ADD COLUMN IF NOT EXISTS "fingerprint" varchar(95),
+  ADD COLUMN IF NOT EXISTS "last_used_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "renew_after" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "revoked_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "renewal_alert_step" integer,
+  ADD COLUMN IF NOT EXISTS "revoked_reason" varchar(64),
+  ADD COLUMN IF NOT EXISTS "expired_allowed_until" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "listed_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "charging_stations"
+  ADD COLUMN IF NOT EXISTS "connected_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "connected_security_profile" integer,
+  ADD COLUMN IF NOT EXISTS "connected_certificate_id" integer,
+  ADD COLUMN IF NOT EXISTS "connected_tls" boolean,
+  ADD COLUMN IF NOT EXISTS "disconnected_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "connected_through_controller" boolean DEFAULT false NOT NULL,
+  ADD COLUMN IF NOT EXISTS "connected_server_root" varchar(95),
+  ADD COLUMN IF NOT EXISTS "started_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "boot_triggered_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "roots_changed_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "roots_listed_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "roots_asked_at" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "lists_roots" boolean,
+  ADD COLUMN IF NOT EXISTS "certificate_support" varchar(16) DEFAULT 'unknown' NOT NULL,
+  ADD COLUMN IF NOT EXISTS "certificate_support_reason" varchar(64),
+  ADD COLUMN IF NOT EXISTS "certificate_support_checked_at" timestamp with time zone;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charging_stations" ADD CONSTRAINT "ck_charging_stations_certificate_support" CHECK (certificate_support IN ('unknown', 'supported', 'not_supported'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+ALTER TABLE "pki_csr_requests"
+  ADD COLUMN IF NOT EXISTS "refusal" varchar(32),
+  ADD COLUMN IF NOT EXISTS "security_profile" integer;
+--> statement-breakpoint
+ALTER TABLE "local_controllers"
+  ADD COLUMN IF NOT EXISTS "station_trust_hash" varchar(64),
+  ADD COLUMN IF NOT EXISTS "station_trust_refused" boolean DEFAULT false NOT NULL,
+  ADD COLUMN IF NOT EXISTS "station_trust_lease_until" timestamp with time zone,
+  ADD COLUMN IF NOT EXISTS "setup_redeemed_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'certificate_revoked';
+--> statement-breakpoint
+-- How a simulator departs from the standard while a certificate is installed on it.
+ALTER TABLE "css_stations" ADD COLUMN IF NOT EXISTS "certificate_behavior" varchar(24);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "css_stations" ADD CONSTRAINT "css_stations_certificate_behavior_check" CHECK ("certificate_behavior" IS NULL OR "certificate_behavior" IN ('not_supported', 'refuse_root', 'one_root_only', 'refuse_certificate', 'lose_answer', 'never_back', 'fall_back', 'keep_old_certificate', 'wait_for_close', 'needs_reset', 'rsa_only'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+ALTER TABLE "css_stations" ADD COLUMN IF NOT EXISTS "root_behaviors" text[];
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "css_stations" ADD CONSTRAINT "css_stations_root_behaviors_check" CHECK ("root_behaviors" <@ ARRAY['keeps_newest', 'lists_none', 'reads_at_start']);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_certificate_authorities" ADD CONSTRAINT "charger_certificate_authorities_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_certificate_authorities" ADD CONSTRAINT "charger_certificate_authorities_removed_by_users_id_fk" FOREIGN KEY ("removed_by") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_server_roots" ADD CONSTRAINT "charger_server_roots_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_server_roots" ADD CONSTRAINT "charger_server_roots_removed_by_users_id_fk" FOREIGN KEY ("removed_by") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_root_checks" ADD CONSTRAINT "charger_root_checks_root_id_charger_server_roots_id_fk" FOREIGN KEY ("root_id") REFERENCES "charger_server_roots"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_root_checks" ADD CONSTRAINT "charger_root_checks_station_id_charging_stations_id_fk" FOREIGN KEY ("station_id") REFERENCES "charging_stations"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "charger_root_checks" ADD CONSTRAINT "charger_root_checks_checked_by_users_id_fk" FOREIGN KEY ("checked_by") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_batches" ADD CONSTRAINT "certificate_batches_server_root_id_charger_server_roots_id_fk" FOREIGN KEY ("server_root_id") REFERENCES "charger_server_roots"("id");
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "station_certificates" ADD CONSTRAINT "station_certificates_authority_id_charger_certificate_authoriti" FOREIGN KEY ("authority_id") REFERENCES "charger_certificate_authorities"("id");
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_batches" ADD CONSTRAINT "certificate_batches_stopped_by_station_id_charging_stations_id_" FOREIGN KEY ("stopped_by_station_id") REFERENCES "charging_stations"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_batches" ADD CONSTRAINT "certificate_batches_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_installs" ADD CONSTRAINT "certificate_installs_station_id_charging_stations_id_fk" FOREIGN KEY ("station_id") REFERENCES "charging_stations"("id") ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_installs" ADD CONSTRAINT "certificate_installs_batch_id_certificate_batches_id_fk" FOREIGN KEY ("batch_id") REFERENCES "certificate_batches"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_installs" ADD CONSTRAINT "certificate_installs_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_installs" ADD CONSTRAINT "certificate_installs_authority_id_charger_certificate_authoriti" FOREIGN KEY ("authority_id") REFERENCES "charger_certificate_authorities"("id");
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_installs" ADD CONSTRAINT "certificate_installs_csr_id_pki_csr_requests_id_fk" FOREIGN KEY ("csr_id") REFERENCES "pki_csr_requests"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "certificate_installs" ADD CONSTRAINT "certificate_installs_certificate_id_station_certificates_id_fk" FOREIGN KEY ("certificate_id") REFERENCES "station_certificates"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_charger_certificate_authorities_fingerprint" ON "charger_certificate_authorities" ("fingerprint");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_charger_certificate_authorities_signing" ON "charger_certificate_authorities" ("rsa_only") WHERE status = 'signing';
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_charger_server_roots_fingerprint" ON "charger_server_roots" ("fingerprint", "root_for") WHERE removed_at IS NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_station_certificates_root" ON "station_certificates" ("station_id", "fingerprint") WHERE certificate_type = 'CSMSRootCertificate';
+--> statement-breakpoint
+-- Two answers of a station at once stored one root twice; the newest row stays.
+UPDATE "station_certificates" sc
+SET "status" = 'revoked', "revoked_at" = now(), "revoked_reason" = 'duplicate', "updated_at" = now()
+WHERE sc.certificate_type = 'CSMSRootCertificate' AND sc.status = 'active'
+  AND sc.fingerprint IS NOT NULL AND EXISTS (
+    SELECT 1 FROM "station_certificates" newer
+    WHERE newer.station_id = sc.station_id AND newer.fingerprint = sc.fingerprint
+      AND newer.certificate_type = sc.certificate_type AND newer.status = 'active'
+      AND newer.id > sc.id
+  );
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_station_certificates_root" ON "station_certificates" ("station_id", "fingerprint") WHERE certificate_type = 'CSMSRootCertificate' AND status = 'active';
+--> statement-breakpoint
+-- The SHA-256 of the first certificate in the text, as Node writes it. One that does not read keeps
+-- none and signs nobody in.
+DO $$ DECLARE
+  stored record;
+BEGIN
+  FOR stored IN
+    SELECT id, certificate FROM "station_certificates"
+    WHERE certificate_type = 'ChargingStationCertificate' AND fingerprint IS NULL
+      AND certificate LIKE '%-----BEGIN CERTIFICATE-----%'
+  LOOP
+    BEGIN
+      UPDATE "station_certificates"
+      SET "fingerprint" = regexp_replace(upper(encode(sha256(decode(substring(
+        stored.certificate from '-----BEGIN CERTIFICATE-----([^-]+)-----END CERTIFICATE-----'
+      ), 'base64')), 'hex')), '(..)(?=.)', '\1:', 'g')
+      WHERE id = stored.id;
+    EXCEPTION WHEN invalid_parameter_value THEN NULL;
+    END;
+  END LOOP;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_station_certificates_fingerprint" ON "station_certificates" ("fingerprint") WHERE certificate_type = 'ChargingStationCertificate';
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_station_certificates_authority" ON "station_certificates" ("authority_id") WHERE authority_id IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_batches_status" ON "certificate_batches" ("status");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_certificate_installs_open_station" ON "certificate_installs" ("station_id") WHERE state NOT IN ('done', 'failed', 'cancelled');
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_due" ON "certificate_installs" ("next_action_at") WHERE state NOT IN ('done', 'failed', 'cancelled');
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_batch" ON "certificate_installs" ("batch_id", "group_number");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_changing" ON "certificate_installs" ("batch_id") WHERE progress ? 'changing' AND state NOT IN ('done', 'cancelled');
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_station" ON "certificate_installs" ("station_id", "created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_certificate" ON "certificate_installs" ("certificate_id") WHERE certificate_id IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_csr" ON "certificate_installs" ("csr_id") WHERE csr_id IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_authority" ON "certificate_installs" ("authority_id") WHERE authority_id IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_certificate_installs_user" ON "certificate_installs" ("user_id") WHERE user_id IS NOT NULL;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "certificate_alert_claims" (
+  "key" varchar(64) PRIMARY KEY NOT NULL,
+  "until" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+INSERT INTO "settings" ("key", "value") VALUES
+  ('chargerCertificates.renewAutomatically', 'true'::jsonb),
+  ('localController.installCertificates', 'true'::jsonb)
+ON CONFLICT ("key") DO NOTHING;
+--> statement-breakpoint
+-- Simulators created in the dashboard got an interface name where OCPP 2.x lists slot numbers, so no
+-- change of the security profile ever worked on them.
+UPDATE "css_config_variables" SET "value" = '1'
+WHERE "key" = 'OCPPCommCtrlr.NetworkConfigurationPriority' AND "value" = 'Wired0';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'batch_started';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'batch_paused';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'batch_resumed';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'lost_charger_excused';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'expired_certificate_allowed';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'batch_stopped';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'batch_cancelled';
+--> statement-breakpoint
+ALTER TYPE "certificate_audit_action" ADD VALUE IF NOT EXISTS 'batch_completed';
+-- end of charger certificates block
+--> statement-breakpoint
+INSERT INTO cronjobs (name, schedule, status, next_run_at)
+SELECT 'certificate-alerts', '0 7 * * *', 'pending', NOW()
+WHERE NOT EXISTS (SELECT 1 FROM cronjobs WHERE name = 'certificate-alerts');
+--> statement-breakpoint
+
+-- v0.1.57 SIM attachment site block: a site of an attachment that is final, also when it is null
+-- (the station had no site, or the site was deleted). Runs once, with the column: nothing says where
+-- the station of a closed row without a site stood, so such a row stays without one and only people
+-- with access to every site see it. An open row keeps following its station.
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'sim_attachments' AND column_name = 'site_fixed'
+  ) THEN
+    ALTER TABLE "sim_attachments" ADD COLUMN "site_fixed" boolean DEFAULT false NOT NULL;
+    UPDATE "sim_attachments" SET "site_fixed" = true
+    WHERE "site_id" IS NOT NULL OR "payment_terminal_id" IS NOT NULL OR "detached_at" IS NOT NULL;
+  END IF;
+END $$;
+--> statement-breakpoint
+
+-- v0.1.57 terminal payment connectors block: the connectors a payment offered on the terminal. An
+-- approval for another one is given back. Null on the payments of earlier releases.
+ALTER TABLE "payment_terminal_transactions" ADD COLUMN IF NOT EXISTS "offered_evses" integer[];
+--> statement-breakpoint
+
+-- v0.1.57 web call addresses block: the address of a web call can hold a secret in its path or
+-- query. The history keeps the host only, as every change writes it now.
+UPDATE "notification_template_audit_log" SET
+  "before" = CASE WHEN "before"->>'recipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://' THEN jsonb_set("before", '{recipient}',
+    to_jsonb(coalesce(substring(btrim("before"->>'recipient') from '^[A-Za-z]+://(?:[^/?#\\]*@)?(\[[^]]*\]|[^/?#:\\@]+)'), '')))
+    ELSE "before" END,
+  "after" = CASE WHEN "after"->>'recipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://' THEN jsonb_set("after", '{recipient}',
+    to_jsonb(coalesce(substring(btrim("after"->>'recipient') from '^[A-Za-z]+://(?:[^/?#\\]*@)?(\[[^]]*\]|[^/?#:\\@]+)'), '')))
+    ELSE "after" END
+WHERE "before"->>'recipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://'
+  OR "after"->>'recipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://';
+--> statement-breakpoint
+UPDATE "event_alert_rule_audit_log" SET
+  "before" = CASE WHEN "before"->>'notifyRecipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://' THEN jsonb_set("before", '{notifyRecipient}',
+    to_jsonb(coalesce(substring(btrim("before"->>'notifyRecipient') from '^[A-Za-z]+://(?:[^/?#\\]*@)?(\[[^]]*\]|[^/?#:\\@]+)'), '')))
+    ELSE "before" END,
+  "after" = CASE WHEN "after"->>'notifyRecipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://' THEN jsonb_set("after", '{notifyRecipient}',
+    to_jsonb(coalesce(substring(btrim("after"->>'notifyRecipient') from '^[A-Za-z]+://(?:[^/?#\\]*@)?(\[[^]]*\]|[^/?#:\\@]+)'), '')))
+    ELSE "after" END
+WHERE "before"->>'notifyRecipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://'
+  OR "after"->>'notifyRecipient' ~ '^\s*[A-Za-z][A-Za-z0-9+.-]*://';
+--> statement-breakpoint
+
+-- v0.1.57 invoice email claims block: who sends an invoice email or overdue notice right now. The
+-- times that say "emailed" (sent_at, overdue_notice_sent_at) are set only after a mail server took it.
+ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "email_claimed_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "overdue_notice_claimed_at" timestamp with time zone;
+--> statement-breakpoint
+
+-- v0.1.57 station security changes block: the passwords a station may hold beside the one it uses
+-- (hashes of a sent password whose answer is missing, or that waits for a restart), since when, whether
+-- it may still change to its certificate after No Auth, and the change that runs now. A row exists only once one of them is needed.
+CREATE TABLE IF NOT EXISTS "station_security_changes" (
+  "station_id" text PRIMARY KEY REFERENCES "charging_stations" ("id") ON DELETE CASCADE,
+  "offered_password_hashes" text[] DEFAULT '{}'::text[] NOT NULL,
+  "offered_since" timestamp with time zone,
+  "last_offered_at" timestamp with time zone,
+  "old_password_used_at" timestamp with time zone,
+  "old_password_restart_at" timestamp with time zone,
+  "password_after_restart" boolean DEFAULT false NOT NULL,
+  "may_use_certificate" boolean DEFAULT false NOT NULL,
+  "claim_token" text,
+  "claimed_until" timestamp with time zone,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+
+-- v0.1.57 ledger request content block: what an allocation, refund, release or reversal asked for,
+-- as a hash. Its request id with other content is refused. Null on the requests of earlier releases.
+ALTER TABLE "received_payment_requests" ADD COLUMN IF NOT EXISTS "content_hash" varchar(64);
+--> statement-breakpoint
+
+-- v0.1.57 refund request block: the request ids of refunds, so a request that is sent again answers
+-- with the refund it made. The parts name its keys in payment_records.
+CREATE TABLE IF NOT EXISTS "payment_refund_requests" (
+  "request_id" uuid PRIMARY KEY NOT NULL,
+  "payment_record_id" integer NOT NULL REFERENCES "payment_records"("id") ON DELETE CASCADE,
+  "content_hash" varchar(64) NOT NULL,
+  "parts" jsonb NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_payment_refund_requests_payment_record_id" ON "payment_refund_requests" ("payment_record_id");
+--> statement-breakpoint
+
+-- v0.1.57 depot system connection block: when the open connection of a depot system was last seen
+-- and which one it is, null without one. Null on stored rows until the next connection.
+ALTER TABLE "depot_systems" ADD COLUMN IF NOT EXISTS "connection_seen_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "depot_systems" ADD COLUMN IF NOT EXISTS "connection_id" text;
+--> statement-breakpoint
+
+-- v0.1.57 charging profile history block: taking the profiles of a template back from the stations
+-- has an action of its own. The release file 0497 changes the stored rows, because a new enum value
+-- cannot be used in the transaction that adds it.
+ALTER TYPE "smart_charging_template_audit_action" ADD VALUE IF NOT EXISTS 'cleared';
+--> statement-breakpoint
+
+-- v0.1.57 firmware answer block: when the station accepted the update. An accepted update is never
+-- ended by the clock. Null on stored rows.
+ALTER TABLE "firmware_updates" ADD COLUMN IF NOT EXISTS "accepted_at" timestamp with time zone;
+--> statement-breakpoint
+
+-- v0.1.57 insight step notes block: the notes of the suggested steps in the language of the text, one
+-- entry per step. Null on the generated text, and on a translation made before.
+ALTER TABLE "ai_insight_texts" ADD COLUMN IF NOT EXISTS "fix_notes" jsonb;
+--> statement-breakpoint
+
+-- v0.1.57 invoice table layout block: the layout of the line table an invoice was issued with.
+-- Invoices issued before stay null and are drawn with the first one, as they were issued.
+ALTER TABLE "invoice_snapshots" ADD COLUMN IF NOT EXISTS "table_layout" smallint;
+--> statement-breakpoint
+
+-- v0.1.57 provisional plan block: since when each departure of a site has had only plans made before
+-- the stations confirmed their limits. Null: the last plan was made on confirmed limits.
+ALTER TABLE "site_charging_plans" ADD COLUMN IF NOT EXISTS "provisional_since" jsonb;
+--> statement-breakpoint
+
+-- v0.1.57 credit limit notice block: a changed credit limit notifies again in the same month, as the
+-- usage limits do. The key gets the limit once; stored claims keep theirs.
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+    WHERE c.conname = 'fleet_credit_limit_notices_pkey'
+      AND c.conrelid = 'fleet_credit_limit_notices'::regclass
+      AND a.attname = 'limit_cents'
+  ) THEN
+    ALTER TABLE "fleet_credit_limit_notices"
+      DROP CONSTRAINT IF EXISTS "fleet_credit_limit_notices_pkey";
+    ALTER TABLE "fleet_credit_limit_notices"
+      ADD CONSTRAINT "fleet_credit_limit_notices_pkey"
+      PRIMARY KEY ("fleet_id", "period_start", "kind", "limit_cents");
+  END IF;
+END $$;

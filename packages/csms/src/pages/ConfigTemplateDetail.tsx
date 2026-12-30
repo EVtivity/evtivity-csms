@@ -4,6 +4,7 @@
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { ConfigTemplateDetailsTab } from '@/components/config-template/DetailsTab';
@@ -17,7 +18,6 @@ import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
 
 export function ConfigTemplateDetail(): React.JSX.Element {
   const { t } = useTranslation();
@@ -26,7 +26,12 @@ export function ConfigTemplateDetail(): React.JSX.Element {
   const templateId = id ?? '';
   const [activeTab, setActiveTab] = useTab('details');
 
-  const { data: template, isLoading } = useQuery({
+  const {
+    data: template,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['config-templates', templateId],
     queryFn: () => api.get<TemplateDetail>(`/v1/config-templates/${templateId}`),
     enabled: templateId !== '',
@@ -49,7 +54,14 @@ export function ConfigTemplateDetail(): React.JSX.Element {
   }
 
   if (template == null) {
-    return <FieldError>{t('configTemplates.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/settings?tab=configuration"
+        title={t('configTemplates.title')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   return (

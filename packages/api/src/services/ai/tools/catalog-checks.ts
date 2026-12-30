@@ -10,7 +10,7 @@
 import type { AiCatalogOperation, AiCatalogTool, AiToolMethod } from './catalog-types.js';
 import { CASE_PINS } from './policy.js';
 import type { ToolPolicy } from './policy.js';
-import { takesNull } from './schema.js';
+import { collectFieldNames, takesNull } from './schema.js';
 import { isSecretShapedKey } from '@evtivity/ai/redact';
 
 const SPEC_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -32,6 +32,14 @@ export function openApiOperations(spec: {
     }
   }
   return operations.sort((a, b) => a.operationId.localeCompare(b.operationId));
+}
+
+/** The field names of an operation's successful JSON reply, sorted (`AiCatalogTool.responseFields`). */
+export function responseFieldNames(op: {
+  responses?: Record<string, { content?: Record<string, { schema?: unknown }> }>;
+}): string[] {
+  const ok = op.responses?.['200'] ?? op.responses?.['201'];
+  return [...collectFieldNames(ok?.content?.['application/json']?.schema)].sort();
 }
 
 /** Every operation has a policy entry and every entry names an operation. */
@@ -211,6 +219,36 @@ export function strictNullProblems(tools: readonly AiCatalogTool[]): string[] {
 
 function argumentNames(tool: AiCatalogTool): Set<string> {
   return new Set([...tool.pathParams, ...tool.queryParams, ...tool.bodyParams]);
+}
+
+/**
+ * Problems with the `redactedFields` of the policy: a field no response of the tool has (a typing
+ * error would drop nothing), or one that a tool needs as an argument, which the model could then
+ * never fill in from what it read.
+ */
+export function redactedFieldProblems(
+  tools: readonly AiCatalogTool[],
+  policy: Readonly<Record<string, ToolPolicy>>,
+): string[] {
+  const listed = new Set<string>();
+  const problems: string[] = [];
+  for (const tool of tools) {
+    for (const field of policy[tool.operationId]?.redactedFields ?? []) {
+      listed.add(field);
+      if (!tool.responseFields.includes(field)) {
+        problems.push(`${tool.name}: redacts '${field}', which its response does not have`);
+      }
+    }
+  }
+  for (const tool of tools) {
+    const { required } = tool.validation as { required?: readonly string[] };
+    for (const name of new Set([...tool.pathParams, ...(required ?? [])])) {
+      if (listed.has(name)) {
+        problems.push(`${tool.name}: needs '${name}', which no tool result shows`);
+      }
+    }
+  }
+  return problems;
 }
 
 /**

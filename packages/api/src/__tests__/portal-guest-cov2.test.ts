@@ -582,7 +582,7 @@ describe('Portal guest routes - gates and history', () => {
             idleStartedAt: null,
           },
         ],
-        [{ failureReason: 'card_declined' }],
+        [{ failureReason: 'Acquirer 4711 says no' }],
       );
       const response = await app.inject({ method: 'GET', url: `/portal/guest/status/${TOKEN}` });
       expect(response.statusCode).toBe(200);
@@ -590,7 +590,8 @@ describe('Portal guest routes - gates and history', () => {
       expect(body.status).toBe('failed');
       expect(body.isSimulator).toBe(true);
       expect(body.currency).toBe('EUR');
-      expect(body.failureReason).toBe('card_declined');
+      // The kind, never the text of the payment provider.
+      expect(body.failureReason).toBe('other');
     });
 
     it('omits the failure reason when the payment record has none', async () => {

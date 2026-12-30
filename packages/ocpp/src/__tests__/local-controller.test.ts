@@ -98,6 +98,28 @@ describe('controller boot sync (F55, F69)', () => {
     otherCertificateEnabled: false,
   });
 
+  it('has the list of the authorities sent again, also when the sync breaks off', async () => {
+    // Without a change of the list: a controller that was at another CSMS admits no certificate
+    // until it comes.
+    const sql = sqlReturning([{ onboarding_status: 'accepted', configured_functions: 'Proxy' }]);
+    const forgets = () =>
+      sql.mock.calls.filter((c) =>
+        /station_trust_hash = NULL, station_trust_refused = false,\s+station_trust_lease_until = NULL/.test(
+          (c[0] as string[]).join('?'),
+        ),
+      ).length;
+    sync.refreshLocalControllerReport.mockImplementation(() => {
+      // Before anything the controller may leave unanswered.
+      expect(forgets()).toBe(1);
+      return Promise.resolve(null);
+    });
+    sync.sendMemberList.mockRejectedValueOnce(new Error('gone'));
+    await expect(syncLocalControllerAfterBoot(sql, send, 'sta_lc', 'LC-1', logger)).rejects.toThrow(
+      'gone',
+    );
+    expect(forgets()).toBe(1);
+  });
+
   it('sets the configured functions when the controller reports others, then sends the list', async () => {
     sync.refreshLocalControllerReport.mockResolvedValue(report('Proxy'));
     const sql = sqlReturning([
@@ -143,6 +165,42 @@ describe('controller boot sync (F55, F69)', () => {
     expect(statements.some((q) => q.includes('zone_config_hash = NULL'))).toBe(true);
     expect(reset?.slice(1)).toEqual(['sta_lc']);
     expect((reset?.[0] as string[]).join('?')).toContain("kind = 'local_controller'");
+  });
+
+  it('asks a new controller for its certificate request, which came before its first report', async () => {
+    const send = vi.fn().mockResolvedValue({ response: { status: 'Accepted' } });
+    const boot = async (known: boolean, enabled: boolean, newHost = false): Promise<unknown[]> => {
+      send.mockClear();
+      sync.refreshLocalControllerReport.mockResolvedValue({
+        ...report('Proxy'),
+        otherCertificateEnabled: enabled,
+      });
+      const sql = sqlReturning([
+        {
+          onboarding_status: 'accepted',
+          configured_functions: 'Proxy',
+          other_certificate_enabled: known,
+          new_host: newHost,
+        },
+      ]);
+      await syncLocalControllerAfterBoot(sql, send, 'sta_lc', 'LC-1', logger);
+      return send.mock.calls;
+    };
+    expect(await boot(false, true)).toEqual([
+      [
+        'LC-1',
+        'TriggerMessage',
+        {
+          requestedMessage: 'SignChargingStationCertificate',
+          customData: { vendorId: expect.any(String), otherCertificateType: 'LCCertificate' },
+        },
+      ],
+    ]);
+    expect(await boot(true, true)).toEqual([]);
+    // Set up with a code on another host: the certificate the CSMS knows is of the host before.
+    expect(await boot(true, true, true)).toHaveLength(1);
+    expect(await boot(true, false, true)).toEqual([]);
+    expect(await boot(false, false)).toEqual([]);
   });
 
   it('sends no functions when the controller did not answer the read', async () => {

@@ -6,6 +6,7 @@ import { operatorTone } from '@evtivity/lib/record-status';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
@@ -28,11 +29,10 @@ import { useTab } from '@/hooks/use-tab';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { SiteTimeZone } from '@/lib/site-timezone';
 import { api } from '@/lib/api';
-import type { ReservationCancellationFee } from '@/lib/reservation-fee';
+import type { CancellationFeeNow, ReservationCancellationFee } from '@/lib/reservation-fee';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
 
 interface ReservationDetail {
   id: string;
@@ -62,8 +62,12 @@ interface ReservationDetail {
   cancelReason: string | null;
   cancelNote: string | null;
   cancellationFeeCents: number;
-  /** The fee cancelling now would charge, tax included; null when not open or no fee. */
+  /** The currency of its payment record; null without one. */
+  cancellationFeeCurrency?: string | null;
+  /** The fee of a late cancel, tax included; null when not open, without a driver or a fee. */
   cancellationFee: ReservationCancellationFee | null;
+  /** What cancelling charges now; absent when the server could not work it out. */
+  cancellationFeeNow?: CancellationFeeNow | null;
   sessionId: string | null;
   sessionStatus: string | null;
   sessionEnergyWh: string | null;
@@ -80,7 +84,12 @@ export function ReservationDetail(): React.JSX.Element {
 
   const [tab, setTab] = useTab('details');
 
-  const { data: reservation, isLoading } = useQuery({
+  const {
+    data: reservation,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['reservations', id],
     queryFn: () => api.get<ReservationDetail>(`/v1/reservations/${id ?? ''}`),
     enabled: id != null,
@@ -99,7 +108,14 @@ export function ReservationDetail(): React.JSX.Element {
   }
 
   if (reservation == null) {
-    return <FieldError>{t('reservations.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/reservations"
+        title={t('reservations.detail')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const hasSession =

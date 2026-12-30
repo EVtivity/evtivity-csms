@@ -24,6 +24,7 @@ vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = {
     useHasCompanyWidePermission: () => canWrite.value,
+    useHasAllSiteAccess: () => true,
     // The invoice preview button: shown only with settings.invoiceTemplates:read.
     useHasPermission: (perm: string) =>
       perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
@@ -166,13 +167,42 @@ describe('InvoiceSellerSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledWith('/v1/settings/company.einvoiceEndpointScheme', {
-        value: '9930',
-      });
+      expect(put).toHaveBeenCalledTimes(1);
     });
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.einvoiceEndpointId', {
-      value: 'DE123456789',
+    expect(put).toHaveBeenCalledWith('/v1/settings/einvoice-endpoint', {
+      scheme: '9930',
+      id: 'DE123456789',
     });
+  });
+
+  it.each([
+    ['settings.invoiceSellerEndpointScheme', '9930', 'invoice-seller-einvoice-endpoint-id'],
+    ['settings.invoiceSellerEndpointId', 'DE1', 'invoice-seller-einvoice-endpoint-scheme'],
+  ])('refuses %s without the other half, at the empty field', async (label, value, emptyId) => {
+    renderWith({});
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    save();
+    expect(await screen.findByText('settings.invoiceSellerEndpointPairMissing')).toBeTruthy();
+    expect(document.getElementById(emptyId)?.getAttribute('aria-invalid')).toBe('true');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('clears both halves of the e-invoice endpoint together', async () => {
+    renderWith({
+      'company.einvoiceEndpointScheme': '9930',
+      'company.einvoiceEndpointId': 'DE1',
+    });
+    for (const label of [
+      'settings.invoiceSellerEndpointScheme',
+      'settings.invoiceSellerEndpointId',
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '' } });
+    }
+    save();
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+    expect(put).toHaveBeenCalledWith('/v1/settings/einvoice-endpoint', { scheme: '', id: '' });
   });
 
   it('refuses an invalid email and saves nothing', async () => {

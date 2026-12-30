@@ -43,6 +43,7 @@ vi.mock('@evtivity/database', () => {
     return chain;
   };
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
     evses: {},
     connectors: {},
     stationUnits: {},
@@ -59,7 +60,9 @@ vi.mock('@evtivity/database', () => {
     driverAuditLog: { name: 'driverAuditLog' },
     pricingAssignmentAuditLog: { name: 'pricingAssignmentAuditLog' },
     writeAudit,
+    isOperatorStation: vi.fn(() => ({ operatorStation: true })),
     pgErrorCode: (err: unknown) => (err as { code?: string }).code,
+    pgConstraintName: (err: unknown) => (err as { constraint_name?: string }).constraint_name,
     PG_FOREIGN_KEY_VIOLATION: '23503',
     INVOICE_DATE_MODES: ['run_date', 'period_end'],
   };

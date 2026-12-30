@@ -19,6 +19,17 @@ export function paymentsKeptCentsSql(companyCurrency: string): SQL {
 }
 
 /**
+ * Condition: an ended session that is not billed, over `charging_sessions` under the given
+ * alias: a free vend session. It adds no transaction and does not lower the revenue per
+ * session; its electricity cost still lowers the profit. The one place that says which
+ * sessions without a cost are left out: any other session that ended at 0 counts as billed.
+ */
+function notBilledSql(alias: string): SQL {
+  const cs = sql.raw(alias);
+  return sql`(${cs}.free_vend IS TRUE AND ${cs}.final_cost_cents = 0)`;
+}
+
+/**
  * Condition: an ended session with a cost that nobody can be billed for, over
  * `charging_sessions` under the given alias, only while EVtivity collects
  * payments. The one definition for revenue and the session list filter.
@@ -68,8 +79,10 @@ export function nobodyToBillSql(alias: string): SQL {
  *   profit. A failed or open payment of a known driver or fleet stays revenue:
  *   they owe it. Only while a payment provider is chosen: with payments off the
  *   operator bills outside EVtivity (RFID cards without a driver included), so
- *   every session with a cost is revenue. So are a free vend session and one
- *   left to manual billing.
+ *   every session with a cost is revenue. So is a session left to manual billing.
+ * - A free vend session costs nothing and is not billed (`notBilledSql`): no
+ *   transaction and not in the revenue per session. Its electricity cost
+ *   lowers the profit.
  *
  * A session on a reverse charge fleet invoice counts what that invoice
  * billed: the net of its lines (after any discount) and no tax, whatever tax
@@ -116,6 +129,7 @@ function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
                      AND inv.status IS DISTINCT FROM 'paid'
                 THEN 'account'
                 WHEN ${nobodyToBillSql('cs')} THEN 'uncollected'
+                WHEN ${notBilledSql('cs')} THEN 'not_billed'
                 ELSE 'session' END AS source,
            (cs.electricity_cost_cents IS NULL
              AND coalesce(cs.energy_delivered_wh, 0) > 0) AS cost_missing,
@@ -220,7 +234,7 @@ export function revenueAtSites(siteIds: readonly string[]): SQL {
 
 /** Revenue of a group of items, in cents of the company currency. */
 export interface RevenueTotals extends TaxTotals {
-  /** Ended sessions billed in the company currency. */
+  /** Ended sessions billed in the company currency (a free vend session is not billed). */
   sessionCount: number;
   /** Revenue of those sessions, tax included (grossCents without fees). */
   sessionGrossCents: number;
@@ -245,13 +259,13 @@ export interface RevenueTotals extends TaxTotals {
   /** Electricity cost of those sessions. Profit leaves it out with their cost. */
   uncollectedElectricityCostCents: number;
   /**
-   * Electricity cost of the billed sessions in sessionCount (paid account
-   * sessions included, fees have none): the cost of the same items the
+   * Electricity cost of the ended sessions (paid account sessions and free
+   * vend sessions included, fees have none): the cost of the same items the
    * revenue counts, dated the same way (itemProfitCents).
    */
   sessionElectricityCostCents: number;
   /**
-   * Billed sessions (in sessionCount) that delivered energy but have no
+   * Ended sessions (free vend included) that delivered energy but have no
    * electricity cost. Profit leaves them out (itemProfitCents).
    */
   costMissingCount: number;
@@ -317,6 +331,11 @@ function netOfRows(rows: readonly RevenueRow[]): TaxTotals {
   return split;
 }
 
+/** An ended session, billed or not (free vend), and not a fee. */
+function isSessionItem(row: RevenueRow): boolean {
+  return row.source === 'session' || row.source === 'not_billed';
+}
+
 /** The items of a source that is not revenue. */
 function notRevenue(
   rows: readonly RevenueRow[],
@@ -351,7 +370,7 @@ export function aggregateRevenueRows(
     const account = notRevenue(all, 'account');
     const uncollected = notRevenue(all, 'uncollected');
     const split = netOfRows(list);
-    const costMissing = list.filter((r) => r.source === 'session' && r.costMissing === true);
+    const costMissing = list.filter((r) => isSessionItem(r) && r.costMissing === true);
     const missing = netOfRows(costMissing);
     let costMissingCount = 0;
     for (const r of costMissing) costMissingCount += Number(r.count);
@@ -361,11 +380,12 @@ export function aggregateRevenueRows(
     let itemCount = 0;
     for (const r of list) {
       const count = Number(r.count);
+      if (isSessionItem(r)) sessionElectricityCostCents += Number(r.electricityCostCents ?? 0);
+      if (r.source === 'not_billed') continue;
       itemCount += count;
       if (r.source === 'session') {
         sessionCount += count;
         sessionGrossCents += Number(r.grossCents) * count;
-        sessionElectricityCostCents += Number(r.electricityCostCents ?? 0);
       }
     }
     result.set(key, {

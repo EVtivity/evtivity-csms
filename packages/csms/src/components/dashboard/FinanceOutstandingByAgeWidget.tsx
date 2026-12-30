@@ -8,7 +8,7 @@ import {
   type OutstandingByAgeData,
 } from '@/components/charts/OutstandingByAgeChart';
 import { api } from '@/lib/api';
-import { FINANCE_OPEN_LINKS } from '@/lib/finance-dashboard';
+import { financeOpenLinks } from '@/lib/finance-dashboard';
 
 /** The Dashboard Outstanding by Age panel: the open invoices of every period by age. */
 export function FinanceOutstandingByAgeWidget(): React.JSX.Element {
@@ -20,7 +20,7 @@ export function FinanceOutstandingByAgeWidget(): React.JSX.Element {
     <OutstandingByAgeChart
       data={age.data}
       state={queryState(age)}
-      viewAllTo={FINANCE_OPEN_LINKS.outstanding}
+      viewAllTo={financeOpenLinks(age.data?.currency).outstanding}
     />
   );
 }

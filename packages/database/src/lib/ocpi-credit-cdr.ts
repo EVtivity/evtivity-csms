@@ -10,7 +10,9 @@
 import crypto from 'node:crypto';
 import { eq, and, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../config.js';
+import { sessionAuditLog } from '../schema/audit.js';
 import { ocpiCdrs, ocpiRoamingSessions } from '../schema/ocpi.js';
+import { insertAudits, type WriteAuditArgs } from './audit.js';
 
 /**
  * An OCPI Price of either version with every amount negated: excl_vat and
@@ -167,6 +169,15 @@ export type ReissueCdrResult =
   /** A live CDR of the session has no credit CDR: credit it first (OCPI 10.1). */
   | { status: 'not_credited'; cdrId: string };
 
+/** Who asks for the new CDR, and why. */
+export interface ReissueCdrRequest {
+  actor: Pick<
+    WriteAuditArgs,
+    'actor' | 'actorUserId' | 'actorDriverId' | 'actorApiKeyId' | 'actorLabel'
+  >;
+  reason: string;
+}
+
 /**
  * Asks for a new CDR of the session of one of our CDRs, after an operator
  * credited it (OCPI 10.1: a sent CDR is never changed; a wrong one is
@@ -175,9 +186,14 @@ export type ReissueCdrResult =
  * CDR (`issueSessionCdr` finds no live CDR) on the job the caller asks for.
  * Runs under the same row lock as the CDR issue (the session's
  * `ocpi_roaming_sessions` row), so a reissue and an issue never interleave,
- * and a repeated reissue before the new CDR exists changes nothing.
+ * and a repeated reissue before the new CDR exists changes nothing. The audit
+ * row is part of the change: the reason of a corrected bill is stored nowhere
+ * else.
  */
-export async function supersedeCreditedSessionCdrs(cdrId: string): Promise<ReissueCdrResult> {
+export async function supersedeCreditedSessionCdrs(
+  cdrId: string,
+  { actor, reason }: ReissueCdrRequest,
+): Promise<ReissueCdrResult> {
   return db.transaction(async (tx): Promise<ReissueCdrResult> => {
     const [cdr] = await tx
       .select({ chargingSessionId: ocpiCdrs.chargingSessionId, partnerId: ocpiCdrs.partnerId })
@@ -242,12 +258,25 @@ export async function supersedeCreditedSessionCdrs(cdrId: string): Promise<Reiss
         .set({ supersededAt: now, updatedAt: now })
         .where(eq(ocpiCdrs.id, row.id));
     }
+    const supersededCdrIds = live.map((r) => r.ocpiCdrId);
+    await insertAudits(tx, { table: sessionAuditLog, idColumn: 'session_id' }, [
+      {
+        entityId: chargingSessionId,
+        entityIdSnapshot: chargingSessionId,
+        action: 'cdr_reissued',
+        ...actor,
+        before: { liveCdrIds: supersededCdrIds },
+        after: { liveCdrIds: [] },
+        facts: { supersededCdrIds, partnerId: cdr.partnerId },
+        notes: reason,
+      },
+    ]);
     return {
       status: 'reissued',
       chargingSessionId,
       partnerId: cdr.partnerId,
       generation: await superseded(),
-      supersededCdrIds: live.map((r) => r.ocpiCdrId),
+      supersededCdrIds,
     };
   });
 }

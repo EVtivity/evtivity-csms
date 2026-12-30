@@ -96,7 +96,7 @@ function routeGet(url: string): Promise<unknown> {
       total: 1,
     });
   }
-  if (url === '/v1/payment-terminals?status=active&limit=100') {
+  if (url.startsWith('/v1/payment-terminals?') && url.includes('paired=false')) {
     return Promise.resolve({
       data: [
         {
@@ -170,11 +170,12 @@ describe('StationPaymentTerminalsCard', () => {
     renderCard();
     fireEvent.click(await screen.findByText('paymentTerminals.pairing.pair'));
     const dialog = screen.getByRole('dialog');
-    const pick = within(dialog).getByLabelText('paymentTerminals.stationCard.terminal');
-    await waitFor(() => {
-      expect(within(pick).getByText('Spare reader')).toBeDefined();
-    });
-    fireEvent.change(pick, { target: { value: 'ptm_2' } });
+    // The search reads the unpaired terminals on the server, so every one is reachable.
+    fireEvent.focus(within(dialog).getByLabelText('paymentTerminals.stationCard.terminal'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Spare reader' }));
+    expect(apiMock.get).toHaveBeenCalledWith(
+      '/v1/payment-terminals?page=1&limit=10&paired=false&status=active',
+    );
     fireEvent.click(within(dialog).getByRole('button', { name: 'paymentTerminals.pairing.pair' }));
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith('/v1/payment-terminals/ptm_2/pair', {

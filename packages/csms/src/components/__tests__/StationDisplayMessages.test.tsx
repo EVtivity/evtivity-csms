@@ -18,17 +18,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/lib/api', () => {
-  class ApiError extends Error {
-    constructor(
-      public readonly status: number,
-      public readonly body: unknown,
-    ) {
-      super(`API error ${String(status)}`);
-    }
-  }
-  return { api: { get: getMock, delete: deleteMock, post: postMock }, ApiError };
-});
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { get: getMock, delete: deleteMock, post: postMock },
+}));
 
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/auth', async () => {
@@ -82,7 +75,7 @@ async function clearMessage(): Promise<void> {
   // The message list renders after its query resolves; a full parallel run can
   // take longer than the 1 s findBy default (failed once under load, v0.1.45).
   fireEvent.click(
-    await screen.findByRole('button', { name: 'stations.clearMessage' }, { timeout: 5000 }),
+    await screen.findByRole('button', { name: /^stations\.clearMessage: / }, { timeout: 5000 }),
   );
   const dialog = screen.getByRole('dialog', { name: 'stations.clearMessage' });
   const confirm = Array.from(dialog.querySelectorAll('button')).find(
@@ -152,8 +145,7 @@ describe('StationDisplayMessages for an OCPP 2.0.1 station', () => {
     const date = document.getElementById('msg-time-from') as HTMLInputElement;
     expect(date.type).toBe('text');
     fireEvent.change(date, { target: { value: '2030-05-06' } });
-    // The date field sits in the DateInput wrapper, inside the DateTimeInput row.
-    const group = within(date.parentElement?.parentElement as HTMLElement);
+    const group = within(screen.getByRole('dialog', { name: 'stations.sendMessage' }));
     fireEvent.change(
       group.getByRole('combobox', { name: 'stations.messageStartTime common.hour' }),
       {
@@ -177,6 +169,34 @@ describe('StationDisplayMessages for an OCPP 2.0.1 station', () => {
         expect.objectContaining({ startDateTime: '2030-05-06T14:30:00.000Z' }),
       );
     });
+  });
+
+  it('opens empty after Cancel', async () => {
+    await openForm('ocpp2.1');
+    const content = (): HTMLTextAreaElement =>
+      document.getElementById('msg-content') as HTMLTextAreaElement;
+    fireEvent.change(content(), { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'stations.sendMessage' }));
+    expect(content().value).toBe('');
+  });
+
+  it('shows at its field that the transaction does not run at the station', async () => {
+    postMock.mockRejectedValue(new ApiError(400, { code: 'MESSAGE_TRANSACTION_NOT_RUNNING' }));
+    await openForm('ocpp2.1');
+    fireEvent.change(document.getElementById('msg-content') as HTMLElement, {
+      target: { value: 'Hello' },
+    });
+    const field = document.getElementById('msg-transaction-id') as HTMLElement;
+    fireEvent.change(field, { target: { value: 'nope' } });
+    const dialog = screen.getByRole('dialog', { name: 'stations.sendMessage' });
+    fireEvent.click(dialog.querySelector('button[type="submit"]') as HTMLElement);
+    await waitFor(() => {
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'nope2' } });
+    expect(field.getAttribute('aria-invalid')).not.toBe('true');
   });
 
   it('refuses an end that is not after the start', async () => {
@@ -250,5 +270,31 @@ describe('StationDisplayMessages', () => {
         variant: 'destructive',
       });
     });
+  });
+});
+
+describe('StationDisplayMessages refusals', () => {
+  it('says that the station did not answer a refresh', async () => {
+    renderMessages(true);
+    postMock.mockRejectedValue(new ApiError(504, { error: 'x', code: 'MESSAGE_TIMEOUT' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'stations.refreshMessages' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'errors.COMMAND_TIMEOUT',
+        variant: 'destructive',
+      });
+    });
+  });
+
+  it.each(['-1', '1.5'])('refuses the EVSE ID %s at its field', async (evseId) => {
+    renderMessages(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'stations.sendMessage' }));
+    const field = screen.getByLabelText<HTMLInputElement>('stations.messageEvseId');
+    fireEvent.change(field, { target: { value: evseId } });
+    fireEvent.submit(field.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(document.getElementById('msg-evse-id-error')?.textContent).toBeTruthy();
+    });
+    expect(postMock).not.toHaveBeenCalled();
   });
 });

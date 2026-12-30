@@ -7,14 +7,16 @@ import { ExternalLink } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { isCustomModel, providerModels } from './use-ai-defaults';
-import type { AiDefaults } from './use-ai-defaults';
+import type { AiDefaults, AiModelSurface } from './use-ai-defaults';
 
 const CUSTOM = '__custom__';
 
 interface AiModelFieldProps {
   id: string;
   provider: string;
-  /** Stored model id; empty means the provider's default model. */
+  /** The part of the AI the setting is for: it decides the default model. */
+  surface: AiModelSurface;
+  /** Stored model id; empty means the default model of the surface. */
   value: string;
   onChange: (value: string) => void;
   defaults: AiDefaults | undefined;
@@ -34,6 +36,7 @@ interface AiModelFieldProps {
 export function AiModelField({
   id,
   provider,
+  surface,
   value,
   onChange,
   defaults,
@@ -64,7 +67,8 @@ export function AiModelField({
   }
 
   const custom = customPicked || isCustomModel(defaults, provider, value);
-  const listed = value.trim() === '' || value.trim() === entry.defaultModel ? '' : value.trim();
+  const defaultModel = entry.defaultModels?.[surface] ?? entry.defaultModel;
+  const listed = value.trim() === '' || value.trim() === defaultModel ? '' : value.trim();
   const selectValue = custom ? CUSTOM : listed;
 
   return (
@@ -87,7 +91,7 @@ export function AiModelField({
         }}
       >
         {entry.models.map((m) =>
-          m.id === entry.defaultModel ? (
+          m.id === defaultModel ? (
             <option key={m.id} value="">
               {t('settings.aiModelDefaultOption', { name: m.name })}
             </option>

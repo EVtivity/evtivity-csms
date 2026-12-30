@@ -7,6 +7,8 @@ const SHARED_CONFIG_DEFAULTS: Record<string, string> = {
   AuthorizeRemoteTxRequests: 'true',
 };
 
+// The simulator adds the rest at its first start (`@evtivity/lib/css-config-defaults`), its network
+// configuration slots and its security profile among them.
 export const OCPP21_CONFIG_DEFAULTS: Record<string, string> = {
   ...SHARED_CONFIG_DEFAULTS,
   'AlignedDataCtrlr.Interval': '0',
@@ -17,8 +19,6 @@ export const OCPP21_CONFIG_DEFAULTS: Record<string, string> = {
   'TxCtrlr.EVConnectionTimeOut': '60',
   'TxCtrlr.StopTxOnInvalidId': 'false',
   'TxCtrlr.TxBeforeAcceptedEnabled': 'true',
-  'OCPPCommCtrlr.NetworkConfigurationPriority': 'Wired0',
-  'SecurityCtrlr.SecurityProfile': '1',
 };
 
 export const OCPP16_CONFIG_DEFAULTS: Record<string, string> = {

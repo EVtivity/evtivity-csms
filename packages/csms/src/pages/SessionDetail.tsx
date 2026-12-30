@@ -9,6 +9,7 @@ import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
@@ -52,7 +53,6 @@ import { getErrorMessage } from '@/lib/error-message';
 import { RecordInsight } from '@/components/ai/insights/RecordInsight';
 import { RecordInsightsTab } from '@/components/ai/insights/RecordInsightsTab';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
-import { ErrorState, EmptyState } from '@/components/ui/content-state';
 
 interface GuestSessionInfo {
   sessionToken: string;
@@ -109,6 +109,8 @@ interface SessionDetailData {
   rebillAmountCents: number | null;
   rebillPassesLimit: boolean;
   co2AvoidedKg: number | null;
+  /** False without the right to see payments: every payment field is null then. */
+  paymentVisible?: boolean;
   paymentRecord: PaymentRecord | null;
   /** Why there is no payment record, null when there is one. */
   noPaymentReason?: NoPaymentReason | null;
@@ -132,9 +134,9 @@ interface SessionDetailData {
   autocharge?: boolean;
   cost?: SessionCost | null;
   /** What the driver still owes after a failed or missing payment, in cents. */
-  owedCents?: number;
+  owedCents?: number | null;
   /** The part of the cost the payment provider has not answered for: not owed until it is known. */
-  waitingCents?: number;
+  waitingCents?: number | null;
   /** The payment at a payment terminal has no answer for a day. */
   terminalAttention?: TerminalAttention | null;
   metadata: Record<string, unknown> | null;
@@ -164,8 +166,8 @@ export function SessionDetail(): React.JSX.Element {
   const {
     data: session,
     isLoading,
-    isLoadingError: isError,
     error,
+    refetch,
   } = useQuery<SessionDetailData>({
     queryKey: ['sessions', id],
     queryFn: () => api.get<SessionDetailData>(`/v1/sessions/${id ?? ''}`),
@@ -181,7 +183,6 @@ export function SessionDetail(): React.JSX.Element {
       ),
     onSuccess: () => {
       toast({ variant: 'success', title: t('stations.stopSessionDispatched') });
-      void queryClient.invalidateQueries({ queryKey: ['sessions', id] });
     },
     onError: (err: unknown) => {
       toast({
@@ -191,6 +192,8 @@ export function SessionDetail(): React.JSX.Element {
     },
     onSettled: () => {
       setStopConfirmOpen(false);
+      // Also after a refusal: at a station that went offline the page offers End Session instead.
+      void queryClient.invalidateQueries({ queryKey: ['sessions', id] });
     },
   });
 
@@ -240,24 +243,20 @@ export function SessionDetail(): React.JSX.Element {
     );
   }
 
-  if (isError) {
-    return (
-      <DetailPage backTo="/sessions" title={t('nav.sessions')}>
-        <ErrorState error={error} />
-      </DetailPage>
-    );
-  }
-
   if (session == null) {
     return (
-      <div className="space-y-6">
-        <EmptyState>{t('sessions.noSessionsFound')}</EmptyState>
-      </div>
+      <DetailLoadError
+        backTo="/sessions"
+        title={t('nav.sessions')}
+        error={error}
+        onRetry={refetch}
+      />
     );
   }
 
   const currency = session.currency;
   const payment = session.paymentRecord;
+  const showPayment = session.paymentVisible !== false;
   const canRefund = canRefundPayments && payment != null && canRefundPayment(payment);
   const tokenMismatch =
     session.metadata != null &&
@@ -306,8 +305,8 @@ export function SessionDetail(): React.JSX.Element {
                     fleet: session.billingFleetName ?? '',
                   },
                 )}
-                {' · '}
-                {t(`sessions.billingState.${accountBillingState(session.invoiceStatus)}`)}
+                {showPayment &&
+                  ` · ${t(`sessions.billingState.${accountBillingState(session.invoiceStatus)}`)}`}
               </Badge>
             )}
             {tokenMismatch != null && (
@@ -389,6 +388,7 @@ export function SessionDetail(): React.JSX.Element {
             isPending={billingMutation.isPending}
             onConfirm={() => {
               billingMutation.mutate(session.memberBilled === true ? 'fleet' : 'member');
+              return false;
             }}
           />
         )}
@@ -405,8 +405,11 @@ export function SessionDetail(): React.JSX.Element {
             confirmLabel={t('sessions.stopSession')}
             isPending={stopMutation.isPending}
             onConfirm={() => {
-              if (session.evseId == null) return;
-              stopMutation.mutate({ stationId: session.stationId, evseId: session.evseId });
+              if (session.evseId != null) {
+                stopMutation.mutate({ stationId: session.stationId, evseId: session.evseId });
+              }
+              // The question stays, with its button at work, until the station has answered.
+              return false;
             }}
           />
         )}
@@ -432,6 +435,7 @@ export function SessionDetail(): React.JSX.Element {
             isPending={endMutation.isPending}
             onConfirm={() => {
               endMutation.mutate(id);
+              return false;
             }}
           />
         )}
@@ -445,11 +449,11 @@ export function SessionDetail(): React.JSX.Element {
           />
         )}
 
-        <Tabs value={tab} onValueChange={setTab}>
+        <Tabs value={tab === 'payment' && !showPayment ? 'details' : tab} onValueChange={setTab}>
           <TabsList>
             <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
             <TabsTrigger value="meter-values">{t('sessions.meterValuesTab')}</TabsTrigger>
-            <TabsTrigger value="payment">{t('sessions.payment')}</TabsTrigger>
+            {showPayment && <TabsTrigger value="payment">{t('sessions.payment')}</TabsTrigger>}
             {session.guestSession != null && (
               <TabsTrigger value="guest">{t('sessions.guestSessionTab')}</TabsTrigger>
             )}
@@ -503,6 +507,7 @@ export function SessionDetail(): React.JSX.Element {
               waitingCents={session.waitingCents ?? 0}
               costCents={session.status === 'completed' ? (session.finalCostCents ?? 0) : 0}
               terminal={session.terminalAttention ?? null}
+              invoiceId={session.invoiceId ?? null}
               paidInvoiceId={
                 payment != null && session.invoiceStatus === 'paid' && payment.status === 'failed'
                   ? (session.invoiceId ?? null)
@@ -528,6 +533,7 @@ export function SessionDetail(): React.JSX.Element {
             <TabsContent value="guest">
               <SessionGuestTab
                 guest={session.guestSession}
+                showPayment={showPayment}
                 currency={currency}
                 timezone={timezone}
                 formatCents={formatCents}

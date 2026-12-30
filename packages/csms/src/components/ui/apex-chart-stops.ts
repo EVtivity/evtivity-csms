@@ -87,6 +87,82 @@ export function hideTooltip(host: HTMLElement): void {
   }
 }
 
+/** Space a tooltip keeps from the edge of what it could be cut off by. */
+const EDGE = 8;
+const TOOLTIPS = '.apexcharts-tooltip, .apexcharts-xaxistooltip, .apexcharts-yaxistooltip';
+
+/** The part of the screen a tooltip of the chart can be seen in: less what a scrolling or cutting element around the chart hides. */
+function visiblePart(host: HTMLElement): {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+} {
+  const part = {
+    left: 0,
+    right: document.documentElement.clientWidth,
+    top: 0,
+    bottom: window.innerHeight,
+  };
+  for (let el = host.parentElement; el !== null && el !== document.body; el = el.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(el);
+    if (overflowX === 'visible' && overflowY === 'visible') continue;
+    const box = el.getBoundingClientRect();
+    part.left = Math.max(part.left, box.left);
+    part.right = Math.min(part.right, box.right);
+    part.top = Math.max(part.top, box.top);
+    part.bottom = Math.min(part.bottom, box.bottom);
+  }
+  return part;
+}
+
+/** How far to move what lies from `start` to `start + size` so it lies between the two limits. */
+function shift(start: number, size: number, from: number, to: number): number {
+  return Math.max(from + EDGE, Math.min(start, to - EDGE - size)) - start;
+}
+
+function keepOnScreen(host: HTMLElement, tooltip: HTMLElement): void {
+  const { left, top } = tooltip.style;
+  if (left === '' || !tooltip.classList.contains('apexcharts-active')) return;
+  const part = visiblePart(host);
+  const isAxis = !tooltip.matches('.apexcharts-tooltip');
+  if (!isAxis) {
+    const widest = `${String(Math.floor(part.right - part.left - 2 * EDGE))}px`;
+    if (tooltip.style.maxWidth !== widest) tooltip.style.maxWidth = widest;
+  }
+  // From the place the library chose, not from where the tooltip is on its way there.
+  const origin = (tooltip.offsetParent ?? host).getBoundingClientRect();
+  const x = shift(origin.left + parseFloat(left), tooltip.offsetWidth, part.left, part.right);
+  const y = isAxis
+    ? 0
+    : shift(origin.top + parseFloat(top), tooltip.offsetHeight, part.top, part.bottom);
+  const translate = `${String(Math.round(x))}px ${String(Math.round(y))}px`;
+  // Only a change is written: the observer hears of each write. The browser shortens "5px 0px".
+  if (tooltip.dataset['moved'] !== translate) {
+    tooltip.dataset['moved'] = translate;
+    tooltip.style.translate = translate;
+  }
+}
+
+/**
+ * The library places a tooltip inside its drawing and lets it run past the screen: beside a bar at
+ * the edge of a phone its title was cut off. Each time it moves one, this moves it back. Returns
+ * the function that stops it.
+ */
+export function keepTooltipsOnScreen(host: HTMLElement): () => void {
+  const observer = new MutationObserver((changes) => {
+    const moved = new Set<HTMLElement>();
+    for (const { target } of changes) {
+      if (target instanceof HTMLElement && target.matches(TOOLTIPS)) moved.add(target);
+    }
+    for (const tooltip of moved) keepOnScreen(host, tooltip);
+  });
+  observer.observe(host, { attributes: true, attributeFilter: ['style', 'class'], subtree: true });
+  return () => {
+    observer.disconnect();
+  };
+}
+
 /** The open tooltip as one line: its title, then each series with its value. */
 export function tooltipText(host: HTMLElement): string {
   const tooltip = host.querySelector('.apexcharts-tooltip.apexcharts-active');

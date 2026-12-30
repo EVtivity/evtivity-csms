@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   FLEET_CARD_IMPORT_MAX_BYTES,
+  FLEET_CARD_IMPORT_MAX_ROWS,
   FLEET_CARD_IMPORT_TEMPLATE,
   FLEET_USER_CARD_IMPORT_TEMPLATE,
 } from '@evtivity/lib/fleet-card-import';
@@ -22,14 +23,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
-import { readCsvText } from '@/lib/csv-parse';
-import { getErrorMessage } from '@/lib/error-message';
+import { readCsvText } from '@evtivity/lib/csv-parse';
+import { csvFileProblem } from '@/lib/csv-table-problem';
+import { importErrorMessage, isAnswerLost } from '@/lib/answer-lost';
 import { formatFileSize } from '@/lib/formatting';
 import { useIsFleetUser } from '@/lib/auth';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
 export interface FleetCardImportResult {
   created: number;
+  turnedOn: number;
   refused: Array<{ row: number; field: string; reason: string }>;
 }
 
@@ -67,14 +70,27 @@ export function FleetCardImportDialog({
   const [fileError, setFileError] = useState<string | null>(null);
   const [result, setResult] = useState<FleetCardImportResult | null>(null);
 
+  function readListAgain(): void {
+    void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'cards'] });
+  }
+
   const mutation = useMutation({
     mutationFn: async (picked: File) => {
       const csv = readCsvText(await picked.text());
+      const problem = csvFileProblem(csv, picked.name, FLEET_CARD_IMPORT_MAX_ROWS, t);
+      if (problem != null) {
+        setFileError(problem);
+        return null;
+      }
       return api.post<FleetCardImportResult>(`/v1/fleets/${fleetId}/cards/import`, { csv });
     },
     onSuccess: (data) => {
+      if (data == null) return;
       setResult(data);
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'cards'] });
+      readListAgain();
+    },
+    onError: (error) => {
+      if (isAnswerLost(error)) readListAgain();
     },
   });
 
@@ -150,13 +166,16 @@ export function FleetCardImportDialog({
           {fileError != null && <FieldError>{fileError}</FieldError>}
           {mutation.isError && (
             <SaveError>
-              {getErrorMessage(mutation.error, t, 'fleets.cards.import.failed')}
+              {importErrorMessage(mutation.error, t, 'fleets.cards.import.failed')}
             </SaveError>
           )}
 
           {result != null && (
             <div className="grid gap-2 text-sm" data-testid="fleet-card-import-result">
               <p>{t('fleets.cards.import.created', { count: result.created })}</p>
+              {result.turnedOn > 0 && (
+                <p>{t('fleets.cards.import.turnedOn', { count: result.turnedOn })}</p>
+              )}
               {result.refused.length > 0 && (
                 <>
                   <p className="font-medium">

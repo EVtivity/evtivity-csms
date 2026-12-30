@@ -128,6 +128,31 @@ describe('sendOcppCommandAndWait', () => {
     await plain;
   });
 
+  // N3: the marker proves that the station got it, whatever a process without the station says.
+  it('waits for the holder once the command went out, also after a sure "not sent"', async () => {
+    const ref: { handler: ((raw: string) => void) | null } = { handler: null };
+    subscribeMock.mockImplementation(async (_channel: string, cb: (raw: string) => void) => {
+      ref.handler = cb;
+      return { unsubscribe: unsubscribeMock };
+    });
+    const promise = sendOcppCommandAndWait('CS-9', 'SetVariables', {}, undefined, {
+      noQueue: true,
+      waitForHolder: true,
+    });
+    await vi.waitFor(() => {
+      expect(publishMock).toHaveBeenCalledTimes(1);
+    });
+    const { commandId } = JSON.parse((publishMock.mock.calls[0] as [string, string])[1]) as {
+      commandId: string;
+    };
+    const say = (reply: object) => ref.handler?.(JSON.stringify({ commandId, ...reply }));
+    say({ sent: true });
+    say({ error: 'Station offline, command not queued', offline: true, notSent: true });
+    say({ error: 'Station offline, command not queued', offline: true });
+    say({ response: { status: 'Accepted' } });
+    expect(await promise).toEqual({ commandId, response: { status: 'Accepted' } });
+  });
+
   it('ignores results with a non-matching commandId and unparseable JSON', async () => {
     const ref: { handler: ((raw: string) => void) | null } = { handler: null };
     subscribeMock.mockImplementation(async (_channel: string, cb: (raw: string) => void) => {

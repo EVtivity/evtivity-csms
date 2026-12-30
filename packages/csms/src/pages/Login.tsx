@@ -57,6 +57,7 @@ type LoginErrorKey =
   | 'auth.ssoAccountDisabled'
   | 'auth.ssoUserNotFound'
   | 'auth.ssoConfigError'
+  | 'auth.ssoDisabled'
   | 'auth.ssoDomainNotAllowed'
   | 'auth.ssoSessionMismatch'
   | 'auth.ssoLinkRequired'
@@ -173,6 +174,7 @@ export function Login(): React.JSX.Element {
       sso_account_disabled: 'auth.ssoAccountDisabled',
       sso_user_not_found: 'auth.ssoUserNotFound',
       sso_config_error: 'auth.ssoConfigError',
+      sso_disabled: 'auth.ssoDisabled',
       sso_domain_not_allowed: 'auth.ssoDomainNotAllowed',
       sso_mfa_setup_unavailable: 'errors.MFA_SETUP_UNAVAILABLE',
       sso_mfa_policy_unavailable: 'errors.MFA_POLICY_UNAVAILABLE',

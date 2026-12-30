@@ -29,7 +29,8 @@ vi.mock('@/lib/api', () => {
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, values?: { count?: number }) =>
+      values?.count == null ? key : `${key} ${String(values.count)}`,
     i18n: { language: 'en' },
   }),
 }));
@@ -41,8 +42,15 @@ vi.mock('@/lib/auth', () => ({
 }));
 
 vi.mock('@/components/PermissionEditor', () => ({
-  PermissionEditor: ({ onChange }: { onChange: (perms: string[]) => void }) => (
+  PermissionEditor: ({
+    onChange,
+    allowed,
+  }: {
+    onChange: (perms: string[]) => void;
+    allowed?: readonly string[];
+  }) => (
     <div>
+      <p data-testid="offered">{allowed?.join(' ')}</p>
       <button
         type="button"
         onClick={() => {
@@ -138,20 +146,66 @@ describe('ApiKeysSettings create form', () => {
     expect(screen.getByText('validation.maxLength')).toBeTruthy();
     expect(postMock).not.toHaveBeenCalled();
   });
+
+  it('refuses more than 3650 days at the field', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /settings.createApiKey/ }));
+    fireEvent.change(screen.getByLabelText('settings.apiKeyName'), { target: { value: 'Key' } });
+    fireEvent.change(screen.getByDisplayValue('settings.apiKeyDays 90'), {
+      target: { value: 'custom' },
+    });
+    const days = screen.getByLabelText('settings.apiKeyCustomDays');
+    fireEvent.change(days, { target: { value: '3651' } });
+    const submit = screen.getByRole('dialog').querySelector('button[type="submit"]');
+    fireEvent.click(submit as HTMLElement);
+    expect(screen.getByText('validation.wholeNumberRange')).toBeTruthy();
+    // Half a day is no "at least 1".
+    fireEvent.change(days, { target: { value: '1.5' } });
+    expect(screen.getByText('validation.wholeNumberRange')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+    fireEvent.change(days, { target: { value: '3650' } });
+    expect(screen.queryByText('validation.wholeNumberRange')).toBeNull();
+  });
+
+  it('offers only the permissions of the person, with those they include', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /settings.createApiKey/ }));
+    const offered = screen.getByTestId('offered').textContent.split(' ');
+    expect(offered.sort()).toEqual([
+      'settings.apiKeys:read',
+      'settings.apiKeys:write',
+      'stations:read',
+      'stations:search',
+      'stations:write',
+    ]);
+  });
 });
 
 describe('ApiKeysSettings list and presets', () => {
+  it('says that the keys did not load instead of "no API keys"', async () => {
+    getMock.mockRejectedValue(new Error('down'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ApiKeysSettings />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'common.retry' })).toBeTruthy();
+    expect(screen.queryByText('settings.noApiKeys')).toBeNull();
+  });
+
   it('presets 90 days for a new key and shows the rights of each key', async () => {
     renderPage([
       { ...NARROW_KEY, id: '1', permissions: null },
       { ...NARROW_KEY, id: '2' },
-      { ...NARROW_KEY, id: '3', permissions: ['stations:write'] },
+      { ...NARROW_KEY, id: '3', permissions: ['stations:read', 'stations:write', 'users:read'] },
     ]);
     expect(await screen.findByText('settings.apiKeyAllRights')).toBeTruthy();
     expect(screen.getByText('users.readOnlyRights')).toBeTruthy();
-    expect(screen.getByText('settings.apiKeyRightsCount')).toBeTruthy();
+    // The dialog ticks Search of the stations too, which their other rights cover.
+    expect(screen.getByText('settings.apiKeyRightsCount 4')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /settings.createApiKey/ }));
-    expect(screen.getByDisplayValue('settings.apiKeyDays')).toBeTruthy();
+    expect(screen.getByDisplayValue('settings.apiKeyDays 90')).toBeTruthy();
   });
 });
 
@@ -179,6 +233,19 @@ describe('ApiKeysSettings edit form', () => {
     fireEvent.click(save);
     expect(screen.getByText('settings.apiKeyNoPermissions')).toBeTruthy();
     expect(patchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ApiKeysSettings edit of a key wider than its owner', () => {
+  it('saves only what the owner still holds', async () => {
+    patchMock.mockResolvedValue({ success: true });
+    renderPage([{ ...NARROW_KEY, permissions: ['stations:read', 'drivers:write'] }]);
+    const edit = await screen.findAllByRole('button', { name: /settings.apiKeyEditPermissions/ });
+    fireEvent.click(edit[0] as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith('/v1/api-keys/7', { permissions: ['stations:read'] });
+    });
   });
 });
 

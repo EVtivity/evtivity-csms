@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { and, count, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import {
+  client,
   db,
   chargingStations,
   isLocalControllerEnabled,
@@ -17,12 +18,12 @@ import {
   sites,
   stationCertificates,
 } from '@evtivity/database';
-import { OCPP201_NETWORK_INTERFACES } from '@evtivity/lib';
+import { controllerTrustProblem } from '@evtivity/services/controller-trust';
+import { AppError, OCPP201_NETWORK_INTERFACES } from '@evtivity/lib';
 import {
   LC_CERTIFICATE_TYPE,
   LC_OPERATOR_CA_SETTING_KEY,
   LOCAL_CONTROLLER_COMPATIBLE_RANGE,
-  isCompatibleLocalControllerVersion,
   memberListHash,
   parseHeldMessages,
   stationsWithoutStackLevel,
@@ -32,6 +33,7 @@ import {
   STATION_CERTIFICATE_ORGANIZATION_MAX_LENGTH,
   STATION_CERTIFICATE_ORGANIZATION_PATTERN,
 } from '@evtivity/lib/local-controller-cso-name';
+import { withVersionCompatible } from '@evtivity/services/local-controller-sync';
 import { watchedLcCertificateExpiry } from '@evtivity/services/local-controller-certificate-expiry';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { isStoredSecret } from '../lib/settings-crypto.js';
@@ -44,13 +46,16 @@ import {
   paginatedResponse,
   successResponse,
 } from '../lib/response-schemas.js';
+import { stationChangeTimeoutResponse } from '../lib/command-failure.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { paginationQuery, type PaginatedResponse } from '../lib/pagination.js';
 import { APP_VERSION } from '../lib/app-version.js';
 import { isApiKeyRequest } from '../lib/session-proof.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
+import { mayChangeSims, refuseConfirmedSimChange } from '../lib/sim-change-permission.js';
 import { getAuditActor } from '../lib/audit-actor.js';
+import { certificatesOnly } from '../lib/certificate-only.js';
 import { containsPattern } from '../lib/like-pattern.js';
 import { stationIdMatches } from '../lib/station-id-search.js';
 import { localControllerListSort } from '../lib/sorts/local-controller-list-sort.js';
@@ -183,7 +188,11 @@ const controllerItem = z
     isOnline: z.boolean().describe('Its own connection is up'),
     lastHeartbeat: z.string().nullable().describe('Last message on its own connection'),
     firmwareVersion: z.string().nullable().describe('Controller version from its BootNotification'),
-    versionCompatible: z.boolean().describe('The version is in the range this CSMS supports'),
+    versionCompatible: z
+      .boolean()
+      .describe(
+        'The version is in the range this CSMS supports; true without the EVtivity extension',
+      ),
     minimumVersion: z.string().describe('Oldest controller version that shares power'),
     memberCount: z.number().describe('Member stations'),
     createdAt: z.string().describe('Registered at'),
@@ -275,6 +284,19 @@ const detailItem = controllerItem
       .describe(
         'Version of the installed package (native), which holds the updater and the release keys; it changes only with a package',
       ),
+    stationTrustProblem: z
+      .object({
+        reason: z
+          .enum(['refused', 'missing', 'too_many'])
+          .describe(
+            'refused: it does not take the list; missing: it did not get it yet; too_many: the CSMS trusts more authorities than a controller takes, so it sends none',
+          ),
+        chargers: z.number().describe('Chargers with a certificate that are not connected'),
+      })
+      .nullable()
+      .describe(
+        'Why the controller may refuse the certificates of its chargers: it has no list of the authorities of this CSMS. Null when it has one, or when every one of these chargers is connected',
+      ),
     setupCodeExpiresAt: z
       .string()
       .nullable()
@@ -336,9 +358,9 @@ const leaveResult = z
         'Member list delivery; not_applicable: the controller does not run the EVtivity extension',
       ),
     password: z
-      .enum(['rotated', 'change_required', 'not_applicable'])
+      .enum(['rotated', 'restart_required', 'change_required', 'not_applicable'])
       .describe(
-        'rotated: a profile 1 or 2 station got a new password; change_required: it could not (offline or refused), change it on the station; not_applicable: profile 3',
+        'rotated: a profile 1 or 2 station got a new password; restart_required: it stored a new password and uses it after its next restart, until then the old one is accepted too; change_required: it could not (offline or refused), change it on the station; not_applicable: profile 3',
       ),
   })
   .loose();
@@ -354,6 +376,12 @@ const deliveryResult = z
       .describe('The controller answer to TriggerMessage'),
   })
   .loose();
+
+/** The input a taken value belongs to: the form shows the refusal there. */
+const TAKEN_FIELD: Partial<Record<string, string>> = {
+  [ERROR_CODES.STATION_ID_EXISTS]: 'stationId',
+  [ERROR_CODES.LOCAL_CONTROLLER_DNS_NAME_TAKEN]: 'dnsName',
+};
 
 const functionsBody = z
   .object({
@@ -390,6 +418,15 @@ const csoNameBody = z
       .regex(STATION_CERTIFICATE_ORGANIZATION_PATTERN)
       .describe(
         'The subject organization (O) a security profile 3 member certificate must name: printable ASCII, at most 64 characters, trimmed; empty for no check',
+      ),
+    base: z
+      .object({
+        csoName: z.string().describe('The organization the caller loaded; empty for no check'),
+      })
+      .strict()
+      .optional()
+      .describe(
+        'What the caller loaded. With it a value another person stored meanwhile is refused with 409 instead of overwritten. Left out, `csoName` replaces the stored value',
       ),
   })
   .strict();
@@ -529,6 +566,8 @@ const SWITCHED_PREFIXES = [
   '/v1/local-controller-setup',
   '/v1/settings/local-controller-ca',
 ];
+/** The root of the CSMS server certificate, which chargers with a certificate of their own need too. */
+const NOT_SWITCHED = '/v1/settings/local-controller-ca/csms-root';
 
 /**
  * Every controller route is off while the Local Controllers switch is off: the
@@ -540,6 +579,7 @@ export async function localControllerSwitchHook(
   reply: FastifyReply,
 ): Promise<void> {
   const path = routePath(request);
+  if (path === NOT_SWITCHED) return;
   const switched = SWITCHED_PREFIXES.some(
     (prefix) => path === prefix || path.startsWith(`${prefix}/`),
   );
@@ -617,6 +657,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
             isOnline: chargingStations.isOnline,
             lastHeartbeat: chargingStations.lastHeartbeat,
             firmwareVersion: chargingStations.firmwareVersion,
+            extension: localControllers.extension,
             memberCount: memberCountSql,
             createdAt: chargingStations.createdAt,
           })
@@ -635,10 +676,9 @@ export function localControllerRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
       const data = rows.map((row) => ({
-        ...row,
+        ...withVersionCompatible(row),
         lastHeartbeat: iso(row.lastHeartbeat),
         createdAt: iso(row.createdAt) ?? '',
-        versionCompatible: isCompatibleLocalControllerVersion(row.firmwareVersion),
         minimumVersion: LOCAL_CONTROLLER_COMPATIBLE_RANGE.min,
       }));
       return { data, total: total?.count ?? 0 } satisfies PaginatedResponse<(typeof data)[number]>;
@@ -764,6 +804,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
         lastHeartbeat: iso(row.lastHeartbeat),
         createdAt: iso(row.createdAt) ?? '',
         reportedAt: iso(row.reportedAt),
+        stationTrustProblem: await controllerTrustProblem(client, id),
         setupCodeExpiresAt: await openSetupCodeExpiry(id),
         setupProblem: await setupCodeProblem(row.securityProfile),
         releaseVersion: APP_VERSION,
@@ -771,7 +812,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
         heldMessages: parseHeldMessages(row.heldMessages) ?? [],
         heldMessagesAt: iso(row.heldMessagesAt),
         memberListCurrent: acceptedHash === memberListHash(members.map((m) => m.stationId)),
-        versionCompatible: isCompatibleLocalControllerVersion(row.firmwareVersion),
+        versionCompatible: withVersionCompatible(row).versionCompatible,
         minimumVersion: LOCAL_CONTROLLER_COMPATIBLE_RANGE.min,
         memberCount: members.length,
         members: members.map((m) => ({
@@ -810,15 +851,19 @@ export function localControllerRoutes(app: FastifyInstance): void {
         body: zodSchema(registerBody),
         response: {
           201: itemResponse(z.object({ id: z.string().describe('Controller ID') }).loose()),
-          400: errorWith('Invalid request', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid request', [
+            ERROR_CODES.LOCAL_CONTROLLER_DNS_NAME_INVALID,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
           403: errorWith('DNS name needs certificates:write while a CA is set up', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
-          409: errorWith('Identity or DNS name taken', [
-            ERROR_CODES.STATION_ID_EXISTS,
-            ERROR_CODES.LOCAL_CONTROLLER_DNS_NAME_TAKEN,
-          ]),
+          409: errorWith(
+            'Identity or DNS name taken',
+            [ERROR_CODES.STATION_ID_EXISTS, ERROR_CODES.LOCAL_CONTROLLER_DNS_NAME_TAKEN],
+            { field: z.string().optional().describe('The input to fix') },
+          ),
         },
       },
     },
@@ -831,8 +876,14 @@ export function localControllerRoutes(app: FastifyInstance): void {
         return;
       }
       if (!(await mayNameController(request, reply))) return;
-      const id = await registerLocalController(body, ctxOf(request));
-      await reply.status(201).send({ id });
+      try {
+        const id = await registerLocalController(body, ctxOf(request));
+        await reply.status(201).send({ id });
+      } catch (err) {
+        const field = err instanceof AppError ? TAKEN_FIELD[err.code] : undefined;
+        if (!(err instanceof AppError) || field == null) throw err;
+        await reply.status(409).send({ error: err.message, code: err.code, field });
+      }
     },
   );
 
@@ -849,7 +900,10 @@ export function localControllerRoutes(app: FastifyInstance): void {
         body: zodSchema(updateBody),
         response: {
           200: successResponse,
-          400: errorWith('Invalid request', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid request', [
+            ERROR_CODES.LOCAL_CONTROLLER_DNS_NAME_INVALID,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
           403: errorWith('DNS name needs certificates:write while a CA is set up', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
@@ -883,6 +937,9 @@ export function localControllerRoutes(app: FastifyInstance): void {
         params: zodSchema(idParams),
         response: {
           200: successResponse,
+          403: errorWith('Deleting a controller with a confirmed SIM needs sims:write', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
           404: notFoundError,
           409: errorWith('Controller in use', [ERROR_CODES.LOCAL_CONTROLLER_IN_USE]),
         },
@@ -894,7 +951,12 @@ export function localControllerRoutes(app: FastifyInstance): void {
         await sendNotFound(reply);
         return;
       }
-      await deleteLocalController(id, ctxOf(request));
+      // The delete takes the SIM out of the controller.
+      if (await refuseConfirmedSimChange(request, reply, { stationId: id }, null)) return;
+      await deleteLocalController(id, {
+        ...ctxOf(request),
+        canChangeSims: await mayChangeSims(request),
+      });
       return { success: true };
     },
   );
@@ -920,14 +982,21 @@ export function localControllerRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Station cannot join', [
+            ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+            ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+            ERROR_CODES.LOCAL_CONTROLLER_ADDRESS_INVALID,
+            ERROR_CODES.LOCAL_CONTROLLER_FULL,
             ERROR_CODES.LOCAL_CONTROLLER_LIST_REFUSED,
             ERROR_CODES.LOCAL_CONTROLLER_MEMBER_INVALID,
+            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_TAKEN,
+            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_OUTSIDE_PANEL,
             ERROR_CODES.LOCAL_CONTROLLER_OFFLINE,
           ]),
           502: errorWith('Station refused', [
             ERROR_CODES.OCPP_COMMAND_FAILED,
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
           ]),
+          504: stationChangeTimeoutResponse,
         },
       },
     },
@@ -964,13 +1033,16 @@ export function localControllerRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Station under the delegated panel, or events still queued', [
-            ERROR_CODES.LOCAL_CONTROLLER_DELEGATION_INVALID,
-            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_INVALID,
+            ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+            ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_DELEGATED,
+            ERROR_CODES.LOCAL_CONTROLLER_MEMBER_EVENTS,
           ]),
           502: errorWith('Station refused', [
             ERROR_CODES.OCPP_COMMAND_FAILED,
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
           ]),
+          504: stationChangeTimeoutResponse,
         },
       },
     },
@@ -1094,7 +1166,10 @@ export function localControllerRoutes(app: FastifyInstance): void {
         body: zodSchema(signBody),
         response: {
           200: successResponse,
-          400: errorWith('Invalid certificate', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid certificate', [
+            ERROR_CODES.CERTIFICATE_ONLY,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
           404: errorWith('Not found', [
             ERROR_CODES.LOCAL_CONTROLLER_NOT_FOUND,
             ERROR_CODES.CSR_NOT_FOUND,
@@ -1105,11 +1180,13 @@ export function localControllerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id, csrId } = parseZodRequest(csrParams, request.params);
       const body = request.body as z.infer<typeof signBody>;
+      const certificateChain =
+        body.certificateChain != null ? certificatesOnly(body.certificateChain) : undefined;
       if ((await controllerSite(request, id)) == null) {
         await sendNotFound(reply);
         return;
       }
-      await signLcCertificate(id, csrId, body.certificateChain, ctxOf(request));
+      await signLcCertificate(id, csrId, certificateChain, ctxOf(request));
       return { success: true };
     },
   );
@@ -1187,17 +1264,28 @@ export function localControllerRoutes(app: FastifyInstance): void {
           200: itemResponse(csoNameResult),
           400: errorWith('Invalid organization', [ERROR_CODES.VALIDATION_ERROR]),
           404: notFoundError,
+          409: errorWith(
+            'Another person changed the organization after the caller loaded it',
+            [ERROR_CODES.LOCAL_CONTROLLER_ORGANIZATION_CHANGED],
+            {
+              details: z
+                .object({
+                  csoName: z.string().describe('The stored organization now; empty for no check'),
+                })
+                .optional(),
+            },
+          ),
         },
       },
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof idParams>;
-      const { csoName } = request.body as z.infer<typeof csoNameBody>;
+      const { csoName, base } = request.body as z.infer<typeof csoNameBody>;
       if ((await controllerSite(request, id)) == null) {
         await sendNotFound(reply);
         return;
       }
-      return setStationCertificateOrganization(id, csoName, ctxOf(request));
+      return setStationCertificateOrganization(id, csoName, ctxOf(request), base?.csoName);
     },
   );
 
@@ -1234,7 +1322,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Update the local controller software',
         description:
-          'Sends a controller software update (UpdateFirmware on the controller own connection): imageReference, the controller image named by digest, for a controller that runs in a container, or releaseVersion for one installed from a package (installKind native), which installs only a release signed by EVtivity. The controller and its updater install only an image of their configured repository named by digest, and install once no member charges, or at once with installWhileCharging (customData com.evtivity.lc). A new image that does not pass its health check within 10 minutes is rolled back. Status reports arrive as FirmwareStatusNotification with the requestId. Not queued: an offline controller answers delivery unreachable. 400 VALIDATION_ERROR for an image not named by digest, or for the field that does not fit how the controller is installed; 409 LOCAL_CONTROLLER_VERSION_UNSUPPORTED when the releases have no package for its platform.',
+          'Sends a controller software update (UpdateFirmware on the controller own connection): imageReference, the controller image named by digest, for a controller that runs in a container, or releaseVersion for one installed from a package (installKind native), which installs only a release signed by EVtivity. The controller and its updater install only an image of their configured repository named by digest, and install once no member charges, or at once with installWhileCharging (customData com.evtivity.lc). A new image that does not pass its health check within 10 minutes is rolled back. Status reports arrive as FirmwareStatusNotification with the requestId. Not queued: an offline controller answers delivery unreachable. 400 VALIDATION_ERROR for an image not named by digest, or for the field that does not fit how the controller is installed; 409 LOCAL_CONTROLLER_PACKAGE_MISSING when the releases have no package for its platform (details.platform).',
         operationId: 'updateLocalControllerFirmware',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),
@@ -1247,7 +1335,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
           ]),
           404: notFoundError,
           409: errorWith('No release package for the platform of the controller', [
-            ERROR_CODES.LOCAL_CONTROLLER_VERSION_UNSUPPORTED,
+            ERROR_CODES.LOCAL_CONTROLLER_PACKAGE_MISSING,
           ]),
         },
       },

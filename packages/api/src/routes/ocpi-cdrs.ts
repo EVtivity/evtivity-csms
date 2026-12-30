@@ -116,7 +116,14 @@ const cdrIdParams = z.object({
 });
 
 const reissueCdrBody = z.object({
-  reason: z.string().min(1).max(500).describe('Why the session is billed again'),
+  reason: z
+    .string()
+    .min(1)
+    .max(500)
+    // Kept only in the audit note: no zero byte, no half of a surrogate pair (PostgreSQL refuses both).
+    // eslint-disable-next-line no-control-regex -- the zero byte is what is refused
+    .regex(/^[^\u0000\uD800-\uDFFF]*$/u)
+    .describe('Why the session is billed again'),
 });
 
 const reissueCdrResponse = z
@@ -314,7 +321,7 @@ export function ocpiCdrRoutes(app: FastifyInstance): void {
           201: itemResponse(creditCdrResponse),
           400: errorWith('Credit CDR not possible', [
             ERROR_CODES.INVALID_OPERATION,
-            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CDR_WITHOUT_TOTAL_COST,
           ]),
           404: errorWith('Cdr not found', [ERROR_CODES.CDR_NOT_FOUND]),
         },
@@ -359,9 +366,10 @@ export function ocpiCdrRoutes(app: FastifyInstance): void {
             .send({ error: 'Cannot credit a credit CDR', code: 'INVALID_OPERATION' });
           return;
         case 'invalid_cdr':
-          await reply
-            .status(400)
-            .send({ error: 'The CDR has no total cost to credit', code: 'VALIDATION_ERROR' });
+          await reply.status(400).send({
+            error: 'This CDR has no total cost, so there is nothing to credit.',
+            code: 'CDR_WITHOUT_TOTAL_COST',
+          });
           return;
         case 'created':
           // Only a new credit CDR is audited: 'existing' is a retry of a
@@ -444,7 +452,10 @@ export function ocpiCdrRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const result = await supersedeCreditedSessionCdrs(id);
+      const result = await supersedeCreditedSessionCdrs(id, {
+        actor: getAuditActor(request),
+        reason: body.reason,
+      });
       switch (result.status) {
         case 'not_found':
           await reply.status(404).send({ error: 'CDR not found', code: 'CDR_NOT_FOUND' });
@@ -468,21 +479,6 @@ export function ocpiCdrRoutes(app: FastifyInstance): void {
             .send({ chargingSessionId: result.chargingSessionId, status: 'pending' });
           return;
         case 'reissued':
-          await writeAudit(
-            { table: sessionAuditLog, idColumn: 'session_id' },
-            {
-              entityId: result.chargingSessionId,
-              entityIdSnapshot: result.chargingSessionId,
-              action: 'cdr_reissued',
-              ...getAuditActor(request),
-              before: { liveCdrIds: result.supersededCdrIds },
-              after: { liveCdrIds: [] },
-              facts: { supersededCdrIds: result.supersededCdrIds, partnerId: result.partnerId },
-              notes: body.reason,
-            },
-            db,
-            request.log,
-          );
           await publishOcpiCdrRequest({
             sessionId: result.chargingSessionId,
             generation: result.generation,

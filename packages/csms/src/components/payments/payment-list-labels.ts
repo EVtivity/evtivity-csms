@@ -3,7 +3,14 @@
 
 import type { TFunction } from 'i18next';
 import type { BadgeProps } from '@/components/ui/badge';
-import type { PaymentSource } from '@/lib/payment-list-filters';
+import {
+  LEDGER_PAYMENT_STATUSES,
+  PAYMENT_SOURCES,
+  PROVIDER_PAYMENT_STATUSES,
+  REFUND_STATUSES,
+  type PaymentSource,
+} from '@/lib/payment-list-filters';
+import { textsAt, textsOf, type ValueTexts } from '@/lib/sort-texts';
 
 type Tone = NonNullable<BadgeProps['variant']>;
 
@@ -57,4 +64,37 @@ export function paymentSourceLabel(t: TFunction, source: PaymentSource): string 
 export function paymentSourceBadge(t: TFunction, source: PaymentSource, method?: string): string {
   if (source === 'ledger' && method === 'provider') return t('finance.payments.assignedToInvoice');
   return t(`finance.payments.sourceBadges.${source}`);
+}
+
+const SOURCE_STATUSES: Record<PaymentSource, readonly string[]> = {
+  ledger: LEDGER_PAYMENT_STATUSES,
+  provider: PROVIDER_PAYMENT_STATUSES,
+  prepaid: PROVIDER_PAYMENT_STATUSES,
+  refund: REFUND_STATUSES,
+};
+
+/**
+ * The texts of the source, method and status columns, so the list sorts by them. The API sorts a
+ * credit card payment assigned to an invoice as `assigned`, and a status as `<source>:<status>`,
+ * because each source names its own.
+ */
+export function paymentSortTexts(t: TFunction): Record<'source' | 'method' | 'status', ValueTexts> {
+  return {
+    source: {
+      ...textsOf(PAYMENT_SOURCES, (source) => paymentSourceBadge(t, source as PaymentSource)),
+      assigned: paymentSourceBadge(t, 'ledger', 'provider'),
+    },
+    method: textsAt(t, 'finance.paymentMethods'),
+    status: Object.assign(
+      {},
+      ...PAYMENT_SOURCES.map((source) =>
+        Object.fromEntries(
+          SOURCE_STATUSES[source].map((status) => [
+            `${source}:${status}`,
+            paymentStatusLabel(t, source, status),
+          ]),
+        ),
+      ),
+    ) as ValueTexts,
+  };
 }

@@ -118,6 +118,7 @@ describe('SSE event families', () => {
     ['roaming.syncLog', 'roaming:read', ['stations:read']],
     ['station.firmware', 'stations:read', ['settings.firmware:read']],
     ['station.webPayments', 'stations:read', ['sites:read', 'payments:read']],
+    ['paymentTerminal.changed', 'paymentTerminals:read', ['payments:read', 'stations:read']],
   ])('%s reaches %s holders only', (eventType, permission, others) => {
     expect(isEventPermitted([permission], { eventType })).toBe(true);
     expect(isEventPermitted(others, { eventType })).toBe(false);

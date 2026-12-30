@@ -8,6 +8,7 @@ export * from './charging.js';
 export * from './identity.js';
 export * from './pricing.js';
 export * from './certificates.js';
+export * from './certificate-installs.js';
 export * from './logging.js';
 export * from './events.js';
 export * from './reservations.js';

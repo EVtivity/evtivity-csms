@@ -328,8 +328,9 @@ const createResponse = invoiceDetailItem
     emailed: z
       .boolean()
       .describe(
-        'The invoice was emailed to the fleet billing contacts (false when the fleet has none or the email failed)',
+        'A mail server accepted the invoice email to the fleet billing contacts (false when the fleet has none or the email failed)',
       ),
+    noRecipient: z.boolean().describe('Nothing was sent because the fleet has no billing contact'),
   })
   .loose();
 
@@ -343,8 +344,9 @@ const memberCreateResponse = invoiceDetailItem
     emailed: z
       .boolean()
       .describe(
-        'The invoice was sent to the driver (false when the driver has no email or the send failed)',
+        'A mail server accepted the invoice email to the driver (false when the driver has no email or the email failed)',
       ),
+    noRecipient: z.boolean().describe('Nothing was sent because the driver has no email address'),
   })
   .loose();
 
@@ -461,6 +463,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
 
       // Fail-open (P9): the invoice is issued; a failed email can be resent.
       let emailed = false;
+      let noRecipient = false;
       try {
         const sent = await sendAccountInvoiceEmail(
           invoice.id,
@@ -468,8 +471,9 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
           { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
           { actor: getAuditActor(request), log: request.log },
         );
-        emailed = sent.status === 'sent';
+        emailed = sent.status === 'sent' && sent.emailed;
         if (sent.status === 'no_contacts') {
+          noRecipient = true;
           request.log.warn({ fleetId: id, invoiceId: invoice.id }, 'Fleet has no billing contact');
         }
       } catch (err) {
@@ -488,6 +492,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         excluded: result.excluded,
         excludedCount: result.excludedCount,
         emailed,
+        noRecipient,
       });
     },
   );
@@ -540,6 +545,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
 
       // Fail-open (P9): the invoice is issued; the operator can send it again.
       let emailed = false;
+      let noRecipient = false;
       try {
         const sent = await sendAccountInvoiceEmail(
           invoice.id,
@@ -547,8 +553,9 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
           { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
           { actor, log: request.log },
         );
-        emailed = sent.status === 'sent';
+        emailed = sent.status === 'sent' && sent.emailed;
         if (sent.status === 'no_email' || sent.status === 'no_driver') {
+          noRecipient = true;
           request.log.warn(
             { fleetId: id, driverId, invoiceId: invoice.id },
             'Member invoice not sent: the driver has no email',
@@ -565,6 +572,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         excluded: result.excluded,
         excludedCount: result.excludedCount,
         emailed,
+        noRecipient,
       });
     },
   );

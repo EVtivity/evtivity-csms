@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { postMock } = vi.hoisted(() => ({ postMock: vi.fn() }));
+const { postMock, toastMock } = vi.hoisted(() => ({ postMock: vi.fn(), toastMock: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -15,17 +15,18 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { post: postMock },
-  ApiError: class ApiError extends Error {},
 }));
-vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = { useHasPermission: () => true };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
+import { ApiError } from '@/lib/api';
 import { emptyUnitDraft, StationUnitNameDialog, type UnitNameDraft } from '../station-unit-actions';
 
 function Dialog(): React.JSX.Element {
@@ -60,5 +61,26 @@ describe('StationUnitNameDialog', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('says at the field that another unit has the name, until it changes', async () => {
+    postMock.mockRejectedValue(
+      new ApiError(409, { error: 'name in use', code: 'STATION_UNIT_NAME_IN_USE' }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Dialog />
+      </QueryClientProvider>,
+    );
+    const field = screen.getByLabelText<HTMLInputElement>('stationUnits.unitName');
+    fireEvent.change(field, { target: { value: 'BOX 1' } });
+    fireEvent.submit(field.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+    });
+    expect(screen.getAllByText('name in use')).toHaveLength(1);
+    expect(toastMock).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'BOX 2' } });
+    expect(screen.queryByText('name in use')).toBeNull();
   });
 });

@@ -645,6 +645,25 @@ describe('Settings routes', () => {
     expect(db.insert).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['PUT', '<h1>{{companyName}}</h1>'],
+    ['PATCH', '{{#if companyName}}{{{content}}}{{/if}}'],
+  ] as const)(
+    '%s /v1/settings/email.wrapperTemplate refuses a layout that lacks the text of the email: %s',
+    async (method, value) => {
+      vi.mocked(db.insert).mockClear();
+      const response = await app.inject({
+        method,
+        url: '/settings/email.wrapperTemplate',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe('EMAIL_LAYOUT_CONTENT_MISSING');
+      expect(db.insert).not.toHaveBeenCalled();
+    },
+  );
+
   it('PUT /v1/settings/email.wrapperTemplate stores a layout with {{{content}}}', async () => {
     vi.mocked(db.insert).mockClear();
     const layout = '<h1>{{companyName}}</h1>{{{content}}}';

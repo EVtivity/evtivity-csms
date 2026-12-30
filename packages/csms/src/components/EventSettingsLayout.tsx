@@ -9,11 +9,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { FieldLock } from '@/components/ui/field-lock';
 import { FormField } from '@/components/ui/form-field';
 import { Toggle } from '@/components/ui/toggle';
 import { LanguageSelect } from '@/components/ui/language-select';
 import {
   TemplateEditPanel,
+  type TemplateChange,
   type TemplateEditPanelHandle,
   type TemplatePanelPending,
 } from '@/components/TemplateEditPanel';
@@ -77,7 +79,9 @@ interface EventSettingsLayoutProps {
     eventType: string;
     channel: string;
     language: string;
-  }) => void | Promise<void>;
+    /** The changed text of the template, saved in the same request; null when unchanged. */
+    template: TemplateChange | null;
+  }) => ReturnType<NonNullable<React.ComponentProps<typeof TemplateEditPanel>['onSave']>>;
 }
 
 export function EventSettingsLayout({
@@ -116,7 +120,11 @@ export function EventSettingsLayout({
     ? channelChoice
     : (eventChannels[0] ?? channelChoice);
   const [language, setLanguage] = useState<string>('en');
-  const [pendingEvent, setPendingEvent] = useState<string | null>(null);
+  // Another event, channel or language that waits for the answer about unsaved changes.
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    to: 'event' | 'channel' | 'language';
+    value: string;
+  } | null>(null);
   // Local toggle override: tracks unsaved active/inactive state per eventType:channel
   const [localToggle, setLocalToggle] = useState<Map<string, boolean>>(new Map());
   const templatePanelRef = useRef<TemplateEditPanelHandle>(null);
@@ -173,7 +181,7 @@ export function EventSettingsLayout({
 
   const onSelectEvent = useCallback((et: string) => {
     if (dirtyRef.current) {
-      setPendingEvent(et);
+      setPendingSwitch({ to: 'event', value: et });
       return;
     }
     setSelectedEvent(et);
@@ -335,7 +343,10 @@ export function EventSettingsLayout({
                           aria-label={t('notifications.channel')}
                           className="w-full"
                           value={channel}
-                          onValueChange={setChannel}
+                          onValueChange={(next) => {
+                            if (isDirty) setPendingSwitch({ to: 'channel', value: next });
+                            else setChannel(next);
+                          }}
                           options={eventChannels.map((ch) => ({
                             value: ch,
                             label: CHANNEL_LABELS[ch] ?? ch,
@@ -371,17 +382,23 @@ export function EventSettingsLayout({
                         <LanguageSelect
                           id="event-language"
                           value={language}
-                          onChange={setLanguage}
+                          onChange={(next) => {
+                            // Only the text belongs to a language.
+                            if (templateDirty) setPendingSwitch({ to: 'language', value: next });
+                            else setLanguage(next);
+                          }}
                         />
                       </FormField>
                     </div>
 
                     <div className={!isActive ? 'opacity-50 pointer-events-none' : ''}>
-                      {renderSettingsExtra?.({
-                        selectedEvent,
-                        channel,
-                        language,
-                      })}
+                      <FieldLock locked={!canWrite}>
+                        {renderSettingsExtra?.({
+                          selectedEvent,
+                          channel,
+                          language,
+                        })}
+                      </FieldLock>
                     </div>
                   </CardContent>
                 </Card>
@@ -396,72 +413,98 @@ export function EventSettingsLayout({
                     {t('notifications.securityTemplateLocked')}
                   </p>
                 )}
-                <TemplateEditPanel
-                  ref={templatePanelRef}
-                  disabled={!isActive || templateLocked}
-                  key={`${selectedEvent}:${channel}:${language}`}
-                  eventType={selectedEvent}
-                  channel={channel as 'email' | 'sms' | 'webhook'}
-                  language={language}
-                  variables={variables}
-                  onDirtyChange={setTemplateDirty}
-                  onStatusChange={setStatusMessage}
-                  onPendingChange={setTemplatePending}
-                  onSave={
-                    onSave != null
-                      ? async () => {
-                          const toggleVal = localToggle.get(toggleKey);
-                          const savingAsInactive = hasToggle && toggleVal === false;
+                <FieldLock locked={!canWriteTemplate}>
+                  <TemplateEditPanel
+                    ref={templatePanelRef}
+                    disabled={!isActive || templateLocked}
+                    key={`${selectedEvent}:${channel}:${language}`}
+                    eventType={selectedEvent}
+                    channel={channel as 'email' | 'sms' | 'webhook'}
+                    language={language}
+                    variables={variables}
+                    onDirtyChange={setTemplateDirty}
+                    onStatusChange={setStatusMessage}
+                    onPendingChange={setTemplatePending}
+                    onSave={
+                      onSave != null
+                        ? async (template) => {
+                            const toggleVal = localToggle.get(toggleKey);
+                            const savingAsInactive = hasToggle && toggleVal === false;
 
-                          if (savingAsInactive) {
-                            // Delete the setting from DB when deactivating
-                            await api.delete(
-                              `${toggleEndpoint}?eventType=${encodeURIComponent(selectedEvent)}&channel=${encodeURIComponent(channel)}`,
-                            );
-                            await queryClient.refetchQueries({ queryKey: toggleQueryKey });
-                            void queryClient.invalidateQueries({
-                              queryKey: ['audit', 'notification_template'],
+                            let stored: Awaited<ReturnType<typeof onSave>> = null;
+                            if (savingAsInactive) {
+                              // An edited text first: a refused one leaves the event on.
+                              if (template != null) {
+                                stored = await api.put<{
+                                  subject: string | null;
+                                  bodyHtml: string | null;
+                                }>('/v1/notification-templates', {
+                                  eventType: selectedEvent,
+                                  channel,
+                                  language,
+                                  ...template,
+                                });
+                              }
+                              // Delete the setting from DB when deactivating
+                              await api.delete(
+                                `${toggleEndpoint}?eventType=${encodeURIComponent(selectedEvent)}&channel=${encodeURIComponent(channel)}`,
+                              );
+                              await queryClient.refetchQueries({ queryKey: toggleQueryKey });
+                              void queryClient.invalidateQueries({
+                                queryKey: ['audit', 'notification_template'],
+                              });
+                              setStatusMessage({
+                                success: t('notifications.templateDeactivated'),
+                                error: '',
+                              });
+                            } else {
+                              stored = await onSave({
+                                eventType: selectedEvent,
+                                channel,
+                                language,
+                                template,
+                              });
+                              setStatusMessage({
+                                success: t('notifications.templateSaved'),
+                                error: '',
+                              });
+                            }
+                            setLocalToggle((prev) => {
+                              const next = new Map(prev);
+                              next.delete(toggleKey);
+                              return next;
                             });
-                            setStatusMessage({
-                              success: t('notifications.templateDeactivated'),
-                              error: '',
-                            });
-                          } else {
-                            await onSave({ eventType: selectedEvent, channel, language });
-                            setStatusMessage({
-                              success: t('notifications.templateSaved'),
-                              error: '',
-                            });
+                            return stored;
                           }
-                          setLocalToggle((prev) => {
-                            const next = new Map(prev);
-                            next.delete(toggleKey);
-                            return next;
-                          });
-                        }
-                      : undefined
-                  }
-                />
+                        : undefined
+                    }
+                  />
+                </FieldLock>
               </>
             );
           })()}
       </div>
 
       <ConfirmDialog
-        open={pendingEvent != null}
+        open={pendingSwitch != null}
         onOpenChange={(open) => {
-          if (!open) setPendingEvent(null);
+          if (!open) setPendingSwitch(null);
         }}
         title={t('common.unsavedChangesTitle')}
         description={t('common.unsavedChangesDescription')}
         confirmLabel={t('common.leaveWithoutSaving')}
         cancelLabel={t('common.keepEditing')}
         onConfirm={() => {
-          if (pendingEvent != null) {
-            setSelectedEvent(pendingEvent);
+          if (pendingSwitch == null) return;
+          const { to, value } = pendingSwitch;
+          if (to === 'language') {
+            setLanguage(value);
+          } else {
+            if (to === 'event') setSelectedEvent(value);
+            else setChannel(value);
             setLocalToggle(new Map());
-            setPendingEvent(null);
           }
+          setPendingSwitch(null);
         }}
       />
     </div>

@@ -221,6 +221,7 @@ describe('Portal location routes', () => {
         latitude: '37.7749',
         longitude: '-122.4194',
         hoursOfOperation: 'Mon-Fri 8am-6pm',
+        timezone: 'America/Los_Angeles',
         contactName: 'John Doe',
         contactEmail: 'john@example.com',
         contactPhone: '555-1234',
@@ -250,6 +251,8 @@ describe('Portal location routes', () => {
       expect(body.evseCount).toBe(10);
       expect(body.availableCount).toBe(7);
       expect(body.hoursOfOperation).toBe('Mon-Fri 8am-6pm');
+      // Popular Times marks now by it.
+      expect(body.timezone).toBe('America/Los_Angeles');
       expect(body.contactName).toBe('John Doe');
       expect(body.contactEmail).toBe('john@example.com');
       expect(body.contactPhone).toBe('555-1234');
@@ -266,6 +269,7 @@ describe('Portal location routes', () => {
         latitude: '37.8044',
         longitude: '-122.2712',
         hoursOfOperation: null,
+        timezone: 'UTC',
         contactName: 'Jane Doe',
         contactEmail: 'jane@example.com',
         contactPhone: '555-5678',
@@ -301,6 +305,7 @@ describe('Portal location routes', () => {
         latitude: null,
         longitude: null,
         hoursOfOperation: null,
+        timezone: 'UTC',
         contactName: null,
         contactEmail: null,
         contactPhone: null,

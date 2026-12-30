@@ -9,6 +9,7 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { EntityLink } from '@/components/entity-link';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { roamingSessionStatusVariant } from '@/lib/status-variants';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -43,7 +44,9 @@ export const ROAMING_SESSION_SORT_KEYS = [
 export function RoamingSessions(): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
-  const listSort = useListSort(ROAMING_SESSION_SORT_KEYS);
+  const listSort = useListSort(ROAMING_SESSION_SORT_KEYS, {
+    status: textsAt(t, 'roaming.sessionStatuses'),
+  });
 
   const {
     data: sessions,

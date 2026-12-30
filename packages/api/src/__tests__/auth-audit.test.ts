@@ -14,7 +14,11 @@ vi.mock('@evtivity/database', () => ({
 
 import { writeAudit, userAuditLog, driverAuditLog, stationAuditLog } from '@evtivity/database';
 import { authRequestOrigin, recordAuthAudit } from '../lib/auth-audit.js';
-import { commandOutcome, recordStationCommandAudit } from '../lib/station-command-audit.js';
+import {
+  commandOutcome,
+  recordStationCommandAudit,
+  stationAnswer,
+} from '../lib/station-command-audit.js';
 import {
   AUTH_FAILURE_METHODS,
   AUTH_FAILURE_REASONS,
@@ -135,6 +139,24 @@ describe('recordStationCommandAudit', () => {
     expect(commandOutcome({ response: { status: 'Rejected' } })).toBe('Rejected');
     expect(commandOutcome({ error: 'timeout' })).toBe('error');
     expect(commandOutcome({ response: {} })).toBe('Unknown');
+  });
+
+  it.each([
+    [{ status: 'Rejected' }, 'Rejected'],
+    [{ genericStatus: 'Accepted' }, 'Accepted'],
+    [{ setVariableResult: [{ attributeStatus: 'Rejected' }] }, 'Rejected'],
+    [
+      {
+        setVariableResult: [{ attributeStatus: 'Accepted' }, { attributeStatus: 'RebootRequired' }],
+      },
+      'RebootRequired',
+    ],
+    [{ setMonitoringResult: [{ status: 'Accepted' }, { status: 'Rejected' }] }, 'PartlyAccepted'],
+    [{ setMonitoringResult: [{ status: 'Duplicate' }, { status: 'Rejected' }] }, 'Rejected'],
+    [{ configurationKey: [{ key: 'A' }] }, 'answered'],
+    [undefined, 'answered'],
+  ])('reads what the station said in %j', (response, answer) => {
+    expect(stationAnswer(response)).toBe(answer);
   });
 });
 

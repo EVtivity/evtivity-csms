@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { and, eq, gte, inArray, isNull } from 'drizzle-orm';
 import {
   AppError,
+  StationRefusedError,
   TOTP_VERSION_V1,
   decryptString,
   encryptString,
@@ -232,7 +233,7 @@ export function changeFailureReason(err: unknown): WebPaymentChangeReason {
       return 'ocpp_version';
     case 'WEB_PAYMENTS_NOT_SUPPORTED':
       return 'not_supported';
-    case 'STATION_SECURITY_CHANGE_REJECTED':
+    case 'WEB_PAYMENTS_REJECTED':
       return 'refused';
     default:
       return 'error';
@@ -350,7 +351,7 @@ async function setWebPaymentVariables(
   if (result.error != null) {
     const message = `SetVariables ${COMPONENT} failed: ${result.error}`;
     throw result.timedOut === true || result.replyLost === true
-      ? new StationNoAnswerError(message, 502, 'OCPP_COMMAND_FAILED')
+      ? new StationNoAnswerError(message, 504, 'STATION_TIMEOUT')
       : new AppError(message, 502, 'OCPP_COMMAND_FAILED');
   }
   const results =
@@ -388,10 +389,11 @@ async function setWebPaymentVariables(
   ) {
     throw new AppError(`${NOT_SUPPORTED_MESSAGE}${note}`, 409, 'WEB_PAYMENTS_NOT_SUPPORTED');
   }
-  throw new AppError(
+  throw new StationRefusedError(
     `The station did not accept ${refused.map(([v]) => `${COMPONENT}.${v}`).join(', ')}${note}`,
     502,
-    'STATION_SECURITY_CHANGE_REJECTED',
+    'WEB_PAYMENTS_REJECTED',
+    refused.map(([v]) => `${COMPONENT}.${v} (${statusOf(v) ?? 'Unknown'})`).join(', '),
   );
 }
 
@@ -828,7 +830,7 @@ async function liveSupport(
       { stationId: stationOcppId, error: result.error },
       'WebPaymentsCtrlr support check failed',
     );
-    return live('unknown', result.error.startsWith('No response') ? 'timeout' : 'command_failed');
+    return live('unknown', result.timedOut === true ? 'timeout' : 'command_failed');
   }
   const results =
     (result.response?.['getVariableResult'] as

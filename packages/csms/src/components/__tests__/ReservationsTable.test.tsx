@@ -43,7 +43,7 @@ vi.mock('@/lib/api', () => ({
   api: {
     get: vi.fn((url: string) =>
       Promise.resolve(
-        url.startsWith('/v1/reservations')
+        /^\/v1\/(drivers\/drv_1\/)?reservations/.test(url)
           ? { data: [RESERVATION], total: 1 }
           : { data: [], total: 0 },
       ),
@@ -51,7 +51,9 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
+import { DriverReservationsTab } from '@/components/driver/DriverReservationsTab';
 import { RESERVATION_SORT_KEYS, ReservationsTable } from '@/components/ReservationsTable';
+import { useAuth } from '@/lib/auth';
 import { Reservations } from '@/pages/Reservations';
 
 function renderWithProviders(ui: React.ReactNode): void {
@@ -83,12 +85,35 @@ describe('reservation lists', () => {
   });
 
   it('ReservationsTable shows the reservation number first', async () => {
+    useAuth.setState({ permissions: ['reservations:read'], hasAllSiteAccess: true });
     renderWithProviders(<ReservationsTable stationId="sta_1" timezone="UTC" hideStationName />);
     await expectNumberFirst();
+  });
+
+  it('ReservationsTable shows no link color to a reader who may not open a reservation', async () => {
+    useAuth.setState({ permissions: [] });
+    renderWithProviders(<ReservationsTable stationId="sta_1" timezone="UTC" hideStationName />);
+    expect((await screen.findByText('#42')).className).not.toContain('text-link');
   });
 
   it('the Reservations page shows the reservation number first', async () => {
     renderWithProviders(<Reservations />);
     await expectNumberFirst();
+  });
+
+  it.each([
+    ['ReservationsTable', <ReservationsTable stationId="sta_1" timezone="UTC" key="table" />],
+    ['the Reservations page', <Reservations key="page" />],
+    [
+      'the Reservations tab of a driver',
+      <DriverReservationsTab driverId="drv_1" timezone="UTC" key="driver" />,
+    ],
+  ])('%s shows when a reservation without a start time began', async (_name, list) => {
+    renderWithProviders(list);
+    const row = (await screen.findByText('CP-001')).closest('tr') as HTMLElement;
+    const head = screen
+      .getAllByRole('columnheader')
+      .findIndex((cell) => cell.textContent.startsWith('reservations.startsAt'));
+    expect(row.querySelectorAll('td')[head]?.textContent).toMatch(/Nov 1, 2026/);
   });
 });

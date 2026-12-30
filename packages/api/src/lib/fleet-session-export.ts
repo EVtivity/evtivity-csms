@@ -3,7 +3,7 @@
 
 import { and, gte, isNull, lt, lte, or, type SQL } from 'drizzle-orm';
 import { chargingSessions } from '@evtivity/database';
-import { buildCsv, isUiLanguage, ValidationError } from '@evtivity/lib';
+import { AppError, buildCsv, isUiLanguage, ValidationError } from '@evtivity/lib';
 import type { UiLanguage } from '@evtivity/lib';
 
 /** The longest start time range one fleet session export covers. */
@@ -23,10 +23,17 @@ export interface SessionExportRange {
   undated: boolean;
 }
 
+export const exportRangeTooLong = (): AppError =>
+  new AppError(
+    `A session export covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days`,
+    400,
+    'SESSION_EXPORT_RANGE_TOO_LONG',
+  );
+
 /**
  * The start time range of an export: `to` defaults to now and `from` to
  * `FLEET_SESSION_EXPORT_MAX_DAYS` before `to`; a longer range or a `from`
- * after `to` is refused (400 VALIDATION_ERROR).
+ * after `to` is refused (400).
  */
 export function fleetSessionExportRange(
   query: { from: Date | null; to: Date | null },
@@ -38,9 +45,7 @@ export function fleetSessionExportRange(
     throw new ValidationError('"from" must be on or before "to"');
   }
   if (to.getTime() - from.getTime() > FLEET_SESSION_EXPORT_MAX_DAYS * DAY_MS) {
-    throw new ValidationError(
-      `The export covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days`,
-    );
+    throw exportRangeTooLong();
   }
   return {
     from,

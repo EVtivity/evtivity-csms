@@ -6,16 +6,35 @@ import {
   buildCampaignUpdateFirmware,
   FIRMWARE_RETRIES_MAX,
   FIRMWARE_RETRY_INTERVAL_MAX_SECONDS,
+  FIRMWARE_CAMPAIGN_NAME_MAX_LENGTH,
+  FIRMWARE_VERSION_MAX_LENGTH,
+  FIRMWARE_URL_MAX_LENGTH,
+  FIRMWARE_URL_PATTERN,
 } from '@evtivity/lib';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, isNotNull, asc, inArray, ne, type SQL } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  count,
+  isNotNull,
+  isNull,
+  asc,
+  inArray,
+  ne,
+  sql as sqlText,
+  type SQL,
+} from 'drizzle-orm';
+import { ID_PARAMS } from '../lib/id-validation.js';
 import {
   db,
   client,
   applyFirmwareCampaignStationStatus,
   rejectFirmwareUpdate,
   dropQueuedCampaignFirmwareUpdates,
+  endUnsentCampaignUpdate,
+  isFirmwareCampaignActive,
+  publishFirmwareCampaignChanges,
   newFirmwareRequestId,
   firmwareCampaigns,
   firmwareCampaignStations,
@@ -44,7 +63,6 @@ import {
 import { matchingStationListSort } from '../lib/sorts/matching-station-list-sort.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import {
-  errorResponse,
   paginatedResponse,
   itemResponse,
   successResponse,
@@ -133,7 +151,7 @@ const campaignDetailItem = campaignItem
             status: z
               .string()
               .describe(
-                'Last PublishFirmwareStatus of the controller, Pending before any report, CommandFailed when the command was not sent',
+                'Last PublishFirmwareStatus of the controller, Pending before any report. Set by the CSMS: CommandFailed (the command was not sent), ControllerOffline (it expired in the queue), ControllerTimeout (no answer and no report), CampaignCanceled (the campaign was cancelled before it was sent)',
               ),
             location: z
               .string()
@@ -225,12 +243,29 @@ const firmwareChecksumField = z
   .regex(FIRMWARE_CHECKSUM_PATTERN)
   .describe('MD5 of the whole firmware file, 32 hexadecimal characters (PublishFirmware checksum)');
 
+const campaignNameField = z
+  .string()
+  .min(1)
+  .max(FIRMWARE_CAMPAIGN_NAME_MAX_LENGTH)
+  .describe(`Campaign name, at most ${String(FIRMWARE_CAMPAIGN_NAME_MAX_LENGTH)} characters`);
+const firmwareUrlField = z
+  .url()
+  .max(FIRMWARE_URL_MAX_LENGTH)
+  .regex(FIRMWARE_URL_PATTERN)
+  .describe(
+    `Firmware download URL (http, https, ftp, ftps or sftp), at most ${String(FIRMWARE_URL_MAX_LENGTH)} characters`,
+  );
+const versionField = z
+  .string()
+  .max(FIRMWARE_VERSION_MAX_LENGTH)
+  .describe(`Firmware version, at most ${String(FIRMWARE_VERSION_MAX_LENGTH)} characters`);
+
 const createCampaignBody = z.object({
   serveFromLocalController: serveFromLocalControllerField.optional(),
   firmwareChecksum: firmwareChecksumField.optional(),
-  name: z.string().min(1).describe('Campaign name'),
-  firmwareUrl: z.url().max(2000).describe('Firmware download URL, at most 2000 characters'),
-  version: z.string().optional().describe('Firmware version'),
+  name: campaignNameField,
+  firmwareUrl: firmwareUrlField,
+  version: versionField.optional(),
   retries: retriesField.optional(),
   retryInterval: retryIntervalField.optional(),
   installDateTime: installDateTimeField.optional(),
@@ -251,9 +286,14 @@ const createCampaignBody = z.object({
 const updateCampaignBody = z.object({
   serveFromLocalController: serveFromLocalControllerField.optional(),
   firmwareChecksum: firmwareChecksumField.nullable().optional(),
-  name: z.string().min(1).optional(),
-  firmwareUrl: z.url().max(2000).optional(),
-  version: z.string().nullable().optional().describe('Firmware version; null clears it'),
+  name: campaignNameField.optional(),
+  firmwareUrl: firmwareUrlField.optional(),
+  version: versionField
+    .nullable()
+    .optional()
+    .describe(
+      `Firmware version, at most ${String(FIRMWARE_VERSION_MAX_LENGTH)} characters; null clears it`,
+    ),
   retries: retriesField.nullable().optional(),
   retryInterval: retryIntervalField.nullable().optional(),
   installDateTime: installDateTimeField.nullable().optional(),
@@ -281,6 +321,9 @@ const fwFilterOptionsQuery = z.object({
   siteId: z.string().optional().describe('Filter stations by site'),
   vendorId: z.string().optional().describe('Filter stations by vendor'),
   model: z.string().optional().describe('Filter stations by model'),
+  stationId: ID_PARAMS.stationId
+    .optional()
+    .describe('A chosen station, which the list then holds however many there are'),
 });
 
 type CampaignTargetFilter = z.infer<typeof createCampaignBody>['targetFilter'];
@@ -390,6 +433,11 @@ async function publishCampaignFirmware(
     const stationOcppId = ocppIdOf.get(publication.controllerStationId);
     try {
       if (stationOcppId == null) throw new Error('controller station not found');
+      // Cancelled since the start: the controller need not download the file any more.
+      if (!(await isFirmwareCampaignActive(client, campaign.id))) {
+        await failFirmwarePublication(client, publication, 'CampaignCanceled');
+        continue;
+      }
       await publishOcppCommand(pubsub, {
         stationId: stationOcppId,
         action: 'PublishFirmware',
@@ -407,7 +455,7 @@ async function publishCampaignFirmware(
         'firmware-campaign: PublishFirmware not published; its members fail',
       );
       try {
-        await failFirmwarePublication(client, publication);
+        await failFirmwarePublication(client, publication, 'CommandFailed');
       } catch (recordErr) {
         request.log.warn(
           { err: recordErr, campaignId: campaign.id },
@@ -421,18 +469,19 @@ async function publishCampaignFirmware(
 async function failFirmwarePublication(
   sql: typeof client,
   publication: FirmwarePublication,
+  status: 'CommandFailed' | 'CampaignCanceled',
 ): Promise<void> {
   const change = await recordFirmwarePublicationStatus(sql, {
     controllerStationId: publication.controllerStationId,
     requestId: publication.requestId,
-    status: 'CommandFailed',
+    status,
     location: null,
   });
   if (change == null) return;
   await failFirmwarePublicationMembers(sql, {
     publicationId: change.id,
     campaignId: change.campaignId,
-    errorInfo: 'CommandFailed',
+    errorInfo: status,
   });
 }
 
@@ -497,7 +546,13 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
               .select({ id: chargingStations.id, stationId: chargingStations.stationId })
               .from(chargingStations)
               .where(and(...stationConds))
-              .orderBy(asc(chargingStations.stationId))
+              .orderBy(
+                // The chosen station first, so the limit never leaves it out.
+                ...(query.stationId != null
+                  ? [sqlText`${chargingStations.id} <> ${query.stationId}`]
+                  : []),
+                asc(chargingStations.stationId),
+              )
               .limit(500);
 
       return {
@@ -601,9 +656,19 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
             status: firmwareCampaignStations.status,
             errorInfo: firmwareCampaignStations.errorInfo,
             updatedAt: firmwareCampaignStations.updatedAt,
+            acceptedAt: firmwareUpdates.acceptedAt,
           })
           .from(firmwareCampaignStations)
           .innerJoin(chargingStations, eq(firmwareCampaignStations.stationId, chargingStations.id))
+          // One update for each station of a campaign: it is recorded with the only dispatch.
+          .leftJoin(
+            firmwareUpdates,
+            and(
+              eq(firmwareUpdates.campaignId, firmwareCampaignStations.campaignId),
+              eq(firmwareUpdates.stationId, firmwareCampaignStations.stationId),
+              isNull(firmwareUpdates.status),
+            ),
+          )
           .where(eq(firmwareCampaignStations.campaignId, id))
           .orderBy(...firmwareCampaignStationListSort.orderBy(detailQuery))
           .limit(limit)
@@ -687,7 +752,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const body = request.body as z.infer<typeof createCampaignBody>;
       const userId = (request.user as { userId: string }).userId;
-      assertMaskableUrlPasswords(body.firmwareUrl);
+      assertMaskableUrlPasswords(body.firmwareUrl, 'firmwareUrl');
       assertFirmwareSignature(body.signingCertificate, body.signature);
       const createSiteIds = await getUserSiteIds(userId);
       // A campaign without a site or station targets every site: creating
@@ -777,7 +842,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
-          409: errorResponse,
+          409: errorWith('The campaign was started already', [ERROR_CODES.NOT_DRAFT]),
         },
       },
     },
@@ -823,10 +888,13 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: 'Enter the firmware URL password again: the sent URL holds the masked password',
           code: 'VALIDATION_ERROR',
+          field: 'firmwareUrl',
         });
         return;
       }
-      if (fields.firmwareUrl !== undefined) assertMaskableUrlPasswords(fields.firmwareUrl);
+      if (fields.firmwareUrl !== undefined) {
+        assertMaskableUrlPasswords(fields.firmwareUrl, 'firmwareUrl');
+      }
 
       // The signing fields are checked as the campaign will hold them.
       const nextSigningCertificate =
@@ -905,7 +973,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         response: {
           204: { type: 'null' as const },
           404: errorWith('Campaign not found', [ERROR_CODES.CAMPAIGN_NOT_FOUND]),
-          409: errorResponse,
+          409: errorWith('The campaign was started already', [ERROR_CODES.NOT_DRAFT]),
         },
       },
     },
@@ -1051,7 +1119,10 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           200: successResponse,
           400: errorWith('Local Controllers turned off', [ERROR_CODES.LOCAL_CONTROLLER_DISABLED]),
           404: errorWith('Campaign not found', [ERROR_CODES.CAMPAIGN_NOT_FOUND]),
-          409: errorWith('No targets', [ERROR_CODES.NO_TARGETS]),
+          409: errorWith('No targets, or the campaign was started already', [
+            ERROR_CODES.NO_TARGETS,
+            ERROR_CODES.NOT_DRAFT,
+          ]),
         },
       },
     },
@@ -1068,7 +1139,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
       if (campaign.status !== 'draft') {
         await reply
           .status(409)
-          .send({ error: 'Campaign is not in draft state', code: 'NOT_DRAFT' });
+          .send({ error: 'Only draft campaigns can be started', code: 'NOT_DRAFT' });
         return;
       }
 
@@ -1126,6 +1197,14 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         ...new Set(targets.map(controllerOf).filter((c): c is string => c != null)),
       ];
       const now = new Date();
+      // The updates sent now, recorded with their campaign before anything goes out (P4): the
+      // station's firmware history, the completion check and a later cancel find them by it. The
+      // command.UpdateFirmware projection writes the same row (unique on station_id and
+      // request_id) and never overwrites campaign_id. Every station gets the same download time.
+      const retrieveDateTime = now;
+      const dispatches = targets
+        .filter((t) => t.isOnline && controllerOf(t) == null)
+        .map((target) => ({ target, requestId: newFirmwareRequestId() }));
       const claimed = await db.transaction(async (tx) => {
         const won = await tx
           .update(firmwareCampaigns)
@@ -1147,15 +1226,28 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
             };
           }),
         );
+        if (dispatches.length > 0) {
+          await tx.insert(firmwareUpdates).values(
+            dispatches.map(({ target, requestId }) => ({
+              stationId: target.id,
+              requestId,
+              // The update history shows the URL; the campaign row keeps the
+              // real one for the stations still to be sent it.
+              firmwareUrl: maskUrlPassword(campaign.firmwareUrl),
+              retrieveDateTime,
+              campaignId: id,
+              initiatedAt: now,
+            })),
+          );
+        }
         return publications;
       });
       if (claimed == null) {
         await reply
           .status(409)
-          .send({ error: 'Campaign is not in draft state', code: 'NOT_DRAFT' });
+          .send({ error: 'Only draft campaigns can be started', code: 'NOT_DRAFT' });
         return;
       }
-      const online = targets.filter((t) => t.isOnline && controllerOf(t) == null);
 
       const actor = getAuditActor(request);
       await writeAudit(
@@ -1165,64 +1257,25 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
           entityIdSnapshot: id,
           action: 'started',
           ...actor,
-          notes: `Started against ${String(targets.length)} station(s), ${String(online.length)} online${claimed.length > 0 ? `, ${String(claimed.length)} local controller publication(s)` : ''}`,
+          notes: `Started against ${String(targets.length)} station(s), ${String(dispatches.length)} online${claimed.length > 0 ? `, ${String(claimed.length)} local controller publication(s)` : ''}`,
         },
         db,
         request.log,
       );
 
-      // Dispatch UpdateFirmware to each station. Pre-insert firmware_updates
-      // with campaign_id so the Station -> Firmware History view can resolve
-      // the campaign version via JOIN, and so the FirmwareStatusNotification
-      // projection can scope the auto-complete check to the right campaign.
-      //
-      // The command.UpdateFirmware projection writes the same row via
-      // INSERT ... ON CONFLICT (station_id, request_id) DO UPDATE (migration
-      // 0015 adds the partial unique index), so the pre-insert and projection
-      // converge on the same row without duplicating it. campaign_id is set
-      // here and never overwritten by the projection.
-      //
-      // retrieveDateTime is hoisted outside the loop on purpose: every
-      // station in the campaign should see the same operator-intended download
-      // moment. initiatedAt is shared too so the audit timestamps are
-      // consistent across the batch.
-      //
-      // The pre-insert is batched into one round-trip and the pub/sub
-      // publishes run with Promise.allSettled so a 100-station campaign no
-      // longer pays 200 sequential awaits in the request path.
-      const pubsub = getPubSub();
-      const retrieveDateTime = new Date();
-      const initiatedAt = new Date();
-      const dispatches = online.map((target) => ({
-        target,
-        requestId: newFirmwareRequestId(),
-      }));
-
-      try {
-        if (dispatches.length > 0)
-          await db.insert(firmwareUpdates).values(
-            dispatches.map(({ target, requestId }) => ({
-              stationId: target.id,
-              requestId,
-              // The update history shows the URL; the campaign row keeps the
-              // real one for the stations still to be sent it.
-              firmwareUrl: maskUrlPassword(campaign.firmwareUrl),
-              retrieveDateTime,
-              campaignId: id,
-              initiatedAt,
-            })),
-          );
-      } catch (err) {
-        // If the batch pre-insert fails the projection will still create rows
-        // when status notifications arrive, but without campaign_id -- which
-        // breaks the version JOIN and SSE auto-complete scoping. Log and
-        // continue: the firmware update itself is still useful.
-        request.log.warn(
-          { err, campaignId: id, stationCount: dispatches.length },
-          'firmware-campaign: batch pre-insert of firmware_updates failed; campaign linkage will be missing for this campaign',
-        );
+      // A cancel since the commit above: nothing goes out, and the updates recorded there end.
+      if (!(await isFirmwareCampaignActive(client, id))) {
+        for (const { target, requestId } of dispatches) {
+          await endUnsentCampaignUpdate(client, { stationUuid: target.id, requestId });
+        }
+        for (const publication of claimed)
+          await failFirmwarePublication(client, publication, 'CampaignCanceled');
+        return { success: true };
       }
 
+      // The publishes run with Promise.allSettled so a 100-station campaign does not pay 100
+      // sequential awaits in the request path.
+      const pubsub = getPubSub();
       const publishResults = await Promise.allSettled(
         dispatches.map(({ target, requestId }) =>
           publishOcppCommand(pubsub, {
@@ -1286,7 +1339,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         tags: ['Fleet Operations'],
         summary: 'Cancel an active firmware campaign',
         description:
-          'Marks the campaign as cancelled. Stations with in-flight UpdateFirmware operations continue to completion; the cancellation prevents further dispatches. Already-completed per-station rows remain unchanged.',
+          'Marks the campaign as cancelled. Stations with in-flight UpdateFirmware operations continue to completion; the cancellation prevents further dispatches. A station the update never reached (offline since the start, or the update still queued for it) becomes failed with errorInfo CampaignCanceled. Already-completed per-station rows remain unchanged.',
         operationId: 'cancelFirmwareCampaign',
         security: [{ bearerAuth: [] }],
         params: zodSchema(campaignParams),
@@ -1337,13 +1390,17 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
       );
 
       // Updates still queued for offline stations never reached them: drop them
-      // so a station does not install the firmware after the cancel.
+      // so a station does not install the firmware after the cancel. The
+      // stations no update was sent to end too, so none stays pending.
       try {
-        const dropped = await dropQueuedCampaignFirmwareUpdates(client, id);
-        if (dropped > 0) request.log.info({ campaignId: id, dropped }, 'Queued updates dropped');
+        const ended = await dropQueuedCampaignFirmwareUpdates(client, id, request.log);
+        if (ended.length > 0) {
+          request.log.info({ campaignId: id, ended: ended.length }, 'Unsent updates dropped');
+        }
+        await publishFirmwareCampaignChanges(getPubSub(), ended, request.log);
       } catch (err) {
-        // fail-open: the campaign is cancelled; a queued update still expires
-        // with the offline queue.
+        // fail-open: the campaign is cancelled; the offline queue cleanup of
+        // the worker ends its stations (endCancelledFirmwareCampaignStations).
         request.log.warn({ err, campaignId: id }, 'Dropping queued campaign updates failed');
       }
 

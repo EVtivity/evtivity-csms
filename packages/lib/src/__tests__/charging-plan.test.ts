@@ -212,6 +212,20 @@ describe('planDepotCharging readiness', () => {
     expect(entry.readinessReason).toBe('late_arrival');
   });
 
+  it('tells a shortage of site power from one of the vehicle', () => {
+    const own = (vehicle: Partial<PlanVehicleInput>, siteKw?: number) => {
+      const entry = planDepotCharging(oneVehicle(vehicle, siteKw)).entries[0]!;
+      return [entry.readinessReason, entry.readyAtOwnPower];
+    };
+    // Not plugged in: the site has too little now, or the vehicle itself is too slow.
+    expect(own({ availableFromMs: dep, neededKwh: 150 }, 40)).toEqual(['not_plugged_in', true]);
+    expect(own({ availableFromMs: dep, neededKwh: 190 })).toEqual(['not_plugged_in', false]);
+    // Too late at any power: counted from the known arrival, not from now.
+    const late = now + 3 * 3_600_000;
+    expect(own({ availableFromMs: late, neededKwh: 150 })).toEqual(['late_arrival', false]);
+    expect(own({ availableFromMs: late, neededKwh: 20 }, 20)).toEqual(['late_arrival', true]);
+  });
+
   it('names the site capacity when the path, not the vehicle, limits it', () => {
     const entry = planDepotCharging(oneVehicle({ neededKwh: 150 }, 20)).entries[0]!;
     expect(entry.readiness).toBe('cannot_meet');

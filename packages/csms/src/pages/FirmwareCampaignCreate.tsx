@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
@@ -28,6 +29,7 @@ import {
   localControllerServePayload,
   type LocalControllerServeValue,
 } from '@/components/firmware-campaign/LocalControllerServeFields';
+import { getCampaignTextErrors } from '@/components/firmware-campaign/campaign-text-errors';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -37,7 +39,7 @@ import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface Campaign {
@@ -84,7 +86,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const hasAllSiteAccess = useHasAllSiteAccess();
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: CreateCampaignBody) => api.post<Campaign>('/v1/firmware-campaigns', body),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
@@ -94,13 +96,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
   });
 
   function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
-    if (!name.trim()) errors.name = t('validation.required');
-    if (!firmwareUrl.trim()) {
-      errors.firmwareUrl = t('validation.required');
-    } else if (!URL.canParse(firmwareUrl)) {
-      errors.firmwareUrl = t('validation.invalidUrl');
-    }
+    const errors = getCampaignTextErrors({ name, firmwareUrl, version }, t);
     // A campaign without a site or station targets every site: only all-site
     // users create one (the API answers others 404).
     if (!hasAllSiteAccess && filter.siteId == null && filter.stationId == null) {
@@ -118,15 +114,13 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
     ...deliveryErrors,
     ...serveErrors,
   };
-  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
-    name,
-    firmwareUrl,
-    version,
-    targetFilter: filter,
-    ...signing,
-    ...delivery,
-    ...serve,
-  });
+  // Access to every site can end while the form is open: the API answers like for an unknown record.
+  const { errors, saveError } = useFormErrors(
+    createMutation,
+    clientErrors,
+    { name, firmwareUrl, version, targetFilter: filter, ...signing, ...delivery, ...serve },
+    { CAMPAIGN_NOT_FOUND: ['targetFilter', t('configTemplates.siteNeeded')] },
+  );
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
@@ -219,6 +213,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
             />
 
             <TargetFilterFields
+              siteError={hasSubmitted && errors.targetFilter}
               endpoint="/v1/firmware-campaigns/filter-options"
               queryKeyPrefix={['firmware-campaign-filter-options']}
               value={filter}
@@ -226,7 +221,6 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
               idPrefix="fw-create-filter"
               helpText={t('firmwareCampaigns.targetFilterHelp')}
             />
-            {hasSubmitted && errors.targetFilter && <FieldError>{errors.targetFilter}</FieldError>}
 
             {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">

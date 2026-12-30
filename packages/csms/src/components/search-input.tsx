@@ -4,7 +4,10 @@
 import { useState, useEffect, useRef, forwardRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, X } from 'lucide-react';
+import { LIST_SEARCH_MAX, listSearchText } from '@evtivity/lib/list-search';
+import { FieldLock } from '@/components/ui/field-lock';
 import { Input } from '@/components/ui/input';
+import { TextSizer } from '@/components/ui/text-sizer';
 import { cn } from '@/lib/utils';
 
 /** How long typing pauses before the search runs. */
@@ -19,10 +22,11 @@ interface SearchInputProps {
   /** The accessible name; defaults to the placeholder. */
   ariaLabel?: string;
   /**
-   * The number of rows the search found (a list page passes its total).
-   * Screen readers hear it once the list answers a search.
+   * The number of rows the search found (`resultCount` of `usePaginatedQuery`), null while the
+   * list loads or did not load: that is not "0 results". Screen readers hear it once the list
+   * answers a search.
    */
-  resultCount?: number | undefined;
+  resultCount?: number | null | undefined;
 }
 
 /**
@@ -73,17 +77,22 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   return (
     <div className={cn('relative', className ?? 'w-full sm:max-w-sm')}>
       <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-      <Input
-        ref={ref}
-        id={id}
-        aria-label={ariaLabel ?? placeholderText}
-        value={input}
-        onChange={(e) => {
-          setInput(e.target.value);
-        }}
-        placeholder={placeholderText}
-        className="pl-9 pr-9"
-      />
+      {/* A search only chooses what is shown: it works in a form the person may not change. */}
+      <FieldLock locked={false}>
+        <Input
+          ref={ref}
+          id={id}
+          aria-label={ariaLabel ?? placeholderText}
+          value={input}
+          maxLength={LIST_SEARCH_MAX}
+          onChange={(e) => {
+            setInput(listSearchText(e.target.value));
+          }}
+          placeholder={placeholderText}
+          className="pl-9 pr-9 text-ellipsis"
+        />
+      </FieldLock>
+      <TextSizer text={placeholderText} />
       {input !== '' && (
         <button
           type="button"
@@ -94,9 +103,11 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
           <X className="h-4 w-4" />
         </button>
       )}
-      {resultCount != null && (
+      {resultCount !== undefined && (
         <span role="status" aria-live="polite" className="sr-only">
-          {value !== '' ? t('common.searchResultCount', { count: resultCount }) : ''}
+          {value !== '' && resultCount != null
+            ? t('common.searchResultCount', { count: resultCount })
+            : ''}
         </span>
       )}
     </div>

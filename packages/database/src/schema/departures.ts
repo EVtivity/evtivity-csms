@@ -321,6 +321,10 @@ export const siteChargingPlans = pgTable('site_charging_plans', {
   // Electricity rate per slot.
   pricePerKwh: jsonb('price_per_kwh'),
   runtimeMs: integer('runtime_ms'),
+  // Of a provisional plan (made before the stations confirmed their limits): since when each
+  // departure has had only such plans (ISO, per departure id). It ends the time its warnings for
+  // lack of power are held back. Null for a plan on confirmed limits.
+  provisionalSince: jsonb('provisional_since').$type<Record<string, string>>(),
 });
 
 // Preconditioning of a departure, from a bus depot system request (VDV 463):

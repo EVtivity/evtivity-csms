@@ -63,6 +63,31 @@ afterEach(() => {
 });
 
 describe('CaseInfoSidebar assignee', () => {
+  it('shows the name only, and no request, to a viewer that cannot read users', () => {
+    useAuth.setState({ permissions: ['support:read', 'support:write'] });
+    try {
+      renderSidebar();
+      const field = screen.getByLabelText<HTMLInputElement>('supportCases.assignedTo');
+      expect(field.value).toBe('Far Agent');
+      expect(field.disabled).toBe(true);
+      expect(getMock).not.toHaveBeenCalled();
+    } finally {
+      useAuth.setState({ permissions: permissionCatalog.all() });
+    }
+  });
+
+  it('locks every field without support:write', () => {
+    useAuth.setState({ permissions: ['support:read', 'users:read'] });
+    try {
+      renderSidebar();
+      for (const name of ['common.status', 'supportCases.priority', 'supportCases.assignedTo']) {
+        expect(screen.getByLabelText<HTMLInputElement>(name).disabled).toBe(true);
+      }
+    } finally {
+      useAuth.setState({ permissions: permissionCatalog.all() });
+    }
+  });
+
   it('shows the assignee by the name the case carries, without reading the user', () => {
     getMock.mockResolvedValue({ data: [], total: 0 });
     renderSidebar();

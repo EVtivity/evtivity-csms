@@ -10,10 +10,11 @@ import {
   takeLoadManagementFence,
 } from '../lib/load-management-fence.js';
 
-function sqlReturning(rows: unknown[]): postgres.Sql & { calls: () => number } {
-  const fn = vi.fn(() => Promise.resolve(rows));
-  const sql = fn as unknown as postgres.Sql & { calls: () => number };
+function sqlReturning(rows: unknown[]): postgres.Sql & { calls: () => number; text: () => string } {
+  const fn = vi.fn((_strings: TemplateStringsArray) => Promise.resolve(rows));
+  const sql = fn as unknown as postgres.Sql & { calls: () => number; text: () => string };
   sql.calls = () => fn.mock.calls.length;
+  sql.text = () => fn.mock.calls.at(-1)?.[0].join('?') ?? '';
   return sql;
 }
 
@@ -45,6 +46,10 @@ describe('load management fence', () => {
       async () => {
         expect(await loadManagementFenceHolds(sqlReturning([{ fence: '3' }]), 'sit_a')).toBe(true);
         expect(await loadManagementFenceHolds(sqlReturning([{ fence: '4' }]), 'sit_a')).toBe(false);
+        // Turned off: the row no longer answers (is_enabled).
+        const off = sqlReturning([]);
+        expect(await loadManagementFenceHolds(off, 'sit_a')).toBe(false);
+        expect(off.text()).toContain('is_enabled = true');
         live.abort();
         expect(await loadManagementFenceHolds(sqlReturning([{ fence: '3' }]), 'sit_a')).toBe(false);
       },

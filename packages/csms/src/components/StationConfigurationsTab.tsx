@@ -32,18 +32,20 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { isBootOwnedStationSetting } from '@evtivity/lib/station-data-plan';
-import { Select } from '@/components/ui/select';
+import { EntityCombobox } from '@/components/entity-combobox';
 import { SearchInput } from '@/components/search-input';
 import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { isStateCode, stationErrorText } from '@/lib/station-error-text';
 import { useToast } from '@/components/ui/toast';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CancelButton } from '@/components/cancel-button';
 import { FormField } from '@/components/ui/form-field';
+import { SaveError } from '@/components/ui/field-error';
 import { useHasPermission } from '@/lib/auth';
 import { useListPage } from '@/hooks/use-list-page';
 
@@ -63,7 +65,6 @@ interface StationVariable {
 interface ConfigTemplate {
   id: string;
   name: string;
-  ocppVersion: string;
   stationId: string | null;
 }
 
@@ -71,6 +72,12 @@ interface PushResult {
   success: boolean;
   results: Array<{ component: string; variable: string; status: string }>;
 }
+
+/** The station took the value; with RebootRequired it holds after the next restart. */
+const PUSHED_VALUE_VARIANTS: Partial<Record<string, 'success' | 'warning'>> = {
+  Accepted: 'success',
+  RebootRequired: 'warning',
+};
 
 interface Props {
   stationId: string;
@@ -102,7 +109,10 @@ export function StationConfigurationsTab({
   const { toast } = useToast();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [search, setSearch] = useState('');
-  const variablesListSort = useListSort(STATION_VARIABLE_SORT_KEYS);
+  const variablesListSort = useListSort(STATION_VARIABLE_SORT_KEYS, {
+    attributeType: null,
+    source: null,
+  });
   // A new sort starts again at page 1.
   const variablesSort: ListSort<StationVariableSortKey> = {
     ...variablesListSort,
@@ -116,6 +126,7 @@ export function StationConfigurationsTab({
   // the button is hidden without it.
   const canSend = useCanSendOcppCommand();
   const canPush = canSend('SetVariables');
+  const canReadTemplates = useHasPermission('settings.stationConfig:read');
   const canReboot = canSend('Reset');
   // Refreshing reads the station's variables with a station command (stations:write).
   const canRefresh = useHasPermission('stations:write');
@@ -141,52 +152,42 @@ export function StationConfigurationsTab({
 
   // Push config dialog state
   const [pushDialogOpen, setPushDialogOpen] = useState(false);
-  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState<ConfigTemplate | null>(null);
   const [pushResult, setPushResult] = useState<PushResult | null>(null);
   const [rebootConfirmOpen, setRebootConfirmOpen] = useState(false);
+  // The station saved every value, some only for its next restart.
+  const waitsForRestart =
+    pushResult?.success === true && pushResult.results.some((r) => r.status === 'RebootRequired');
 
   const isOcpp16 = ocppProtocol === 'ocpp1.6';
 
-  const { data: configTemplates } = useQuery({
-    queryKey: ['config-templates-list'],
+  // What the station can take: the general templates of its OCPP version and its own.
+  const templateParams = { forStation: stationId, ocppVersion: isOcpp16 ? '1.6' : '2.1' };
+
+  // Its own template comes first and is picked when the dialog opens.
+  const { data: firstTemplate } = useQuery({
+    queryKey: ['config-templates', 'station-default', templateParams],
     queryFn: () =>
-      api.get<{ data: ConfigTemplate[]; total: number }>('/v1/config-templates?limit=100'),
+      api.get<{ data: ConfigTemplate[] }>(
+        `/v1/config-templates?${new URLSearchParams({ ...templateParams, limit: '1' }).toString()}`,
+      ),
+    // Only a person who can push needs it, and the list has its own permission.
+    enabled: canPush && canReadTemplates,
   });
-
-  const defaultTemplate = (configTemplates?.data ?? []).find((tpl) => tpl.stationId === stationId);
-
-  const filteredTemplates = (configTemplates?.data ?? [])
-    .filter((tpl) => {
-      const versionMatch = isOcpp16 ? tpl.ocppVersion === '1.6' : tpl.ocppVersion === '2.1';
-      if (!versionMatch) return false;
-      // Exclude other stations' default templates. Templates without an owning
-      // station (general templates) remain visible.
-      if (tpl.stationId != null && tpl.stationId !== stationId) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      if (a.id === defaultTemplate?.id) return -1;
-      if (b.id === defaultTemplate?.id) return 1;
-      return a.name.localeCompare(b.name);
-    });
+  const defaultTemplate = firstTemplate?.data.find((tpl) => tpl.stationId === stationId) ?? null;
 
   const pushMutation = useMutation({
     mutationFn: (templateId: string) =>
       api.post<PushResult>(`/v1/stations/${stationId}/configurations/push`, { templateId }),
+    onMutate: () => {
+      setPushResult(null);
+    },
     onSuccess: (result) => {
       setPushResult(result);
       if (result.success) {
         toast({ title: t('common.success') });
       }
       void queryClient.invalidateQueries({ queryKey: ['stations', stationId, 'configurations'] });
-    },
-    onError: (err) => {
-      // A refused push (station offline, a template of another OCPP version,
-      // a credential variable) says why.
-      setPushResult({
-        success: false,
-        results: [{ component: '', variable: '-', status: getErrorMessage(err, t) }],
-      });
     },
   });
 
@@ -218,8 +219,9 @@ export function StationConfigurationsTab({
 
   function handleOpenPush(): void {
     setPushDialogOpen(true);
-    setSelectedTemplateId(defaultTemplate?.id ?? '');
+    setSelectedTemplate(defaultTemplate);
     setPushResult(null);
+    pushMutation.reset();
   }
 
   const {
@@ -262,7 +264,7 @@ export function StationConfigurationsTab({
           void refetch();
         }}
         isEmpty={data == null || data.data.length === 0}
-        emptyMessage={t('stations.noConfigurations')}
+        emptyMessage={t(search !== '' ? 'common.noSearchMatches' : 'stations.noConfigurations')}
         actionsPosition="fill"
         actions={
           // One row from sm: the search field takes the room the buttons leave (at least
@@ -388,36 +390,46 @@ export function StationConfigurationsTab({
                 id="push-config-template-select"
                 label={t('stations.selectConfigTemplate')}
               >
-                <Select
+                <EntityCombobox<ConfigTemplate>
                   id="push-config-template-select"
-                  value={selectedTemplateId}
-                  onChange={(e) => {
-                    setSelectedTemplateId(e.target.value);
+                  value={selectedTemplate?.id ?? ''}
+                  valueLabel={selectedTemplate?.name}
+                  onChange={(_id, template) => {
+                    setSelectedTemplate(template);
                     setPushResult(null);
+                    pushMutation.reset();
                   }}
-                >
-                  <option value="">{t('stations.selectConfigTemplate')}</option>
-                  {filteredTemplates.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name}
-                    </option>
-                  ))}
-                </Select>
+                  placeholder={t('stations.selectConfigTemplate')}
+                  source="/station-configurations"
+                  queryKey="config-templates"
+                  listPath="/v1/config-templates"
+                  listParams={templateParams}
+                  getLabel={(template) => template.name}
+                />
               </FormField>
+              {/* A refused push (station offline, a template of another OCPP version, a
+                  credential variable) says why. */}
+              <SaveError error={pushMutation.error} />
               {pushResult != null && (
                 <div className="grid gap-2">
                   <span className="text-sm font-medium">{t('stations.pushConfigResult')}:</span>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Badge
-                      variant={pushResult.success ? 'success' : 'destructive'}
-                      className="w-fit"
-                    >
-                      {t(
-                        pushResult.success
-                          ? 'configTemplates.accepted'
-                          : 'configTemplates.rejected',
-                      )}
-                    </Badge>
+                    {waitsForRestart ? (
+                      <Badge variant="warning" className="w-fit">
+                        {stateText(t, 'RebootRequired')}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant={pushResult.success ? 'success' : 'destructive'}
+                        className="w-fit"
+                      >
+                        {t(
+                          pushResult.success
+                            ? 'configTemplates.accepted'
+                            : 'configTemplates.rejected',
+                        )}
+                      </Badge>
+                    )}
                     {canReboot && pushResult.success && isOnline && (
                       <Button
                         variant="outline"
@@ -449,11 +461,15 @@ export function StationConfigurationsTab({
                               )}
                               <TableCell className="text-xs">{r.variable}</TableCell>
                               <TableCell>
-                                <Badge
-                                  variant={r.status === 'Accepted' ? 'success' : 'destructive'}
-                                >
-                                  {stateText(t, r.status)}
-                                </Badge>
+                                {isStateCode(r.status) ? (
+                                  <Badge variant={PUSHED_VALUE_VARIANTS[r.status] ?? 'destructive'}>
+                                    {stateText(t, r.status)}
+                                  </Badge>
+                                ) : (
+                                  <span className="text-xs text-destructive">
+                                    {stationErrorText(t, r.status)}
+                                  </span>
+                                )}
                               </TableCell>
                             </TableRow>
                           ))}
@@ -472,9 +488,9 @@ export function StationConfigurationsTab({
               />
               <Button
                 className="relative"
-                disabled={selectedTemplateId === '' || pushMutation.isPending}
+                disabled={selectedTemplate == null || pushMutation.isPending}
                 onClick={() => {
-                  pushMutation.mutate(selectedTemplateId);
+                  if (selectedTemplate != null) pushMutation.mutate(selectedTemplate.id);
                 }}
               >
                 <ButtonPendingLabel pending={pushMutation.isPending}>
@@ -491,7 +507,7 @@ export function StationConfigurationsTab({
         onOpenChange={setRebootConfirmOpen}
         variant="default"
         title={t('stations.rebootStation')}
-        description={t('stations.confirmRebootStation', { stationId })}
+        description={t('stations.confirmRebootStation', { stationId: stationOcppId })}
         confirmLabel={t('stations.rebootStation')}
         isPending={rebootMutation.isPending}
         onConfirm={() => {

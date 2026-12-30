@@ -75,7 +75,9 @@ export function PricingAssignmentTab({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [removePricingOpen, setRemovePricingOpen] = useState(false);
+  // The group the question is about: it stays the same while the page is read again, so a
+  // confirmation never removes another group that somebody assigned meanwhile.
+  const [groupToRemove, setGroupToRemove] = useState<string | null>(null);
 
   const plural = RESOURCE_PLURAL[resourceType];
   const keys = I18N_KEYS[resourceType];
@@ -106,7 +108,8 @@ export function PricingAssignmentTab({
     meta: { errorToast: true },
     mutationFn: (pricingGroupId: string) =>
       api.delete(`/v1/${plural}/${resourceId}/pricing-groups/${pricingGroupId}`),
-    onSuccess: () => {
+    // Also after a refusal: another person may have taken the group away.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [plural, resourceId, 'pricing-group'] });
     },
   });
@@ -133,9 +136,9 @@ export function PricingAssignmentTab({
               />
               <RemoveButton
                 access={canEdit}
-                label={t('common.remove')}
+                label={t('pricing.removeGroup')}
                 onClick={() => {
-                  setRemovePricingOpen(true);
+                  setGroupToRemove(pricingGroup.id);
                 }}
               />
             </div>
@@ -178,20 +181,20 @@ export function PricingAssignmentTab({
         <PricingScheduleCard groupId={pricingGroup.id} timezone={scheduleTimezone} />
       )}
 
-      {pricingGroup != null && (
-        <ConfirmDialog
-          open={removePricingOpen}
-          onOpenChange={setRemovePricingOpen}
-          title={t('common.remove')}
-          description={t('pricing.confirmRemoveGroupDesc')}
-          confirmLabel={t('common.remove')}
-          confirmIcon={<Trash2 className="h-4 w-4" />}
-          isPending={removePricingGroupMutation.isPending}
-          onConfirm={() => {
-            removePricingGroupMutation.mutate(pricingGroup.id);
-          }}
-        />
-      )}
+      <ConfirmDialog
+        open={groupToRemove != null}
+        onOpenChange={(open) => {
+          if (!open) setGroupToRemove(null);
+        }}
+        title={t('pricing.confirmRemoveGroup')}
+        description={t('pricing.confirmRemoveGroupDesc')}
+        confirmLabel={t('pricing.removeGroup')}
+        confirmIcon={<Trash2 className="h-4 w-4" />}
+        isPending={removePricingGroupMutation.isPending}
+        onConfirm={() => {
+          if (groupToRemove != null) removePricingGroupMutation.mutate(groupToRemove);
+        }}
+      />
     </>
   );
 }

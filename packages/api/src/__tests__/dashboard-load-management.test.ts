@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
 vi.mock('drizzle-orm', () => ({
   and: (...parts: unknown[]) => ({ and: parts }),
   eq: (a: unknown, b: unknown) => ({ eq: [a, b] }),
+  sql: (strings: TemplateStringsArray) => ({ mapWith: () => ({ sql: strings.join('?') }) }),
   asc: (a: unknown) => ({ asc: a }),
   inArray: (column: unknown, values: unknown[]) => {
     state.scope.push(values);
@@ -80,6 +81,7 @@ vi.mock('../middleware/rbac.js', () => ({
 
 import { registerAuth } from '../plugins/auth.js';
 import {
+  DASHBOARD_HEALTH_MAX_AGE_MS,
   DASHBOARD_MAX_NEEDS_ACTION,
   dashboardLoadManagementReply,
   dashboardLoadManagementRoutes,
@@ -108,13 +110,13 @@ const st = (id: string, ...states: Array<StationLimitIssue['state']>): SiteLimit
 const row = (
   siteName: string,
   stations: SiteLimitHealthStation[],
-  extra: { drawKw?: number; capacityKw?: number; overCapacity?: boolean } = {},
+  extra: { drawKw?: number; capacityKw?: number; overCapacity?: boolean; at?: string } = {},
 ) => ({
   siteId: `sit_${siteName.toLowerCase()}`,
   siteName,
   limitHealth: {
     version: 1,
-    at: '2026-12-11T12:00:00.000Z',
+    at: extra.at ?? new Date().toISOString(),
     drawKw: extra.drawKw ?? 10,
     capacityKw: extra.capacityKw ?? 100,
     overCapacity: extra.overCapacity ?? false,
@@ -179,8 +181,28 @@ describe('GET /dashboard/load-management', () => {
     expect(state.scope).toEqual([]);
   });
 
+  it('takes the age of a health from the database clock, never its own', async () => {
+    // The database is an hour ahead of this process, and it stamped the healths.
+    const dbNow = Date.now() + 60 * 60 * 1000;
+    const at = (ageMs: number): string => new Date(dbNow - ageMs).toISOString();
+    state.rows = [
+      { ...row('Fresh', [st('CS-1')], { at: at(1000) }), nowMs: dbNow },
+      { ...row('Old', [st('CS-2')], { at: at(DASHBOARD_HEALTH_MAX_AGE_MS + 1) }), nowMs: dbNow },
+    ];
+    const res = await get();
+    const outdated = (res.json().sites as Array<{ siteName: string; outdated: boolean }>).map(
+      (s) => [s.siteName, s.outdated],
+    );
+    expect(outdated).toEqual([
+      ['Old', true],
+      ['Fresh', false],
+    ]);
+  });
+
   it('answers the reply the stored snapshots make, through the response schema', async () => {
-    state.rows = [row('Alpha', [st('CS-1'), st('CS-2', 'refused_retrying')])];
+    state.rows = [
+      { ...row('Alpha', [st('CS-1'), st('CS-2', 'refused_retrying')]), nowMs: Date.now() },
+    ];
     const res = await get();
     expect(res.statusCode).toBe(200);
     expect(res.json().sites[0]).toMatchObject({
@@ -193,8 +215,11 @@ describe('GET /dashboard/load-management', () => {
 });
 
 describe('dashboardLoadManagementReply', () => {
+  const replyNow = (rows: Parameters<typeof dashboardLoadManagementReply>[0]) =>
+    dashboardLoadManagementReply(rows, Date.now());
+
   it('orders the sites worst first: over limit or capacity, red, yellow, green, by name', () => {
-    const reply = dashboardLoadManagementReply([
+    const reply = replyNow([
       row('Green', [st('G-1')]),
       row('Yellow', [st('Y-1', 'waiting_for_reading')]),
       row('Bravo Red', [st('R-1', 'refused_retrying')]),
@@ -223,15 +248,18 @@ describe('dashboardLoadManagementReply', () => {
   });
 
   it('counts a station with a waiting cause and a possible overload as red', () => {
-    const reply = dashboardLoadManagementReply([
-      row('Alpha', [st('A-1', 'waiting_for_reply', 'may_exceed_limit')]),
-    ]);
-    expect(reply.sites[0]?.counts).toEqual({ in_force: 0, waiting: 0, wrong: 1 });
+    const reply = replyNow([row('Alpha', [st('A-1', 'waiting_for_reply', 'may_exceed_limit')])]);
+    expect(reply.sites[0]?.counts).toEqual({
+      in_force: 0,
+      waiting: 0,
+      wrong: 1,
+      unchecked: 0,
+    });
     expect(reply.needsAction.map((s) => s.stationId)).toEqual(['A-1']);
   });
 
   it('lists three issues per site, red first, and counts every one', () => {
-    const reply = dashboardLoadManagementReply([
+    const reply = replyNow([
       row('Alpha', [
         st('CS-1', 'waiting_for_reading'),
         st('CS-2', 'waiting_for_reply'),
@@ -247,7 +275,7 @@ describe('dashboardLoadManagementReply', () => {
   });
 
   it('lists the red stations most severe first, then by site and station, and caps them', () => {
-    const reply = dashboardLoadManagementReply([
+    const reply = replyNow([
       row('Bravo', [st('CS-9', 'refused_retrying'), st('CS-10', 'refused_retrying')]),
       row('Alpha', [
         st('CS-5', 'offline_power_kept'),
@@ -261,7 +289,7 @@ describe('dashboardLoadManagementReply', () => {
       'Bravo CS-10',
       'Alpha CS-5',
     ]);
-    const many = dashboardLoadManagementReply([
+    const many = replyNow([
       row(
         'Big',
         Array.from({ length: DASHBOARD_MAX_NEEDS_ACTION + 5 }, (_, i) =>
@@ -274,9 +302,42 @@ describe('dashboardLoadManagementReply', () => {
   });
 
   it('shows a site without a stored snapshot as having no stations yet', () => {
-    const reply = dashboardLoadManagementReply([
-      { siteId: 'sit_new', siteName: 'New', limitHealth: null },
-    ]);
+    const reply = replyNow([{ siteId: 'sit_new', siteName: 'New', limitHealth: null }]);
     expect(reply.sites[0]).toMatchObject({ at: null, stationCount: 0, drawKw: 0 });
+    expect(reply.totals.sitesNotChecked).toBe(1);
+  });
+
+  it('marks a health load management stopped renewing as outdated, before the green sites', () => {
+    const now = new Date('2026-12-11T12:00:00.000Z');
+    const ago = (ms: number): string => new Date(now.getTime() - ms).toISOString();
+    const reply = dashboardLoadManagementReply(
+      [
+        row('Alpha', [st('A-1')], { at: ago(DASHBOARD_HEALTH_MAX_AGE_MS) }),
+        row('Bravo', [st('B-1')], { at: ago(DASHBOARD_HEALTH_MAX_AGE_MS + 1) }),
+      ],
+      now.getTime(),
+    );
+    expect(reply.sites.map((s) => [s.siteName, s.outdated])).toEqual([
+      ['Bravo', true],
+      ['Alpha', false],
+    ]);
+    expect(reply.totals.sitesNotChecked).toBe(1);
+  });
+
+  it('counts a station that held at a check too old by now as gray, never as green', () => {
+    const now = Date.parse('2026-12-11T12:00:00.000Z');
+    const old = new Date(now - DASHBOARD_HEALTH_MAX_AGE_MS - 1).toISOString();
+    const reply = dashboardLoadManagementReply(
+      [
+        row('Old', [st('O-1'), st('O-2', 'waiting_for_reply'), st('O-3', 'refused_retrying')], {
+          at: old,
+        }),
+        row('Fresh', [st('F-1')], { at: new Date(now).toISOString() }),
+      ],
+      now,
+    );
+    expect(reply.totals).toMatchObject({ in_force: 1, waiting: 1, wrong: 1, unchecked: 1 });
+    const site = reply.sites.find((c) => c.siteName === 'Old');
+    expect(site?.tones).toEqual(['wrong', 'waiting', 'unchecked']);
   });
 });

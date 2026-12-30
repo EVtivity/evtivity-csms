@@ -1,11 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { forwardRef, useContext, useEffect, useState } from 'react';
+import { forwardRef, useContext, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FieldError } from '@/components/ui/field-error';
 import { FieldMessageContext } from '@/components/ui/field-message';
 import { Input, type InputProps } from '@/components/ui/input';
+import { useTyping } from '@/hooks/use-typing';
 import { formatNumber, getDecimalSeparator } from '@/lib/formatting';
 import { readTypedDecimal, UNREADABLE_NUMBER } from '@/lib/typed-decimal';
 
@@ -51,11 +52,12 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
 ) {
   const { t, i18n } = useTranslation();
   const setRowMessage = useContext(FieldMessageContext);
+  const messageId = useId();
   const separator = getDecimalSeparator(i18n.language);
   const [typed, setTyped] = useState<{ text: string; reported: string; language: string } | null>(
     null,
   );
-  const [focused, setFocused] = useState(false);
+  const [typing, setTyping] = useTyping();
 
   // The typed text stays while the value is the one it gave; another value from outside replaces it.
   const own =
@@ -68,7 +70,7 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
       : readTypedDecimal(text, { language: i18n.language, allowNegative, decimalScale, grouping });
 
   const message =
-    problem == null || (focused && invalid !== true)
+    problem == null || (typing && invalid !== true)
       ? null
       : problem === 'negative'
         ? t('validation.numberNegative')
@@ -86,9 +88,15 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
     };
   }, [setRowMessage, message]);
 
+  // Outside a FormField the field shows its message itself.
+  const ownMessage = setRowMessage == null ? message : null;
   const input = (
     <Input
       {...rest}
+      aria-describedby={
+        [rest['aria-describedby'], ownMessage != null && messageId].filter(Boolean).join(' ') ||
+        undefined
+      }
       ref={ref}
       type="text"
       inputMode="decimal"
@@ -96,6 +104,7 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
       invalid={invalid === true || message != null}
       placeholder={placeholder?.replace(/(\d)\.(\d)/g, `$1${separator}$2`)}
       onChange={(e) => {
+        setTyping(e.target);
         const next = e.target.value;
         const read = readTypedDecimal(next, {
           language: i18n.language,
@@ -108,20 +117,21 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
         onChange(reported);
       }}
       onFocus={(e) => {
-        setFocused(true);
+        // A message that shows stays: a refused save puts the focus here.
+        if (message == null) setTyping(e.target);
         onFocus?.(e);
       }}
       onBlur={(e) => {
-        setFocused(false);
+        setTyping(null);
         onBlur?.(e);
       }}
     />
   );
-  if (setRowMessage != null || message == null) return input;
+  if (ownMessage == null) return input;
   return (
     <>
       {input}
-      <FieldError>{message}</FieldError>
+      <FieldError id={messageId}>{ownMessage}</FieldError>
     </>
   );
 });

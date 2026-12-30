@@ -6,10 +6,11 @@
 // text it stays one centered muted line. ProgressLine marks an action in
 // progress as a status.
 
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Inbox } from 'lucide-react';
 import { EmptyState, ErrorState } from '@/components/ui/content-state';
+import { Pagination } from '@/components/ui/pagination';
 import { ProgressLine } from '@/components/ui/progress-line';
 
 afterEach(cleanup);
@@ -49,6 +50,19 @@ describe('EmptyState', () => {
 });
 
 describe('ErrorState', () => {
+  it('does not send the form that Retry and the page buttons stand in', () => {
+    const onSubmit = vi.fn();
+    render(
+      <form onSubmit={onSubmit}>
+        <ErrorState onRetry={() => undefined} />
+        <Pagination page={2} totalPages={3} onPageChange={() => undefined} />
+      </form>,
+    );
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
+    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('takes a test id of its own', () => {
     render(<ErrorState testId="coverage-error" />);
     expect(screen.getByTestId('coverage-error').getAttribute('role')).toBe('alert');

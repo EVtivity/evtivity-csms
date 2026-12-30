@@ -14,7 +14,7 @@ import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import type { CardSetupProps, SetupStepResult } from '../types';
 import { challengeMethodId, readTestCards, refusedMessage, testCardLabel } from './cards';
 import { SimulatedChallenge, type ChallengeOutcome } from './SimulatedChallenge';
-import { FieldError } from '@/components/ui/field-error';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 /**
@@ -84,7 +84,7 @@ export function SimulatedCardSetup({
   if (cards.length === 0) {
     return (
       <div className="space-y-4">
-        <FieldError>{t('payments.setupFailed')}</FieldError>
+        <SaveError>{t('payments.setupFailed')}</SaveError>
         <div className="flex justify-end">
           <CancelButton onClick={onCancel} />
         </div>

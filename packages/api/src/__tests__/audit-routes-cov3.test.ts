@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   getUserSiteIds: vi.fn(),
   visibleUserIds: vi.fn(),
   resolveNames: vi.fn(),
+  reportAccess: vi.fn(),
   byTable: new Map<unknown, unknown[]>(),
   selectFrom: [] as unknown[],
 }));
@@ -43,6 +44,7 @@ vi.mock('@evtivity/database', async () => {
     'sim',
     'payment_terminal',
     'vehicle_departure',
+    'report_schedule',
   ];
   const select = () => {
     const c: Record<string, unknown> = {};
@@ -74,7 +76,11 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 vi.mock('../lib/site-access.js', () => ({ getUserSiteIds: mocks.getUserSiteIds }));
 vi.mock('../lib/user-management-scope.js', () => ({ visibleUserIds: mocks.visibleUserIds }));
-vi.mock('../lib/audit-entity-names.js', () => ({ resolveAuditEntityNames: mocks.resolveNames }));
+vi.mock('../lib/audit-entity-names.js', () => ({
+  resolveAuditEntityNames: mocks.resolveNames,
+  resolveAuditValueNames: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('../lib/report-access.js', () => ({ reportHistoryAccess: mocks.reportAccess }));
 vi.mock('../lib/support-case-scope.js', async () => {
   const { sql } = await import('drizzle-orm');
   return { supportCaseSiteCondition: vi.fn(() => sql`case_visible_marker`) };
@@ -119,6 +125,7 @@ beforeEach(() => {
   mocks.getUserSiteIds.mockReset().mockResolvedValue(null);
   mocks.visibleUserIds.mockReset().mockResolvedValue(null);
   mocks.resolveNames.mockReset().mockResolvedValue(undefined);
+  mocks.reportAccess.mockReset().mockResolvedValue(undefined);
   mocks.byTable.clear();
   mocks.selectFrom = [];
 });
@@ -193,7 +200,9 @@ describe('GET /audit actor names', () => {
       [9, null],
     ]);
     expect(mocks.selectFrom).toEqual([tables.users, tables.drivers, tables.refreshTokens]);
-    expect(mocks.resolveNames).toHaveBeenCalledWith(expect.any(Array), null, expect.anything());
+    expect(mocks.resolveNames).toHaveBeenCalledWith(expect.any(Array), null, expect.anything(), {
+      report_schedule: undefined,
+    });
   });
 
   it('reads no names when no row has an actor id', async () => {
@@ -207,6 +216,43 @@ describe('GET /audit actor names', () => {
 });
 
 describe('GET /audit hides operators a restricted viewer may not see', () => {
+  it.each([
+    ['a viewer of some sites', ['sit_1'], new Set(['usr_seen']), null],
+    ['a viewer of every site', null, null, 'Nightly Export'],
+  ])('an API key on a row without its owner: %s', async (_viewer, siteIds, visible, name) => {
+    mocks.getUserSiteIds.mockResolvedValue(siteIds);
+    mocks.visibleUserIds.mockResolvedValue(visible);
+    mocks.byTable.set(tables.refreshTokens, [{ id: 7, name: 'Nightly Export' }]);
+    mocks.execute
+      .mockResolvedValueOnce([row({ id: 1, actor: 'api_key', actor_api_key_id: '7' })])
+      .mockResolvedValueOnce([{ total: 1 }]);
+    const res = await get('/audit?entityType=site');
+    expect(res.json<{ data: unknown[] }>().data[0]).toMatchObject({
+      actor: 'api_key',
+      actorApiKeyId: name == null ? null : '7',
+      actorName: name,
+    });
+  });
+
+  it('names an API key with its owner, and the owner alone once the key is gone', async () => {
+    mocks.getUserSiteIds.mockResolvedValue(null);
+    mocks.byTable.set(tables.users, [
+      { id: 'usr_o', firstName: 'Ana', lastName: 'Silva', email: 'a@example.com' },
+    ]);
+    mocks.byTable.set(tables.refreshTokens, [{ id: 7, name: 'Nightly Export' }]);
+    mocks.execute
+      .mockResolvedValueOnce([
+        row({ id: 1, actor: 'api_key', actor_user_id: 'usr_o', actor_api_key_id: '7' }),
+        row({ id: 2, actor: 'api_key', actor_user_id: 'usr_o', actor_api_key_id: '8' }),
+        row({ id: 3, actor_user_id: 'usr_o' }),
+      ])
+      .mockResolvedValueOnce([{ total: 3 }]);
+    const res = await get('/audit?entityType=site');
+    expect(res.json<{ data: Array<{ actorName: string }> }>().data.map((r) => r.actorName)).toEqual(
+      ['Nightly Export (Ana Silva)', 'Ana Silva', 'Ana Silva'],
+    );
+  });
+
   it('drops the hidden actor, the hidden AI confirmer and the hidden ICCID entry', async () => {
     mocks.getUserSiteIds.mockResolvedValue(['sit_1']);
     mocks.visibleUserIds.mockResolvedValue(new Set(['usr_seen']));
@@ -370,6 +416,44 @@ describe('GET /audit filters and site conditions', () => {
     expect(data).not.toContain('"driver_audit_log"');
     // An AI conversation is listed only to its owner, and has no site: left out here.
     expect(data).not.toContain('ai_conversation_audit_log');
+  });
+
+  it('shows a report row to a person of some sites only when every view names sites of theirs', async () => {
+    mocks.getUserSiteIds.mockResolvedValue(['sit_1', 'sit_2']);
+    for (const url of ['/audit?entityType=report_schedule', '/audit/report_schedule/7']) {
+      mocks.execute.mockClear();
+      expect((await get(url)).statusCode).toBe(200);
+      expect(executed()).toHaveLength(2);
+      for (const { sql: text, params } of executed()) {
+        for (const view of ['before', 'after']) {
+          expect(text).toContain(
+            `SELECT jsonb_array_elements_text("report_schedule_audit_log".${view}->'auditSiteIds')) <@ ARRAY[$`,
+          );
+          expect(text).toContain(`"report_schedule_audit_log".${view} IS NULL OR (CASE`);
+        }
+        expect(params).toEqual(expect.arrayContaining(['sit_1', 'sit_2']));
+      }
+    }
+  });
+
+  it('applies what the lists of reports hide to the rows, the count and the names', async () => {
+    const { sql } = await import('drizzle-orm');
+    const access = { rows: sql`report_rows_marker`, names: sql`report_names_marker` };
+    mocks.reportAccess.mockResolvedValue(access);
+    for (const url of ['/audit?entityTypes=report_schedule,driver', '/audit/report_schedule/7']) {
+      mocks.execute.mockClear();
+      mocks.resolveNames.mockClear();
+      expect((await get(url)).statusCode).toBe(200);
+      expect(executed()).toHaveLength(2);
+      for (const query of executed()) {
+        // Once: the rows of the drivers have no such condition.
+        expect(query.sql.split('report_rows_marker')).toHaveLength(2);
+      }
+      expect(mocks.resolveNames.mock.calls[0]?.[3]).toEqual({ report_schedule: access.names });
+    }
+    mocks.reportAccess.mockClear();
+    await get('/audit?entityType=driver');
+    expect(mocks.reportAccess).not.toHaveBeenCalled();
   });
 
   it('shows an AI conversation history only to its owner', async () => {

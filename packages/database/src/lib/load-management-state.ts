@@ -16,12 +16,16 @@ import {
   type LimitEvent,
   type LimitRecord,
 } from '@evtivity/load-rules/load-limit-state';
+import { entriesAfterNothingSent } from '@evtivity/load-rules/load-limit-failures';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { evseChargingKind } from '@evtivity/lib';
 import {
   RATE_UNIT_VARIABLES,
   supportedRateUnits,
 } from '@evtivity/load-rules/load-management-rate-units';
 import { currentLoadManagementFence } from './load-management-fence.js';
+import { isPgLockTimeout, isPgUnreachable } from './pg-errors.js';
+import { withLockTimeout } from './pg-lock-timeout.js';
 
 // Station events that change what the load management cycle sends next. The
 // cycle (`runLoadManagementCycle`, @evtivity/services) reads the limit records
@@ -31,22 +35,21 @@ import { currentLoadManagementFence } from './load-management-fence.js';
 export type LoadManagementRateUnit = 'A' | 'W';
 
 /**
- * The station's load management profile may be gone (an accepted
- * ClearChargingProfile, a reboot): null `applied_at` of its site so the next
- * cycle sends the limits again instead of waiting for the refresh interval.
- * Only for a station on a circuit of a site with load management on. Keyed by
- * the station's OCPP identity, one statement. Returns true when a site was
- * marked.
+ * The load management profiles of these stations may be gone (a reboot, a
+ * reconnect): null `applied_at` of their sites so the next cycle sends the
+ * limits again instead of waiting for the refresh interval. Only for stations
+ * on a circuit of a site with load management on. Keyed by the OCPP
+ * identities, one statement. Returns true when a site was marked.
  */
 export async function markLoadManagementStale(
-  sql: postgres.Sql,
-  stationOcppId: string,
+  sql: postgres.Sql | postgres.TransactionSql,
+  stationOcppIds: readonly string[],
 ): Promise<boolean> {
   const result = await sql`
     UPDATE site_load_management slm
     SET applied_at = NULL
     FROM charging_stations cs
-    WHERE cs.station_id = ${stationOcppId}
+    WHERE cs.station_id = ANY(${[...stationOcppIds]})
       AND cs.circuit_id IS NOT NULL
       AND slm.site_id = cs.site_id
       AND slm.is_enabled = true
@@ -789,44 +792,180 @@ export function allocationsAfterStationEvent(
   return { next, changed, resend };
 }
 
+/** One station event for `applyStationLimitEvents`. */
+export interface StationLimitEventItem {
+  stationUuid: string;
+  event: StationLimitEvent;
+  /**
+   * How long the event waited in this process before the call: its time on the
+   * record is when it arrived, not when its turn came.
+   */
+  waitedMs?: number;
+}
+
+/** What an event did: `changed` is true when it moved its record; `error` when it was not applied. */
+export type StationLimitEventResult = { changed: boolean } | { error: unknown };
+
 /**
- * Applies a station event to the station's entry of `applied_allocations`
- * under the site row lock (the one place outside the cycle that moves a limit
- * record). A boot, a clear and a lost send null `applied_at`, so the next
- * cycle sends at once; a refusal starts the record's backoff and nulls nothing; a boot of a managed station
- * without an entry but with a stored station limit adds one in the unknown
- * state, so it is reserved at what it may draw. Only while load management is
- * on. Returns true when the entry changed.
+ * Applies station events to the stations' entries of `applied_allocations`, in
+ * the order given, in one transaction under the site row lock (the one place
+ * outside the cycle that moves a limit record). A boot, a clear and a lost send
+ * null `applied_at`, so the next cycle sends at once; a refusal starts the
+ * record's backoff and nulls nothing; a boot of a managed station without an
+ * entry but with a stored station limit adds one in the unknown state, so it is
+ * reserved at what it may draw. Only while load management is on. The results
+ * are in the order of the events.
+ *
+ * When the transaction of several events fails before its commit, nothing of it
+ * is stored and each event is applied again on its own, in order, so one event
+ * never costs another its record. A failed commit may have stored them: only the
+ * events of `appliesTwice` are applied once more, every other one gets the
+ * error. Throws when the only event failed.
+ *
+ * `lockTimeoutMs` bounds the wait for a held site row. When it ends, nothing
+ * was applied from that event on: the call throws, or each of those events gets
+ * the error (`isPgLockTimeout`), so the caller may give them again in order.
  */
-export async function applyStationLimitEvent(
+export async function applyStationLimitEvents(
   sql: postgres.Sql,
-  stationUuid: string,
-  event: StationLimitEvent,
-): Promise<boolean> {
-  return sql.begin(async (tx) => {
-    const rows = await tx<
+  items: readonly StationLimitEventItem[],
+  options: { lockTimeoutMs?: number } = {},
+): Promise<StationLimitEventResult[]> {
+  if (items.length === 0) return [];
+  const first = await applyInOneTransaction(sql, items, options);
+  if ('results' in first) return first.results;
+  if (first.unknownCommit != null) {
+    return repeatAfterUnknownCommit(sql, items, options, first.error, first.unknownCommit);
+  }
+  if (items.length === 1 || isPgLockTimeout(first.error)) throw first.error;
+  const single: StationLimitEventResult[] = [];
+  // The database is gone or the row still held: the rest fails at once instead
+  // of one wait each, and no event passes an earlier one of its station.
+  let stopped: { error: unknown } | null = null;
+  for (const item of items) {
+    if (stopped != null) {
+      single.push(stopped);
+      continue;
+    }
+    try {
+      single.push(...(await applyStationLimitEvents(sql, [item], options)));
+    } catch (error: unknown) {
+      single.push({ error });
+      if (isPgUnreachable(error) || isPgLockTimeout(error)) stopped = { error };
+    }
+  }
+  return single;
+}
+
+/**
+ * Events that give the same record when applied twice, and that count a station
+ * too low when they are lost: a boot, a clear, a clear of the connector defaults.
+ */
+function appliesTwice(event: StationLimitEvent): boolean {
+  return event.type === 'boot' || event.type === 'cleared' || event.type === 'defaultsCleared';
+}
+
+type TransactionOutcome =
+  | { results: StationLimitEventResult[] }
+  /** `unknownCommit`: every event was applied (these results) and the commit failed. */
+  | { error: unknown; unknownCommit: StationLimitEventResult[] | null };
+
+async function applyInOneTransaction(
+  sql: postgres.Sql,
+  items: readonly StationLimitEventItem[],
+  options: { lockTimeoutMs?: number },
+): Promise<TransactionOutcome> {
+  // Set once every event was applied: from then on only the commit can fail.
+  const applied: { results?: StationLimitEventResult[] } = {};
+  const work = async (tx: postgres.TransactionSql): Promise<void> => {
+    applied.results = await applyEventsUnderLock(tx, items);
+  };
+  try {
+    if (options.lockTimeoutMs == null) await sql.begin(work);
+    else await withLockTimeout(sql, options.lockTimeoutMs, work);
+    return { results: applied.results ?? [] };
+  } catch (error: unknown) {
+    return { error, unknownCommit: applied.results ?? null };
+  }
+}
+
+/** Applies the events of `appliesTwice` once more, in their order; every other one gets `error`. */
+async function repeatAfterUnknownCommit(
+  sql: postgres.Sql,
+  items: readonly StationLimitEventItem[],
+  options: { lockTimeoutMs?: number },
+  error: unknown,
+  before: readonly StationLimitEventResult[],
+): Promise<StationLimitEventResult[]> {
+  const again = items.filter((i) => appliesTwice(i.event));
+  if (again.length === 0) throw error;
+  const second = await applyInOneTransaction(sql, again, options);
+  const repeated =
+    'results' in second ? second.results : again.map(() => ({ error: second.error }));
+  if (items.length === 1 && !('results' in second)) throw second.error;
+  let next = 0;
+  return items.map((item, i) => {
+    if (!appliesTwice(item.event)) return { error };
+    const result = repeated[next++] ?? { error };
+    const was = before[i];
+    // The first try may have stored it: the second one then finds nothing to change.
+    return 'changed' in result && was != null && 'changed' in was
+      ? { changed: result.changed || was.changed }
+      : result;
+  });
+}
+
+async function applyEventsUnderLock(
+  tx: postgres.TransactionSql,
+  items: readonly StationLimitEventItem[],
+): Promise<StationLimitEventResult[]> {
+  // Read before the lock, so the lock is held only for what needs it.
+  const stationRows = await tx<
+    { id: string; station_id: string; site_id: string | null; on_circuit: boolean }[]
+  >`
+    SELECT id, station_id, site_id, circuit_id IS NOT NULL AS on_circuit
+    FROM charging_stations
+    WHERE id = ANY(${[...new Set(items.map((i) => i.stationUuid))]})
+  `;
+  const stations = new Map(stationRows.map((r) => [r.id, r]));
+  const siteIds = [
+    ...new Set(stationRows.map((r) => r.site_id).filter((id): id is string => id != null)),
+  ];
+  if (siteIds.length === 0) return items.map(() => ({ changed: false }));
+  // One lock order for several sites (a station that moved): no deadlock.
+  const siteRows = await tx<
+    { site_id: string; applied_allocations: unknown; now_ms: number | string }[]
+  >`
+    SELECT slm.site_id, slm.applied_allocations,
+      (extract(epoch FROM now()) * 1000)::float8 AS now_ms
+    FROM site_load_management slm
+    WHERE slm.site_id = ANY(${siteIds}) AND slm.is_enabled = true
+    ORDER BY slm.site_id
+    FOR UPDATE OF slm
+  `;
+  const sites = new Map(
+    siteRows.map((r) => [
+      r.site_id,
       {
-        site_id: string;
-        applied_allocations: unknown;
-        station_id: string;
-        on_circuit: boolean;
-        now_ms: number | string;
-      }[]
-    >`
-      SELECT slm.site_id, slm.applied_allocations, cs.station_id,
-        cs.circuit_id IS NOT NULL AS on_circuit,
-        (extract(epoch FROM now()) * 1000)::float8 AS now_ms
-      FROM site_load_management slm
-      JOIN charging_stations cs ON cs.site_id = slm.site_id
-      WHERE cs.id = ${stationUuid} AND slm.is_enabled = true
-      FOR UPDATE OF slm
-    `;
-    const row = rows[0];
-    if (row == null) return false;
+        siteId: r.site_id,
+        allocations: r.applied_allocations,
+        // A backoff runs on the database clock, which the cycle reads too.
+        nowMs: Number.isFinite(Number(r.now_ms)) ? Number(r.now_ms) : Date.now(),
+        changed: false,
+        resend: false,
+      },
+    ]),
+  );
+  const results: StationLimitEventResult[] = [];
+  for (const { stationUuid, event, waitedMs } of items) {
+    const row = stations.get(stationUuid);
+    const site = row?.site_id == null ? undefined : sites.get(row.site_id);
     // A station off its circuit is no longer managed: its entry waits for its clear.
-    if (event.type === 'boot' && !row.on_circuit) return false;
-    const current = row.applied_allocations;
-    const station = { stationUuid, stationId: row.station_id };
+    if (row == null || site == null || (event.type === 'boot' && !row.on_circuit)) {
+      results.push({ changed: false });
+      continue;
+    }
+    const current = site.allocations;
     const hasStoredLimit =
       bootAddsEntry(current, stationUuid, event) && (await hasStoredStationLimit(tx, stationUuid));
     const retriesWatts =
@@ -840,27 +979,47 @@ export async function applyStationLimitEvent(
           refusedUnits(e as Record<string, unknown>).includes('W'),
       ) &&
       (await prefersReportedWatts(tx, stationUuid));
-    const applied: StationLimitEvent = retriesWatts ? { type: 'boot', retryWatts: true } : event;
-    // A backoff runs on the database clock, which the cycle reads too.
-    const { next, changed, resend } = allocationsAfterStationEvent(current, station, applied, {
-      hasStoredLimit,
-      atMs: Number.isFinite(Number(row.now_ms)) ? Number(row.now_ms) : Date.now(),
-    });
-    if (!changed) return false;
-    if (resend) {
+    const { next, changed, resend } = allocationsAfterStationEvent(
+      current,
+      { stationUuid, stationId: row.station_id },
+      retriesWatts ? { type: 'boot', retryWatts: true } : event,
+      { hasStoredLimit, atMs: site.nowMs - Math.max(0, waitedMs ?? 0) },
+    );
+    results.push({ changed });
+    if (!changed) continue;
+    site.allocations = next;
+    site.changed = true;
+    site.resend ||= resend;
+  }
+  for (const site of sites.values()) {
+    if (!site.changed) continue;
+    const next = tx.json(site.allocations as postgres.JSONValue);
+    if (site.resend) {
       await tx`
         UPDATE site_load_management
-        SET applied_allocations = ${tx.json(next)}, applied_at = NULL
-        WHERE site_id = ${row.site_id}
+        SET applied_allocations = ${next}, applied_at = NULL
+        WHERE site_id = ${site.siteId}
       `;
     } else {
       await tx`
-        UPDATE site_load_management SET applied_allocations = ${tx.json(next)}
-        WHERE site_id = ${row.site_id}
+        UPDATE site_load_management SET applied_allocations = ${next}
+        WHERE site_id = ${site.siteId}
       `;
     }
-    return true;
-  });
+  }
+  return results;
+}
+
+/** Applies one station event (`applyStationLimitEvents`). Returns true when the entry changed. */
+export async function applyStationLimitEvent(
+  sql: postgres.Sql,
+  stationUuid: string,
+  event: StationLimitEvent,
+): Promise<boolean> {
+  const [result] = await applyStationLimitEvents(sql, [{ stationUuid, event }]);
+  if (result == null) return false;
+  if ('error' in result) throw result.error;
+  return result.changed;
 }
 
 /**
@@ -916,6 +1075,51 @@ export async function writeLoadManagementRecords(
 }
 
 /**
+ * Moves the records that still wait for one of `commandIds` to lost: the
+ * commands of a send that did not go out (`entriesAfterNothingSent`).
+ *
+ * The one write without the fence: a cycle that lost its site lock corrects its
+ * own claim, which nobody else can tell from limits on their way. Command ids
+ * are unique and compared under the row lock, so a record of a newer holder's
+ * send never matches, and lost counts as an unanswered send does. A newer
+ * holder's `applied_at` stays: a lost record is due by itself. While the cycle
+ * holds the site `applied_at` is nulled, so the next cycle sends at once.
+ *
+ * Returns false when load management is off: nothing is written then.
+ */
+export async function loseUnsentCommands(
+  sql: postgres.Sql,
+  siteId: string,
+  commandIds: ReadonlySet<string>,
+): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const [row] = await tx<
+      { applied_allocations: unknown; cycle_fence: string | number | null; is_enabled: boolean }[]
+    >`
+      SELECT applied_allocations, cycle_fence, is_enabled
+      FROM site_load_management
+      WHERE site_id = ${siteId}
+      FOR UPDATE
+    `;
+    if (row?.is_enabled !== true) return false;
+    const next = entriesAfterNothingSent(row.applied_allocations, commandIds);
+    if (!sameJson(next, parseAppliedAllocations(row.applied_allocations) ?? [])) {
+      await tx`
+        UPDATE site_load_management SET applied_allocations = ${tx.json(next)}
+        WHERE site_id = ${siteId}
+      `;
+    }
+    const fence = currentLoadManagementFence(siteId);
+    const holds =
+      fence == null || (fence.signal?.aborted !== true && Number(row.cycle_fence) === fence.fence);
+    if (holds) {
+      await tx`UPDATE site_load_management SET applied_at = NULL WHERE site_id = ${siteId}`;
+    }
+    return true;
+  });
+}
+
+/**
  * The station refused a per-EVSE limit that named a phase for the car
  * (phaseToUse): its entry in the station's stored EVSE limits keeps
  * `phaseToUseRefused`, so the session is sent no phase again and keeps the
@@ -923,7 +1127,7 @@ export async function writeLoadManagementRecords(
  * Returns true when an entry changed.
  */
 export async function recordPhaseToUseRefused(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   stationUuid: string,
   transactionId: string,
 ): Promise<boolean> {

@@ -128,6 +128,18 @@ function rowValue(label: string, scope: HTMLElement = document.body): string {
   return cell.nextElementSibling?.textContent ?? '';
 }
 
+it('says that the information did not load, with Retry', async () => {
+  getMock.mockRejectedValue(new Error('down'));
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <SystemInfoDialog open onOpenChange={() => undefined} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole('button', { name: 'common.retry' })).toBeDefined();
+});
+
 describe('SystemInfoDialog payments', () => {
   it('shows the selected provider, whether it is ready, and the Adyen credentials', async () => {
     getMock.mockResolvedValue(info({ provider: 'adyen', configured: true }));
@@ -165,6 +177,22 @@ describe('SystemInfoDialog bind address', () => {
 });
 
 describe('SystemInfoDialog OCPP processes', () => {
+  it('names the stored charger certificate authorities beside OCPP_TLS_CA', async () => {
+    const data = info({ provider: 'none', configured: false });
+    const [first] = data['ocppProcesses'] as Array<Record<string, unknown>>;
+    if (first != null) {
+      first['config'] = { ...PROCESS_CONFIG, chargerAuthorities: ['CN=Charger CA, O=Org'] };
+    }
+    getMock.mockResolvedValue(data);
+    renderDialog();
+    const section = await screen.findByTestId('system-info-section-ocppProcesses');
+    const group = within(section).getAllByTestId('system-info-group')[0]?.parentElement;
+    expect(rowValue('systemInfo.chargerAuthorities', group ?? undefined)).toBe(
+      'CN=Charger CA, O=Org',
+    );
+    expect(rowValue('OCPP_TLS_CA', group ?? undefined)).toBe('systemInfo.notSet');
+  });
+
   it('lists the settings of each process, and Not Reported for an older one', async () => {
     getMock.mockResolvedValue(info({ provider: 'none', configured: false }));
     renderDialog();

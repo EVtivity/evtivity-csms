@@ -37,6 +37,12 @@ export interface OcppCommand {
    */
   noQueue?: boolean | undefined;
   /**
+   * ReserveNow only: the caller waits for the answer and decides what a refusal
+   * means (an edit keeps the reservation as it was). Without it a refusal of a
+   * hold the station never accepted cancels the reservation.
+   */
+  callerSettles?: boolean | undefined;
+  /**
    * Ask the OCPP server for a sent marker (`{ commandId, sent: true }` on
    * `ocpp_command_results`) when the CALL actually goes out to the station,
    * after any wait behind the station's outstanding CALL.
@@ -75,6 +81,7 @@ export async function publishOcppCommand(
       payload: command.payload,
       ...(command.version != null ? { version: command.version } : {}),
       ...(command.noQueue === true ? { noQueue: true } : {}),
+      ...(command.callerSettles === true ? { callerSettles: true } : {}),
       ...(command.notifySent === true ? { notifySent: true } : {}),
       ...(command.replaceKey != null && command.replaceKey !== ''
         ? { replaceKey: command.replaceKey }

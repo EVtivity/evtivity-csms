@@ -672,6 +672,18 @@ describe('password policy and session lifetime routes', () => {
       });
     });
 
+    it('says whether email and SMS are set up, never their settings', async () => {
+      const none = await app.inject({ method: 'GET', url: '/security/settings', headers: READ });
+      expect(none.json()).toMatchObject({ emailConfigured: false, smsConfigured: false });
+
+      storedRows.push(
+        { key: 'smtp.host', value: 'mail.example.com' },
+        { key: 'twilio.accountSid', value: '' },
+      );
+      const email = await app.inject({ method: 'GET', url: '/security/settings', headers: READ });
+      expect(email.json()).toMatchObject({ emailConfigured: true, smsConfigured: false });
+    });
+
     it('returns the defaults when nothing is stored', async () => {
       const res = await app.inject({ method: 'GET', url: '/security/settings', headers: READ });
       expect(res.statusCode).toBe(200);

@@ -628,7 +628,21 @@ describe('AiSettings cards save from their tab (TC-UI-LY-10)', () => {
       expect(putMock).toHaveBeenCalledWith('/v1/settings/chatbotAi.enabled', { value: false });
     });
     await waitFor(() => {
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ai-status'] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ai-status'] }, { throwOnError: true });
+    });
+  });
+
+  it('puts the switch back when its save fails', async () => {
+    putMock.mockRejectedValue(new Error('offline'));
+    renderSettings({}, 'assistant');
+    const toggle = document.getElementById('chatbotAi-enabled') as HTMLElement;
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'common.toggleOff.confirm' }));
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+    });
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
     });
   });
 

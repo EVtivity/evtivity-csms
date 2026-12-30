@@ -55,7 +55,10 @@ vi.mock('@evtivity/database', () => ({
 }));
 vi.mock('drizzle-orm', async () => (await import('./helpers/memory-db.js')).drizzleOperators);
 vi.mock('../session-payments.js', () => ({ holdTerms: h.holdTerms }));
-vi.mock('../payment-records.js', () => ({
+vi.mock('../payment-records.js', async () => ({
+  inPaymentTransaction: (await import('./helpers/payment-tx.js')).paymentTransactionOf(
+    mem.client.transaction as never,
+  ),
   recordTerminalCapture: h.recordTerminalCapture,
   lockRecord: h.lockRecord,
   findRecord: () => Promise.resolve(null),
@@ -81,6 +84,10 @@ const {
   terminalWebhookProvider,
   reconcileTerminalTransactions,
   isVoidable,
+  isUnusedHold,
+  connectorsWithoutUnusedHold,
+  terminalConnectorRefusal,
+  terminalRelease,
   openTerminalHolds,
   terminalRegistry,
   TERMINAL_CLAIM_STALE_MS,
@@ -95,6 +102,8 @@ mem.defaults['ptt'] = () => ({
   id: `ptx_${String(++txnSeq)}`,
   providerTxnRef: null,
   authorizedCents: null,
+  authorizedAt: null,
+  offeredEvses: null,
   capturedCents: null,
   refundedCents: null,
   guestSessionId: null,
@@ -235,6 +244,71 @@ describe('startTerminalPayment', () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it('refuses a payment for the connector an approved, unused payment waits for', async () => {
+    mem.tables['pt'] = [terminal()];
+    const hold = txn({ state: 'authorized', evseNumber: 1 });
+    expect((await startTerminalPayment({ ...input, evseNumber: 1 }, ctx)).kind).toBe('hold_unused');
+    expect(rows()).toHaveLength(1);
+    expect(provider.startPayment).not.toHaveBeenCalled();
+    // The other connector stays free, and the hold is not touched.
+    expect((await startTerminalPayment({ ...input, evseNumber: 2 }, ctx)).kind).toBe('started');
+    expect(hold.state).toBe('authorized');
+  });
+
+  it('offers only the connectors without an unused hold, and refuses without one left', async () => {
+    mem.tables['pt'] = [terminal()];
+    txn({ state: 'authorized', evseNumber: 1 });
+    expect((await startTerminalPayment(input, ctx)).kind).toBe('started');
+    expect(provider.startPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ evseChoices: [2] }),
+    );
+    // One connector left: the payment is for it from the start.
+    expect(rows()[1]).toMatchObject({ evseNumber: 2, offeredEvses: [2] });
+    rows()[1]!.state = 'authorized';
+    expect((await startTerminalPayment(input, ctx)).kind).toBe('hold_unused');
+  });
+
+  it('stores what it offered, and no connector while several are left', async () => {
+    mem.tables['pt'] = [terminal()];
+    await startTerminalPayment({ ...input, evseChoices: [1, 2, 3], evseNumber: null }, ctx);
+    expect(rows()[0]).toMatchObject({ evseNumber: null, offeredEvses: [1, 2, 3] });
+  });
+
+  it('keeps the last free connector when the reply names none', async () => {
+    mem.tables['pt'] = [terminal()];
+    txn({ state: 'authorized', evseNumber: 1 });
+    provider.startPayment.mockResolvedValueOnce(result({ evseId: null }));
+    const out = await startTerminalPayment(input, ctx);
+    expect(out).toMatchObject({
+      kind: 'started',
+      transaction: { state: 'authorized', evseNumber: 2 },
+    });
+  });
+
+  it.each([null, 0])('a hold without a connector (%s) stops every new payment', async (evse) => {
+    mem.tables['pt'] = [terminal()];
+    txn({ state: 'authorized', evseNumber: evse });
+    expect((await startTerminalPayment({ ...input, evseNumber: 2 }, ctx)).kind).toBe('hold_unused');
+  });
+
+  it('a hold that pays for a session, or waits at an earlier station, stops nothing', async () => {
+    mem.tables['pt'] = [terminal()];
+    txn({ state: 'authorized', evseNumber: 1, sessionId: 'ses_1' });
+    // The session is known on the guest session only.
+    mem.tables['gs'] = [{ id: 7, chargingSessionId: 'ses_2' }];
+    txn({ state: 'authorized', evseNumber: 1, guestSessionId: 7 });
+    txn({ state: 'authorized', evseNumber: 1, stationId: 'sta_old' });
+    txn({ state: 'capture_requested', evseNumber: 1 });
+    expect((await startTerminalPayment({ ...input, evseNumber: 1 }, ctx)).kind).toBe('started');
+  });
+
+  it('a guest session that has not started charging still waits for its connector', async () => {
+    mem.tables['pt'] = [terminal()];
+    mem.tables['gs'] = [{ id: 7, chargingSessionId: null }];
+    txn({ state: 'authorized', evseNumber: 1, guestSessionId: 7 });
+    expect((await startTerminalPayment({ ...input, evseNumber: 1 }, ctx)).kind).toBe('hold_unused');
+  });
+
   it('stores the row first, then starts the hold of the site amount keyed by the row id', async () => {
     mem.tables['pt'] = [terminal()];
     announceCsmsEvent.mockClear();
@@ -355,34 +429,115 @@ describe('applyTerminalTxnResult', () => {
 
   it('voids an authorization above the hold', async () => {
     const r = txn({ state: 'presenting' });
+    // The answer to the void names the same amount.
+    provider.void.mockResolvedValue(result({ state: 'voided', authorizedCents: 2001 }));
     const out = await applyTerminalTxnResult(
       r.id as string,
       result({ authorizedCents: 2001 }),
       ctx,
     );
-    expect(out.transition).toBe('late_void');
+    expect(out.transition).toBe('not_usable');
     expect(provider.void).toHaveBeenCalledWith('ref_1', 'terminal_void_ref_1');
-    expect(r).toMatchObject({ state: 'voided', failureReason: 'authorized_amount_out_of_range' });
+    // Money was held, though the amount cannot be stored.
+    expect(r).toMatchObject({
+      state: 'voided',
+      failureReason: 'authorized_amount_out_of_range',
+      authorizedCents: null,
+    });
+    expect(terminalRelease(out.transaction!)).toBe('released');
+  });
+
+  it.each([
+    ['a connector that was not offered', { evseId: 1 }, 'connector_not_offered'],
+    ['no connector while another payment waits', { evseId: null }, 'connector_not_chosen'],
+    ['the connector another payment waits for', { evseId: 3 }, 'connector_waited_for'],
+  ])('voids an approval with %s', async (_, reply, reason) => {
+    txn({ state: 'authorized', evseNumber: 3, providerTxnRef: 'ref_a' });
+    const r = txn({ state: 'presenting', offeredEvses: [2, 3] });
+    const out = await applyTerminalTxnResult(r.id as string, result(reply), ctx);
+    expect(out.transition).toBe('not_usable');
+    expect(provider.void).toHaveBeenCalledWith('ref_1', 'terminal_void_ref_1');
+    expect(r).toMatchObject({
+      state: 'voided',
+      failureReason: reason,
+      authorizedCents: 2000,
+      evseNumber: null,
+    });
+    // Charging can never start for it.
+    expect(await claimTerminalStart(r.id as string)).toBeNull();
+  });
+
+  it('retries the void of a refused approval until the provider answers', async () => {
+    const r = txn({ state: 'presenting', offeredEvses: [2, 3] });
+    provider.void.mockRejectedValueOnce(new TerminalProviderError('unavailable', 'x'));
+    const out = await applyTerminalTxnResult(r.id as string, result({ evseId: 9 }), ctx);
+    expect(out.transition).toBe('not_usable');
+    expect(r.state).toBe('void_requested');
+    expect(terminalRelease(out.transaction!)).toBe('not_confirmed');
   });
 
   it('never revives an ended payment: a late authorization is voided at the provider', async () => {
     for (const state of ['voided', 'expired', 'failed', 'declined']) {
       const r = txn({ state });
       const out = await applyTerminalTxnResult(r.id as string, result(), ctx);
-      expect(out.transition).toBe('late_void');
-      expect(r.state).toBe(state);
+      expect(out.transition, state).toBe('late_void');
+      expect(r, state).toMatchObject({
+        state: 'voided',
+        failureReason: 'late_authorization',
+        authorizedCents: 2000,
+      });
+      expect(terminalRelease(out.transaction!), state).toBe('released');
     }
     expect(provider.void).toHaveBeenCalledTimes(4);
   });
 
-  it('keeps a late void fail-open when the provider throws', async () => {
-    const r = txn({ state: 'voided' });
-    provider.void.mockRejectedValueOnce(new Error('down'));
-    expect((await applyTerminalTxnResult(r.id as string, result(), ctx)).transition).toBe(
-      'late_void',
+  it('voids a late authorization above the hold too', async () => {
+    const r = txn({ state: 'expired' });
+    const late = await applyTerminalTxnResult(
+      r.id as string,
+      result({ authorizedCents: 9999 }),
+      ctx,
     );
-    expect(logger.warn).toHaveBeenCalled();
+    expect(late.transition).toBe('late_void');
+    expect(provider.void).toHaveBeenCalledTimes(1);
+    expect(r.state).toBe('voided');
   });
+
+  it('leaves a late void without an answer to the reconciliation', async () => {
+    const r = txn({ state: 'declined' });
+    provider.void.mockRejectedValueOnce(new Error('down'));
+    const out = await applyTerminalTxnResult(r.id as string, result(), ctx);
+    expect(out.transition).toBe('late_void');
+    expect(r.state).toBe('void_requested');
+    expect(terminalRelease(out.transaction!)).toBe('not_confirmed');
+    r.updatedAt = new Date(Date.now() - 3_600_000);
+    mem.tables['pt'] = [terminal()];
+    await reconcileTerminalTransactions(ctx);
+    expect(provider.void).toHaveBeenCalledTimes(2);
+    expect(r.state).toBe('voided');
+  });
+
+  it('remembers an approval that arrives while the void is asked for', async () => {
+    const r = txn({ state: 'void_requested', providerTxnRef: 'ref_1' });
+    await applyTerminalTxnResult(r.id as string, result(), ctx);
+    expect(r).toMatchObject({ state: 'void_requested', authorizedCents: 2000 });
+    const out = await applyTerminalTxnResult(
+      r.id as string,
+      result({ state: 'voided', authorizedCents: null }),
+      ctx,
+    );
+    expect(terminalRelease(out.transaction!)).toBe('released');
+  });
+
+  it.each(['void_requested', 'voided', 'expired'])(
+    'says released when the confirmed void names the amount later (%s)',
+    async (state) => {
+      const r = txn({ state, providerTxnRef: 'ref_1' });
+      const out = await applyTerminalTxnResult(r.id as string, result({ state: 'voided' }), ctx);
+      expect(r.authorizedCents).toBe(2000);
+      expect(terminalRelease(out.transaction!)).toBe('released');
+    },
+  );
 
   it('changes nothing for an authorization of a captured row', async () => {
     const r = txn({ state: 'captured', providerTxnRef: 'ref_1' });
@@ -558,6 +713,31 @@ describe('voidTerminalTransaction', () => {
     provider.void.mockResolvedValueOnce(result({ state: 'authorized' }));
     expect((await voidTerminalTransaction(s.id as string, 'x', ctx)).transition).toBe('none');
     expect(s.state).toBe('void_requested');
+  });
+
+  it('stores the amount approved just before the void, never one above the hold', async () => {
+    const r = txn({ state: 'presenting', providerTxnRef: 'ref_9' });
+    provider.void.mockResolvedValueOnce(result({ state: 'voided', authorizedCents: 2000 }));
+    const out = await voidTerminalTransaction(r.id as string, 'x', ctx);
+    expect(out.transaction).toMatchObject({ state: 'voided', authorizedCents: 2000 });
+    expect(terminalRelease(out.transaction!)).toBe('released');
+    const s = txn({ state: 'presenting', providerTxnRef: 'ref_8' });
+    provider.void.mockResolvedValueOnce(result({ state: 'voided', authorizedCents: 9999 }));
+    await voidTerminalTransaction(s.id as string, 'x', ctx);
+    expect(s.authorizedCents).toBeNull();
+    expect(s.authorizedAt).toBeInstanceOf(Date);
+  });
+
+  it('answers the stored payment when another process finished it meanwhile', async () => {
+    const r = txn({ state: 'authorized', providerTxnRef: 'ref_9', authorizedCents: 2000 });
+    provider.void.mockImplementationOnce(() => {
+      r.state = 'failed';
+      r.failureReason = 'void_not_found';
+      return Promise.resolve(result({ state: 'voided' }));
+    });
+    const out = await voidTerminalTransaction(r.id as string, 'x', ctx);
+    expect(out.transaction).toMatchObject({ state: 'failed' });
+    expect(terminalRelease(out.transaction!)).toBe('not_confirmed');
   });
 
   it('does nothing for a captured row', async () => {
@@ -1143,6 +1323,91 @@ describe('reconcileTerminalTransactions', () => {
     const out = await reconcileTerminalTransactions(ctx, now);
     expect(out.errors).toBe(1);
     expect(second.state).toBe('voided');
+  });
+});
+
+describe('terminalConnectorRefusal', () => {
+  const refusal = (evseNumber: number | null, offeredEvses: number[] | null) => ({
+    evseNumber,
+    offeredEvses,
+  });
+
+  it('accepts what was offered and nobody waits for', () => {
+    expect(terminalConnectorRefusal(refusal(null, [1, 2]), 2, [])).toBeNull();
+    expect(terminalConnectorRefusal(refusal(null, [1, 2]), null, [])).toBeNull();
+    expect(terminalConnectorRefusal(refusal(2, [2]), null, [1])).toBeNull();
+    // A paired terminal offered nothing: the pick does not count.
+    expect(terminalConnectorRefusal(refusal(1, null), 3, [2])).toBeNull();
+  });
+
+  it('refuses every connector while a payment without one waits', () => {
+    expect(terminalConnectorRefusal(refusal(2, null), null, [null])).toBe('connector_waited_for');
+  });
+});
+
+describe('terminalRelease', () => {
+  const release = (state: string, over: Row = {}) =>
+    terminalRelease({
+      state,
+      authorizedCents: null,
+      authorizedAt: null,
+      providerTxnRef: 'ref_1',
+      failureReason: null,
+      ...over,
+    });
+
+  it('says released only for a confirmed end of an approved amount', () => {
+    expect(release('voided', { authorizedCents: 2000 })).toBe('released');
+    expect(release('expired', { authorizedCents: 2000 })).toBe('released');
+    // Approved for an amount that could not be stored.
+    expect(release('voided', { authorizedAt: new Date() })).toBe('released');
+    expect(release('failed', { authorizedAt: new Date() })).toBe('not_confirmed');
+  });
+
+  it('says there was nothing to release when no amount was approved', () => {
+    for (const state of ['voided', 'expired', 'declined', 'failed']) {
+      expect(release(state), state).toBe('nothing_to_release');
+    }
+  });
+
+  it('never takes a missing answer for a yes', () => {
+    expect(release('void_requested', { authorizedCents: 2000 })).toBe('not_confirmed');
+    expect(release('expired', { providerTxnRef: null })).toBe('not_confirmed');
+    expect(release('failed', { authorizedCents: 2000 })).toBe('not_confirmed');
+    expect(release('failed', { failureReason: 'void_not_found' })).toBe('not_confirmed');
+  });
+
+  it('is null for a payment that is open or paid', () => {
+    for (const state of [
+      'requested',
+      'presenting',
+      'authorized',
+      'capture_requested',
+      'captured',
+    ]) {
+      expect(release(state, { authorizedCents: 2000 }), state).toBeNull();
+    }
+  });
+});
+
+describe('unused holds', () => {
+  it('counts only an authorized payment without any session', () => {
+    expect(isUnusedHold({ state: 'authorized', sessionId: null }, null)).toBe(true);
+    expect(isUnusedHold({ state: 'authorized', sessionId: 'ses_1' }, null)).toBe(false);
+    expect(isUnusedHold({ state: 'authorized', sessionId: null }, 'ses_1')).toBe(false);
+    expect(isUnusedHold({ state: 'voided', sessionId: null }, null)).toBe(false);
+  });
+
+  it('leaves the choices alone without a hold, and refuses when none is left', () => {
+    const choices = [1, 2];
+    expect(connectorsWithoutUnusedHold({ evseNumber: null, evseChoices: choices }, [])).toBe(
+      choices,
+    );
+    expect(connectorsWithoutUnusedHold({ evseNumber: null, evseChoices: choices }, [1, 2])).toBe(
+      null,
+    );
+    // A station with one connector offers no choice: nothing is left for a second payment.
+    expect(connectorsWithoutUnusedHold({ evseNumber: null, evseChoices: [] }, [1])).toBeNull();
   });
 });
 

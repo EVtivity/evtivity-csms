@@ -78,6 +78,14 @@ export const AUDIT_ACTIONS = [
   'autocharge_enabled',
   'autocharge_unblocked',
   'availability_changed',
+  'batch_cancelled',
+  'batch_completed',
+  'batch_paused',
+  'batch_resumed',
+  'lost_charger_excused',
+  'expired_certificate_allowed',
+  'batch_started',
+  'batch_stopped',
   'billing_address_updated',
   'billing_checked',
   'billing_reassigned',
@@ -95,6 +103,8 @@ export const AUDIT_ACTIONS = [
   'certificate_deleted',
   'certificate_installed',
   'certificate_refused',
+  'certificate_revoked',
+  'cleared',
   'command_dispatched',
   'completed',
   'configuration_pushed',
@@ -291,8 +301,53 @@ export function auditEntityLabel(t: TFunction, entityType: string): string {
   });
 }
 
+/** What the labels of one entry are read from. */
+interface LabeledEntry {
+  entityType: string;
+  entityIdSnapshot: string;
+  action: string;
+  after: unknown;
+}
+
+/** The action of one entry: a support case that lost its assignee says so. */
+export function auditEntryActionLabel(t: TFunction, entry: LabeledEntry): string {
+  const after = entry.after as { assignedTo?: unknown } | null;
+  return entry.entityType === 'support_case' &&
+    entry.action === 'assigned' &&
+    after?.assignedTo === null
+    ? t('audit.assignmentRemoved')
+    : auditActionLabel(t, entry.action);
+}
+
+const REPORT = 'report:';
+
+/** The id of the report an entry is about; reports share the History of the report schedules. */
+export function auditReportId(entry: LabeledEntry): string | null {
+  return entry.entityType === 'report_schedule' && entry.entityIdSnapshot.startsWith(REPORT)
+    ? entry.entityIdSnapshot.slice(REPORT.length)
+    : null;
+}
+
+/** The type of the record one entry is about. */
+export function auditEntryEntityLabel(t: TFunction, entry: LabeledEntry): string {
+  return auditReportId(entry) != null ? t('audit.report') : auditEntityLabel(t, entry.entityType);
+}
+
 export function auditActorLabel(t: TFunction, actor: string): string {
   return t(`audit.actors.${actor}`, {
     defaultValue: humanizeAuditCode(actor),
   });
+}
+
+/** The text of every action, type and entity, so a list sorted by one of them follows its texts. */
+export function auditSortTexts(
+  t: TFunction,
+): Record<'action' | 'actorType' | 'entityType', Record<string, string>> {
+  const texts = (values: readonly string[], label: typeof auditActionLabel) =>
+    Object.fromEntries(values.map((value) => [value, label(t, value)]));
+  return {
+    action: texts(AUDIT_ACTIONS, auditActionLabel),
+    actorType: texts(AUDIT_ACTORS, auditActorLabel),
+    entityType: texts(AUDIT_ENTITY_TYPES, auditEntityLabel),
+  };
 }

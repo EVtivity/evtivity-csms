@@ -436,9 +436,23 @@ describe('Station image routes (site scope and edge cases)', () => {
   });
 
   describe('PATCH image metadata', () => {
+    it('keeps the main image when the new one does not exist', async () => {
+      setupDbResults([]);
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/stations/${VALID_STATION_ID}/images/99`,
+        headers: headers(),
+        payload: { isMainImage: true },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().code).toBe('IMAGE_NOT_FOUND');
+      expect(db.update).not.toHaveBeenCalled();
+      expect(txUpdates).toHaveLength(0);
+    });
+
     it('with isMainImage clears other main images and applies every field', async () => {
-      // update clear, select before, update returning
-      setupDbResults([], [IMAGE], [{ ...IMAGE, isMainImage: true, caption: 'Front' }]);
+      // select before, update clear, update returning
+      setupDbResults([IMAGE], [], [{ ...IMAGE, isMainImage: true, caption: 'Front' }]);
       const res = await app.inject({
         method: 'PATCH',
         url: `/stations/${VALID_STATION_ID}/images/5`,
@@ -453,11 +467,8 @@ describe('Station image routes (site scope and edge cases)', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ isMainImage: true, caption: 'Front' });
-      const clear = vi.mocked(db.update).mock.results[0]?.value as {
-        set: ReturnType<typeof vi.fn>;
-      };
-      expect(clear.set).toHaveBeenCalledWith({ isMainImage: false });
-      const [apply] = txUpdates;
+      const [clear, apply] = txUpdates;
+      expect(clear?.set).toHaveBeenCalledWith({ isMainImage: false });
       expect(apply?.set).toHaveBeenCalledWith({
         caption: 'Front',
         tags: ['front'],

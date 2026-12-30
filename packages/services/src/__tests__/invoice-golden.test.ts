@@ -25,6 +25,7 @@ vi.mock('../pdf-fonts.js', async (importOriginal) => ({
 }));
 
 import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
+import { INVOICE_TABLE_LAYOUT } from '@evtivity/lib/invoice-table-layout';
 import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
 import { renderInvoicePdf } from '../invoice-render.js';
 import {
@@ -36,7 +37,11 @@ import { pdfContent } from './helpers/pdf-text.js';
 import { GOLDEN_SETTINGS, goldenCases } from './fixtures/invoice-golden/cases.js';
 import type { GoldenCase } from './fixtures/invoice-golden/cases.js';
 
-async function render(c: GoldenCase, style: 'classic' | 'modern'): Promise<string[][]> {
+async function render(
+  c: GoldenCase,
+  style: 'classic' | 'modern',
+  tableLayout: number | null = INVOICE_TABLE_LAYOUT,
+): Promise<string[][]> {
   const base = DEFAULT_INVOICE_DOCUMENTS[style];
   const document = c.document?.(structuredClone(base)) ?? base;
   const settings = { ...GOLDEN_SETTINGS, ...c.settings };
@@ -52,7 +57,7 @@ async function render(c: GoldenCase, style: 'classic' | 'modern'): Promise<strin
   const logo = logoSourceFromSetting(settings['pdf.logo']);
   const pdf = await renderInvoicePdf({
     detail: c.detail,
-    snapshot,
+    snapshot: { ...snapshot, tableLayout },
     document,
     logo,
     letterhead: null,
@@ -89,9 +94,28 @@ describe('invoice renderer golden text', () => {
   for (const style of ['classic', 'modern'] as const) {
     for (const c of goldenCases()) {
       it(`${style} ${c.name}`, async () => {
-        const pages = await render(c, style);
+        // Issued before v0.1.57: drawn as it was issued.
+        const pages = await render(c, style, null);
         await expect(`${JSON.stringify(pages, null, 1)}\n`).toMatchFileSnapshot(
           `./fixtures/invoice-golden/${style}/${c.name}.json`,
+        );
+      });
+    }
+  }
+
+  // An invoice issued now: the same text, except where the columns did not fit in the first
+  // layout or the room goes to other columns.
+  const CHANGED = new Set<string>(['table-weights', 'ten-columns']);
+  for (const style of ['classic', 'modern'] as const) {
+    for (const c of goldenCases()) {
+      it(`${style} ${c.name}, issued now`, async () => {
+        const pages = await render(c, style);
+        if (!CHANGED.has(c.name)) {
+          expect(pages).toEqual(await render(c, style, null));
+          return;
+        }
+        await expect(`${JSON.stringify(pages, null, 1)}\n`).toMatchFileSnapshot(
+          `./fixtures/invoice-golden/${style}/${c.name}.layout-2.json`,
         );
       });
     }

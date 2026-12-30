@@ -60,6 +60,7 @@ export function PaymentTerminalSimTab({
     mutationFn: () => api.delete(`/v1/payment-terminals/${terminal.id}/sim`),
     onSuccess: () => {
       setDetachOpen(false);
+      attach.reset();
       toast({ variant: 'success', title: t('paymentTerminals.sim.detachSuccess') });
       onChanged();
     },
@@ -102,6 +103,8 @@ export function PaymentTerminalSimTab({
       }
       bodyClassName="space-y-4"
     >
+      {/* Also beside a SIM that somebody else attached first: it says why this one was refused. */}
+      {attach.isError && <SaveError error={attach.error} />}
       {terminal.simAttached ? (
         <div className="space-y-2 text-sm" data-testid="terminal-sim-attached">
           <p>{t('paymentTerminals.sim.attached')}</p>
@@ -139,7 +142,6 @@ export function PaymentTerminalSimTab({
                 </Button>
               </div>
               {shownError != null && <FieldError>{shownError}</FieldError>}
-              {attach.isError && <SaveError error={attach.error} />}
               <p className="text-xs text-muted-foreground">{t('paymentTerminals.sim.iccidHint')}</p>
             </form>
           )}

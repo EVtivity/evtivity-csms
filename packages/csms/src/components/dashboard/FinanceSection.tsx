@@ -11,7 +11,7 @@ import { DashboardSectionHeader } from '@/components/dashboard/DashboardSectionH
 import { FinanceRevenueCards } from '@/components/dashboard/FinanceRevenueCards';
 import { useDateRange } from '@/hooks/useDateRange';
 import { api } from '@/lib/api';
-import { formatCalendarDate, formatCents, formatNumberUpTo } from '@/lib/formatting';
+import { formatCalendarDate, formatCents, formatPercentUpTo } from '@/lib/formatting';
 import { financeLinks, periodChange, previousPeriod } from '@/lib/finance-dashboard';
 
 /** `GET /v1/finance/summary`, the fields the cards show. */
@@ -24,6 +24,8 @@ export interface FinanceSummary {
   outstandingCents: number;
   overdue: { cents: number; count: number };
   unpaidCount: number;
+  /** Open invoices in another currency, in none of the amounts; an API of v0.1.56 sends none. */
+  otherCurrencies?: Array<{ currency: string; openCount: number; overdueCount: number }>;
   partiallyPaid: { count: number; cents: number };
   refunds: {
     providerCents: number;
@@ -68,14 +70,15 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
     queryKey: ['finance', 'summary', previous.from, previous.to],
     queryFn: () => api.get<FinanceSummary>(summaryUrl(previous.from, previous.to)),
   });
-  const links = financeLinks({ from, to });
   const data = summary.data;
+  const links = financeLinks({ from, to }, data?.currency);
   const currency = data?.currency ?? '';
   const state = queryState(summary);
   const money = (cents: number | undefined): string => formatCents(cents ?? 0, currency);
   const previousRange = {
-    from: formatCalendarDate(previous.from),
-    to: formatCalendarDate(previous.to),
+    // In a sentence: a short month ends in a dot in German ("27. Nov."), before the dot of the text.
+    from: formatCalendarDate(previous.from, { dateStyle: 'medium' }),
+    to: formatCalendarDate(previous.to, { dateStyle: 'medium' }),
   };
 
   // The whole card links to its filtered list, named by its title and target.
@@ -92,7 +95,7 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
   function changeLine(pick: (s: FinanceSummary) => number, testId: string): React.ReactNode {
     if (data == null || previousSummary.data == null) return null;
     const change = periodChange(pick(data), pick(previousSummary.data));
-    const value = change == null ? '' : `${formatNumberUpTo(Math.abs(change), 1)}%`;
+    const value = change == null ? '' : formatPercentUpTo(Math.abs(change), 1);
     const key =
       change == null
         ? 'dashboard.finance.changeNoBase'
@@ -106,6 +109,20 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
         {t(key, { value })}
       </p>
     );
+  }
+
+  /** One line per currency whose open or overdue invoices the figure leaves out. */
+  function otherCurrencyLines(count: 'openCount' | 'overdueCount'): React.ReactNode {
+    return data?.otherCurrencies
+      ?.filter((other) => other[count] > 0)
+      .map((other) => (
+        <p key={other.currency} data-testid={`finance-${count}-${other.currency}`}>
+          {t('dashboard.finance.otherCurrencyInvoices', {
+            count: other[count],
+            currency: other.currency,
+          })}
+        </p>
+      ));
   }
 
   const refunds = data?.refunds;
@@ -124,6 +141,7 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
         actions={
           <DateRangeControl
             days={range.days}
+            timezone={range.timezone}
             from={range.customFrom}
             to={range.customTo}
             onPresetChange={range.handlePreset}
@@ -148,7 +166,8 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
           value={money(data?.received.totalCents)}
           info={t('dashboard.finance.receivedInfo', previousRange)}
           state={state}
-          {...toPayments(links.received)}
+          // The Payments page needs payments:read.
+          {...(canReadPayments ? toPayments(links.received) : {})}
           extra={
             <>
               {changeLine((s) => s.received.totalCents, 'finance-received-change')}
@@ -171,6 +190,7 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
           extra={
             <>
               <p>{t('dashboard.finance.openInvoices', { count: data?.unpaidCount ?? 0 })}</p>
+              {otherCurrencyLines('openCount')}
               {(data?.notInvoiced?.count ?? 0) > 0 && (
                 <p data-testid="finance-not-invoiced">
                   {t('dashboard.finance.notInvoiced', {
@@ -189,14 +209,17 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
           state={state}
           {...toInvoices(links.overdue)}
           extra={
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{t('dashboard.finance.pastDue', { count: data?.overdue.count ?? 0 })}</span>
-              {(data?.overdue.count ?? 0) > 0 && (
-                <Badge variant="destructive" data-testid="finance-needs-action">
-                  {t('dashboard.finance.needsAction')}
-                </Badge>
-              )}
-            </div>
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>{t('dashboard.finance.pastDue', { count: data?.overdue.count ?? 0 })}</span>
+                {(data?.overdue.count ?? 0) > 0 && (
+                  <Badge variant="destructive" data-testid="finance-needs-action">
+                    {t('dashboard.finance.needsAction')}
+                  </Badge>
+                )}
+              </div>
+              {otherCurrencyLines('overdueCount')}
+            </>
           }
         />
       </StatGrid>

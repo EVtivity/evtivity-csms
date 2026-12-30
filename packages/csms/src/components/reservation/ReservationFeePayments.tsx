@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { canRefundPayment } from '@evtivity/lib/payment-refundable';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { ErrorState } from '@/components/ui/content-state';
+import { TabPanel } from '@/components/ui/tab-panel';
 import { useTranslation } from 'react-i18next';
 import { SessionPaymentTab, type PaymentRecord } from '@/components/session/SessionPaymentTab';
 import type { PaymentAttentionReason } from '@/components/session/SessionPaymentAttention';
@@ -39,18 +41,21 @@ export function reservationFeePaymentsKey(reservationId: string): readonly unkno
   return ['reservation-fee-payments', reservationId];
 }
 
-/**
- * The fee payments of a reservation (`payments:read`; empty without it). The
- * page and the fee list share the query.
- */
-export function useReservationFeePayments(reservationId: string): FeePaymentRecord[] {
+/** The fee payments of a reservation, with `payments:read` only. The page and the list share it. */
+function useFeePaymentsQuery(reservationId: string): UseQueryResult<FeePaymentRecord[]> {
   const canRead = useHasPermission('payments:read');
-  const { data } = useQuery({
+  return useQuery({
     queryKey: reservationFeePaymentsKey(reservationId),
     queryFn: () => api.get<FeePaymentRecord[]>(`/v1/reservations/${reservationId}/fee-payments`),
     enabled: canRead && reservationId !== '',
     staleTime: 30_000,
   });
+}
+
+/** The fee payments of a reservation, empty without `payments:read`. */
+export function useReservationFeePayments(reservationId: string): FeePaymentRecord[] {
+  const canRead = useHasPermission('payments:read');
+  const { data } = useFeePaymentsQuery(reservationId);
   return canRead ? (data ?? []) : [];
 }
 
@@ -70,8 +75,20 @@ export function ReservationFeePayments({
   const { t } = useTranslation();
   const canWrite = useHasPermission('payments:write');
   const queryKey = reservationFeePaymentsKey(reservationId);
+  const { isLoadingError, refetch } = useFeePaymentsQuery(reservationId);
   const data = useReservationFeePayments(reservationId);
 
+  if (isLoadingError) {
+    return (
+      <TabPanel title={t('reservations.feePayments')}>
+        <ErrorState
+          onRetry={() => {
+            void refetch();
+          }}
+        />
+      </TabPanel>
+    );
+  }
   if (data.length === 0) return null;
 
   return (
@@ -97,6 +114,7 @@ export function ReservationFeePayments({
           timezone={timezone}
           title={t(FEE_TITLE_I18N[payment.chargeType])}
           refundPath={`/v1/reservations/${reservationId}/fee-payments/${String(payment.id)}/refund`}
+          refundDescription={t('reservations.refundDescription')}
           invalidateKey={queryKey}
           showPreAuth={false}
         />

@@ -20,6 +20,11 @@ vi.mock('../scheduler.js', () => ({
   scheduleLoadManagementCoordinator: (...args: unknown[]) => mockScheduleCoordinator(...args),
 }));
 
+const mockScheduleInstalls = vi.fn().mockResolvedValue(undefined);
+vi.mock('../certificate-install-worker.js', () => ({
+  scheduleCertificateInstalls: (...args: unknown[]) => mockScheduleInstalls(...args),
+}));
+
 const mockEnqueueReservation = vi.fn().mockResolvedValue(undefined);
 vi.mock('../reservation-worker.js', () => ({
   enqueueReservationActivation: (...args: unknown[]) => mockEnqueueReservation(...args),
@@ -45,6 +50,7 @@ const queues = {
   reservationQueue: { name: 'reservations' },
   remoteStartTimeoutQueue: { name: 'remote-start-timeouts' },
   guestSessionQueue: { name: 'guest-session-events' },
+  certificateInstallQueue: { name: 'certificate-installs' },
 } as never;
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as never;
 
@@ -156,6 +162,7 @@ describe('recoverLostRedisState', () => {
     expect(result.missing).toEqual(['report-scheduler', 'load-management-coordinator']);
     expect(result.rebuilt?.reservationActivations).toBe(2);
     expect(mockScheduleCron).toHaveBeenCalledWith((queues as { cronQueue: unknown }).cronQueue);
+    expect(mockScheduleInstalls).toHaveBeenCalledWith({ name: 'certificate-installs' });
     expect(mockScheduleCoordinator).toHaveBeenCalledWith(
       (queues as { loadQueue: unknown }).loadQueue,
     );

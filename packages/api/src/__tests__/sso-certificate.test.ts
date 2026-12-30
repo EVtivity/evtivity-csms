@@ -4,7 +4,7 @@
 import { X509Certificate } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { isEmailDomain, isSsoEntryPoint } from '@evtivity/lib/sso-settings';
-import { readSsoCertificate } from '../lib/sso-certificate.js';
+import { readSsoCertificate, ssoCertificateText } from '../lib/sso-certificate.js';
 import { IDP_CERT } from './helpers/idp-certificates.js';
 
 describe('readSsoCertificate', () => {
@@ -20,6 +20,22 @@ describe('readSsoCertificate', () => {
   it('takes a public key, which has no end', () => {
     const key = new X509Certificate(IDP_CERT).publicKey.export({ type: 'spki', format: 'pem' });
     expect(readSsoCertificate(key)).toEqual({ expiresAt: null });
+  });
+
+  it('stores the certificate or public key without the text around it', () => {
+    const key = new X509Certificate(IDP_CERT).publicKey.export({ type: 'spki', format: 'pem' });
+    expect(ssoCertificateText(`Our provider\n${IDP_CERT.trim()}`)).toBe(IDP_CERT.trim());
+    expect(ssoCertificateText(`Our provider\n${key}`)).toBe(key.trim());
+    expect(ssoCertificateText(' MIIB ')).toBe('MIIB');
+    expect(readSsoCertificate(`Our provider\n${IDP_CERT}`)).toEqual({ expiresAt: end });
+  });
+
+  it('refuses a certificate with its private key', () => {
+    expect(
+      readSsoCertificate(
+        `${IDP_CERT}\n-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n`,
+      ),
+    ).toBeNull();
   });
 
   it.each(['', 'nonsense', '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----'])(

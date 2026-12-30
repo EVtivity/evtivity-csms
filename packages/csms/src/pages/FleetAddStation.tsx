@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
@@ -20,7 +21,7 @@ export function FleetAddStation(): React.JSX.Element {
   const { t } = useTranslation();
   const [station, setStation] = useState<StationSelection | null>(null);
 
-  const addStationMutation = useMutation({
+  const addStationMutation = useCreateMutation({
     mutationFn: (stationId: string) => api.post(`/v1/fleets/${id ?? ''}/stations`, { stationId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'stations'] });

@@ -11,13 +11,11 @@ vi.mock('../departure.service.js', () => ({
 }));
 
 import { ValidationError } from '@evtivity/lib';
+import { importDepartures, type DepartureImportDeps } from '../departure-import.js';
 import {
   DEPARTURE_IMPORT_MAX_BYTES,
   DEPARTURE_IMPORT_MAX_ROWS,
-  importDepartures,
-  parseCsv,
-  type DepartureImportDeps,
-} from '../departure-import.js';
+} from '@evtivity/lib/departure-import';
 
 const NOW = new Date('2026-11-02T10:00:00Z');
 const STORED_AT = new Date('2026-11-01T08:00:00Z');
@@ -57,17 +55,6 @@ function deps(overrides: Partial<DepartureImportDeps> = {}) {
   };
   return { ...base, ...overrides };
 }
-
-describe('parseCsv', () => {
-  it('reads quoted fields, escaped quotes, newlines in quotes, a BOM and CRLF', () => {
-    const text = '﻿a,b\r\n"x, y","say ""hi"""\r\n"line\nbreak",z\r\n';
-    expect(parseCsv(text)).toEqual([
-      ['a', 'b'],
-      ['x, y', 'say "hi"'],
-      ['line\nbreak', 'z'],
-    ]);
-  });
-});
 
 describe('importDepartures', () => {
   it('creates departures, matching vehicles by plate, VIN or id and sites by name or id', async () => {
@@ -111,6 +98,49 @@ describe('importDepartures', () => {
       ],
       expect.anything(),
     );
+  });
+
+  it('takes the semicolons and decimal commas of Excel in German, and names rows as Excel does', async () => {
+    const d = deps();
+    const csv =
+      '\uFEFFvehicle;site;departure;energy_kwh\r\n' +
+      'BUS 101;North Depot;2026-11-03 05:30;22,5\r\n' +
+      '\r\n' +
+      'NOBODY;North Depot;2026-11-03 05:30;40\r\n';
+    const result = await importDepartures('flt_aaaaaaaaaaa1', csv, ctx(), d);
+    expect(result.created).toBe(1);
+    expect(result.refused).toEqual([{ row: 4, field: 'vehicle', reason: 'not_found' }]);
+    expect(vi.mocked(d.createDeparture).mock.calls[0]?.[0]).toMatchObject({
+      target: { kind: 'energy', targetKwh: 22.5 },
+    });
+  });
+
+  it('refuses a number that can mean thousands or decimals, by its row and column', async () => {
+    const d = deps();
+    const csv = [
+      'vehicle;site;departure;energy_kwh',
+      'BUS 101;North Depot;2026-11-03 05:30;1.234',
+      'BUS 101;North Depot;2026-11-04 05:30;1,234',
+    ].join('\n');
+    const result = await importDepartures('flt_aaaaaaaaaaa1', csv, ctx(), d);
+    expect(result.refused).toEqual([{ row: 2, field: 'energy_kwh', reason: 'unclear_number' }]);
+    expect(vi.mocked(d.createDeparture).mock.calls.map((c) => c[0].target)).toEqual([
+      { kind: 'energy', targetKwh: 1.234 },
+    ]);
+  });
+
+  it('refuses a file in which a stray quote joins rows, and writes nothing', async () => {
+    const d = deps();
+    const csv = [
+      'vehicle,site,departure,energy_kwh',
+      '"BUS 101,North Depot,2026-11-03 05:30,10',
+      '"BUS 102",North Depot,2026-11-03 05:30,10',
+    ].join('\n');
+    await expect(importDepartures('flt_aaaaaaaaaaa1', csv, ctx(), d)).rejects.toMatchObject({
+      statusCode: 400,
+      details: { field: 'csv', row: 2 },
+    });
+    expect(d.createDeparture).not.toHaveBeenCalled();
   });
 
   it('reads +02:00, +0200 and Z offsets and refuses times that do not exist', async () => {
@@ -178,8 +208,12 @@ describe('importDepartures', () => {
 
   it('accepts header variants', async () => {
     const d = deps();
-    const csv = 'license_plate;site_name;departure_time;kwh\n';
-    await expect(importDepartures('flt_x', csv, ctx(), d)).rejects.toThrow(ValidationError);
+    const other =
+      'plate_text;site_name;departure_time;kwh\nBUS 101;North Depot;2026-11-03 05:30;10\n';
+    await expect(importDepartures('flt_x', other, ctx(), d)).rejects.toThrow(ValidationError);
+    const semicolons =
+      'license_plate;site_name;departure_time;kwh\nBUS 101;North Depot;2026-11-03 05:30;10\n';
+    expect((await importDepartures('flt_x', semicolons, ctx(), d)).created).toBe(1);
     const ok = 'Plate,Site Name,Departure At,Target kWh\nBUS 101,North Depot,2026-11-03 05:30,10\n';
     expect((await importDepartures('flt_x', ok, ctx(), d)).created).toBe(1);
   });

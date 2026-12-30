@@ -7,13 +7,19 @@
 // (layout-popup-position.ts). The layout query refreshes on every session and
 // meter value event, so energy and cost follow live; the duration ticks here.
 
-import { forwardRef, useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { buttonVariants } from '@/components/ui/button';
 import { AccountAvatar } from '@/components/AccountAvatar';
 import { cn } from '@/lib/utils';
-import { formatCents, formatDuration, formatEnergy, formatNumber } from '@/lib/formatting';
+import {
+  formatCents,
+  formatDuration,
+  formatEnergy,
+  formatNumber,
+  formatPercentFixed,
+} from '@/lib/formatting';
 import type { LayoutSession } from './StationCard';
 import type { DepartureReadinessReason } from '../fleet/departure-types';
 import { departureLabel } from './layout-departure';
@@ -67,19 +73,24 @@ export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupP
     const clock = useNow(30_000);
     // On a replayed day the session has run up to the moment shown, not up to today.
     const now = replayedAt ?? clock;
-    useEffect(() => {
+    // Before the browser paints: an Escape right after the window shows already closes it.
+    useLayoutEffect(() => {
       onCloseRef.current = onClose;
     }, [onClose]);
-
-    useEffect(() => {
-      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      closeRef.current?.focus({ preventScroll: true });
+    useLayoutEffect(() => {
       const onKey = (e: KeyboardEvent): void => {
         if (e.key === 'Escape') onCloseRef.current();
       };
       window.addEventListener('keydown', onKey);
       return () => {
         window.removeEventListener('keydown', onKey);
+      };
+    }, []);
+
+    useEffect(() => {
+      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      closeRef.current?.focus({ preventScroll: true });
+      return () => {
         if (opener?.isConnected === true) opener.focus({ preventScroll: true });
       };
     }, []);
@@ -164,7 +175,7 @@ export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupP
               <DescriptionItem label={t('fleets.departures.target')} align="end">
                 {departure.targetKwh != null
                   ? `${formatNumber(departure.targetKwh, 1)} kWh`
-                  : `${formatNumber(departure.targetSocPercent ?? 0, 0)}%`}
+                  : formatPercentFixed(departure.targetSocPercent ?? 0, 0)}
               </DescriptionItem>
               <DescriptionItem label={t('fleets.departures.delivered')} align="end">
                 {`${formatNumber(departure.deliveredKwh ?? 0, 1)} kWh`}

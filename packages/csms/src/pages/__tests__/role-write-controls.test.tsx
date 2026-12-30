@@ -131,6 +131,21 @@ vi.mock('@/lib/api', async (importOriginal) => {
     if (path === '/v1/sites/filter-options') return { locations: [] };
     if (path === '/v1/tokens/filter-options') return { tokenTypes: [] };
     if (path === '/v1/sites/s1/maintenance/status') return { current: null, upcoming: [] };
+    if (path === '/v1/stations/st1/certificate-install') {
+      return {
+        device: {
+          id: 'st1',
+          name: 'CS-1',
+          status: 'valid',
+          validTo: null,
+          renewedAt: null,
+          nextRenewal: { kind: 'none', at: null },
+        },
+        activeCertificates: 1,
+        run: null,
+      };
+    }
+    if (path === '/v1/certificates/readiness') return { ready: false, checks: [] };
     if (path === '/v1/ai/alerts') return { providers: [], companyBudget: null };
     if (path === '/v1/settings/payments') {
       return {
@@ -505,7 +520,9 @@ const ADMIN_CONTROLS: Record<string, string[]> = {
   ],
   '/stations/st1?tab=connectivity': ['stations.disableStation', 'stations.sim.refresh'],
   '/stations/st1?tab=certificates': [
-    'pnc.installCertificate',
+    'chargerCertificates.installCertificate',
+    'chargerCertificates.installRoot',
+    'chargerCertificates.revokeCertificate',
     'stations.disableStation',
     'stations.refreshConfigurations',
   ],
@@ -535,7 +552,7 @@ const ADMIN_CONTROLS: Record<string, string[]> = {
   ],
   '/stations/st1?tab=qr': ['stations.disableStation', 'switch station-portal-listing'],
   '/stations/st1?tab=pricing': [
-    'common.remove',
+    'pricing.removeGroup',
     'stations.changePricingGroup',
     'stations.disableStation',
   ],
@@ -555,7 +572,7 @@ const ADMIN_CONTROLS: Record<string, string[]> = {
     'loadManagement.addPanel',
     'loadManagement.addTransformer',
   ],
-  '/sites/s1?tab=pricing': ['common.remove', 'sites.changePricingGroup'],
+  '/sites/s1?tab=pricing': ['pricing.removeGroup', 'sites.changePricingGroup'],
   '/sites/s1?tab=electricity-rates': ['sites.addElectricityRate'],
   '/sites/s1?tab=reservations': ['switch sites-reservations-enabled'],
   '/sites/s1?tab=free-vend': ['switch sites-free-vend'],

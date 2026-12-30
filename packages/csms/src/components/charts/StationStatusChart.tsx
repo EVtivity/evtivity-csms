@@ -7,9 +7,9 @@ import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
 import { EmptyDonut } from './EmptyDonut';
-import { formatNumber } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { STATUS_SLICE_COLORS } from '@evtivity/lib/charger-status';
+import { COMPACT_CHART_HEIGHT, donutOptions } from '@/lib/chart-theme';
+import { statusSliceColor } from '@evtivity/lib/charger-status';
 import { ChartCard } from '@/components/charts/ChartCard';
 
 interface StationStatusChartProps {
@@ -31,29 +31,10 @@ export function StationStatusChart({
     [data, t],
   );
   const values = useMemo(() => data.map((d) => d.count), [data]);
-  const colors = useMemo(() => data.map((d) => STATUS_SLICE_COLORS[d.status] ?? '#6b7280'), [data]);
+  const colors = useMemo(() => data.map((d) => statusSliceColor(d.status, isDark)), [data, isDark]);
 
   const options = useMemo<ApexOptions>(
-    () => ({
-      chart: {
-        type: 'donut',
-        fontFamily: 'inherit',
-        background: 'transparent',
-      },
-      theme: { mode: isDark ? 'dark' : 'light' },
-      labels,
-      colors,
-      legend: { position: 'bottom' },
-      dataLabels: { formatter: (val: number) => `${formatNumber(val, 1)}%` },
-      responsive: [
-        {
-          breakpoint: 768,
-          options: {
-            chart: { height: 250 },
-          },
-        },
-      ],
-    }),
+    () => donutOptions(isDark, labels, colors, { height: COMPACT_CHART_HEIGHT }),
     [isDark, labels, colors, i18n.language],
   );
 

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { connectorCountStatusSql } from '@evtivity/lib/charger-status/sql';
 import { utilizationPercent } from '@evtivity/lib/utilization';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { siteStationWindows } from '@evtivity/services/station-site-windows';
@@ -15,8 +16,9 @@ import {
   getOcppFleetHealth,
   inOperatorStation,
   isOperatorStation,
-  operatorStationIdSql,
-  operatorStationSql,
+  countedStationIdSql,
+  countedStationSql,
+  isCountedStation,
 } from '@evtivity/database';
 import { portOutageCtes, roundedUptime } from '@evtivity/services/port-outages';
 import {
@@ -61,7 +63,7 @@ import {
 import type { JwtPayload } from '../plugins/auth.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { isPncSessionToken } from '../lib/pnc-session-sql.js';
-import { cachedDashboardTotals, siteScopeKey } from '../lib/dashboard-totals.js';
+import { cachedDashboardTotals, siteScopeKey, UPTIME_STALE_MS } from '../lib/dashboard-totals.js';
 import { DASHBOARD_RATE_LIMIT } from '../lib/dashboard-rate-limit.js';
 import {
   averageSnapshotDays,
@@ -148,7 +150,12 @@ const dateCountItem = z
   .loose();
 const stationStatusItem = z
   .object({
-    status: z.string().max(50).describe('Connector status (available, occupied, faulted, etc.)'),
+    status: z
+      .string()
+      .max(50)
+      .describe(
+        'Connector status (available, occupied, faulted, etc.), or offline for a connector of an offline station',
+      ),
     count: z.number().int().min(0).describe('Number of connectors in this status'),
   })
   .loose();
@@ -793,7 +800,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
         .from(chargingStations)
         .where(
           and(
-            eq(chargingStations.onboardingStatus, 'accepted'),
+            isCountedStation(),
             ...stationConditions,
             sql`(charging_stations.firmware_state = 'failed'
               or charging_stations.reported_status = 'faulted'
@@ -830,7 +837,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
           ) with_units`,
           sql`with_units.station_id = charging_stations.id`,
         )
-        .where(and(eq(chargingStations.onboardingStatus, 'accepted'), ...stationConditions));
+        .where(and(isCountedStation(), ...stationConditions));
 
       const [stationRows, earlier, [todayTotals], [active], [faulted], [units]] = await Promise.all(
         [
@@ -1013,24 +1020,26 @@ export function dashboardRoutes(app: FastifyInstance): void {
 
       // Connectors in service only: a retired connector, or one on a retired
       // EVSE, keeps its last status but is no longer a port.
-      // Conformance (OCTT) stations are not ports of the operator.
+      // Only stations that count (accepted, no conformance station).
       const conditions = [
         isNull(connectors.retiredAt),
         isNull(evses.retiredAt),
-        isOperatorStation(),
+        isCountedStation(),
       ];
       if (siteIds != null) conditions.push(inArray(chargingStations.siteId, siteIds));
 
+      const status = sql<string>`${sql.raw(connectorCountStatusSql('connectors', 'charging_stations'))}`;
       return db
         .select({
-          status: connectors.status,
+          status,
           count: count(),
         })
         .from(connectors)
         .innerJoin(evses, eq(connectors.evseId, evses.id))
         .innerJoin(chargingStations, eq(evses.stationId, chargingStations.id))
         .where(and(...conditions))
-        .groupBy(connectors.status);
+        .groupBy(status)
+        .orderBy(status);
     },
   );
 
@@ -1069,7 +1078,8 @@ export function dashboardRoutes(app: FastifyInstance): void {
       // Charging hours of the sessions at each site (the session's own site),
       // started in the period, earlier by up to the lookback or still active,
       // each clipped to the period, over the port-hours of the site: its EVSEs
-      // in service now (not retired) times the hours of the period so far.
+      // in service now (not retired) times the hours of the period so far. Only
+      // stations that count, in the hours and in the ports.
       // Both are summed for every site at once, never one subquery per site.
       const atSites = (siteIdColumn: SQL): SQL =>
         siteIds != null
@@ -1091,7 +1101,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
           FROM evses e
           INNER JOIN charging_stations st ON st.id = e.station_id
           WHERE e.retired_at IS NULL
-            AND ${sql.raw(operatorStationSql('st'))}
+            AND ${sql.raw(countedStationSql('st'))}
             AND ${atSites(sql`st.site_id`)}
           GROUP BY st.site_id
         ) p ON p.site_id = s.id
@@ -1105,7 +1115,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
             AND (cs.started_at >= ${sinceIso}::timestamptz - interval '${sql.raw(String(UTILIZATION_LOOKBACK_DAYS))} days'
                  OR cs.status = 'active')
             AND coalesce(cs.ended_at, now()) > ${sinceIso}::timestamptz
-            AND ${sql.raw(operatorStationIdSql('cs.station_id'))}
+            AND ${sql.raw(countedStationIdSql('cs.station_id'))}
             AND ${atSites(sql`cs.site_id`)}
           GROUP BY cs.site_id
         ) h ON h.site_id = s.id
@@ -1446,10 +1456,6 @@ export function dashboardRoutes(app: FastifyInstance): void {
       }
 
       const sinceIso = since.toISOString();
-
-      // For a user of some sites a moved station counts from its arrival on; one who sees
-      // every site sees all of its time.
-      const windows = await siteStationWindows(siteIds ?? []);
       const siteFilter =
         siteIds != null
           ? sql`WHERE cs.site_id IN (${sql.join(
@@ -1457,41 +1463,67 @@ export function dashboardRoutes(app: FastifyInstance): void {
               sql`, `,
             )})`
           : sql``;
+      const ports = sql`
+        SELECT e.id, e.station_id, e.evse_id
+        FROM evses e
+        INNER JOIN charging_stations cs ON cs.id = e.station_id AND e.retired_at IS NULL
+          AND ${sql.raw(countedStationSql('cs'))}
+        ${siteFilter}`;
 
-      const rows = await db.execute(sql`
-        WITH ports AS (
-          SELECT DISTINCT e.station_id, e.evse_id
-          FROM evses e
-          INNER JOIN charging_stations cs ON cs.id = e.station_id AND e.retired_at IS NULL
-            AND ${sql.raw(operatorStationSql('cs'))}
-          ${siteFilter}
+      // The uptime reads the whole status log of the ports, the most work of all figures of the
+      // page: beside many other queries it gets its share of the processor only and takes many
+      // times as long. So it is calculated once a minute for each site scope, shared by every
+      // open page, and who asks meanwhile sees the last figure. The number of ports is live.
+      const [uptime, portRows] = await Promise.all([
+        cachedDashboardTotals(
+          `uptime:${days != null ? `${days}d` : `${months}m`}:${siteScopeKey(siteIds)}`,
+          async () => {
+            // For a user of some sites a moved station counts from its arrival on; one who sees
+            // every site sees all of its time.
+            const windows = await siteStationWindows(siteIds ?? []);
+            const query = sql`
+              WITH ports AS (${ports}),
+              ${portOutageCtes({
+                from: (station) =>
+                  sql`GREATEST(${sinceIso}::timestamptz, ${windows.since(station)})`,
+                to: sql`now()`,
+              })},
+              station_uptime AS (
+                SELECT
+                  station_id,
+                  AVG(uptime_pct) AS station_uptime_pct
+                FROM port_uptime
+                GROUP BY station_id
+              )
+              SELECT
+                AVG(station_uptime_pct) AS uptime_percent,
+                COUNT(*) FILTER (WHERE station_uptime_pct < 97) AS stations_below_threshold
+              FROM station_uptime
+            `;
+            // Without JIT: the planner overrates these joins, and compiling the query then takes
+            // longer than running it, on a processor all other queries wait for.
+            const rows = await db.transaction(async (tx) => {
+              await tx.execute(sql`SET LOCAL jit = off`);
+              return tx.execute(query);
+            });
+            const row = rows[0] as
+              | { uptime_percent: string | null; stations_below_threshold: string }
+              | undefined;
+            return {
+              uptimePercent: roundedUptime(row?.uptime_percent),
+              stationsBelowThreshold: Number(row?.stations_below_threshold ?? 0),
+            };
+          },
+          Date.now(),
+          UPTIME_STALE_MS,
         ),
-        ${portOutageCtes({
-          from: (station) => sql`GREATEST(${sinceIso}::timestamptz, ${windows.since(station)})`,
-          to: sql`now()`,
-        })},
-        station_uptime AS (
-          SELECT
-            station_id,
-            AVG(uptime_pct) AS station_uptime_pct
-          FROM port_uptime
-          GROUP BY station_id
-        )
-        SELECT
-          AVG(station_uptime_pct) AS uptime_percent,
-          (SELECT COUNT(*) FROM ports) AS total_ports,
-          COUNT(*) FILTER (WHERE station_uptime_pct < 97) AS stations_below_threshold
-        FROM station_uptime
-      `);
-
-      const row = rows[0] as
-        | { uptime_percent: string | null; total_ports: string; stations_below_threshold: string }
-        | undefined;
+        db.execute(sql`SELECT COUNT(*) AS total_ports FROM (${ports}) p`),
+      ]);
 
       return {
-        uptimePercent: roundedUptime(row?.uptime_percent),
-        totalPorts: Number(row?.total_ports ?? 0),
-        stationsBelowThreshold: Number(row?.stations_below_threshold ?? 0),
+        uptimePercent: uptime.uptimePercent,
+        totalPorts: Number((portRows[0] as { total_ports: string } | undefined)?.total_ports ?? 0),
+        stationsBelowThreshold: uptime.stationsBelowThreshold,
       };
     },
   );
@@ -1531,7 +1563,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
 
       if (siteIds != null && siteIds.length === 0) return emptyHealth;
 
-      const connectedConditions = [eq(chargingStations.isOnline, true), isOperatorStation()];
+      const connectedConditions = [eq(chargingStations.isOnline, true), isCountedStation()];
       if (siteIds != null) {
         connectedConditions.push(inArray(chargingStations.siteId, siteIds));
       }
@@ -1609,7 +1641,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
           longitude: sites.longitude,
           // "sites"."id" written out: a single-table select renders the column
           // unqualified, which inside the subquery names charging_stations.id.
-          stationCount: sql<number>`(SELECT count(*)::int FROM charging_stations WHERE charging_stations.site_id = "sites"."id" AND ${sql.raw(operatorStationSql('charging_stations'))})`,
+          stationCount: sql<number>`(SELECT count(*)::int FROM charging_stations WHERE charging_stations.site_id = "sites"."id" AND ${sql.raw(countedStationSql('charging_stations'))})`,
         })
         .from(sites)
         .where(and(...conditions));
@@ -1646,21 +1678,20 @@ export function dashboardRoutes(app: FastifyInstance): void {
       // One group per city, compared without case and outer spaces; a site
       // without a city (or a blank one) is in the null group.
       const cityKey = sql`nullif(lower(btrim(${sites.city})), '')`;
+      // The name of a group is its most used spelling, one in upper and lower case
+      // ("Boston") before one all in lower or upper case.
+      const cityName = sql`nullif(btrim(${sites.city}), '') COLLATE "C"`;
       const rows = await db
         .select({
-          city: sql<string | null>`min(nullif(btrim(${sites.city}), ''))`,
+          city: sql<string | null>`coalesce(
+            mode() WITHIN GROUP (ORDER BY ${cityName})
+              FILTER (WHERE btrim(${sites.city}) NOT IN (lower(btrim(${sites.city})), upper(btrim(${sites.city})))),
+            mode() WITHIN GROUP (ORDER BY ${cityName}))`,
           siteCount: sql<number>`count(DISTINCT ${sites.id})`.mapWith(Number),
           stationCount: sql<number>`count(DISTINCT ${chargingStations.id})`.mapWith(Number),
         })
         .from(sites)
-        .leftJoin(
-          chargingStations,
-          and(
-            eq(chargingStations.siteId, sites.id),
-            eq(chargingStations.onboardingStatus, 'accepted'),
-            isOperatorStation(),
-          ),
-        )
+        .leftJoin(chargingStations, and(eq(chargingStations.siteId, sites.id), isCountedStation()))
         .where(siteIds != null ? inArray(sites.id, siteIds) : undefined)
         .groupBy(cityKey);
 
@@ -1706,8 +1737,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
       const conditions = [
         isNull(connectors.retiredAt),
         isNull(evses.retiredAt),
-        eq(chargingStations.onboardingStatus, 'accepted'),
-        isOperatorStation(),
+        isCountedStation(),
       ];
       if (siteIds != null) conditions.push(inArray(chargingStations.siteId, siteIds));
 

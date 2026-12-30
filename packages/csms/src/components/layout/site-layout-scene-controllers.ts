@@ -44,6 +44,8 @@ type ControllersCtx = SceneSlice<
 /** Where a controller stands beside its host, in the host's frame (derived spacing). */
 const BESIDE_SWITCHBOARD_M = OUTDOOR_SWITCHBOARD.pad.widthM / 2 + 0.4;
 const BESIDE_WALL_PANEL_M = 0.6;
+/** A wall box keeps this much wall on each side of its middle: its cable hangs there on a hook. */
+const WALL_BOX_CABLE_M = 1.2;
 const BESIDE_TRANSFORMER_M = 2.2;
 const BESIDE_CHARGER_M = 1.6;
 /** Half the ground of a charger: a DC pad's 1.6 m (`CHARGER_PAD`). */
@@ -100,7 +102,13 @@ export function installControllers(scn: ControllersCtx): void {
     }
     const wall = panels.find((p) => p.model === 'wall');
     if (wall != null) {
-      const at = along(wall.x, wall.z, wall.turn, BESIDE_WALL_PANEL_M + i * NEXT_CONTROLLER_M);
+      const beside = (side: 1 | -1): Point =>
+        along(wall.x, wall.z, wall.turn, side * (BESIDE_WALL_PANEL_M + i * NEXT_CONTROLLER_M));
+      // The first wall box hangs right of the panelboard: its cable would lie over the enclosure.
+      const at =
+        byWallBox(beside(1), wall.turn) && !byWallBox(beside(-1), wall.turn)
+          ? beside(-1)
+          : beside(1);
       return { ...at, turn: wall.turn, wall: true, outM: POST_OUT_M };
     }
     const tr = scn.layout.transformers[0];
@@ -131,6 +139,17 @@ export function installControllers(scn: ControllersCtx): void {
     );
     placed.push({ ...at, halfM: NEXT_CONTROLLER_M / 2 });
     return { ...at, turn: s.turn, wall: false, outM: 0 };
+  }
+
+  /** Whether a wall box and its hanging cables take this place on a wall turned by `turn`. */
+  function byWallBox(at: Point, turn: number): boolean {
+    return scn.layout.stations.some((c) => {
+      if (!c.wall) return false;
+      // The point of a wall box is its spot in front of the wall: only the way along the wall counts.
+      const { point } = scn.poseOf(c);
+      const alongM = (point.x - at.x) * Math.cos(turn) - (point.z - at.z) * Math.sin(turn);
+      return Math.abs(alongM) < WALL_BOX_CABLE_M;
+    });
   }
 
   /** The charger a built-in controller sits in: the first DC charger, else the first one. */

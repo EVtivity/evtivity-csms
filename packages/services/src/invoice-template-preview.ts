@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { getCompanyCurrency } from '@evtivity/database';
+import { INVOICE_TABLE_LAYOUT } from '@evtivity/lib/invoice-table-layout';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceDetail } from './invoice.service.js';
 import type { InvoiceLanguage } from './invoice-labels.js';
@@ -76,7 +77,13 @@ async function render(
   const letterhead = await loadInvoiceAsset(input.letterheadSha256);
   return renderInvoicePdf({
     detail,
-    snapshot: { ...snapshot, numberFormat: input.document.numberFormat, language: input.language },
+    snapshot: {
+      ...snapshot,
+      numberFormat: input.document.numberFormat,
+      language: input.language,
+      // The preview shows the next invoice, on an earlier invoice too.
+      tableLayout: INVOICE_TABLE_LAYOUT,
+    },
     document: input.document,
     logo,
     letterhead: letterhead?.bytes ?? null,

@@ -10,7 +10,7 @@ import { api } from '@/lib/api';
 const NAMED = 10;
 
 /**
- * Names the target stations load management controls, before a push: it sets
+ * Names the online target stations load management controls, before a push: it sets
  * the limit of each session there, so the lower of the two limits applies and
  * the pushed limit alone does not decide.
  */
@@ -24,7 +24,7 @@ export function LoadManagedStationsNote({
     queryKey: ['smart-charging-templates', templateId, 'matching-stations', 'load-managed'],
     queryFn: () =>
       api.get<{ data: { id: string; stationId: string }[]; total: number }>(
-        `/v1/smart-charging/templates/${templateId}/matching-stations?loadManaged=true&limit=${String(NAMED)}`,
+        `/v1/smart-charging/templates/${templateId}/matching-stations?loadManaged=true&status=online&limit=${String(NAMED)}`,
       ),
     enabled: templateId !== '',
   });

@@ -4,11 +4,13 @@
 import { useState, useRef } from 'react';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import {
+  isSiteImportNumber,
   SITE_IMPORT_COLUMNS,
   type SiteImportColumn,
   type SiteImportProblem,
 } from '@evtivity/lib/site-import';
-import { csvTableProblem, readCsvTable } from '@/lib/csv-parse';
+import { readCsvTable } from '@evtivity/lib/csv-parse';
+import { csvTableProblem } from '@/lib/csv-table-problem';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -32,11 +34,14 @@ import { SearchInput } from '@/components/search-input';
 import { ListFilterBar } from '@/components/FilterBar';
 import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
+import { SITES_FILTER_OPTIONS_KEY, SITES_LIST_KEY } from '@/lib/list-query-keys';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { useUrlFilters } from '@/hooks/use-url-filters';
+import { URL_YES_NO, useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { booleanTexts } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
+import { isAnswerLost } from '@/lib/answer-lost';
 import { api } from '@/lib/api';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
@@ -78,7 +83,11 @@ interface ImportResult {
 /** The sort keys of `GET /v1/sites` (`siteListSort` in the API, `lib/sorts/site-list-sort.ts`). */
 const SITE_SORT_KEYS = ['name', 'location', 'stationCount', 'loadManagement', 'createdAt'] as const;
 
-const FILTER_KEYS = ['location', 'loadManagement', 'aiInsights'] as const;
+const FILTERS = {
+  location: 'any',
+  loadManagement: URL_YES_NO,
+  aiInsights: ['in_scope', 'suppressed'],
+} as const;
 
 export function Sites(): React.JSX.Element {
   const timezone = useUserTimezone();
@@ -93,10 +102,10 @@ export function Sites(): React.JSX.Element {
   const [importRows, setImportRows] = useState<Record<string, unknown>[]>([]);
   const [importFilename, setImportFilename] = useState('');
   const [updateExisting, setUpdateExisting] = useState(false);
-  const urlFilters = useUrlFilters(FILTER_KEYS);
+  const urlFilters = useUrlFilters(FILTERS);
 
   const { data: filterOptions } = useQuery({
-    queryKey: ['sites-filter-options'],
+    queryKey: SITES_FILTER_OPTIONS_KEY,
     queryFn: () =>
       api.get<{ locations: { city: string; state: string }[] }>('/v1/sites/filter-options'),
   });
@@ -104,11 +113,13 @@ export function Sites(): React.JSX.Element {
   const [locationCity, locationState] = urlFilters.values.location
     ? urlFilters.values.location.split('|')
     : ['', ''];
-  const listSort = useListSort(SITE_SORT_KEYS);
+  const listSort = useListSort(SITE_SORT_KEYS, {
+    loadManagement: booleanTexts(t('common.yes'), t('common.no')),
+  });
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: sites,
     isLoading,
     isError,
@@ -119,7 +130,7 @@ export function Sites(): React.JSX.Element {
     search,
     setSearch,
   } = usePaginatedQuery<Site>(
-    'sites',
+    SITES_LIST_KEY,
     '/v1/sites',
     {
       city: locationCity ?? '',
@@ -137,6 +148,10 @@ export function Sites(): React.JSX.Element {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sites'] });
       setImportDialogOpen(false);
+    },
+    onError: (error) => {
+      // The rows may be stored: the list shows them.
+      if (isAnswerLost(error)) void queryClient.invalidateQueries({ queryKey: ['sites'] });
     },
   });
 
@@ -169,11 +184,16 @@ export function Sites(): React.JSX.Element {
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const table = readCsvTable(event.target?.result as string);
+      const table = readCsvTable(event.target?.result as string, isSiteImportNumber);
       const problem = csvTableProblem(table, 'siteName');
       if (problem != null) {
         toast({
-          title: t(problem, { filename: file.name, column: 'siteName' }),
+          title: t(problem, {
+            filename: file.name,
+            column: 'siteName',
+            row: table.joinedRow,
+            ...(problem === 'sites.importUnclearNumber' && table.unclearNumbers[0]),
+          }),
           variant: 'destructive',
         });
         return;
@@ -293,7 +313,7 @@ export function Sites(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('sites.searchPlaceholder')}
             className="w-full"
           />
@@ -371,7 +391,6 @@ export function Sites(): React.JSX.Element {
                   urlFilters.clear();
                   setPage(1);
                 }}
-                gridClassName="md:grid-cols-4"
               />
             </CardContent>
           </Card>

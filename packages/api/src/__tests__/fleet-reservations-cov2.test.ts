@@ -96,6 +96,7 @@ vi.mock('drizzle-orm', () => ({
 // stop before any slot is created.
 const mockCreateReservation = vi.fn();
 vi.mock('@evtivity/services/reservation.service', () => ({
+  assertNewReservationsAllowed: () => Promise.resolve(),
   cancelReservationWithStation: vi.fn(),
   createReservation: (...args: unknown[]) => mockCreateReservation(...args),
   dispatchReservation: vi.fn(),
@@ -267,6 +268,7 @@ describe('Fleet reservation routes (additional coverage)', () => {
             createdAt: new Date('2024-01-01T00:00:00Z'),
             updatedAt: new Date('2024-01-01T00:00:00Z'),
             reservationCount: 2,
+            openReservationCount: 2,
           },
         ],
         [],

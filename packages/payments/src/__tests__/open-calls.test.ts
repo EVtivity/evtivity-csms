@@ -27,6 +27,7 @@ const h = vi.hoisted(() => {
 });
 vi.mock('../payment-records.js', () => ({ ...h, topUpTries: () => 0 }));
 
+import { paymentFailure } from '@evtivity/lib/payment-failure';
 import type { PaymentContext } from '../context.js';
 import {
   PaymentDeclinedError,
@@ -43,6 +44,7 @@ import {
   driveOpenCall,
   resumeOpenCall,
   topUpCall,
+  topUpDeclinedReason,
 } from '../open-calls.js';
 import type { PaymentRecord } from '../payment-records.js';
 import { callErrorOutcome } from '../provider-failure.js';
@@ -285,6 +287,17 @@ describe('driveOpenCall', () => {
     await driveOpenCall(await opened(topUp, captured), ctx);
     expect(logger.error).not.toHaveBeenCalled();
   });
+});
+
+describe('the reason a refused rest leaves', () => {
+  it.each(['settlement', 'operator', 'daily_retry'] as const)(
+    'is read back as what the provider said (%s)',
+    (askedBy) => {
+      const call = { ...topUp, request: { ...topUp.request, askedBy } };
+      const words = 'Your card was declined.';
+      expect(paymentFailure(topUpDeclinedReason(call, words))).toEqual({ kind: 'declined', words });
+    },
+  );
 });
 
 describe('resumeOpenCall', () => {

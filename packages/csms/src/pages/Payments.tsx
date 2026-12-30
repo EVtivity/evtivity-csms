@@ -30,7 +30,9 @@ import {
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { paymentSortTexts } from '@/components/payments/payment-list-labels';
 import { useHasCompanyWidePermission } from '@/lib/auth';
+import { SUPPORTED_CURRENCIES } from '@evtivity/lib/currency';
 import { formatCents } from '@/lib/formatting';
 import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { formatDateTime } from '@/lib/timezone';
@@ -133,14 +135,14 @@ export function Payments(): React.JSX.Element {
     [setSearchParams],
   );
 
-  const listSort = useListSort(PAYMENTS_SORT_KEYS);
+  const listSort = useListSort(PAYMENTS_SORT_KEYS, paymentSortTexts(t));
   const extraParams = useMemo(
     () => ({ ...paymentListApiParams(filters, timezone), ...listSort.params }),
     [filters, timezone, listSort.params],
   );
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data,
     isLoading,
     isError,
@@ -163,7 +165,7 @@ export function Payments(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
-      resultCount={listTotal}
+      resultCount={resultCount}
       placeholder={t('finance.payments.searchPlaceholder')}
       ariaLabel={t('finance.payments.search')}
       className="w-full"
@@ -226,8 +228,25 @@ export function Payments(): React.JSX.Element {
           ))}
         </Select>
       </FormField>
+      <FormField id="payments-filter-currency" label={t('finance.payments.currency')}>
+        <Select
+          id="payments-filter-currency"
+          value={filters.currency ?? ''}
+          onChange={(e) => {
+            setFilters({ currency: e.target.value });
+          }}
+        >
+          <option value="">{t('common.all')}</option>
+          {SUPPORTED_CURRENCIES.map((code) => (
+            <option key={code} value={code}>
+              {code}
+            </option>
+          ))}
+        </Select>
+      </FormField>
       <DateRangeControl
         layout="fields"
+        filter
         id="payments-date"
         labels={{ from: t('finance.payments.filters.from'), to: t('finance.payments.filters.to') }}
         from={filters.from ?? ''}
@@ -303,7 +322,6 @@ export function Payments(): React.JSX.Element {
             filters={filterControls}
             activeCount={activeFilterCount}
             onClearAll={clearFilters}
-            gridClassName="md:grid-cols-3 lg:grid-cols-4"
           />
         </CardContent>
       </Card>

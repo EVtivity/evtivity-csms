@@ -278,7 +278,7 @@ describe('SSO auth routes', () => {
       });
 
       expect(res.statusCode).toBe(302);
-      expect(res.headers.location).toBe('/login?error=sso_config_error');
+      expect(res.headers.location).toBe('/login?error=sso_disabled');
     });
 
     it('leads back to the sign-in page when stored settings cannot start it', async () => {

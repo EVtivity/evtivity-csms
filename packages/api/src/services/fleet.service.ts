@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, and, or, ilike, sql, gte, count, desc, ne, inArray, type SQL } from 'drizzle-orm';
+import { FLEET_RESERVATIONS_FLEET_FK } from '../lib/fleet-gone.js';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   db,
@@ -47,6 +48,7 @@ import {
   sessionUnit,
   sessionUnitJoin,
 } from '../lib/session-charging-point.js';
+import { sessionVehicleColumns, withVehicleFor } from '../lib/session-list-columns.js';
 import { providerSwitchStore } from '../lib/provider-switch.js';
 import {
   beforeExportRange,
@@ -79,6 +81,8 @@ import {
   fleetStations,
   drivers,
   driverTokens,
+  invoices,
+  receivedPayments,
   vehicles,
   chargingStations,
   chargingSessions,
@@ -187,8 +191,15 @@ export async function fleetHasPricingGroup(fleetId: string): Promise<boolean> {
   return row != null;
 }
 
+/** A fleet without a description stores null, also after its text was emptied. */
+const withDescription = (description: string | undefined): { description?: string | null } =>
+  description == null ? {} : { description: description.trim() === '' ? null : description };
+
 export async function createFleet(data: { name: string; description?: string | undefined }) {
-  const [fleet] = await db.insert(fleets).values(data).returning();
+  const [fleet] = await db
+    .insert(fleets)
+    .values({ name: data.name, ...withDescription(data.description) })
+    .returning();
   return fleet;
 }
 
@@ -198,7 +209,7 @@ export async function updateFleet(
 ) {
   const [fleet] = await db
     .update(fleets)
-    .set({ ...data, updatedAt: new Date() })
+    .set({ ...data, ...withDescription(data.description), updatedAt: new Date() })
     .where(eq(fleets.id, id))
     .returning();
   return fleet ?? null;
@@ -225,45 +236,51 @@ const fleetHasCardsError = (): AppError =>
     'FLEET_HAS_CARDS',
   );
 
-/** The foreign key from fleet_reservations to fleets (no ON DELETE action). */
-const FLEET_RESERVATIONS_FLEET_FK = 'fleet_reservations_fleet_id_fleets_id_fk';
-
 /** The foreign key from driver_tokens to fleets (ON DELETE RESTRICT). */
 const DRIVER_TOKENS_FLEET_FK = 'driver_tokens_fleet_id_fleets_id_fk';
 
+type FleetTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const fleetHasDriversError = (): AppError =>
+  new AppError(
+    'The fleet has drivers and cannot be deleted. Remove them from the fleet first.',
+    409,
+    'FLEET_HAS_DRIVERS',
+  );
+
+const fleetHasStationsError = (): AppError =>
+  new AppError(
+    'The fleet has stations and cannot be deleted. Remove them from the fleet first.',
+    409,
+    'FLEET_HAS_STATIONS',
+  );
+
+const fleetHasInvoicesError = (): AppError =>
+  new AppError(
+    'The fleet has invoices or received payments and cannot be deleted. They are kept as history.',
+    409,
+    'FLEET_HAS_INVOICES',
+  );
+
 /**
- * Deletes a fleet. Refused with 409 FLEET_HAS_OPEN_BILLING while sessions are
- * billed to the fleet (charging_sessions.billing_fleet_id, ON DELETE
- * RESTRICT): their billing (unbilled, invoiced, paid) stays with the fleet.
- * Refused with 409 FLEET_HAS_RESERVATIONS while a fleet reservation (any
- * status, cancelled ones included) names the fleet: reservations are history.
- * Refused with 409 FLEET_HAS_CARDS while an RFID card names the fleet.
- * A row added between the checks and the delete trips its foreign key, mapped
- * by constraint name to the same codes.
+ * Deletes a fleet that nothing belongs to any more. Refused with 409 while it
+ * has, in this order: sessions billed on account (FLEET_HAS_OPEN_BILLING, any
+ * state: their billing stays with the fleet), invoices or received payments
+ * (FLEET_HAS_INVOICES), fleet reservations, cancelled ones included
+ * (FLEET_HAS_RESERVATIONS), RFID cards (FLEET_HAS_CARDS), drivers
+ * (FLEET_HAS_DRIVERS) or stations (FLEET_HAS_STATIONS).
+ *
+ * The fleet row is locked FOR UPDATE before the checks. An insert that names
+ * the fleet needs a key share lock on that row, so it waits: either the checks
+ * see it, or it fails on its foreign key after the delete. Members and stations
+ * would otherwise be dropped with the fleet (ON DELETE CASCADE). The fleet users
+ * are read under the same lock, so none that loses the fleet is missed.
  */
-export async function deleteFleet(id: string) {
-  const [billed] = await db
-    .select({ id: chargingSessions.id })
-    .from(chargingSessions)
-    .where(eq(chargingSessions.billingFleetId, id))
-    .limit(1);
-  if (billed != null) throw fleetHasBillingError();
-  const [booked] = await db
-    .select({ id: fleetReservations.id })
-    .from(fleetReservations)
-    .where(eq(fleetReservations.fleetId, id))
-    .limit(1);
-  if (booked != null) throw fleetHasReservationsError();
-  const [card] = await db
-    .select({ id: driverTokens.id })
-    .from(driverTokens)
-    .where(eq(driverTokens.fleetId, id))
-    .limit(1);
-  if (card != null) throw fleetHasCardsError();
+export async function deleteFleet(id: string): Promise<DeletedFleet | null> {
   try {
-    const [fleet] = await db.delete(fleets).where(eq(fleets.id, id)).returning();
-    return fleet ?? null;
+    return await db.transaction((tx) => deleteEmptyFleet(tx, id));
   } catch (err) {
+    // A reference the checks do not know refuses the delete on its foreign key.
     if (pgErrorCode(err) === PG_FOREIGN_KEY_VIOLATION) {
       if (pgConstraintName(err) === FLEET_RESERVATIONS_FLEET_FK) throw fleetHasReservationsError();
       if (pgConstraintName(err) === DRIVER_TOKENS_FLEET_FK) throw fleetHasCardsError();
@@ -271,6 +288,82 @@ export async function deleteFleet(id: string) {
     }
     throw err;
   }
+}
+
+export interface DeletedFleet {
+  fleet: typeof fleets.$inferSelect;
+  /** The fleet users that lost it, each with every fleet it had (sorted). */
+  fleetUsers: Map<string, string[]>;
+}
+
+/** The delete cascades the assignments away, so they are read before it. */
+async function fleetUserAssignmentsOf(tx: FleetTx, id: string): Promise<Map<string, string[]>> {
+  const assigned = tx
+    .select({ userId: userFleetAssignments.userId })
+    .from(userFleetAssignments)
+    .where(eq(userFleetAssignments.fleetId, id));
+  const rows = await tx
+    .select({ userId: userFleetAssignments.userId, fleetId: userFleetAssignments.fleetId })
+    .from(userFleetAssignments)
+    .where(inArray(userFleetAssignments.userId, assigned));
+  const byUser = new Map<string, string[]>();
+  for (const row of rows) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.fleetId]);
+  for (const fleetIds of byUser.values()) fleetIds.sort();
+  return byUser;
+}
+
+async function deleteEmptyFleet(tx: FleetTx, id: string): Promise<DeletedFleet | null> {
+  const [locked] = await tx
+    .select({ id: fleets.id })
+    .from(fleets)
+    .where(eq(fleets.id, id))
+    .for('update');
+  if (locked == null) return null;
+  const [billed] = await tx
+    .select({ id: chargingSessions.id })
+    .from(chargingSessions)
+    .where(eq(chargingSessions.billingFleetId, id))
+    .limit(1);
+  if (billed != null) throw fleetHasBillingError();
+  const [invoiced] = await tx
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(eq(invoices.fleetId, id))
+    .limit(1);
+  if (invoiced != null) throw fleetHasInvoicesError();
+  const [received] = await tx
+    .select({ id: receivedPayments.id })
+    .from(receivedPayments)
+    .where(eq(receivedPayments.payerFleetId, id))
+    .limit(1);
+  if (received != null) throw fleetHasInvoicesError();
+  const [booked] = await tx
+    .select({ id: fleetReservations.id })
+    .from(fleetReservations)
+    .where(eq(fleetReservations.fleetId, id))
+    .limit(1);
+  if (booked != null) throw fleetHasReservationsError();
+  const [card] = await tx
+    .select({ id: driverTokens.id })
+    .from(driverTokens)
+    .where(eq(driverTokens.fleetId, id))
+    .limit(1);
+  if (card != null) throw fleetHasCardsError();
+  const [member] = await tx
+    .select({ id: fleetDrivers.id })
+    .from(fleetDrivers)
+    .where(eq(fleetDrivers.fleetId, id))
+    .limit(1);
+  if (member != null) throw fleetHasDriversError();
+  const [station] = await tx
+    .select({ id: fleetStations.id })
+    .from(fleetStations)
+    .where(eq(fleetStations.fleetId, id))
+    .limit(1);
+  if (station != null) throw fleetHasStationsError();
+  const fleetUsers = await fleetUserAssignmentsOf(tx, id);
+  const [fleet] = await tx.delete(fleets).where(eq(fleets.id, id)).returning();
+  return fleet == null ? null : { fleet, fleetUsers };
 }
 
 /**
@@ -1308,6 +1401,7 @@ export async function getFleetStations(
         id: chargingStations.id,
         stationId: chargingStations.stationId,
         siteId: chargingStations.siteId,
+        siteName: sites.name,
         model: chargingStations.model,
         securityProfile: chargingStations.securityProfile,
         ocppProtocol: chargingStations.ocppProtocol,
@@ -1324,10 +1418,11 @@ export async function getFleetStations(
       })
       .from(fleetStations)
       .innerJoin(chargingStations, eq(fleetStations.stationId, chargingStations.id))
+      .leftJoin(sites, eq(chargingStations.siteId, sites.id))
       .leftJoin(evses, eq(evses.stationId, chargingStations.id))
       .leftJoin(connectors, eq(connectors.evseId, evses.id))
       .where(where)
-      .groupBy(chargingStations.id)
+      .groupBy(chargingStations.id, sites.name)
       .orderBy(desc(chargingStations.createdAt), desc(chargingStations.id))
       .limit(page.limit)
       .offset(page.offset),
@@ -1363,6 +1458,21 @@ export async function removeStationFromFleet(fleetId: string, stationId: string)
   return record ?? null;
 }
 
+/** Which of the fleet's vehicles match the typed text. A fleet user never learns a VIN, so its search leaves it out. */
+function vehicleSearch(search: string | undefined, reader: FleetReader): SQL | undefined {
+  const text = search?.trim() ?? '';
+  if (text === '') return undefined;
+  const pattern = `%${escapeLikePattern(text)}%`;
+  return or(
+    ilike(vehicles.licensePlate, pattern),
+    ilike(vehicles.make, pattern),
+    ilike(vehicles.model, pattern),
+    sql`concat_ws(' ', ${vehicles.make}, ${vehicles.model}) ILIKE ${pattern}`,
+    fullNameMatches(drivers.firstName, drivers.lastName, pattern),
+    reader.kind === 'fleets' ? undefined : ilike(vehicles.vin, pattern),
+  );
+}
+
 /** The vehicles of the fleet's members. A fleet user gets no VIN. */
 export async function getFleetVehicles(
   fleetId: string,
@@ -1370,8 +1480,10 @@ export async function getFleetVehicles(
   limit: number,
   sort: ListSortParams = {},
   reader: FleetReader = ALL_SITES_READER,
+  filter: { search?: string | undefined } = {},
 ) {
   const offset = (page - 1) * limit;
+  const where = and(eq(fleetDrivers.fleetId, fleetId), vehicleSearch(filter.search, reader));
 
   const [data, countRows] = await Promise.all([
     db
@@ -1388,15 +1500,16 @@ export async function getFleetVehicles(
       .from(fleetDrivers)
       .innerJoin(drivers, eq(fleetDrivers.driverId, drivers.id))
       .innerJoin(vehicles, eq(vehicles.driverId, drivers.id))
-      .where(eq(fleetDrivers.fleetId, fleetId))
+      .where(where)
       .orderBy(...vehicleListSort.orderBy(sort))
       .limit(limit)
       .offset(offset),
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(fleetDrivers)
-      .innerJoin(vehicles, eq(vehicles.driverId, fleetDrivers.driverId))
-      .where(eq(fleetDrivers.fleetId, fleetId)),
+      .innerJoin(drivers, eq(fleetDrivers.driverId, drivers.id))
+      .innerJoin(vehicles, eq(vehicles.driverId, drivers.id))
+      .where(where),
   ]);
 
   const total = countRows[0]?.count ?? 0;
@@ -1512,6 +1625,7 @@ export async function getFleetSessions(
   reader: FleetReader,
   sortParams: ListSortParams = {},
   filters: FleetSessionFilters = {},
+  readsSessions = false,
 ) {
   const offset = (page - 1) * limit;
   const driverFilter = and(
@@ -1529,6 +1643,7 @@ export async function getFleetSessions(
         siteName: sites.name,
         siteTimezone: sites.timezone,
         ...sessionChargingPointColumns,
+        ...sessionVehicleColumns,
         transactionId: chargingSessions.transactionId,
         status: chargingSessions.status,
         startedAt: chargingSessions.startedAt,
@@ -1550,6 +1665,7 @@ export async function getFleetSessions(
       .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
       .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
       .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+      .leftJoin(vehicles, eq(chargingSessions.vehicleId, vehicles.id))
       .leftJoin(driverTokens, eq(chargingSessions.tokenId, driverTokens.id))
       .leftJoin(sessionEvse, sessionEvseJoin)
       .leftJoin(sessionUnit, sessionUnitJoin)
@@ -1574,7 +1690,10 @@ export async function getFleetSessions(
   const energyWh = counted?.energyWh ?? 0;
   if (reader.kind === 'fleets') {
     return {
-      data: rows.map((row) => fleetUserSessionRow(row, reader.paymentsRead)),
+      data: rows.map((row) =>
+        // Never the vehicle: its name can be a license plate and its captured id a VIN.
+        fleetUserSessionRow(withVehicleFor(false, row), reader.paymentsRead),
+      ),
       total,
       // Every row of the filters, in the company currency.
       sums: {
@@ -1583,7 +1702,10 @@ export async function getFleetSessions(
       },
     };
   }
-  return { data: rows.map((row) => withoutKeys(row, ['stoppedReason'])), total };
+  return {
+    data: rows.map((row) => withoutKeys(withVehicleFor(readsSessions, row), ['stoppedReason'])),
+    total,
+  };
 }
 
 /**

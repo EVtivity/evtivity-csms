@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import {
   TariffScopeFields,
   TariffSitesSummary,
@@ -37,14 +38,14 @@ import { TaxPriceHint } from '@/components/pricing/TaxPriceHint';
 import { TariffRestrictionFields } from '@/components/pricing/TariffRestrictionFields';
 import { TariffSaveQuestion, useTariffQuestions } from '@/components/pricing/TariffSaveQuestion';
 import { TaxRateInput } from '@/components/ui/tax-rate-input';
-import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
+import { DEFAULT_TAX_BASIS, TARIFF_PRICE_DECIMALS } from '@evtivity/lib/price-display';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { api, ApiError } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
+import { api } from '@/lib/api';
+import { tariffPriceError } from '@/lib/tariff-price-error';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -60,7 +61,7 @@ import {
   type TariffRestrictions,
 } from '@/lib/tariff-restrictions';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface Tariff {
@@ -156,7 +157,12 @@ export function TariffDetail(): React.JSX.Element {
     enabled: id != null,
   });
 
-  const { data: tariff, isLoading } = useQuery({
+  const {
+    data: tariff,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['tariffs', id, tariffId],
     queryFn: () => api.get<Tariff>(`/v1/pricing-groups/${id ?? ''}/tariffs/${tariffId ?? ''}`),
     enabled: id != null && tariffId != null,
@@ -231,6 +237,8 @@ export function TariffDetail(): React.JSX.Element {
 
   function startEdit(): void {
     if (tariff == null) return;
+    // A refusal of the last try belongs to values that Cancel dropped.
+    updateMutation.reset();
     setHasSubmitted(false);
     setEditing(true);
   }
@@ -246,9 +254,10 @@ export function TariffDetail(): React.JSX.Element {
       reservationFeePerMinute,
     };
     for (const [field, value] of Object.entries(prices)) {
-      if (value.trim() !== '' && !Number.isFinite(Number(value))) {
-        errors[field] = t('validation.invalidNumber');
-      }
+      // An older price outside the limits stays until it is changed.
+      if (value === base[field as keyof typeof prices]) continue;
+      const problem = tariffPriceError(value, t);
+      if (problem != null) errors[field] = problem;
     }
     // Typed in percent, kept as the fraction the API stores, capped at 1 (100 %).
     if (taxRate.trim() !== '') {
@@ -300,19 +309,19 @@ export function TariffDetail(): React.JSX.Element {
     });
   }
 
-  // Surface the API's specific 409 reason (overlap or in-use) rather than
-  // collapsing every conflict into "overlap".
-  const conflictMessage =
-    updateMutation.error instanceof ApiError && updateMutation.error.status === 409
-      ? getErrorMessage(updateMutation.error, t)
-      : null;
-
   if (isLoading) {
     return <LoadingLogo />;
   }
 
   if (tariff == null) {
-    return <FieldError>{t('pricing.tariffDetails')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo={`/pricing/${id ?? ''}?tab=tariffs`}
+        title={t('pricing.tariffDetails')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   return (
@@ -383,85 +392,80 @@ export function TariffDetail(): React.JSX.Element {
                 id="edit-kwh"
                 label={t('pricing.pricePerKwh', { context: taxBasis })}
                 as="custom"
+                error={hasSubmitted && validationErrors.pricePerKwh}
               >
                 <DecimalInput
                   id="edit-kwh"
                   value={pricePerKwh}
                   onChange={setPricePerKwh}
+                  decimalScale={TARIFF_PRICE_DECIMALS}
                   placeholder="0.25"
                   invalid={hasSubmitted && validationErrors.pricePerKwh != null}
                 />
-                {hasSubmitted && validationErrors.pricePerKwh && (
-                  <FieldError>{validationErrors.pricePerKwh}</FieldError>
-                )}
                 <TaxPriceHint price={pricePerKwh} taxRate={taxRate} />
               </FormField>
               <FormField
                 id="edit-min"
                 label={t('pricing.pricePerMinute', { context: taxBasis })}
                 as="custom"
+                error={hasSubmitted && validationErrors.pricePerMinute}
               >
                 <DecimalInput
                   id="edit-min"
                   value={pricePerMinute}
                   onChange={setPricePerMinute}
+                  decimalScale={TARIFF_PRICE_DECIMALS}
                   placeholder="0.05"
                   invalid={hasSubmitted && validationErrors.pricePerMinute != null}
                 />
-                {hasSubmitted && validationErrors.pricePerMinute && (
-                  <FieldError>{validationErrors.pricePerMinute}</FieldError>
-                )}
                 <TaxPriceHint price={pricePerMinute} taxRate={taxRate} />
               </FormField>
               <FormField
                 id="edit-session"
                 label={t('pricing.pricePerSession', { context: taxBasis })}
                 as="custom"
+                error={hasSubmitted && validationErrors.pricePerSession}
               >
                 <DecimalInput
                   id="edit-session"
                   value={pricePerSession}
                   onChange={setPricePerSession}
+                  decimalScale={TARIFF_PRICE_DECIMALS}
                   placeholder="1.00"
                   invalid={hasSubmitted && validationErrors.pricePerSession != null}
                 />
-                {hasSubmitted && validationErrors.pricePerSession && (
-                  <FieldError>{validationErrors.pricePerSession}</FieldError>
-                )}
                 <TaxPriceHint price={pricePerSession} taxRate={taxRate} />
               </FormField>
               <FormField
                 id="edit-idle-fee"
                 label={t('pricing.idleFeePricePerMinute', { context: taxBasis })}
                 as="custom"
+                error={hasSubmitted && validationErrors.idleFeePricePerMinute}
               >
                 <DecimalInput
                   id="edit-idle-fee"
                   value={idleFeePricePerMinute}
                   onChange={setIdleFeePricePerMinute}
+                  decimalScale={TARIFF_PRICE_DECIMALS}
                   placeholder="0.10"
                   invalid={hasSubmitted && validationErrors.idleFeePricePerMinute != null}
                 />
-                {hasSubmitted && validationErrors.idleFeePricePerMinute && (
-                  <FieldError>{validationErrors.idleFeePricePerMinute}</FieldError>
-                )}
                 <TaxPriceHint price={idleFeePricePerMinute} taxRate={taxRate} />
               </FormField>
               <FormField
                 id="edit-reservation-fee"
                 label={t('pricing.reservationFeePerMinute', { context: taxBasis })}
                 as="custom"
+                error={hasSubmitted && validationErrors.reservationFeePerMinute}
               >
                 <DecimalInput
                   id="edit-reservation-fee"
                   value={reservationFeePerMinute}
                   onChange={setReservationFeePerMinute}
+                  decimalScale={TARIFF_PRICE_DECIMALS}
                   placeholder="0.05"
                   invalid={hasSubmitted && validationErrors.reservationFeePerMinute != null}
                 />
-                {hasSubmitted && validationErrors.reservationFeePerMinute && (
-                  <FieldError>{validationErrors.reservationFeePerMinute}</FieldError>
-                )}
                 <p className="text-xs text-muted-foreground">{t('pricing.reservationFeeHelper')}</p>
                 <TaxPriceHint price={reservationFeePerMinute} taxRate={taxRate} />
               </FormField>
@@ -509,13 +513,8 @@ export function TariffDetail(): React.JSX.Element {
                 errors={hasSubmitted ? missingRestrictions : {}}
               />
 
-              {updateMutation.isError && conflictMessage == null && (
+              {updateMutation.isError && (
                 <SaveError className="col-span-full" error={updateMutation.error} />
-              )}
-              {conflictMessage != null && (
-                <div className="col-span-full">
-                  <FieldError>{conflictMessage}</FieldError>
-                </div>
               )}
 
               <div className="col-span-full flex justify-end gap-2">

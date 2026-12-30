@@ -72,7 +72,12 @@ export function DriverBillingAddressCard({
   const [editing, setEditing] = useState(false);
   const queryKey = ['drivers', driver.id, 'billing-address'];
 
-  const { data: address } = useQuery({
+  const {
+    data: address,
+    isLoading,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey,
     queryFn: () => api.get<DriverBillingAddress>(`/v1/drivers/${driver.id}/billing-address`),
     staleTime: 60_000,
@@ -127,6 +132,11 @@ export function DriverBillingAddressCard({
         ) : undefined
       }
       bodyClassName="text-sm"
+      isLoading={isLoading}
+      isError={isLoadingError}
+      onRetry={() => {
+        void refetch();
+      }}
     >
       {editing ? (
         <form onSubmit={handleSave} noValidate className="space-y-4">

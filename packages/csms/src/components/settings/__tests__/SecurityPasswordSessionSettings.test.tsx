@@ -202,7 +202,7 @@ describe('SecurityPasswordSessionSettings', () => {
       target: { value: '10.5' },
     });
     fireEvent.click(within(sessionsCard()).getByRole('button', { name: /common.save/ }));
-    expect(within(sessionsCard()).getByText('validation.invalidNumber')).toBeTruthy();
+    expect(within(sessionsCard()).getByText('validation.wholeNumberRange')).toBeTruthy();
     expect(apiMock.put).not.toHaveBeenCalled();
   });
 

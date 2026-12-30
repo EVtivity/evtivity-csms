@@ -25,6 +25,9 @@ vi.mock('@/components/AuthBranding', () => ({
   AuthFooter: () => null,
   useAuthBranding: () => ({ companyName: null, companyLogo: null, branding: undefined }),
 }));
+vi.mock('@/components/PopularTimesChart', () => ({
+  PopularTimesChart: ({ timezone }: { timezone: string }) => <p>popular in {timezone}</p>,
+}));
 vi.mock('@/components/ImageCarousel', () => ({ ImageCarousel: () => null }));
 
 import { LocationDetail } from '../LocationDetail';
@@ -201,5 +204,51 @@ describe('groupLocationRows', () => {
       ['EM4-MASTER-01', 'unt_box2', [3, 4], 2],
       ['EM4-MASTER-01', null, [5], 1],
     ]);
+  });
+});
+
+describe('location page facts', () => {
+  it('shows the hours as they were typed and the contact, and no contact card without one', async () => {
+    renderPage({
+      ...location,
+      hoursOfOperation: 'Mon-Fri 8am-6pm\nSat 9am-3pm',
+      contactName: 'Robin Tester',
+      contactEmail: 'robin@example.com',
+      contactPhone: '+1 617 555 0100',
+    });
+    expect((await screen.findByText(/^Mon-Fri 8am-6pm/)).textContent).toBe(
+      'Mon-Fri 8am-6pm\nSat 9am-3pm',
+    );
+    expect(screen.getByText('location.contactInfo')).toBeTruthy();
+    for (const text of ['Robin Tester', 'robin@example.com', '+1 617 555 0100']) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+    cleanup();
+    // The API leaves the contact out while it is private.
+    renderPage(location);
+    await screen.findAllByTestId('location-charger-row');
+    expect(screen.queryByText('location.contactInfo')).toBeNull();
+  });
+});
+
+describe('Popular Times on the location page', () => {
+  it('is in the zone of the site', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes('/popular-times')
+          ? [{ dow: 1, hour: 9, avgSessions: 1 }]
+          : { ...location, timezone: 'Europe/Berlin' },
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/location/sit_1']}>
+          <Routes>
+            <Route path="/location/:siteId" element={<LocationDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('popular in Europe/Berlin')).toBeTruthy();
   });
 });

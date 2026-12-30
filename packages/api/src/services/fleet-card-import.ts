@@ -10,8 +10,14 @@ import {
   FLEET_CARD_IMPORT_MAX_BYTES,
   FLEET_CARD_IMPORT_MAX_ROWS,
 } from '@evtivity/lib/fleet-card-import';
-import { cardIdMatchKey } from '@evtivity/lib/vehicle-id';
-import { parseCsv } from '@evtivity/services/departure-import';
+import { cardIdMatchKey, isVehicleShapedTokenValue } from '@evtivity/lib/vehicle-id';
+import {
+  csvDataRows,
+  csvJoinedLine,
+  joinedRowMessage,
+  readCsvTable,
+  tooManyRowsMessage,
+} from '@evtivity/lib/csv-parse';
 import { tokenLabelProblem } from '../lib/token-label.js';
 import * as tokenService from './token.service.js';
 
@@ -32,12 +38,17 @@ export interface FleetCardImportRefusal {
 
 export interface FleetCardImportResult {
   created: number;
+  /** Suspended cards of the member that were turned on instead of stored again. */
+  turnedOn: number;
   refused: FleetCardImportRefusal[];
 }
 
 export interface FleetCardImportDeps {
   /** The active, not erased members of the fleet by lowercased email. */
   memberEmails(fleetId: string): Promise<Map<string, string>>;
+  /** Adds the cards in sets of rows. */
+  createCards: typeof tokenService.createFleetCards;
+  /** Adds one card a member already holds and that is off: it turns on again. */
   createCard: typeof tokenService.createToken;
 }
 
@@ -98,6 +109,7 @@ async function activeMemberEmails(fleetId: string): Promise<Map<string, string>>
 
 export const defaultFleetCardImportDeps: FleetCardImportDeps = {
   memberEmails: activeMemberEmails,
+  createCards: tokenService.createFleetCards,
   createCard: tokenService.createToken,
 };
 
@@ -127,9 +139,22 @@ function refusalOf(err: unknown, byFleetUser: boolean): RowRefusal | null {
   return null;
 }
 
+/** The refusal of a row the token service did not add. */
+function refusalOfOutcome(
+  outcome: 'token_exists' | 'vehicle_id_in_use' | 'not_member',
+  byFleetUser: boolean,
+): RowRefusal {
+  if (outcome === 'not_member') return new RowRefusal('memberEmail', 'not_found');
+  // A fleet user never learns that a value is registered outside its fleet (security case 466).
+  const known = outcome === 'token_exists' && !byFleetUser;
+  return new RowRefusal('idToken', known ? 'duplicate' : 'invalid');
+}
+
 /**
- * Adds the fleet RFID cards of a CSV file, each row through the token service
- * like a single add (its own transaction, so a refused row changes nothing).
+ * Adds the fleet RFID cards of a CSV file with the checks of a single add, all rows in one
+ * transaction and in sets of rows, so a file of 2,000 rows takes seconds. A refused row changes
+ * nothing, and the same file again adds nothing: its cards are stored already. Only a card its
+ * member holds and that is off goes through the token service by itself, after the others.
  * The caller checked the fleet scope. Only an operator gives cards to members
  * by email (an active member of the fleet); a fleet user's file with a member
  * email is refused whole. A fleet that does not bill on account refuses the
@@ -145,23 +170,23 @@ export async function importFleetCards(
   if (Buffer.byteLength(csv, 'utf8') > FLEET_CARD_IMPORT_MAX_BYTES) {
     throw new ValidationError('The CSV file is larger than 512 KB', { field: 'csv' });
   }
-  const lines = parseCsv(csv);
-  const header = lines[0];
-  if (header == null) throw new ValidationError('The CSV file is empty', { field: 'csv' });
+  if (csv.trim() === '') throw new ValidationError('The CSV file is empty', { field: 'csv' });
+  const table = readCsvTable(csv);
+  const joinedLine = csvJoinedLine(table);
+  if (joinedLine != null) {
+    throw new ValidationError(joinedRowMessage(joinedLine), { field: 'csv', row: joinedLine });
+  }
   const columns = new Map<FleetCardImportField, number>();
-  header.forEach((cell, index) => {
+  table.columns.forEach((cell, index) => {
     const field = HEADER_ALIASES[headerKey(cell)];
     if (field != null && !columns.has(field)) columns.set(field, index);
   });
   if (!columns.has('idToken')) {
     throw new ValidationError('The CSV file has no idToken column', { field: 'csv' });
   }
-  const dataRows = lines
-    .map((cells, index) => ({ cells, line: index + 1 }))
-    .slice(1)
-    .filter(({ cells }) => cells.some((c) => c.trim() !== ''));
+  const dataRows = csvDataRows(table);
   if (dataRows.length > FLEET_CARD_IMPORT_MAX_ROWS) {
-    throw new ValidationError('A CSV import takes at most 2000 rows', { field: 'csv' });
+    throw new ValidationError(tooManyRowsMessage(FLEET_CARD_IMPORT_MAX_ROWS), { field: 'csv' });
   }
   const cellOf = (cells: string[], field: FleetCardImportField): string => {
     const index = columns.get(field);
@@ -177,7 +202,11 @@ export async function importFleetCards(
       ? await deps.memberEmails(scope.fleetId)
       : new Map<string, string>();
   const seen = new Set<string>();
-  const result: FleetCardImportResult = { created: 0, refused: [] };
+  const result: FleetCardImportResult = { created: 0, turnedOn: 0, refused: [] };
+  const refuse = (line: number, { field, reason }: RowRefusal): void => {
+    result.refused.push({ row: line, field, reason });
+  };
+  const accepted: { line: number; card: tokenService.NewFleetCard }[] = [];
   for (const { cells, line } of dataRows) {
     try {
       const typeCell = cellOf(cells, 'tokenType');
@@ -205,18 +234,52 @@ export async function importFleetCards(
         if (driverId == null) throw new RowRefusal('memberEmail', 'not_found');
       }
       seen.add(key);
-      const token = await deps.createCard(
-        { idToken, tokenType, label: label === '' ? null : label, driverId },
-        actor,
-        { fleet: scope },
-      );
-      if (token == null) throw new RowRefusal('idToken', 'invalid');
-      result.created += 1;
+      // No card of a fleet user has the shape of a vehicle id, as in a single add.
+      if (scope.byFleetUser && isVehicleShapedTokenValue(idToken)) {
+        throw new RowRefusal('idToken', 'invalid');
+      }
+      accepted.push({
+        line,
+        card: { idToken, tokenType, label: label === '' ? null : label, driverId },
+      });
     } catch (err) {
-      const refusal = refusalOf(err, scope.byFleetUser);
-      if (refusal == null) throw err;
-      result.refused.push({ row: line, field: refusal.field, reason: refusal.reason });
+      if (!(err instanceof RowRefusal)) throw err;
+      refuse(line, err);
     }
   }
+  if (accepted.length === 0) return result;
+
+  const outcomes = await deps.createCards(
+    accepted.map(({ card }) => card),
+    actor,
+    scope,
+  );
+  for (const [i, { line, card }] of accepted.entries()) {
+    const outcome = outcomes[i];
+    if (outcome == null) throw new Error('A card of the file has no outcome');
+    if (outcome === 'created') {
+      result.created += 1;
+    } else if (outcome === 'stored_off') {
+      try {
+        const turnedOnBefore = result.turnedOn;
+        const token = await deps.createCard(card, actor, {
+          fleet: scope,
+          onTurnedOn: () => {
+            result.turnedOn += 1;
+          },
+        });
+        if (token == null) throw new RowRefusal('idToken', 'invalid');
+        // Somebody deleted the card since it was read: it is a new one then.
+        if (result.turnedOn === turnedOnBefore) result.created += 1;
+      } catch (err) {
+        const refusal = refusalOf(err, scope.byFleetUser);
+        if (refusal == null) throw err;
+        refuse(line, refusal);
+      }
+    } else {
+      refuse(line, refusalOfOutcome(outcome, scope.byFleetUser));
+    }
+  }
+  result.refused.sort((a, b) => a.row - b.row);
   return result;
 }

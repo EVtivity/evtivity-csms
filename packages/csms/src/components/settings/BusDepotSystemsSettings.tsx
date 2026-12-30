@@ -10,8 +10,6 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Info } from 'lucide-react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { IdText } from '@/components/ui/id-text';
@@ -34,12 +32,13 @@ import { DepotSystemDetail } from '@/components/depot-systems/DepotSystemDetail'
 import { useDepotSiteOptions } from '@/components/depot-systems/DepotSystemFields';
 import {
   DEPOT_SYSTEMS_KEY,
+  DEPOT_SYSTEM_REFRESH_MS,
   depotWebSocketUrl,
   type DepotSystemList,
 } from '@/components/depot-systems/depot-system-types';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
-import { useHasAllSiteAccess, useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
+import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/config';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -47,13 +46,13 @@ import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 export const DEPOT_SYSTEM_PARAMS = ['depotSystem', 'depotTab'] as const;
 
+/** The tab needs settings.integrations:read at every site (`settings-tabs.ts`), as the routes do. */
 export function BusDepotSystemsSettings({
   settings,
 }: {
   settings: Record<string, unknown> | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const allSites = useHasAllSiteAccess();
   const canWrite = useHasPermission('settings.integrations:write');
   const [searchParams, setSearchParams] = useSearchParams();
   const selected = searchParams.get('depotSystem');
@@ -70,14 +69,6 @@ export function BusDepotSystemsSettings({
     );
   }
 
-  if (!allSites) {
-    return (
-      <Alert variant="info">
-        <Info />
-        <AlertDescription>{t('depotSystems.allSitesOnly')}</AlertDescription>
-      </Alert>
-    );
-  }
   if (selected != null && selected !== '') {
     return (
       <DepotSystemDetail
@@ -127,6 +118,7 @@ function InterfaceCard({
     },
   });
   const connection = data?.connection;
+  const webSocketUrl = connection != null ? depotWebSocketUrl(API_BASE_URL, connection.path) : '';
 
   return (
     <Card>
@@ -154,11 +146,15 @@ function InterfaceCard({
             <FormField
               id="depot-websocket-url"
               label={t('depotSystems.webSocketUrl')}
-              help={t('depotSystems.webSocketUrlHelp')}
+              help={t(
+                webSocketUrl.startsWith('wss:')
+                  ? 'depotSystems.webSocketUrlHelp'
+                  : 'depotSystems.webSocketUrlHelpNoTls',
+              )}
               as="group"
               className="min-w-0"
             >
-              <IdText value={depotWebSocketUrl(API_BASE_URL, connection.path)} />
+              <IdText value={webSocketUrl} />
             </FormField>
             <FormField
               id="depot-subprotocol"
@@ -199,6 +195,7 @@ function SystemList({
   } = useQuery({
     queryKey: DEPOT_SYSTEMS_KEY,
     queryFn: () => api.get<DepotSystemList>('/v1/depot-systems'),
+    refetchInterval: DEPOT_SYSTEM_REFRESH_MS,
   });
   const { sites } = useDepotSiteOptions();
   const siteName = (id: string): string => sites.find((s) => s.id === id)?.name ?? id;

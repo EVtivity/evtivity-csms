@@ -23,20 +23,21 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { activeTexts } from '@/lib/sort-texts';
 import { useUserTimezone } from '@/lib/timezone';
 
-const FILTER_KEYS = ['status'] as const;
+const FILTERS = { status: ['active', 'inactive'] } as const;
 
 export function Drivers(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
-  const urlFilters = useUrlFilters(FILTER_KEYS);
-  const listSort = useListSort(DRIVER_SORT_KEYS);
+  const urlFilters = useUrlFilters(FILTERS);
+  const listSort = useListSort(DRIVER_SORT_KEYS, activeTexts(t));
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: drivers,
     isLoading,
     isError,
@@ -79,7 +80,7 @@ export function Drivers(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('drivers.searchPlaceholder')}
             className="w-full"
           />
@@ -120,7 +121,6 @@ export function Drivers(): React.JSX.Element {
                   urlFilters.clear();
                 }}
                 columns={columnsToggle}
-                gridClassName="md:grid-cols-2"
               />
             </CardContent>
           </Card>

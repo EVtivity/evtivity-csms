@@ -4,6 +4,7 @@
 import PDFDocument from 'pdfkit';
 import { LATIN_FONTS, registerPdfFonts, type PdfFonts } from '../cjk-fonts.js';
 import { createLogger } from '@evtivity/lib';
+import { getReportLabels } from '@evtivity/lib/report-labels';
 import {
   defaultPdfLogoPng,
   drawPdfFooter,
@@ -26,12 +27,23 @@ const ROW_PADDING = 8;
 // Space between the text of two neighboring columns.
 const CELL_GAP = 6;
 const DEFAULT_COLUMN_WIDTH = 100;
+// A table whose words do not fit side by side gets smaller text, down to this size.
+const FONT_SIZE_TABLE_MIN = 6;
+// A longer word of a data cell, such as an email address, may break: it never narrows the others.
+const CELL_WORD_MAX = 130;
 const LOGO_MAX_WIDTH = 140;
 const LOGO_MAX_HEIGHT = 36;
 const LOGO_GAP = 14;
 
 // The standard PDF fonts only cover WinAnsi, which has no subscript digits.
 const SUBSCRIPT_DIGITS = /[\u2080-\u2089]/g;
+
+// Where a line may break: at a space, and between Chinese characters.
+const WORD_BREAK = /[ \n]+|(?<=[\u3000-\u9FFF\uFF00-\uFFEF])|(?=[\u3000-\u9FFF\uFF00-\uFFEF])/;
+
+function sum(values: number[]): number {
+  return values.reduce((total, value) => total + value, 0);
+}
 
 function cellTextWidth(columnWidth: number | undefined): number {
   return Math.max(1, (columnWidth ?? DEFAULT_COLUMN_WIDTH) - CELL_GAP);
@@ -48,6 +60,7 @@ function cellText(value: unknown): string {
 }
 
 export class PdfReportBuilder {
+  private readonly noData: string;
   private readonly doc: InstanceType<typeof PDFDocument>;
   private readonly fonts: PdfFonts;
   private readonly footer: PdfFooterLayout;
@@ -68,6 +81,7 @@ export class PdfReportBuilder {
       bufferPages: true,
     });
     this.fonts = registerPdfFonts(this.doc, language);
+    this.noData = getReportLabels(language).common.noData;
     this.footer = layoutPdfFooter(this.doc, branding.footer, this.contentWidth());
     this.bottomMargin = reservePdfFooterSpace(this.doc, this.footer, MARGIN);
     try {
@@ -115,14 +129,18 @@ export class PdfReportBuilder {
   addTable(headers: string[], rows: unknown[][], columnWidths?: number[]): this {
     const pageWidth = this.doc.page.width - MARGIN * 2;
     const colCount = headers.length;
-    const widths = columnWidths ?? headers.map(() => Math.floor(pageWidth / colCount));
     const headerCells = headers.map((h) => this.printable(h));
     const rowCells = rows.map((row) =>
       Array.from({ length: colCount }, (_, i) => this.printable(cellText(row[i]))),
     );
 
+    const { widths, fontSize } =
+      columnWidths != null
+        ? { widths: columnWidths, fontSize: FONT_SIZE_TABLE }
+        : this.fitColumns(headerCells, rowCells, pageWidth);
+
     // Header row: as tall as its tallest wrapped label, kept on the page with the first data row.
-    this.doc.fontSize(FONT_SIZE_TABLE).font(this.fonts.bold);
+    this.doc.fontSize(fontSize).font(this.fonts.bold);
     const headerHeight = this.rowHeight(headerCells, widths);
     this.doc.font(this.fonts.regular);
     const firstRowHeight = rowCells[0] ? this.rowHeight(rowCells[0], widths) : 0;
@@ -139,7 +157,7 @@ export class PdfReportBuilder {
       .stroke('#cccccc');
 
     // Data rows: each as tall as its tallest wrapped cell, never split across pages.
-    this.doc.font(this.fonts.regular).fontSize(FONT_SIZE_TABLE);
+    this.doc.font(this.fonts.regular).fontSize(fontSize);
     for (const cells of rowCells) {
       const height = this.rowHeight(cells, widths);
       this.checkPageBreak(height);
@@ -147,8 +165,60 @@ export class PdfReportBuilder {
       this.y += height;
     }
 
+    if (rowCells.length === 0) this.addNote(this.noData);
+
     this.y += 10;
     return this;
+  }
+
+  /**
+   * Equal columns, but none narrower than its longest word, so that no word breaks in the
+   * middle. Smaller text when the words do not fit the page side by side.
+   */
+  private fitColumns(
+    headers: string[],
+    rows: string[][],
+    pageWidth: number,
+  ): { widths: number[]; fontSize: number } {
+    let fontSize = FONT_SIZE_TABLE;
+    let words = this.longestWords(headers, rows, fontSize);
+    while (sum(words) > pageWidth && fontSize > FONT_SIZE_TABLE_MIN) {
+      fontSize -= 0.5;
+      words = this.longestWords(headers, rows, fontSize);
+    }
+    if (sum(words) > pageWidth) {
+      const scale = pageWidth / sum(words);
+      return { widths: words.map((width) => width * scale), fontSize };
+    }
+    // A column that needs more than an equal share gets it, the others share the rest.
+    const wide = new Set<number>();
+    for (;;) {
+      const taken = sum(words.filter((_, i) => wide.has(i)));
+      const share = Math.floor((pageWidth - taken) / Math.max(1, words.length - wide.size));
+      const more = words.flatMap((width, i) => (!wide.has(i) && width > share ? [i] : []));
+      if (more.length === 0) {
+        return { widths: words.map((width, i) => (wide.has(i) ? width : share)), fontSize };
+      }
+      for (const i of more) wide.add(i);
+    }
+  }
+
+  /**
+   * The width each column needs for the longest word of its header and cells. With the space
+   * after it: pdfkit counts that space and breaks the word when both do not fit.
+   */
+  private longestWords(headers: string[], rows: string[][], fontSize: number): number[] {
+    const longest = (text: string): number =>
+      Math.max(0, ...text.split(WORD_BREAK).map((word) => this.doc.widthOfString(`${word} `)));
+    this.doc.fontSize(fontSize).font(this.fonts.bold);
+    const needed = headers.map(longest);
+    this.doc.font(this.fonts.regular);
+    for (const row of rows) {
+      row.forEach((cell, i) => {
+        needed[i] = Math.max(needed[i] ?? 0, Math.min(longest(cell), CELL_WORD_MAX));
+      });
+    }
+    return needed.map((width) => Math.ceil(width) + 1 + CELL_GAP);
   }
 
   /** Height of a table row in the current font: its tallest wrapped cell plus padding. */

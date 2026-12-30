@@ -18,6 +18,7 @@ vi.mock('@evtivity/database', () => ({
   getDataPlanValues: vi.fn().mockResolvedValue({ heartbeatInterval: 900 }),
   isRoamingEnabled: vi.fn().mockResolvedValue(false),
 }));
+vi.mock('@evtivity/services/station-security-state', () => ({ dropStalePasswords: vi.fn() }));
 vi.mock('@evtivity/services/reservation-expiry', () => ({
   cancelHoldsForStationOutage: vi.fn(),
 }));

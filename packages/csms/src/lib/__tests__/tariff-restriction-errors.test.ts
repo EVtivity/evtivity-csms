@@ -35,9 +35,12 @@ describe('restrictionErrors', () => {
   it('refuses a date that is not MM-DD and a threshold of 0', () => {
     expect(
       restrictionErrors('seasonal', { ...fields, startDate: '24.12.', endDate: '12-31' }),
-    ).toEqual({ startDate: 'validation.invalidValue' });
+    ).toEqual({ startDate: 'validation.monthDayFormat' });
     expect(restrictionErrors('energy', { ...fields, thresholdKwh: '0' })).toEqual({
-      thresholdKwh: 'validation.invalidValue',
+      thresholdKwh: 'validation.aboveZero',
+    });
+    expect(restrictionErrors('time', { ...fields, startTime: '25:00', endTime: '20:00' })).toEqual({
+      startTime: 'validation.timeFormat',
     });
   });
 });
@@ -65,11 +68,20 @@ describe('restrictionFieldsOf', () => {
     expect(restrictionErrors('time', { ...same, endTime: '16:01' })).toEqual({});
   });
 
+  it('says that the month comes first when day and month are swapped', () => {
+    expect(
+      restrictionErrors('seasonal', { ...fields, startDate: '31-05', endDate: '30-09' }),
+    ).toEqual({
+      startDate: 'validation.monthDayFormat',
+      endDate: 'validation.monthDayFormat',
+    });
+  });
+
   it('refuses a season day that no year has, and takes 29 February', () => {
-    for (const day of ['02-30', '04-31', '11-31', '13-01', '02-00']) {
+    for (const day of ['02-30', '04-31', '11-31', '02-00']) {
       expect(restrictionErrors('seasonal', { ...fields, startDate: day, endDate: day })).toEqual({
-        startDate: 'validation.invalidValue',
-        endDate: 'validation.invalidValue',
+        startDate: 'validation.dayMissing',
+        endDate: 'validation.dayMissing',
       });
     }
     expect(

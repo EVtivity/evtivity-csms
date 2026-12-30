@@ -39,6 +39,8 @@ import {
   sessionCostLines,
   storedSessionCostTax,
 } from '@evtivity/lib';
+import { PAYMENT_FAILURE_KINDS, paymentFailure } from '@evtivity/lib/payment-failure';
+import { capturedCents } from '@evtivity/lib/payment-refundable';
 import { idleFeeStartsAt } from '../../lib/idle-fee-start.js';
 import { costLinesField } from '../../lib/session-cost-lines.js';
 import {
@@ -171,7 +173,9 @@ const paymentRecordItem = z
       .string()
       .max(500)
       .nullable()
-      .describe('Failure reason if the payment did not capture'),
+      .describe(
+        `Why the payment was not taken, as a code: ${PAYMENT_FAILURE_KINDS.join(', ')}; null otherwise`,
+      ),
     createdAt: z.coerce.date().describe('Timestamp the payment record was created'),
     updatedAt: z.coerce.date().describe('Timestamp the payment record was last updated'),
   })
@@ -869,7 +873,16 @@ export function portalSessionRoutes(app: FastifyInstance): void {
         idleFeeStartsAt: session.idleStartedAt != null ? await idleFeeStartsAt(id) : null,
         currentPowerW: latestPower,
         batteryPercent: lastSocPercent != null ? parseFloat(lastSocPercent) : null,
-        payment: payment ?? null,
+        payment:
+          payment == null
+            ? null
+            : {
+                ...payment,
+                capturedAmountCents: capturedCents(payment),
+                // The kind only: the text of the payment provider is for operators.
+                failureReason:
+                  payment.failureReason == null ? null : paymentFailure(payment.failureReason).kind,
+              },
         netCents: costTax?.netCents ?? null,
         taxCents: costTax?.taxCents ?? null,
         taxRate: costTax?.taxRate ?? null,

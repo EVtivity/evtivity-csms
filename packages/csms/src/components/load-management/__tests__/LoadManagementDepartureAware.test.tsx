@@ -44,7 +44,7 @@ vi.mock('../PanelForm', () => ({ PanelForm: () => null }));
 
 import { LoadManagement, finishBufferError } from '../LoadManagement';
 
-function wrap(strategy: string, departureBufferMinutes = 30): void {
+function wrap(strategy: string, departureBufferMinutes = 30): QueryClient {
   getMock.mockResolvedValue({
     config: { strategy, isEnabled: true, departureBufferMinutes },
     hierarchy: [],
@@ -58,6 +58,7 @@ function wrap(strategy: string, departureBufferMinutes = 30): void {
       </QueryClientProvider>
     </MemoryRouter>,
   );
+  return queryClient;
 }
 
 afterEach(() => {
@@ -106,6 +107,22 @@ describe('LoadManagement Departure Aware strategy', () => {
         departureBufferMinutes: 60,
       });
     });
+  });
+
+  it('has the depot plan of this site read again after a save, so Fleet Readiness is right', async () => {
+    putMock.mockResolvedValue({});
+    const client = wrap('equal_share');
+    client.setQueryData(['site-charging-plan', 'sit_1', 'open'], { planning: false });
+    client.setQueryData(['site-charging-plan', 'sit_2', 'open'], { planning: false });
+    const select = await screen.findByLabelText('loadManagement.allocationStrategy');
+    fireEvent.change(select, { target: { value: 'departure_aware' } });
+    fireEvent.submit(select.closest('form') as HTMLFormElement);
+    const stale = (site: string): boolean | undefined =>
+      client.getQueryState(['site-charging-plan', site, 'open'])?.isInvalidated;
+    await waitFor(() => {
+      expect(stale('sit_1')).toBe(true);
+    });
+    expect(stale('sit_2')).toBe(false);
   });
 
   it('shows no Finish Buffer for another strategy', async () => {

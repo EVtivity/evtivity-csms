@@ -16,6 +16,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import type { TemplateVariable } from '@/lib/template-variables';
 import { LoadingLogo } from '@/components/loading-logo';
 import { emailPreviewDocument } from '@/lib/email-preview';
+import { formatNumber } from '@/lib/formatting';
+import { TEMPLATE_BODY_MAX, TEMPLATE_SUBJECT_MAX } from '@evtivity/lib/notification-events';
 
 interface NotificationTemplate {
   eventType: string;
@@ -31,12 +33,28 @@ interface PreviewResponse {
   bodyHtml: string | null;
 }
 
+/** What the panel saves: the text as typed and as it was loaded. */
+export interface TemplateChange {
+  subject: string | null;
+  bodyHtml: string;
+  base: { subject: string | null; bodyHtml: string };
+}
+
 interface TemplateEditPanelProps {
   eventType: string;
   channel: 'email' | 'sms' | 'webhook';
   language: string;
   variables: TemplateVariable[];
-  onSave?: (() => void | Promise<void>) | undefined;
+  /**
+   * Saves the settings around the template and the template in one request, so a refusal keeps
+   * both as they were. Gets null when the text did not change, and answers with the stored
+   * template, or null when it stored none. Without it the panel saves the template itself.
+   */
+  onSave?:
+    | ((
+        template: TemplateChange | null,
+      ) => Promise<Pick<NotificationTemplate, 'subject' | 'bodyHtml'> | null>)
+    | undefined;
   /** Reports whether the subject or body differ from the loaded (or last saved) template. */
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
   onStatusChange?: (status: { success: string; error: string }) => void;
@@ -136,29 +154,50 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
       onDirtyChange?.(isDirty);
     }, [isDirty, onDirtyChange]);
 
+    const limitError = (text: string, max: number): string | undefined =>
+      text.length > max
+        ? t('notifications.templateTooLong', { max: formatNumber(max, 0) })
+        : undefined;
+    const subjectError =
+      channel === 'email' ? limitError(subject, TEMPLATE_SUBJECT_MAX) : undefined;
+    const bodyError = limitError(channel === 'email' ? bodyHtml : bodyText, TEMPLATE_BODY_MAX);
+    const tooLong = subjectError ?? bodyError;
+
+    // The refusal of a save or preview goes once the text fits again.
+    useEffect(() => {
+      if (tooLong == null) return;
+      return () => {
+        onStatusChange?.({ success: '', error: '' });
+      };
+    }, [tooLong, onStatusChange]);
+
     const saveMutation = useMutation({
       mutationFn: async () => {
-        // Validate and save settings (recipient/webhook URL) first
-        if (onSave != null) {
-          await onSave();
-        }
         const sent = {
           subject: channel === 'email' ? subject : '',
           body: channel === 'email' ? bodyHtml : bodyText,
         };
         // The API keeps the subject or body this user did not change as it is
         // stored now, and answers with the template it stored.
-        const stored = await api.put<NotificationTemplate>('/v1/notification-templates', {
-          eventType,
-          channel,
-          language,
+        const change: TemplateChange = {
           subject: channel === 'email' ? sent.subject : null,
           bodyHtml: sent.body,
           base: {
             subject: channel === 'email' ? baseline.subject : null,
             bodyHtml: baseline.body,
           },
-        });
+        };
+        const stored =
+          onSave != null
+            ? await onSave(isDirty ? change : null)
+            : await api.put<NotificationTemplate>('/v1/notification-templates', {
+                eventType,
+                channel,
+                language,
+                ...change,
+              });
+        // Nothing was stored: the editor goes back to the text that is.
+        if (stored == null) return { sent, saved: baseline };
         const saved = {
           subject: channel === 'email' ? (stored.subject ?? '') : '',
           body: stored.bodyHtml ?? '',
@@ -244,16 +283,18 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
       ref,
       () => ({
         save() {
-          saveMutation.mutate();
+          if (tooLong != null) onStatusChange?.({ success: '', error: tooLong });
+          else saveMutation.mutate();
         },
         reset() {
           setResetConfirmOpen(true);
         },
         preview() {
-          previewMutation.mutate();
+          if (tooLong != null) onStatusChange?.({ success: '', error: tooLong });
+          else previewMutation.mutate();
         },
       }),
-      [saveMutation, previewMutation],
+      [saveMutation, previewMutation, tooLong, onStatusChange],
     );
 
     if (isLoading) {
@@ -274,6 +315,8 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
               channel={channel}
               subject={subject}
               onSubjectChange={setSubject}
+              subjectError={subjectError}
+              bodyError={bodyError}
               bodyText={bodyText}
               onBodyTextChange={setBodyText}
               bodyHtml={bodyHtml}

@@ -39,9 +39,12 @@ export {
   pgConstraintName,
   pgConnectionErrorKind,
   isPgUnreachable,
+  isPgLockTimeout,
+  PG_LOCK_NOT_AVAILABLE,
   PG_UNIQUE_VIOLATION,
   PG_FOREIGN_KEY_VIOLATION,
 } from './lib/pg-errors.js';
+export { withLockTimeout } from './lib/pg-lock-timeout.js';
 export type { PgConnectionErrorKind } from './lib/pg-errors.js';
 export { guardPgConnectionRejections } from './lib/pg-connection-rejections.js';
 export type { PgConnectionRejectionLogger } from './lib/pg-connection-rejections.js';
@@ -166,6 +169,7 @@ export type { CsmsUpdateCheckState } from './lib/csms-update-check.js';
 export { getPlatformFeePercent, clearPlatformFeeCache } from './lib/payment-settings.js';
 export { writeReservationAudit, reservationDiffChanged } from './lib/reservation-audit.js';
 export { writeCsmsSessionAudit } from './lib/session-csms-audit.js';
+export type { AuditPool } from './lib/audit.js';
 export type { CsmsSessionAuditArgs } from './lib/session-csms-audit.js';
 export type {
   ReservationAuditAction,
@@ -174,7 +178,10 @@ export type {
 } from './lib/reservation-audit.js';
 export { announceInvoiceChange, announceLedgerChange } from './lib/invoice-events.js';
 export {
+  insertAudits,
   writeAudit,
+  writeAuditIn,
+  reportLostAuditNotes,
   announceAuditChange,
   redactAuditPayload,
   runWithAuditViaAi,
@@ -199,6 +206,7 @@ export {
 } from './lib/ocpi-cdr-chain.js';
 export type {
   CreditCdrResult,
+  ReissueCdrRequest,
   ReissueCdrResult,
   RetryCdrPushResult,
 } from './lib/ocpi-credit-cdr.js';
@@ -506,6 +514,8 @@ export {
   OCPP_HEALTH_STALE_MS,
   aggregateOcppHealth,
   deleteOcppInstanceHealth,
+  everyOcppProcessTrusts,
+  fleetServedHosts,
   getOcppFleetHealth,
   pruneStaleOcppHealth,
   writeOcppInstanceHealth,
@@ -515,6 +525,7 @@ export type {
   OcppInstanceHealth,
   OcppInstanceHealthSnapshot,
   OcppProcessConfig,
+  OcppServerCertificate,
 } from './lib/ocpp-server-health.js';
 export {
   STATION_WATCH_JOB_NAME,
@@ -538,6 +549,7 @@ export type {
   AuditViaAi,
   SameAuditFields,
   WriteAuditArgs,
+  AuditDb,
 } from './lib/audit.js';
 export {
   FIRMWARE_UPDATE_TERMINAL_STATUSES,
@@ -549,19 +561,32 @@ export {
   rejectFirmwareUpdate,
   failCanceledFirmwareCampaignUpdates,
   failBlockedStationFirmwareCampaigns,
-  dropQueuedCampaignFirmwareUpdates,
+  endUnsentCampaignUpdate,
+  isFirmwareCampaignActive,
   markFirmwareUpdateTimedOut,
+  markFirmwareUpdateAccepted,
   failTimedOutFirmwareUpdates,
 } from './lib/firmware-updates.js';
 export type {
   FirmwareCampaignStationStatus,
   CampaignStationUpdate,
   FirmwareSql,
-  TimedOutFirmwareUpdate,
+  EndedFirmwareCampaignStation,
 } from './lib/firmware-updates.js';
+export {
+  dropQueuedCampaignFirmwareUpdates,
+  dropCancelledFirmwareOfStation,
+  sendsCancelledCampaignFirmware,
+  endCancelledFirmwareCampaignStations,
+  endLostFirmwareCommands,
+  completeFinishedFirmwareCampaigns,
+  recordLateFirmwareReport,
+} from './lib/firmware-campaign-endings.js';
+export { publishFirmwareCampaignChanges } from './lib/firmware-campaign-notice.js';
 export {
   dispatchPendingFirmwareCampaigns,
   dispatchPublishedFirmwareCampaignMembers,
+  dispatchUnsentPublishedMembers,
   newFirmwareRequestId,
 } from './lib/firmware-campaign-dispatch.js';
 export {
@@ -578,8 +603,12 @@ export type {
   PublicationStatusChange,
 } from './lib/firmware-campaign-publications.js';
 export {
+  loseUnsentCommands,
   markLoadManagementStale,
   applyStationLimitEvent,
+  applyStationLimitEvents,
+  type StationLimitEventItem,
+  type StationLimitEventResult,
   stationEntryAfterEvent,
   allocationsAfterStationEvent,
   bootAddsEntry,
@@ -599,12 +628,15 @@ export {
   markLoadManagementRecomputeRequested,
   recomputeRequestedSince,
   requestLoadManagementRecompute,
+  storeLoadManagementRecompute,
+  addLoadManagementRecomputeJobs,
 } from './lib/load-management-recompute.js';
 export type { LoadManagementRecomputeTarget } from './lib/load-management-recompute.js';
 export {
   claimAndLogAllocations,
   recentCreditProfileIds,
   recordAllocationEntryReply,
+  markAllocationEntriesNotSent,
 } from './lib/load-allocation-log.js';
 export {
   currentLoadManagementFence,
@@ -661,6 +693,7 @@ export {
   circuitPhaseDefault,
   clearUnitLoadBudget,
   readUnitLoadBudgets,
+  readUnitsWithoutRatings,
   setUnitLoadBudget,
   unitChargingKind,
   unitLoadBudgetView,
@@ -673,6 +706,7 @@ export type {
   UnitLoadBudgetRow,
   UnitLoadBudgetView,
   UnitLoadBudgetReading,
+  UnitWithoutRatings,
 } from './lib/load-management-unit-budgets.js';
 export {
   parseUnboundBreach,
@@ -962,6 +996,8 @@ export {
   openStationAttachment,
   openSimAttachment,
   attachSimToStation,
+  assertMayEndAttachment,
+  assertMayDeleteSimHolder,
   closeAttachment,
   handOffStationSimAttachments,
   raiseStationSimHistoryFloor,
@@ -991,6 +1027,7 @@ export type {
   SimAttachment,
   SimAuditActor,
   SimDb,
+  SimHolder,
   SimFields,
   SimLookupMissReason,
   SimProviderMeta,
@@ -1087,11 +1124,13 @@ export {
   depotSiteCandidates,
   recordDepotSystemAuthFailure,
   recordDepotSystemConnected,
+  recordDepotSystemConnection,
   recordDepotSystemBoot,
   recordDepotSystemMessage,
   listDepotSystemRefusals,
   lastDepotSystemRefusalNoticeAt,
   replaceDepotSystemRefusals,
+  type DepotConnectionEvent,
 } from './lib/depot-systems.js';
 export type {
   DepotSystem,
@@ -1149,6 +1188,10 @@ export {
   CONFORMANCE_CS_STATION_ID_PREFIX,
   operatorStationSql,
   operatorStationIdSql,
+  countedStationSql,
+  countedStationIdSql,
+  isCountedStation,
+  inCountedStation,
   isOperatorStation,
   inOperatorStation,
   CONFORMANCE_DELETE_BATCH,

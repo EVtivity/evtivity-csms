@@ -380,19 +380,25 @@ describe('DesignerEditor save', () => {
     }
     // Longer than nothing, shorter than the wait: a late write would show.
     const settle = () => new Promise((r) => setTimeout(r, 50));
+    /** The change is there before the wait of 800 ms could have kept it. */
+    const keptAtOnce = () =>
+      waitFor(
+        async () => {
+          expect(await kept()).toBe('Imported');
+        },
+        { timeout: 500 },
+      );
 
     it('keeps the change when the editor goes away', async () => {
       await change();
       cleanup();
-      await settle();
-      expect(await kept()).toBe('Imported');
+      await keptAtOnce();
     });
 
     it('keeps the change when the page is left', async () => {
       await change();
       fireEvent(window, new Event('pagehide'));
-      await settle();
-      expect(await kept()).toBe('Imported');
+      await keptAtOnce();
     });
 
     it('keeps nothing after a save', async () => {

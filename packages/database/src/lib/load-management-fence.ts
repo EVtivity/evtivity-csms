@@ -53,7 +53,7 @@ export function currentLoadManagementFence(siteId: string): LoadManagementFence 
 /**
  * Whether the running cycle may still write and send for `siteId`: true
  * outside a fenced cycle (the API GET, tests), false once its lock lease was
- * lost or a newer holder raised the fence.
+ * lost, a newer holder raised the fence or load management was turned off.
  */
 export async function loadManagementFenceHolds(
   sql: postgres.Sql,
@@ -63,7 +63,8 @@ export async function loadManagementFenceHolds(
   if (fence == null) return true;
   if (fence.signal?.aborted === true) return false;
   const rows = await sql<{ fence: string | number }[]>`
-    SELECT cycle_fence AS fence FROM site_load_management WHERE site_id = ${siteId}
+    SELECT cycle_fence AS fence FROM site_load_management
+    WHERE site_id = ${siteId} AND is_enabled = true
   `;
   const stored = rows[0]?.fence;
   return stored != null && Number(stored) === fence.fence;

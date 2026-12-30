@@ -82,6 +82,7 @@ vi.mock('@evtivity/database', async () => ({
   neviStationData: { stationId: 'stationId' },
   neviExcludedDowntime: {},
   chargingStations: { id: 'id', stationId: 'stationId' },
+  evses: { id: 'id', stationId: 'stationId', evseId: 'evseId' },
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -291,6 +292,16 @@ describe('NEVI routes', () => {
     }
   });
 
+  it('takes the order of the translated reasons', async () => {
+    setupDbResults([], [{ count: 0 }]);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/nevi/excluded-downtime?sort=reason&valueOrder=vandalism,utility_outage',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
   it('refuses a sort key it does not offer and an unknown order', async () => {
     for (const query of ['sort=id', 'sort=notes', 'sort=reason&order=up']) {
       const response = await app.inject({
@@ -305,6 +316,7 @@ describe('NEVI routes', () => {
   it('POST /v1/nevi/excluded-downtime creates excluded downtime record', async () => {
     setupDbResults(
       [{ siteId: 'sit_000000000001' }],
+      [{ id: 'evs_000000000001' }],
       [
         {
           id: 1,

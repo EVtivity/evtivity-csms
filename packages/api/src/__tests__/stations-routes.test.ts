@@ -12,6 +12,7 @@ const VALID_ROLE_ID = 'rol_000000000001';
 
 // Real self-signed test PEM (from packages/css/test-certs/ca.pem) so the
 // X509Certificate validator in InstallCertificate accepts it.
+const PRIVATE_KEY = '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n';
 const TEST_PEM_CERTIFICATE = `-----BEGIN CERTIFICATE-----
 MIIDYTCCAkmgAwIBAgIUTRwcMo/cq2a8TDMda6I+GpAzyJQwDQYJKoZIhvcNAQEL
 BQAwQDELMAkGA1UEBhMCVVMxFjAUBgNVBAoMDUVWdGl2aXR5IFRlc3QxGTAXBgNV
@@ -153,6 +154,14 @@ const mockStationUnitsFeatureOn = vi.hoisted(() => vi.fn(() => Promise.resolve(t
 vi.mock('@evtivity/services/maintenance-finish', () => ({
   loadCoveredStations: vi.fn(() => Promise.resolve(new Set())),
 }));
+vi.mock('@evtivity/services/station-security-state', () => ({
+  offeredPasswordOf: vi.fn(() => Promise.resolve(null)),
+}));
+vi.mock('@evtivity/services/certificate-install', () => ({
+  certificateSignIn: vi.fn(() => Promise.resolve('no')),
+  mayStillSwitch: vi.fn(() => Promise.resolve(false)),
+  openCertificateInstall: vi.fn(() => Promise.resolve(null)),
+}));
 vi.mock('@evtivity/database', async () => {
   const rawTimestamp = await import('@evtivity/database/src/lib/raw-timestamp.js');
   const dbMock: Record<string, unknown> = {
@@ -181,6 +190,8 @@ vi.mock('@evtivity/database', async () => {
   dbMock['transaction'] = vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(dbMock));
   const suppression = await import('@evtivity/database/src/lib/ai-insight-suppression.js');
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
+    vehicles: {},
     ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
     ...rawTimestamp,
     ...suppression,
@@ -338,6 +349,11 @@ vi.mock('@evtivity/services/session-revenue', async (importOriginal) => {
 
 const { mockListStationMessageLog } = vi.hoisted(() => ({ mockListStationMessageLog: vi.fn() }));
 
+vi.mock('../lib/charging-profile-id.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/charging-profile-id.js')>()),
+  loadManagedStationIds: (ids: string[]) => Promise.resolve(new Set(ids)),
+}));
+
 // The message log SQL (logs plus the offline command queue) is covered by
 // the integration tests.
 vi.mock('../lib/station-message-log.js', () => ({
@@ -364,10 +380,13 @@ vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
 }));
 
+/** Permissions the caller lacks. */
+const { missing } = vi.hoisted(() => ({ missing: new Set<string>() }));
+
 vi.mock('../middleware/rbac.js', () => {
   const mocked = {
     authorize:
-      () =>
+      (...required: string[]) =>
       async (
         request: { jwtVerify: () => Promise<void> },
         reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
@@ -376,6 +395,10 @@ vi.mock('../middleware/rbac.js', () => {
           await request.jwtVerify();
         } catch {
           await reply.status(401).send({ error: 'Unauthorized' });
+          return;
+        }
+        if (required.some((permission) => missing.has(permission))) {
+          await reply.status(403).send({ error: 'Forbidden', code: 'INSUFFICIENT_PERMISSIONS' });
         }
       },
     // The caller holds every further permission (security-profile-permission.test.ts covers the refusal).
@@ -658,6 +681,7 @@ describe('Station routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json().stationId).toBe('STATION-001');
+      expect(response.json().certificateSignIn).toBe('no');
     });
 
     it('returns 404 when station not found', async () => {
@@ -712,6 +736,19 @@ describe('Station routes - handler logic', () => {
       expect(response.statusCode).toBe(201);
       expect(response.json().stationId).toBe('NEW-STATION');
       expect(response.json().hasPassword).toBe(false);
+    });
+
+    // L1
+    it('refuses security profile 3 for a new station, which has no certificate', async () => {
+      setupDbResults([]);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/stations',
+        headers: { authorization: 'Bearer ' + token },
+        payload: { stationId: 'NEW-STATION', securityProfile: 3 },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().code).toBe('STATION_CERTIFICATE_MISSING');
     });
 
     const UNITS_BASE = {
@@ -1130,6 +1167,47 @@ describe('Station routes - handler logic', () => {
       };
       expect(audit.before.portalListed).toBe(true);
       expect(audit.after.portalListed).toBe(false);
+    });
+
+    it('takes an emptied model and serial number (null)', async () => {
+      const station = {
+        id: VALID_STATION_ID,
+        stationId: 'STATION-001',
+        model: 'Old',
+        serialNumber: 'SN-1',
+        modelReportedAt: null,
+        serialNumberReportedAt: null,
+        siteId: null,
+        vendorId: null,
+        firmwareVersion: null,
+        availability: 'available',
+        onboardingStatus: 'accepted',
+        isOnline: false,
+        isSimulator: false,
+        loadPriority: 0,
+        securityProfile: 0,
+        pendingSecurityProfile: null,
+        hasPassword: false,
+        createdAt: '2024-01-01T00:00:00.000Z',
+        updatedAt: '2024-01-01T00:00:00.000Z',
+      };
+      // 1: the identity, 2: before SELECT, 3: the identity under the row lock
+      setupDbResults([station], [station], [station], [{ ...station, model: null }], [station]);
+      const { db, chargingStations } = await import('@evtivity/database');
+      const updateMock = vi.mocked(db.update);
+      updateMock.mockClear();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/stations/${VALID_STATION_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+        payload: { model: null, serialNumber: null },
+      });
+      expect(response.statusCode).toBe(200);
+      const index = updateMock.mock.calls.findIndex((c) => c[0] === chargingStations);
+      const chain = updateMock.mock.results[index]?.value as { set: ReturnType<typeof vi.fn> };
+      expect(chain.set).toHaveBeenCalledWith(
+        expect.objectContaining({ model: null, serialNumber: null }),
+      );
     });
 
     it('refuses a portal listing that is not a boolean', async () => {
@@ -2045,7 +2123,35 @@ describe('Station routes - handler logic', () => {
       expect(response.json().code).toBe('STATION_TIMEOUT');
     });
 
-    it('returns 409 STATION_OFFLINE when the stop is queued for an offline station, audited as queued', async () => {
+    it.each([{ status: 'Rejected' }, {}])(
+      'answers 409 SESSION_STOP_REJECTED when the station refuses the stop (%j)',
+      async (answer) => {
+        const { sendOcppCommandAndWait } = await import('@evtivity/services/ocpp-command');
+        vi.mocked(sendOcppCommandAndWait).mockResolvedValueOnce({
+          commandId: 'm',
+          response: answer,
+        });
+        mockPublish.mockClear();
+        setupDbResults(
+          [{ stationId: 'CS-001', ocppProtocol: 'ocpp2.1' }],
+          [{ id: 'evs_000000000001' }],
+          [{ id: 'ses_000000000001', transactionId: 'tx-abc' }],
+        );
+
+        const response = await app.inject({
+          method: 'POST',
+          url: `/stations/${VALID_STATION_ID}/evses/1/stop-active-session`,
+          headers: { authorization: 'Bearer ' + token },
+          payload: {},
+        });
+
+        expect(response.statusCode).toBe(409);
+        expect(response.json().code).toBe('SESSION_STOP_REJECTED');
+        expect(mockPublish).not.toHaveBeenCalledWith('session_end_requests', expect.anything());
+      },
+    );
+
+    it('returns 409 SESSION_STOP_QUEUED when the stop is queued for an offline station, audited as queued', async () => {
       const { sendOcppCommandAndWait } = await import('@evtivity/services/ocpp-command');
       vi.mocked(sendOcppCommandAndWait).mockResolvedValueOnce({
         commandId: 'm',
@@ -2069,7 +2175,7 @@ describe('Station routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(409);
-      expect(response.json().code).toBe('STATION_OFFLINE');
+      expect(response.json().code).toBe('SESSION_STOP_QUEUED');
       // The station and session audits keep the queued outcome.
       const audits = vi.mocked(writeAudit).mock.calls.map(
         (c) =>
@@ -2221,6 +2327,12 @@ describe('Station routes - handler logic', () => {
         currentCostCents: null,
         finalCostCents: null,
         currency: null,
+        vehicleId: 'veh_000000000001',
+        vehicleName: '2024 VW ID.3',
+        vehicleIdValue: 'WVWZZZ1JZXW000001',
+        vehicleIdType: 'VIN',
+        vehicleIdSource: 'autocharge',
+        autocharge: true,
       };
       // Promise.all: data query and count query
       setupDbResults([sessionRow], [{ count: 1 }]);
@@ -2236,6 +2348,10 @@ describe('Station routes - handler logic', () => {
       expect(body).toHaveProperty('data');
       expect(body).toHaveProperty('total');
       expect(body.data).toHaveLength(1);
+      expect(body.data[0]).toMatchObject({
+        vehicleName: '2024 VW ID.3',
+        vehicleCapture: { value: 'WVWZZZ1JZXW000001', type: 'VIN', source: 'autocharge' },
+      });
     });
   });
 
@@ -2371,7 +2487,10 @@ describe('Station routes - handler logic', () => {
 
   describe('POST /v1/stations/:id/credentials', () => {
     it('hands the password to the station security service', async () => {
-      changeStationPasswordMock.mockResolvedValueOnce({ appliedTo: 'station' });
+      changeStationPasswordMock.mockResolvedValueOnce({
+        appliedTo: 'station',
+        restartNeeded: false,
+      });
 
       const response = await app.inject({
         method: 'POST',
@@ -2381,7 +2500,7 @@ describe('Station routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ appliedTo: 'station' });
+      expect(response.json()).toEqual({ appliedTo: 'station', restartNeeded: false });
       expect(changeStationPasswordMock).toHaveBeenCalledWith(
         VALID_STATION_ID,
         'newpassword12345',
@@ -2788,6 +2907,8 @@ describe('Station routes - handler logic', () => {
       setupDbResults(
         [evse],
         [{ connectorId: 1 }], // pre-validation: all body connectorIds exist
+        [{ unitId: null }], // the locked EVSE: in no unit
+        [{ connectorId: 1 }], // its connectors under the lock
         [], // tx.update inside transaction (no .returning(); chain still consumes one slot)
         [], // paired simulator lookup: none
         updatedConnectors, // final select result
@@ -2882,7 +3003,10 @@ describe('Station routes - handler logic', () => {
     });
 
     it('hands a password-only change to the password flow', async () => {
-      changeStationPasswordMock.mockResolvedValueOnce({ appliedTo: 'station' });
+      changeStationPasswordMock.mockResolvedValueOnce({
+        appliedTo: 'station',
+        restartNeeded: false,
+      });
       setupDbResults([station], [station]);
 
       const response = await app.inject({
@@ -2938,7 +3062,7 @@ describe('Station routes - handler logic', () => {
 
   describe('POST /v1/stations/:id/rotate-credentials', () => {
     it('hands the rotation to the station security service', async () => {
-      rotateStationPasswordMock.mockResolvedValueOnce(undefined);
+      rotateStationPasswordMock.mockResolvedValueOnce({ restartNeeded: true });
 
       const response = await app.inject({
         method: 'POST',
@@ -2947,7 +3071,7 @@ describe('Station routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ success: true });
+      expect(response.json()).toEqual({ success: true, restartNeeded: true });
       expect(rotateStationPasswordMock).toHaveBeenCalledWith(VALID_STATION_ID, expect.any(Object));
     });
 
@@ -3083,6 +3207,23 @@ describe('Station routes - handler logic', () => {
   // --- GET /v1/stations/:id/certificates ---
 
   describe('GET /v1/stations/:id/certificates', () => {
+    it.each(['stations:read', 'certificates:read'])(
+      'refuses a caller without %s',
+      async (right) => {
+        missing.add(right);
+        try {
+          const response = await app.inject({
+            method: 'GET',
+            url: `/stations/${VALID_STATION_ID}/certificates`,
+            headers: { authorization: 'Bearer ' + token },
+          });
+          expect(response.statusCode).toBe(403);
+        } finally {
+          missing.clear();
+        }
+      },
+    );
+
     it('returns paginated certificate list', async () => {
       const certRow = {
         id: 'cert-1',
@@ -3182,6 +3323,50 @@ describe('Station routes - handler logic', () => {
       expect(response.statusCode).toBe(404);
       expect(response.json().code).toBe('STATION_NOT_FOUND');
     });
+  });
+
+  it('sends only the certificate of a pasted text', async () => {
+    const { db } = await import('@evtivity/database');
+    (db.execute as ReturnType<typeof vi.fn>).mockResolvedValueOnce([{ station_id: 'CS-001' }]);
+    mockPublish.mockClear();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/stations/${VALID_STATION_ID}/certificates/install`,
+      headers: { authorization: 'Bearer ' + token },
+      payload: {
+        certificateType: 'V2GRootCertificate',
+        certificate: `Certificate of the test site\n${TEST_PEM_CERTIFICATE.trim()}\n`,
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const [, message] = mockPublish.mock.calls[0] as [string, string];
+    expect((JSON.parse(message) as { payload: unknown }).payload).toEqual({
+      certificateType: 'V2GRootCertificate',
+      certificate: `${TEST_PEM_CERTIFICATE.trim()}\n`,
+    });
+  });
+
+  it.each([
+    ['a private key beside the certificate', TEST_PEM_CERTIFICATE + PRIVATE_KEY],
+    ['a private key alone', PRIVATE_KEY],
+  ])('refuses %s in Install Certificate, sends and audits nothing', async (_what, certificate) => {
+    const { db } = await import('@evtivity/database');
+    const execute = db.execute as ReturnType<typeof vi.fn>;
+    const insert = db.insert as ReturnType<typeof vi.fn>;
+    execute.mockClear();
+    insert.mockClear();
+    mockPublish.mockClear();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/stations/${VALID_STATION_ID}/certificates/install`,
+      headers: { authorization: 'Bearer ' + token },
+      payload: { certificateType: 'V2GRootCertificate', certificate },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe('CERTIFICATE_ONLY');
+    expect(response.body).not.toContain('MIIB');
+    expect(mockPublish).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
   });
 
   // --- Variable monitoring rules: OCPP command messages ---

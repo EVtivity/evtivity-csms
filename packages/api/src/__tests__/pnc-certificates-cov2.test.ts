@@ -47,6 +47,7 @@ function makeChain(): Record<string, unknown> {
   return chain;
 }
 
+const permissionMock = vi.hoisted(() => vi.fn(async (): Promise<boolean> => true));
 vi.mock('../middleware/rbac.js', () => ({
   authorize:
     () =>
@@ -61,6 +62,7 @@ vi.mock('../middleware/rbac.js', () => ({
       }
     },
   invalidatePermissionCache: vi.fn(),
+  requestHasPermission: permissionMock,
 }));
 
 vi.mock('@evtivity/database', async () => ({
@@ -76,6 +78,7 @@ vi.mock('@evtivity/database', async () => ({
   pkiCaCertificates: { id: 'ca.id', certificateType: 'ca.type', status: 'ca.status' },
   pkiCsrRequests: { id: 'csr.id', status: 'csr.status', stationId: 'csr.stationId' },
   stationCertificates: { stationId: 'sc.stationId', status: 'sc.status' },
+  certificateInstalls: {},
   chargingStations: { id: 'cs.id', siteId: 'cs.siteId' },
   certificateAuditLog: {},
   writeAudit: writeAuditMock,
@@ -83,10 +86,13 @@ vi.mock('@evtivity/database', async () => ({
 }));
 
 // Runs against a real database in 50-pnc and OCPP v21/106.
-const sendSignedCertificateMock = vi.hoisted(() => vi.fn(async () => 'not_a_certificate'));
+const acceptMock = vi.hoisted(() =>
+  vi.fn(async (): Promise<string | { problem: string }> => 'not_a_certificate'),
+);
 vi.mock('@evtivity/ocpp', () => ({
   csrSubject: () => 'CN=CS-1',
-  sendSignedCertificate: sendSignedCertificateMock,
+  HAND_SIGN_PROBLEMS: ['other_name'],
+  acceptHandSignedCertificate: acceptMock,
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -155,6 +161,7 @@ const csrRow = {
   stationOcppId: 'CS-1',
   stationStatus: null,
   stationStatusReason: null,
+  endsInstallation: false,
   csr: 'CSR',
   certificateType: 'ChargingStationCertificate',
   requestId: 1,
@@ -282,10 +289,25 @@ describe('PnC certificate routes under /v1', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toEqual({
         error: 'certificate is not a valid PEM-encoded X.509 certificate',
-        code: 'VALIDATION_ERROR',
+        code: 'CERTIFICATE_UNREADABLE',
       });
       expect(db.insert).not.toHaveBeenCalled();
     });
+  });
+
+  it.each([
+    ['/v1/pnc/ca-certificates', 'certificate'],
+    ['/v1/pnc/csr-requests/4/sign', 'signedCertificateChain'],
+  ])('refuses a private key pasted into %s and stores and sends nothing', async (url, field) => {
+    const res = await call('POST', url, {
+      certificateType: 'MORootCertificate',
+      [field]: CA_PEM + '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('CERTIFICATE_ONLY');
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(acceptMock).not.toHaveBeenCalled();
+    expect(writeAuditMock).not.toHaveBeenCalled();
   });
 
   describe('trust store writes for a site-restricted user', () => {
@@ -344,7 +366,7 @@ describe('PnC certificate routes under /v1', () => {
 
   describe('POST /pnc/csr-requests/:id/sign', () => {
     it.each([
-      ['not_a_certificate', 400, 'VALIDATION_ERROR'],
+      ['not_a_certificate', 400, 'CERTIFICATE_UNREADABLE'],
       ['other_key', 400, 'CERTIFICATE_NOT_FOR_REQUEST'],
       ['expired', 400, 'CERTIFICATE_EXPIRED'],
       ['revoked', 409, 'CERTIFICATE_REVOKED'],
@@ -352,13 +374,45 @@ describe('PnC certificate routes under /v1', () => {
       ['not_yet_valid', 400, 'CERTIFICATE_NOT_YET_VALID'],
       ['not_open', 404, 'CSR_NOT_FOUND'],
     ])('answers %s with %i %s and audits nothing', async (result, status, code) => {
-      sendSignedCertificateMock.mockResolvedValueOnce(result);
+      acceptMock.mockResolvedValueOnce(result);
       dbResults = [[csrRow]];
       const res = await call('POST', '/v1/pnc/csr-requests/4/sign', {
         signedCertificateChain: 'text',
       });
       expect(res.statusCode).toBe(status);
       expect(res.json().code).toBe(code);
+      expect(writeAuditMock).not.toHaveBeenCalled();
+    });
+
+    it('signs no server certificate of a Local Controller, which has its own page', async () => {
+      dbResults = [[{ ...csrRow, certificateType: 'LCCertificate' }]];
+      const res = await call('POST', '/v1/pnc/csr-requests/4/sign', {
+        signedCertificateChain: 'text',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('VALIDATION_ERROR');
+      expect(acceptMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a charger certificate to a user who may not install one', async () => {
+      permissionMock.mockResolvedValueOnce(false);
+      dbResults = [[csrRow]];
+      const res = await call('POST', '/v1/pnc/csr-requests/4/sign', {
+        signedCertificateChain: 'text',
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+      expect(acceptMock).not.toHaveBeenCalled();
+    });
+
+    it('names what is wrong with a certificate of the authority of the CSMS', async () => {
+      acceptMock.mockResolvedValueOnce({ problem: 'other_name' });
+      dbResults = [[csrRow]];
+      const res = await call('POST', '/v1/pnc/csr-requests/4/sign', {
+        signedCertificateChain: 'text',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'CERTIFICATE_NOT_ALLOWED', problem: 'other_name' });
       expect(writeAuditMock).not.toHaveBeenCalled();
     });
   });
@@ -393,6 +447,23 @@ describe('PnC certificate routes under /v1', () => {
         expect.anything(),
       );
     });
+
+    it.each(['stations:write', 'settings.stationConfig:write'])(
+      'needs %s only when an installation ends with it',
+      async (missing) => {
+        permissionMock.mockImplementation(
+          async (...args: unknown[]): Promise<boolean> => args[1] !== missing,
+        );
+        dbResults = [[{ stationId: STATION_ID, endsInstallation: true }], [{ id: 4 }]];
+        const refused = await call('POST', '/v1/pnc/csr-requests/4/reject');
+        expect(refused.statusCode).toBe(403);
+        expect(refused.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+        expect(db.update).not.toHaveBeenCalled();
+        dbResults = [[{ stationId: STATION_ID, endsInstallation: false }], [{ id: 4 }]];
+        expect((await call('POST', '/v1/pnc/csr-requests/4/reject')).statusCode).toBe(200);
+        permissionMock.mockImplementation(async () => true);
+      },
+    );
 
     it('returns 404 when no pending CSR matches', async () => {
       dbResults = [[]];

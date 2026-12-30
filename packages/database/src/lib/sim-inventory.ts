@@ -15,7 +15,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { normalizeIccid } from '@evtivity/lib';
+import { normalizeIccid, RefusedError } from '@evtivity/lib';
 import { db } from '../config.js';
 import {
   simAttachments,
@@ -420,6 +420,54 @@ export async function attachSimToStation(
 }
 
 /**
+ * The one rule for whoever takes a SIM out of a station, a Local Controller or
+ * a payment terminal: a confirmed attachment ends only for a person who may
+ * change SIMs (`sims:write`), an unconfirmed one for everybody who may change
+ * its holder. Throws 403, so the caller's transaction rolls back. Decide on
+ * the closed or locked row: one confirmed meanwhile counts (security case 1033).
+ */
+export function assertMayEndAttachment(
+  attachment: Pick<SimAttachment, 'confirmedAt'> | null,
+  canChangeSims: boolean,
+): void {
+  if (attachment?.confirmedAt != null && !canChangeSims) {
+    throw new RefusedError('Insufficient permissions', 403, 'INSUFFICIENT_PERMISSIONS', {
+      details: { permission: 'sims:write' },
+    });
+  }
+}
+
+/** What holds a SIM: a station (also a Local Controller) or a payment terminal. */
+export type SimHolder = { stationId: string } | { paymentTerminalId: string };
+
+/**
+ * `assertMayEndAttachment` before the holder's row is deleted, which cascades
+ * its attachments away. In the delete's transaction, after the holder's row
+ * was locked FOR UPDATE (no SIM is attached meanwhile) and the history floor
+ * was raised (the SIM row before the attachment, as a confirm locks them). The
+ * open attachment is locked, so a confirm waits for the delete.
+ */
+export async function assertMayDeleteSimHolder(
+  holder: SimHolder,
+  canChangeSims: boolean,
+  tx: SimDb,
+): Promise<void> {
+  const [open] = await tx
+    .select({ confirmedAt: simAttachments.confirmedAt })
+    .from(simAttachments)
+    .where(
+      and(
+        'stationId' in holder
+          ? eq(simAttachments.stationId, holder.stationId)
+          : eq(simAttachments.paymentTerminalId, holder.paymentTerminalId),
+        isNull(simAttachments.detachedAt),
+      ),
+    )
+    .for('update');
+  assertMayEndAttachment(open ?? null, canChangeSims);
+}
+
+/**
  * Closes an open attachment once: a closed one stays as it was and the
  * result is null. `displaced` closes only an unconfirmed `reported`
  * attachment, re-checked in the UPDATE. Every close, for any reason,
@@ -458,14 +506,14 @@ export async function closeAttachment(
  * A station moved from `fromSiteId` to another site:
  * its SIM history so far belongs to the old site. In the caller's
  * transaction, after the station row changed: stamps `fromSiteId` on every
- * attachment row of the station that has no site (a station attachment
- * without one follows the station's current site), closes the open
+ * attachment row of the station that still follows the station's current site
+ * (`site_fixed` false) and fixes it there, closes the open
  * attachment `site_moved` (which raises the SIM's history floor) and opens it
  * again at the new site with the same source, entry vouch and confirmation,
  * from the close time. So the site windows, the station tab and the SIM
  * Dashboard of the new site never count the SIM's time at the old site.
  * Null when the station holds no SIM. A station without a site before the
- * move stamps nothing: those rows belonged to no site.
+ * move fixes null: those rows belonged to no site and never take the new one.
  */
 export async function handOffStationSimAttachments(
   stationId: string,
@@ -474,12 +522,14 @@ export async function handOffStationSimAttachments(
   executor: SimDb = db,
 ): Promise<{ closed: SimAttachment; opened: SimAttachment } | null> {
   return executor.transaction(async (tx) => {
-    if (fromSiteId != null) {
-      await tx
-        .update(simAttachments)
-        .set({ siteId: fromSiteId })
-        .where(and(eq(simAttachments.stationId, stationId), isNull(simAttachments.siteId)));
-    }
+    await tx
+      .update(simAttachments)
+      // A site a process of the previous release stored without the mark is kept.
+      .set({
+        siteId: sql`COALESCE(${simAttachments.siteId}, ${fromSiteId}::text)`,
+        siteFixed: true,
+      })
+      .where(and(eq(simAttachments.stationId, stationId), eq(simAttachments.siteFixed, false)));
     const [open] = await tx
       .select()
       .from(simAttachments)
@@ -629,6 +679,7 @@ export async function attachSimToPaymentTerminal(
           simId: input.simId,
           paymentTerminalId: input.paymentTerminalId,
           siteId: terminal.siteId,
+          siteFixed: true,
           source: input.source,
           attachedAt: now,
           attachedBy: input.by,

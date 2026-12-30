@@ -124,6 +124,11 @@ export interface PlanEntry {
   extraPlannedKwh: number;
   /** When the planned energy reaches the need plus the extra; null when it does not. */
   predictedMaxReadyMs: number | null;
+  /**
+   * At its own maximum, from its arrival (now when unknown), the vehicle would be ready before the
+   * buffer: a warning of this entry comes from the power the site has for it.
+   */
+  readyAtOwnPower: boolean;
   /** Null for a departed entry. */
   state: PlanEntryState | null;
   /**
@@ -1010,6 +1015,7 @@ function toEntry(planner: Planner, st: VehicleState): PlanEntry {
       ...common,
       predictedReadyMs: null,
       predictedMaxReadyMs: null,
+      readyAtOwnPower: false,
       state: null,
       aloneKwh: 0,
       pluggedNowKwh: 0,
@@ -1081,6 +1087,14 @@ function toEntry(planner: Planner, st: VehicleState): PlanEntry {
     ...common,
     predictedReadyMs,
     predictedMaxReadyMs,
+    readyAtOwnPower:
+      vehicleOnlyEnergy(
+        planner,
+        st,
+        v.availableFromMs < v.departureMs ? v.availableFromMs : input.nowMs,
+        bufferStartMs,
+      ) >=
+      st.need - KWH_EPS,
     state,
     aloneKwh,
     pluggedNowKwh: aloneEnergy(planner, st, input.nowMs, bufferStartMs, true),

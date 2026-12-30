@@ -56,6 +56,7 @@ vi.mock('@evtivity/database', () => ({
   ),
   recordDepotSystemAuthFailure: db.recordFailure,
   recordDepotSystemConnected: vi.fn(() => Promise.resolve()),
+  recordDepotSystemConnection: vi.fn(() => Promise.resolve()),
   recordDepotSystemBoot: vi.fn(() => Promise.resolve()),
   recordDepotSystemMessage: vi.fn(() => Promise.resolve()),
 }));

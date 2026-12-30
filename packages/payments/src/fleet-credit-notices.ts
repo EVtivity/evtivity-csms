@@ -129,7 +129,7 @@ async function notifyFleetManagers(
 
 /**
  * Sends the fleet credit limit notice a start check calls for, once per fleet,
- * calendar month and kind (the claim in `fleet_credit_limit_notices`, P7):
+ * calendar month, kind and limit (the claim in `fleet_credit_limit_notices`, P7):
  * `fleet.CreditLimitReached` when the exposure is at or above the limit,
  * `fleet.CreditLimitWarning` when it is at or above the warning percent.
  * Called by the OCPP payment gate and the portal start after their check.

@@ -259,6 +259,22 @@ describe('AllocationChart', () => {
     );
   });
 
+  it('says when the range holds more limits than the chart takes, and only then', async () => {
+    const base = get.getMockImplementation();
+    renderChart();
+    await waitFor(() => {
+      expect(captured.series).toBeDefined();
+    });
+    expect(screen.queryByText('loadManagement.chart.truncated')).toBeNull();
+    cleanup();
+    get.mockImplementation(async (url: string) => ({
+      ...((await base?.(url)) as object),
+      truncated: true,
+    }));
+    renderChart();
+    expect(await screen.findByText('loadManagement.chart.truncated')).toBeTruthy();
+  });
+
   it('shows the empty text when no limit was sent', async () => {
     get.mockImplementation(() =>
       Promise.resolve({

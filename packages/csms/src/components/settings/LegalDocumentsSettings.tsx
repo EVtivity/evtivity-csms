@@ -5,9 +5,9 @@ import { Navigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { LegalDocumentList } from '@/components/legal/LegalDocumentList';
 import { LoadingLogo } from '@/components/loading-logo';
-import { ErrorState } from '@/components/ui/content-state';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
+import { SettingsLoadError } from './LoadedSettings';
 import { useHasPermission } from '@/lib/auth';
 import {
   LEGAL_DOCUMENTS_KEY,
@@ -28,6 +28,7 @@ export function LegalDocumentsSettings(): React.JSX.Element {
     data,
     isLoading,
     isLoadingError: isError,
+    error,
     refetch,
   } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, 'list'],
@@ -37,7 +38,8 @@ export function LegalDocumentsSettings(): React.JSX.Element {
   if (isLoading) return <LoadingLogo size="inline" />;
   if (isError || data == null) {
     return (
-      <ErrorState
+      <SettingsLoadError
+        error={error}
         onRetry={() => {
           void refetch();
         }}

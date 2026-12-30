@@ -26,5 +26,12 @@ export function conformanceStationMocks() {
     })),
     operatorStationSql: vi.fn((alias: string) => `OPERATOR_STATION(${alias})`),
     operatorStationIdSql: vi.fn((column: string) => `OPERATOR_STATION_ID(${column})`),
+    isCountedStation: vi.fn(() => ({ conformancePredicate: 'isCountedStation' })),
+    inCountedStation: vi.fn((column: unknown) => ({
+      conformancePredicate: 'inCountedStation',
+      column,
+    })),
+    countedStationSql: vi.fn((alias: string) => `COUNTED_STATION(${alias})`),
+    countedStationIdSql: vi.fn((column: string) => `COUNTED_STATION_ID(${column})`),
   };
 }

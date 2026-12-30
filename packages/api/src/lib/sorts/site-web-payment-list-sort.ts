@@ -14,5 +14,6 @@ export const siteWebPaymentListSort = defineListSort(
   {
     tieBreaker: chargingStations.id,
     defaultOrder: [desc(chargingStations.createdAt), desc(chargingStations.id)],
+    worded: ['online'],
   },
 );

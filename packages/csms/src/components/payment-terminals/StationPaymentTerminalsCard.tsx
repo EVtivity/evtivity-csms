@@ -8,11 +8,11 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { AttachButton } from '@/components/attach-button';
+import { EntityCombobox } from '@/components/entity-combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
-import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
   Table,
@@ -39,6 +39,9 @@ import {
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const COLUMN_COUNT = 4;
+
+/** The terminals that can be paired here: active and not paired to a station. */
+const UNPAIRED_TERMINALS = { paired: 'false', status: 'active' };
 
 /**
  * The payment terminals paired to a station (station Payment Terminals tab), with Pair
@@ -68,6 +71,7 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
   const canPair = hasTerminalWrite && hasStationsWrite;
   const [pairOpen, setPairOpen] = useState(false);
   const [terminalId, setTerminalId] = useState('');
+  const [terminalLabel, setTerminalLabel] = useState('');
   const [pairing, setPairing] = useState<PairingValue>({ stationId, evseId: '' });
   const [pairSubmitted, setPairSubmitted] = useState(false);
 
@@ -78,16 +82,13 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
       { stationId },
     );
 
-  // The terminals that can be paired here: active and not paired to a station.
+  // Whether there is a terminal to pair here at all.
   const { data: candidates } = useQuery({
     queryKey: [...PAYMENT_TERMINALS_KEY, 'unpaired'],
     queryFn: () =>
-      api.get<{ data: PaymentTerminal[]; total: number }>(
-        '/v1/payment-terminals?status=active&limit=100',
-      ),
+      api.get<{ total: number }>('/v1/payment-terminals?paired=false&status=active&limit=1'),
     enabled: pairOpen,
   });
-  const unpaired = (candidates?.data ?? []).filter((c) => c.stationId == null);
 
   const pair = useMutation({
     mutationFn: () =>
@@ -115,6 +116,7 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
               label={t('paymentTerminals.pairing.pair')}
               onClick={() => {
                 setTerminalId('');
+                setTerminalLabel('');
                 setPairing({ stationId, evseId: '' });
                 setPairSubmitted(false);
                 pair.reset();
@@ -225,26 +227,27 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
             label={t('paymentTerminals.stationCard.terminal')}
             as="custom"
           >
-            <Select
+            <EntityCombobox<PaymentTerminal>
               id="station-terminal-pick"
               value={terminalId}
+              valueLabel={terminalLabel}
               invalid={pairSubmitted && terminalId === ''}
-              onChange={(e) => {
-                setTerminalId(e.target.value);
+              onChange={(id, terminal) => {
+                setTerminalId(id);
+                setTerminalLabel(terminal == null ? '' : terminalName(terminal, t));
                 pair.reset();
               }}
-            >
-              <option value="">{t('paymentTerminals.stationCard.selectTerminal')}</option>
-              {unpaired.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {terminalName(c, t)}
-                </option>
-              ))}
-            </Select>
+              placeholder={t('paymentTerminals.stationCard.selectTerminal')}
+              source="/payment-terminals"
+              queryKey={PAYMENT_TERMINALS_KEY[0]}
+              listPath="/v1/payment-terminals"
+              listParams={UNPAIRED_TERMINALS}
+              getLabel={(terminal) => terminalName(terminal, t)}
+            />
             {pairSubmitted && terminalId === '' && (
               <FieldError>{t('validation.selectRequired')}</FieldError>
             )}
-            {candidates != null && unpaired.length === 0 && (
+            {candidates?.total === 0 && (
               <p className="text-xs text-muted-foreground">
                 {t('paymentTerminals.stationCard.noUnpaired')}
               </p>

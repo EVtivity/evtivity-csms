@@ -203,9 +203,11 @@
   }
   body {
     @apply bg-background text-foreground;
+    /* Inter's contextual alternates draw the x between two digits as a multiplication sign,
+       so an id such as sta_5x44 would read wrong. */
     font-feature-settings:
       'rlig' 1,
-      'calt' 1;
+      'calt' 0;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

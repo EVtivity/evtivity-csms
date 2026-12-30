@@ -153,6 +153,7 @@ beforeEach(() => {
   perms.clear();
   perms.add('stations:read');
   perms.add('stations:write');
+  perms.add('sims:write');
   perms.add('settings.integrations:read');
   access.allSites = true;
   timeline = EMPTY_TIMELINE;
@@ -276,6 +277,16 @@ describe('StationConnectivityTab', () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/stations\.sim\.periodBlockedRetention/)).toBeNull();
+    cleanup();
+    // Before the first Refresh no provider is known: the note reads whole without its name.
+    renderTab({ provider: null, historyDays: 7, retentionDays: 90 });
+    expect(
+      await screen.findByText('stations.sim.periodBlockedHistoryNoProvider {"days":7}'),
+    ).toBeTruthy();
+    const period = screen.getByLabelText<HTMLSelectElement>('stations.sim.period');
+    expect([...period.options].find((o) => o.value === '14')?.title).toBe(
+      'stations.sim.periodBeyondHistoryNoProvider {"days":7}',
+    );
     cleanup();
     renderTab({ historyDays: 90, retentionDays: 7 });
     expect(await screen.findByText('stations.sim.periodBlockedRetention {"days":7}')).toBeTruthy();
@@ -590,6 +601,20 @@ describe('StationConnectivityTab', () => {
     expect(screen.queryByTestId('sim-from-station')).toBeNull();
   });
 
+  it('shows the data of a 1NCE SIM against its data plan, which has no billing period', async () => {
+    renderTab({
+      provider: '1nce',
+      status: {
+        ...(MATCHED.status as NonNullable<StationSimStatus['status']>),
+        usage: { bytes: 900, periodEnd: '2027-12-29T00:00:00Z', limitBytes: 1000 },
+      },
+    });
+    expect(await screen.findByText('stations.sim.planUsage')).toBeTruthy();
+    expect(screen.getByText(/^stations\.sim\.planUsageUntil /)).toBeTruthy();
+    expect(screen.getByText(/^stations\.sim\.planUsageWarning /)).toBeTruthy();
+    expect(screen.queryByText('stations.sim.usage')).toBeNull();
+  });
+
   it('warns when usage passes 80 percent of a reported limit', async () => {
     renderTab({
       status: {
@@ -648,8 +673,76 @@ describe('StationConnectivityTab', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
-  it('reloads the SIM status when Confirm SIM finds the SIM inactive', async () => {
-    apiMock.post.mockRejectedValue(new ApiError(409, { error: 'x', code: 'SIM_INACTIVE' }));
+  it('confirms no SIM the person has not seen when the station gets another one', async () => {
+    const ONE = '89012345678901234567';
+    const TWO = '89019999999999999999';
+    const item = (id: number, iccid: string): NonNullable<StationSimStatus['simHistory']>[0] => ({
+      id,
+      simId: `sim_${String(id)}`,
+      iccid,
+      source: 'reported',
+      attachedAt: '2026-10-21T09:30:00.000Z',
+      detachedAt: null,
+      detachReason: null,
+      confirmed: false,
+    });
+    renderTab({ attachment: UNCONFIRMED, simHistory: [item(42, ONE)] }, ONE);
+    fireEvent.click(await screen.findByRole('button', { name: 'stations.sim.confirmSim' }));
+    const dialog = await screen.findByRole('dialog');
+    apiMock.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/v1/stations/st1/sim'
+          ? {
+              ...MATCHED,
+              attachment: { ...UNCONFIRMED, id: 43 },
+              simHistory: [item(43, TWO), item(42, ONE)],
+            }
+          : timeline,
+      ),
+    );
+    apiMock.post.mockRejectedValueOnce(
+      new ApiError(409, { error: 'x', code: 'SIM_ATTACHMENT_CHANGED' }),
+    );
+    const confirm = (): HTMLButtonElement =>
+      within(dialog).getByRole<HTMLButtonElement>('button', { name: 'stations.sim.confirmSim' });
+    fireEvent.click(confirm());
+    // The window says so, still names the old SIM and confirms nothing.
+    await within(dialog).findByTestId('sim-confirm-changed');
+    expect(dialog.textContent).toContain(ONE);
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'stations.sim.confirmShowNew' }));
+    expect(dialog.textContent).toContain(TWO);
+    apiMock.post.mockResolvedValue({ confirmed: true, confirmedAt: '2026-10-22T00:00:00Z' });
+    fireEvent.click(confirm());
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenLastCalledWith('/v1/stations/st1/sim/attachment/confirm', {
+        attachmentId: 43,
+      });
+    });
+  });
+
+  it('offers Confirm SIM, View SIM and Detach SIM while no provider knows the entered SIM', async () => {
+    perms.add('sims:read');
+    renderTab({
+      ...UNCONFIRMED_SIM,
+      provider: null,
+      capabilities: null,
+      reason: 'not_found',
+      attachment: { ...UNCONFIRMED, source: 'entered' },
+    });
+    expect(await screen.findByText('stations.sim.unconfirmedNoticeNoProvider')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'stations.sim.viewSim' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'stations.sim.detachSim' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'stations.sim.confirmSim' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('stations.sim.confirmDescriptionNoProvider');
+  });
+
+  it.each([
+    [409, 'SIM_INACTIVE'],
+    [404, 'SIM_NOT_FOUND'],
+  ])('reloads the SIM status when Confirm SIM answers %i %s', async (status, code) => {
+    apiMock.post.mockRejectedValue(new ApiError(status, { error: 'x', code }));
     renderTab({ attachment: UNCONFIRMED });
     fireEvent.click(await screen.findByRole('button', { name: 'stations.sim.confirmSim' }));
     const dialog = await screen.findByRole('dialog');
@@ -658,7 +751,7 @@ describe('StationConnectivityTab', () => {
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith({
         variant: 'destructive',
-        title: 'tr:errors.SIM_INACTIVE',
+        title: `tr:errors.${code}`,
       });
     });
     await waitFor(() => {
@@ -689,7 +782,9 @@ describe('StationConnectivityTab', () => {
     expect(within(dialog).getByText('stations.sim.detachSimDescription')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'stations.sim.detachSim' }));
     await waitFor(() => {
-      expect(apiMock.delete).toHaveBeenCalledWith('/v1/stations/st1/sim/attachment');
+      expect(apiMock.delete).toHaveBeenCalledWith(
+        '/v1/stations/st1/sim/attachment?attachmentId=41',
+      );
     });
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith({
@@ -702,11 +797,27 @@ describe('StationConnectivityTab', () => {
     });
   });
 
-  it('hides Detach SIM without stations:write', async () => {
-    perms.delete('stations:write');
+  it('reads the SIM again when the station got another one meanwhile', async () => {
+    apiMock.delete.mockRejectedValue(
+      new ApiError(409, { error: 'x', code: 'SIM_ATTACHMENT_CHANGED' }),
+    );
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'stations.sim.detachSim' }));
+    const before = getCalls().length;
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'stations.sim.detachSim' }));
+    await waitFor(() => {
+      expect(getCalls().slice(before)).toContain('/v1/stations/st1/sim');
+    });
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+  });
+
+  it.each(['stations:write', 'sims:write'])('changes no SIM without %s', async (missing) => {
+    perms.delete(missing);
     renderTab();
     await screen.findByTestId('sim-provider-status');
     expect(screen.queryByRole('button', { name: 'stations.sim.detachSim' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'stations.sim.resetNetwork' })).toBeNull();
   });
 
   it('links to the SIM page with sims:read for a confirmed attachment', async () => {
@@ -1023,7 +1134,12 @@ describe('StationConnectivityTab', () => {
           at: '2026-10-22T08:00:00Z',
           source: 'sim',
           kind: 'session',
-          details: { endedAt: '2026-10-22T09:30:00Z', bytes: 2048, networkName: 'AT&T' },
+          details: {
+            provider: 'hologram',
+            endedAt: '2026-10-22T09:30:00Z',
+            bytes: 2000,
+            networkName: 'AT&T',
+          },
         },
         { at: '2026-10-21T23:00:00Z', source: 'sim', kind: 'data_limit', details: {} },
         {
@@ -1071,7 +1187,7 @@ describe('StationConnectivityTab', () => {
     const session = within(list).getByTestId('sim-timeline-item-session');
     // Time in the left column, then the duration, data used and network on one detail line.
     expect(within(session).getByTestId('timeline-item-time').textContent).toBe('8:00:00 AM');
-    expect(within(session).getByText('1h 30m · 2.0 KB · AT&T')).toBeTruthy();
+    expect(within(session).getByText('1h 30m · 2 KB · AT&T')).toBeTruthy();
     // A pending cause reads as a warning badge with its text.
     const pending = within(list).getByText('stations.sim.offlineCause.pending');
     expect(pending.className).toContain('warning');
@@ -1201,6 +1317,9 @@ describe('StationConnectivityTab', () => {
     expect(
       within(readOnly).queryByRole('button', { name: 'stations.sim.station.readDeviceModel' }),
     ).toBeNull();
+    expect(
+      within(readOnly).getByText('stations.sim.station.deviceModelUnreadReadOnly'),
+    ).toBeTruthy();
   });
 
   it('hides the station section when the station reports no modem', async () => {

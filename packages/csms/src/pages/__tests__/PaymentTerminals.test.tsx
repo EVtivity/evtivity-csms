@@ -82,9 +82,9 @@ const TERMINAL = {
   model: 'VP6825',
   serialNumber: 'SIM-1',
   firmwareVersion: 'sim-1.0.0',
-  siteId: 'sit_1',
+  siteId: 'sit_000000000001',
   siteName: 'Depot',
-  stationId: 'sta_1',
+  stationId: 'sta_000000000001',
   stationOcppId: 'CS-001',
   evseId: null,
   evseNumber: null,
@@ -123,7 +123,7 @@ function routeGet(url: string): Promise<unknown> {
     });
   }
   if (url.startsWith('/v1/sites?')) {
-    return Promise.resolve({ data: [{ id: 'sit_1', name: 'Depot' }], total: 1 });
+    return Promise.resolve({ data: [{ id: 'sit_000000000001', name: 'Depot' }], total: 1 });
   }
   return Promise.reject(new Error(`unexpected GET ${url}`));
 }
@@ -182,7 +182,7 @@ describe('PaymentTerminals', () => {
     const row = await screen.findByTestId('payment-terminal-row-ptm_1');
     const table = row.closest('table');
     // The table scrolls inside its own container, never the page (ui.md).
-    expect(table?.parentElement?.parentElement?.className).toContain('overflow-x-auto');
+    expect(table?.closest('.overflow-x-auto')).not.toBeNull();
     expect(within(table as HTMLElement).getAllByRole('columnheader')).toHaveLength(8);
     const cells = within(row).getAllByRole('cell');
     expect(cells).toHaveLength(8);
@@ -217,14 +217,14 @@ describe('PaymentTerminals', () => {
   });
 
   it('reads the filters from the URL', async () => {
-    renderPage('/payment-terminals?online=false&siteId=sit_1');
+    renderPage('/payment-terminals?online=false&siteId=sit_000000000001');
     await screen.findByTestId('payment-terminal-row-ptm_1');
     expect(apiMock.get).toHaveBeenCalledWith(
-      expect.stringMatching(/\/v1\/payment-terminals\?.*online=false.*siteId=sit_1/),
+      expect.stringMatching(/\/v1\/payment-terminals\?.*online=false.*siteId=sit_000000000001/),
     );
   });
 
-  it('exports the list with the search and the filters on screen, also for a reader', async () => {
+  it('exports the list with the search, the filters and the sort on screen, also for a reader', async () => {
     authState.permissions = ['paymentTerminals:read'];
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
@@ -234,8 +234,9 @@ describe('PaymentTerminals', () => {
     const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
     URL.createObjectURL = createObjectURL;
     URL.revokeObjectURL = vi.fn();
-    renderPage('/payment-terminals?status=active&siteId=sit_1&search=Bay');
+    renderPage('/payment-terminals?status=active&siteId=sit_000000000001&search=Bay');
     await screen.findByTestId('payment-terminal-row-ptm_1');
+    fireEvent.click(screen.getByTestId('sort-model'));
     fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.exportCsv' }));
     await waitFor(() => {
       expect(createObjectURL).toHaveBeenCalled();
@@ -243,7 +244,13 @@ describe('PaymentTerminals', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toMatch(/\/v1\/payment-terminals\/export\?/);
     const query = new URLSearchParams(url.split('?')[1]);
-    expect(Object.fromEntries(query)).toEqual({ search: 'Bay', status: 'active', siteId: 'sit_1' });
+    expect(Object.fromEntries(query)).toEqual({
+      search: 'Bay',
+      status: 'active',
+      siteId: 'sit_000000000001',
+      sort: 'model',
+      order: 'asc',
+    });
     expect(init.credentials).toBe('include');
     fetchMock.mockRestore();
     if (originalCreate != null) Object.defineProperty(URL, 'createObjectURL', originalCreate);

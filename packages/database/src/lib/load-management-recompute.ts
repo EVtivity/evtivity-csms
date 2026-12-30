@@ -15,20 +15,34 @@ import {
 export type LoadManagementRecomputeTarget =
   | { stationUuid: string }
   | { stationOcppId: string }
+  | { stationOcppIds: readonly string[] }
   | { siteId: string };
 
 /**
  * Asks the worker to compute a site's allocation again soon, instead of at the
- * next periodic cycle: stores `recompute_requested_at` (so a cycle that is
- * already running sees it and runs once more) and adds the debounced event job
- * of the site (one job id per site, so a burst of events is one job). Only for
- * a site with load management on, and for a station only while it is on a
- * circuit. Returns the sites asked. Throws; callers are fail-open.
+ * next periodic cycle: `storeLoadManagementRecompute`, then
+ * `addLoadManagementRecomputeJobs`. Returns the sites asked. Throws; callers
+ * are fail-open.
  */
 export async function requestLoadManagementRecompute(
   sql: postgres.Sql,
   target: LoadManagementRecomputeTarget,
   trigger: string,
+): Promise<string[]> {
+  const siteIds = await storeLoadManagementRecompute(sql, target);
+  await addLoadManagementRecomputeJobs(siteIds, trigger);
+  return siteIds;
+}
+
+/**
+ * Stores `recompute_requested_at`, so a cycle that is already running sees it
+ * and runs once more. Only for a site with load management on, and for a
+ * station only while it is on a circuit. One statement, which may wait for the
+ * site row. Returns the sites asked.
+ */
+export async function storeLoadManagementRecompute(
+  sql: postgres.Sql | postgres.TransactionSql,
+  target: LoadManagementRecomputeTarget,
 ): Promise<string[]> {
   const rows =
     'siteId' in target
@@ -45,14 +59,27 @@ export async function requestLoadManagementRecompute(
           WHERE ${
             'stationUuid' in target
               ? sql`cs.id = ${target.stationUuid}`
-              : sql`cs.station_id = ${target.stationOcppId}`
+              : sql`cs.station_id = ANY(${
+                  'stationOcppId' in target ? [target.stationOcppId] : [...target.stationOcppIds]
+                })`
           }
             AND cs.circuit_id IS NOT NULL
             AND slm.site_id = cs.site_id
             AND slm.is_enabled = true
           RETURNING slm.site_id
         `;
-  const siteIds = rows.map((r) => r.site_id);
+  return rows.map((r) => r.site_id);
+}
+
+/**
+ * Adds the debounced event job of each site: one job id per site, so a burst of
+ * events is one job.
+ */
+export async function addLoadManagementRecomputeJobs(
+  siteIds: readonly string[],
+  trigger: string,
+): Promise<void> {
+  if (siteIds.length === 0) return;
   const queue = jobQueue(LOAD_MANAGEMENT_QUEUE, LOAD_MANAGEMENT_RECOMPUTE_JOB_OPTIONS);
   await Promise.all(
     siteIds.map((siteId) =>
@@ -63,7 +90,6 @@ export async function requestLoadManagementRecompute(
       ),
     ),
   );
-  return siteIds;
 }
 
 /**

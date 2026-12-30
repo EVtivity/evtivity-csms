@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
-import { describeTemplateCode, templateBadges, templateProblems } from '../invoice-templates';
+import {
+  describeTemplateCode,
+  templateBadges,
+  templateProblems,
+  templateTextError,
+} from '../invoice-templates';
 
 const t = ((key: string, opts?: { subject?: string; n?: number }) => {
   if (key === 'invoiceTemplates.codes.unknown_rule_x') return key;
@@ -23,7 +28,52 @@ describe('templateProblems', () => {
   });
 });
 
+describe('templateTextError', () => {
+  const raw = ((key: string, opts?: Record<string, unknown>) =>
+    opts != null ? `${key}:${JSON.stringify(opts)}` : key) as unknown as TFunction;
+
+  it('names the limit of the field a text is too long for', () => {
+    const limitOf = (subject: string): string | null =>
+      templateTextError([`text_too_long:${subject}`], subject, raw);
+    expect(limitOf('description.separator')).toBe('validation.maxLength:{"max":10}');
+    expect(limitOf('custom.text')).toBe('validation.maxLength:{"max":500}');
+    expect(limitOf('de.custom')).toBe('validation.maxLength:{"max":300}');
+    expect(limitOf('de.columns.net')).toBe('validation.maxLength:{"max":300}');
+    expect(limitOf('de.zeroRateNote')).toBe('validation.maxLength:{"max":500}');
+    expect(limitOf('de.intro')).toBe('validation.maxLength:{"max":2000}');
+  });
+
+  it('names a refused template feature, and nothing for another field or rule', () => {
+    expect(templateTextError(['template_not_allowed:de.intro'], 'de.intro', raw)).toBe(
+      'invoiceTemplates.codes.template_not_allowed:{"subject":"invoiceTemplates.textFields.intro (de)"}',
+    );
+    expect(templateTextError(['template_not_allowed:de.intro'], 'en.intro', raw)).toBeNull();
+    expect(templateTextError(['label_empty:de.custom'], 'de.custom', raw)).toBeNull();
+  });
+});
+
 describe('describeTemplateCode', () => {
+  it('names the field of a text over its limit and of a letterhead margin', () => {
+    expect(describeTemplateCode('text_too_long:description.separator', t)).toBe(
+      'invoiceTemplates.codes.text_too_long[invoiceTemplates.descriptionSeparator]',
+    );
+    expect(describeTemplateCode('text_too_long:custom.text', t)).toBe(
+      'invoiceTemplates.codes.text_too_long[invoiceTemplates.customColumn.text (invoiceTemplates.columns.custom)]',
+    );
+    expect(describeTemplateCode('text_too_long:de.zeroRateNote', t)).toBe(
+      'invoiceTemplates.codes.text_too_long[invoiceTemplates.zeroRateNote (de)]',
+    );
+    expect(describeTemplateCode('text_too_long:de.intro', t)).toBe(
+      'invoiceTemplates.codes.text_too_long[invoiceTemplates.textFields.intro (de)]',
+    );
+    expect(describeTemplateCode('text_too_long:de.columns.net', t)).toBe(
+      'invoiceTemplates.codes.text_too_long[BETRAG (de)]',
+    );
+    expect(describeTemplateCode('letterhead_margin_invalid:letterheadTopMm', t)).toBe(
+      'invoiceTemplates.codes.letterhead_margin_invalid[invoiceTemplates.letterheadTopMm]',
+    );
+  });
+
   it('names the item of a missing or warned rules profile item', () => {
     expect(describeTemplateCode('rules_missing:netPerRate', t)).toBe(
       'invoiceTemplates.codes.rules_missing[invoiceTemplates.rules.items.netPerRate]',

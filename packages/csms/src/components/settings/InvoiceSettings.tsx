@@ -23,7 +23,7 @@ import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useSettingsSave } from '@/hooks/use-settings-save';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
-import { useHasCompanyWidePermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasCompanyWidePermission } from '@/lib/auth';
 
 const PAYMENT_TERMS_KEY = 'invoice.paymentTermsDays';
 const DEFAULT_PAYMENT_TERMS_DAYS = 30;
@@ -49,7 +49,7 @@ function parseWholeNumber(text: string, min: number, max: number): number | null
 
 interface Props {
   settings: Record<string, unknown> | undefined;
-  /** Shown read-only: the settings are company-wide (all-site access to edit). */
+  /** Shown read-only: editing needs access to all sites and the System Settings write permission. */
   readOnly?: boolean;
 }
 
@@ -61,6 +61,7 @@ interface Props {
 export function InvoiceSettings({ settings, readOnly = false }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
+  const hasAllSiteAccess = useHasAllSiteAccess();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [runDayError, setRunDayError] = useState<string | null>(null);
@@ -224,16 +225,17 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
             </Select>
           </FormField>
 
-          {readOnly ? (
+          {readOnly && (
             <p className="text-sm text-muted-foreground">
-              {t('settings.companyWideSettingsReadOnly')}
+              {hasAllSiteAccess
+                ? t('settings.systemSettingsReadOnly')
+                : t('settings.companyWideSettingsReadOnly')}
             </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <SaveButton access={canWriteSystem} isPending={mutation.isPending} />
-              <InvoicePreviewButton sourcesOverride={{}} />
-            </div>
           )}
+          <div className="flex flex-wrap gap-2">
+            {!readOnly && <SaveButton access={canWriteSystem} isPending={mutation.isPending} />}
+            <InvoicePreviewButton sourcesOverride={{}} />
+          </div>
 
           {mutation.isSuccess && <SavedMessage>{t('settings.invoiceSettingsSaved')}</SavedMessage>}
           {mutation.isError && (

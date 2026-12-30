@@ -10,6 +10,9 @@
     "summaryLabel": "{label}：",
     "noSite": "無充電站",
     "unknown": "未知",
+    "notAvailable": "無資料",
+    "noData": "此期間沒有資料。",
+    "noStations": "此報告不包含任何充電樁。等待核准或已被封鎖的充電樁不計入。",
     "yes": "是",
     "no": "否",
     "minutes": "{value} 分鐘",
@@ -186,7 +189,8 @@
     "summary": {
       "averageUptime": "平均妥善率",
       "stationsReported": "統計的充電樁"
-    }
+    },
+    "noUptime": "此期間沒有記錄充電樁狀態，因此無法顯示妥善率。"
   },
   "sustainability": {
     "title": "永續發展報告",
@@ -346,5 +350,74 @@
       "failed": "失敗"
     },
     "total": "合計"
+  },
+  "values": {
+    "paymentStatuses": {
+      "pending": "待處理",
+      "pre_authorized": "已預授權",
+      "captured": "已扣款",
+      "failed": "失敗",
+      "cancelled": "已取消",
+      "refunded": "已退款",
+      "partially_refunded": "部分退款"
+    },
+    "sessionStatuses": {
+      "active": "活躍",
+      "completed": "已完成",
+      "invalid": "無效",
+      "faulted": "故障",
+      "failed": "失敗"
+    },
+    "portStatuses": {
+      "faulted": "故障",
+      "unavailable": "無法使用"
+    },
+    "stopReasons": {
+      "DeAuthorized": "RFID 卡不再被接受",
+      "EmergencyStop": "按下緊急停止按鈕",
+      "EnergyLimitReached": "已達到電量限制",
+      "EVDisconnected": "車輛已拔出",
+      "GroundFault": "接地故障",
+      "ImmediateReset": "充電樁已重新啟動",
+      "HardReset": "充電樁已重新啟動",
+      "SoftReset": "充電樁已重新啟動",
+      "Reboot": "充電樁已重新啟動",
+      "MasterPass": "以主 RFID 卡停止",
+      "Local": "在充電樁上停止",
+      "LocalOutOfCredit": "餘額已用完",
+      "Other": "其他原因",
+      "OvercurrentFault": "過電流",
+      "PowerLoss": "充電樁斷電",
+      "PowerQuality": "電能品質不佳",
+      "Remote": "遠端停止",
+      "SOCLimitReached": "已達到電池限制",
+      "StoppedByEV": "由車輛停止",
+      "TimeLimitReached": "已達到時間限制",
+      "Timeout": "未及時連接車輛",
+      "EVConnectTimeout": "未及時連接車輛",
+      "ReqEnergyTransferRejected": "能量傳輸被拒絕",
+      "UnlockCommand": "連接器已解鎖",
+      "EndRequestFailed": "CSMS 在充電樁無回覆時結束",
+      "OperatorEnded": "由營運人員結束",
+      "PaymentFailed": "付款失敗",
+      "MissingPaymentMethod": "無付款方式",
+      "PaymentProviderUnavailable": "付款服務商無法使用",
+      "PreAuthDeclined": "付款授權遭拒",
+      "PreAuthRecordFailed": "付款授權失敗",
+      "GuestHoldExhausted": "訪客付款已用完",
+      "PrepaidCreditExhausted": "預付餘額已用完",
+      "AccountCreditLimit": "已達到車隊信用額度",
+      "CardMonthlyLimit": "RFID 卡已達每月限額",
+      "UsageLimit": "已達到車隊使用限額",
+      "AnonymousSession": "無已知駕駛員或訪客",
+      "RemoteStartTimeout": "充電樁未及時開始",
+      "RemoteStartRejected": "充電樁拒絕開始",
+      "GhostRecovered": "連線中斷後關閉",
+      "StaleSession": "充電樁無回報後關閉",
+      "Superseded": "被新工作階段取代",
+      "AbnormalCondition": "充電樁故障",
+      "GuestPaymentNotAuthorized": "訪客付款未獲授權",
+      "Maintenance": "充電樁進入維護"
+    }
   }
 }

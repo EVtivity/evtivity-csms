@@ -237,7 +237,12 @@ describe('Finance Manager site and station search (D28)', () => {
   };
 
   it('opens no Sites or Stations page', () => {
-    for (const path of ['/sites', '/sites/sit_1', '/stations', '/stations/sta_1']) {
+    for (const path of [
+      '/sites',
+      '/sites/sit_000000000001',
+      '/stations',
+      '/stations/sta_000000000001',
+    ]) {
       expect(canOpenPath(path, finance.viewer), path).toBe(false);
     }
   });
@@ -291,7 +296,7 @@ describe('Finance Manager Sessions with a site filter in the URL (D28)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/sessions?siteId=sit_1']}>
+        <MemoryRouter initialEntries={['/sessions?siteId=sit_000000000001']}>
           <Routes>
             <Route path="/sessions" element={<Sessions />} />
           </Routes>
@@ -299,7 +304,7 @@ describe('Finance Manager Sessions with a site filter in the URL (D28)', () => {
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(h.requested).toContain('/v1/lookups/sites/sit_1');
+      expect(h.requested).toContain('/v1/lookups/sites/sit_000000000001');
     });
     await waitFor(() => {
       expect(client.isFetching()).toBe(0);

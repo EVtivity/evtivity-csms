@@ -45,7 +45,7 @@ describe.each([
     fill: () => {
       type('drivers.firstName', 'Ada');
       type('drivers.lastName', 'L');
-      type('common.email', 'ada@');
+      type('common.email', 'ada@refused.example');
     },
     label: 'common.email',
     field: 'email',

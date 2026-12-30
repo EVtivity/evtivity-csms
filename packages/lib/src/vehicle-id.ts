@@ -60,6 +60,10 @@ export function isVehicleIdType(value: string | null | undefined): value is Vehi
   return value != null && (VEHICLE_ID_TYPES as readonly string[]).includes(value);
 }
 
+/** An EUI-64: 16 hex digits, bare, in pairs or in groups of four. */
+const EUI64_PATTERN =
+  /^(?:[0-9A-F]{16}|[0-9A-F]{2}(?::[0-9A-F]{2}){7}|[0-9A-F]{2}(?:-[0-9A-F]{2}){7}|[0-9A-F]{4}(?:[.:-][0-9A-F]{4}){3})$/;
+
 /** A MAC address as 12 uppercase hex digits, or null when the value is not one. */
 export function normalizeMacAddress(raw: string): string | null {
   const value = raw.trim().toUpperCase();
@@ -88,14 +92,36 @@ export function normalizeEvccid(raw: string): string | null {
 
 /**
  * Whether a value a person typed can be an EVCCID a station reads from a
- * vehicle: a MAC address (ISO 15118-2), or an ISO 15118-20 EVCCID, which has
- * letters and digits and at least 12 characters. A value a station sent is
- * stored as it came (`normalizeEvccid`).
+ * vehicle: a MAC address (ISO 15118-2) or an EUI-64 in any spelling, or an
+ * ISO 15118-20 EVCCID, which has letters and digits and more characters than a
+ * MAC address. A value written like an address (a colon, a dot, pairs, or up to
+ * 15 hex digits alone) that is none has a typing error: Autocharge would never
+ * recognize the vehicle. A
+ * value a station sent is stored as it came (`normalizeEvccid`).
  */
 export function isTypedEvccid(raw: string): boolean {
   if (normalizeMacAddress(raw) != null) return true;
-  const value = normalizeEvccid(raw)?.replace(/[-:*]/g, '');
-  return value != null && /^[A-Z0-9]{12,}$/.test(value) && /[0-9]/.test(value);
+  const value = normalizeEvccid(raw);
+  if (value == null) return false;
+  if (EUI64_PATTERN.test(value)) return true;
+  if (/[:.]/.test(value) || /^(?:[A-Z0-9]{2}-){3}/.test(value)) return false;
+  const id = value.replace(/[-*]/g, '');
+  if (/^[0-9A-F]{1,15}$/.test(id)) return false;
+  return /^[A-Z0-9]{13,}$/.test(id) && /[0-9]/.test(id);
+}
+
+/**
+ * Whether a value a person typed fits the type of a token: a VIN, a MAC address
+ * or an EVCCID a station can read, with or without the 1.6 prefix (`VID:`).
+ * True for every type that is no vehicle id. A token stored before this check
+ * keeps its value: only a new value or type is checked.
+ */
+export function isTypedTokenValue(tokenType: string, raw: string): boolean {
+  if (!isVehicleIdType(tokenType)) return true;
+  const { value } = stripVehicleIdPrefix(raw);
+  if (tokenType === 'VIN') return normalizeVin(value) != null;
+  if (tokenType === 'MacAddress') return normalizeMacAddress(value) != null;
+  return isTypedEvccid(value);
 }
 
 /** Normalizes a value of a vehicle id type, null when it does not fit the type. */

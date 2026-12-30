@@ -3,6 +3,7 @@
 
 import { db, configTemplates } from '@evtivity/database';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
+import { templateNameFrom } from '@evtivity/lib/template-limits';
 
 // Either the shared db instance or a Drizzle transaction.
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -38,7 +39,7 @@ export async function createStationConfigTemplate(
   await exec
     .insert(configTemplates)
     .values({
-      name: `${station.stationId} - Configurations`,
+      name: templateNameFrom('', station.stationId, ' - Configurations'),
       description: `Auto generated. ${station.stationId} configurations (OCPP ${ocppVersion})`,
       ocppVersion,
       variables: [],

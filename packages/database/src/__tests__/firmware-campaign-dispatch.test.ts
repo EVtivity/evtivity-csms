@@ -7,6 +7,8 @@ import type postgres from 'postgres';
 const publishOcppCommand = vi.fn();
 const rejectFirmwareUpdate = vi.fn();
 const applyFirmwareCampaignStationStatus = vi.fn();
+const isFirmwareCampaignActive = vi.fn();
+const endUnsentCampaignUpdate = vi.fn();
 
 vi.mock('@evtivity/lib', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -16,6 +18,8 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
 vi.mock('../lib/firmware-updates.js', () => ({
   rejectFirmwareUpdate: (...a: unknown[]) => rejectFirmwareUpdate(...a),
   applyFirmwareCampaignStationStatus: (...a: unknown[]) => applyFirmwareCampaignStationStatus(...a),
+  isFirmwareCampaignActive: (...a: unknown[]) => isFirmwareCampaignActive(...a),
+  endUnsentCampaignUpdate: (...a: unknown[]) => endUnsentCampaignUpdate(...a),
 }));
 
 import { dispatchPendingFirmwareCampaigns } from '../lib/firmware-campaign-dispatch.js';
@@ -37,6 +41,8 @@ describe('dispatchPendingFirmwareCampaigns', () => {
     publishOcppCommand.mockReset().mockResolvedValue(undefined);
     rejectFirmwareUpdate.mockReset().mockResolvedValue(null);
     applyFirmwareCampaignStationStatus.mockReset().mockResolvedValue({ campaignCompleted: false });
+    isFirmwareCampaignActive.mockReset().mockResolvedValue(true);
+    endUnsentCampaignUpdate.mockReset().mockResolvedValue(undefined);
   });
 
   it('ends a claimed row whose insert fails and still sends the next campaign', async () => {
@@ -94,6 +100,29 @@ describe('dispatchPendingFirmwareCampaigns', () => {
     expect(JSON.stringify(calls[1])).toContain('ftp://fw:[redacted]@files.example.com/fw.bin');
     expect(JSON.stringify(calls[1])).not.toContain('UrlSecret99');
     expect(JSON.stringify(publishOcppCommand.mock.calls[0])).toContain(url);
+  });
+
+  it('sends nothing for a campaign cancelled after the claim, and ends its update', async () => {
+    isFirmwareCampaignActive.mockResolvedValue(false);
+    let call = 0;
+    const sql = vi.fn(() => {
+      call += 1;
+      return Promise.resolve(call === 1 ? [claimRow('fwc_c')] : []);
+    }) as unknown as postgres.Sql;
+
+    const sent = await dispatchPendingFirmwareCampaigns(
+      sql,
+      {} as never,
+      { stationUuid: 'sta_1', stationOcppId: 'CS-1' },
+      { warn: vi.fn() },
+    );
+
+    expect(sent).toEqual([]);
+    expect(publishOcppCommand).not.toHaveBeenCalled();
+    expect(endUnsentCampaignUpdate).toHaveBeenCalledWith(sql, {
+      stationUuid: 'sta_1',
+      requestId: expect.any(Number) as number,
+    });
   });
 
   it('keeps going when recording the failure itself fails', async () => {

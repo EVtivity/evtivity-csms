@@ -6,11 +6,12 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 
-const { results, getUserSiteIds, drizzle } = vi.hoisted(() => {
+const { results, getUserSiteIds, mayRead, drizzle } = vi.hoisted(() => {
   const sqlTag = (..._args: unknown[]) => ({ as: () => 'sqlAs' });
   return {
     results: [] as unknown[][],
     getUserSiteIds: vi.fn(),
+    mayRead: vi.fn((_request: unknown, _permission: string) => Promise.resolve(true)),
     drizzle: {
       eq: vi.fn((col: unknown, val: unknown) => ({ eq: [col, val] })),
       and: vi.fn((...c: unknown[]) => ({ and: c })),
@@ -50,6 +51,7 @@ function makeChain(): Record<string, unknown> {
 }
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: mayRead,
   authorize:
     () =>
     async (
@@ -78,6 +80,7 @@ vi.mock('@evtivity/database', async () => ({
     status: 'cs.status',
     idleStartedAt: 'cs.idleStartedAt',
     rebillStatus: 'cs.rebillStatus',
+    invoiceId: 'cs.invoiceId',
     transactionId: 'cs.transactionId',
   },
   chargingStations: { id: 'st.id', siteId: 'st.siteId', stationId: 'st.stationId' },
@@ -128,6 +131,7 @@ import { sessionCostMissing } from '@evtivity/services/electricity-cost.service'
 
 import { registerAuth } from '../plugins/auth.js';
 import { sessionRoutes } from '../routes/sessions.js';
+import { manualBillingSql } from '../lib/session-list-columns.js';
 import { getCompanyCurrency } from '@evtivity/database';
 
 describe('session list filters - cov3', () => {
@@ -154,15 +158,32 @@ describe('session list filters - cov3', () => {
     getUserSiteIds.mockResolvedValue(null);
   });
 
-  it('lists sessions waiting for manual billing by their rebill status', async () => {
+  it('lists sessions waiting for manual billing by their one condition', async () => {
     const res = await app.inject({
       method: 'GET',
       url: '/sessions?status=manual_billing',
       headers,
     });
     expect(res.statusCode).toBe(200);
-    expect(drizzle.eq).toHaveBeenCalledWith('cs.rebillStatus', 'manual');
+    // The condition of the badge (`manualBillingSql`), covered on the database in 86.
+    expect(drizzle.and.mock.calls.flat()).toContain(manualBillingSql);
     expect(drizzle.eq).not.toHaveBeenCalledWith('cs.status', 'manual_billing');
+  });
+
+  it.each(['manual_billing', 'uncollected'])('needs payments:read for %s', async (status) => {
+    mayRead.mockImplementation((_request, permission) =>
+      Promise.resolve(permission !== 'payments:read'),
+    );
+    for (const url of ['/sessions', '/sessions/export']) {
+      const res = await app.inject({ method: 'GET', url: `${url}?status=${status}`, headers });
+      expect([res.statusCode, res.json<{ code: string }>().code]).toEqual([
+        403,
+        'INSUFFICIENT_PERMISSIONS',
+      ]);
+    }
+    const others = await app.inject({ method: 'GET', url: '/sessions?status=idling', headers });
+    expect(others.statusCode).toBe(200);
+    mayRead.mockImplementation(() => Promise.resolve(true));
   });
 
   it('lists idling sessions as active ones with an idle start', async () => {

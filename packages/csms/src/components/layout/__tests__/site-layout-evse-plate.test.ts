@@ -132,29 +132,50 @@ describe('EVSE lamp state', () => {
     connectors: [{ status, isPluggedIn: plugged }],
   });
   it('shows the EVSE its own state, a faulted connector on its EVSE only', () => {
-    expect(evseLampState({ status: 'available', state: 'faulted' }, evse('available')).state).toBe(
-      'available',
-    );
-    const faulted = evseLampState({ status: 'available', state: 'faulted' }, evse('faulted'));
-    expect(faulted).toEqual({ state: 'faulted', pulsing: false, blinking: true });
+    const evses = [evse('faulted'), evse('available')] as const;
+    // The station reads faulted for its connector; a replayed one gives no reason.
+    for (const statusReason of ['connector_faulted', null]) {
+      const station = { status: 'faulted', statusReason, state: 'faulted', evses } as const;
+      expect(evseLampState(station, evses[0])).toEqual({
+        state: 'faulted',
+        pulsing: false,
+        blinking: true,
+      });
+      expect(evseLampState(station, evses[1])).toEqual({
+        state: 'available',
+        pulsing: false,
+        blinking: false,
+      });
+    }
     const charging = evseLampState(
-      { status: 'charging', state: 'charging' },
+      { status: 'charging', state: 'charging', evses: [] },
       evse('charging', true),
     );
     expect(charging).toEqual({ state: 'charging', pulsing: true, blinking: false });
     // Plugged in, no energy: the charging color, steady.
     expect(
-      evseLampState({ status: 'charging', state: 'charging' }, evse('suspended_ev', true)).pulsing,
+      evseLampState(
+        { status: 'charging', state: 'charging', evses: [] },
+        evse('suspended_ev', true),
+      ).pulsing,
     ).toBe(false);
   });
 
   it('shows the station state on every EVSE while the whole station is in it', () => {
     for (const state of ['maintenance', 'unavailable', 'offline'] as const) {
-      expect(evseLampState({ status: 'available', state }, evse('charging', true)).state).toBe(
-        state,
-      );
+      expect(
+        evseLampState({ status: 'available', state, evses: [] }, evse('charging', true)).state,
+      ).toBe(state);
     }
-    expect(evseLampState({ status: 'faulted', state: 'faulted' }, evse('available')).state).toBe(
+    // The station's own fault counts for every EVSE, a faulted connector beside it or not.
+    const free = evse('available');
+    for (const statusReason of ['station_faulted', 'firmware_failed']) {
+      const evses = [evse('faulted'), free];
+      expect(
+        evseLampState({ status: 'faulted', statusReason, state: 'faulted', evses }, free).state,
+      ).toBe('faulted');
+    }
+    expect(evseLampState({ status: 'faulted', state: 'faulted', evses: [free] }, free).state).toBe(
       'faulted',
     );
   });

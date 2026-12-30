@@ -3,20 +3,26 @@
 
 import { isCentsField } from '@/lib/audit-diff';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 import { Info } from 'lucide-react';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { formatSettingValue, hasSettingLabel, settingLabel } from '@/lib/setting-labels';
 import { useTab } from '@/hooks/use-tab';
+import { MissingPermissionNote } from '@/components/MissingPermissionNote';
+import {
+  SETTINGS_HISTORY_PERMISSIONS,
+  visibleSettingsTabs,
+  type SettingsTabId,
+} from '@/navigation/settings-tabs';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
+import { FieldLock } from '@/components/ui/field-lock';
 import { SystemInfoDialog } from '@/components/SystemInfoDialog';
 import { api } from '@/lib/api';
 import { useQrIcon } from '@/hooks/use-qr-icon';
-import type { Permission } from '@evtivity/lib/permissions';
 import { useAuth, hasPermissionCheck, useHasAllSiteAccess, useIsFleetUser } from '@/lib/auth';
 import { LoadedSettings } from '@/components/settings/LoadedSettings';
 import { CompanySettings } from '@/components/settings/CompanySettings';
@@ -35,6 +41,7 @@ import {
   SecurityMfaSettings,
   type SecuritySettingsResponse,
 } from '@/components/settings/SecurityMfaSettings';
+import { ChargerCertificateSettings } from '@/components/charger-certificates/ChargerCertificateSettings';
 import { SecuritySsoSettings } from '@/components/settings/SecuritySsoSettings';
 import { SecurityPasswordSessionSettings } from '@/components/settings/SecurityPasswordSessionSettings';
 import { ApiKeysSettings } from '@/components/settings/ApiKeysSettings';
@@ -50,52 +57,14 @@ import { ConfigTemplates } from '@/pages/ConfigTemplates';
 import { SmartChargingTemplates } from '@/pages/SmartChargingTemplates';
 import { Conformance } from '@/pages/Conformance';
 
-/** Maps tab value -> required permission */
-// Several tabs share settings.system. Typed as Permission so a tab cannot name a permission
-// the catalog does not hold.
-const TAB_PERMISSIONS: Record<string, Permission> = {
-  company: 'settings.system:read',
-  marketing: 'settings.system:read',
-  content: 'legalDocuments:read',
-  notification: 'settings.notification:read',
-  sustainability: 'settings.system:read',
-  payment: 'settings.payment:read',
-  integrations: 'settings.integrations:read',
-  security: 'settings.security:read',
-  apiKeys: 'settings.apiKeys:read',
-  firmware: 'settings.firmware:read',
-  configuration: 'settings.stationConfig:read',
-  'smart-charging': 'settings.smartCharging:read',
-  ai: 'settings.ai:read',
-  dataRetention: 'settings.system:read',
-  system: 'settings.system:read',
-  conformance: 'settings.conformance:read',
-  history: 'audit:read',
-};
-
-/** The one tab a fleet user sees: its own API keys. */
-const FLEET_USER_TABS = new Set(['apiKeys']);
-
-/**
- * Tabs of company-wide configuration: their routes answer 404 to a user
- * without access to every site (features/site-access-control.md). A
- * site-restricted user keeps payment (site configs, prepaid and invoice
- * settings), API keys, firmware, station configurations, smart charging and
- * conformance.
- */
-const ALL_SITE_TABS = new Set([
+/** The tabs the introduction of the page names. */
+const NAMED_TABS: readonly SettingsTabId[] = [
   'company',
-  'marketing',
-  'content',
-  'notification',
-  'sustainability',
+  'payment',
   'integrations',
   'security',
-  'ai',
-  'dataRetention',
-  'system',
-  'history',
-]);
+  'apiKeys',
+];
 
 export function Settings(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -110,6 +79,7 @@ export function Settings(): React.JSX.Element {
   const {
     data: settings,
     isLoadingError: settingsFailed,
+    error: settingsError,
     refetch: refetchSettings,
   } = useQuery({
     queryKey: ['settings'],
@@ -122,6 +92,7 @@ export function Settings(): React.JSX.Element {
   const {
     data: securitySettings,
     isLoadingError: securitySettingsFailed,
+    error: securitySettingsError,
     refetch: refetchSecuritySettings,
   } = useQuery({
     queryKey: ['security-settings'],
@@ -129,10 +100,17 @@ export function Settings(): React.JSX.Element {
     enabled: canReadSecurity,
   });
   const canWriteSecurity = hasPermissionCheck(permissions, 'settings.security:write');
+  // The write permission behind each form, as the API checks it. `FieldLock` turns the fields off
+  // for a person who may only read; a card with another permission sets its own inside.
+  const canWriteSystem =
+    hasAllSiteAccess && hasPermissionCheck(permissions, 'settings.system:write');
+  const canWriteAi = canWriteSystem && hasPermissionCheck(permissions, 'settings.ai:write');
 
   const settingsLoad = {
     settings,
-    loadFailed: settingsFailed || !canReadSystem,
+    loadFailed: settingsFailed,
+    error: settingsError,
+    missingPermission: canReadSystem ? undefined : ('settings.system:read' as const),
     onRetry: () => {
       void refetchSettings();
     },
@@ -140,6 +118,7 @@ export function Settings(): React.JSX.Element {
   const securityLoad = {
     settings: securitySettings,
     loadFailed: securitySettingsFailed,
+    error: securitySettingsError,
     onRetry: () => {
       void refetchSecuritySettings();
     },
@@ -149,20 +128,29 @@ export function Settings(): React.JSX.Element {
 
   const hasIcon = settings != null && typeof settings['company.qrCodeIcon'] === 'string';
 
-  const visibleTabs = useMemo(() => {
-    return Object.entries(TAB_PERMISSIONS)
-      .filter(([, perm]) => hasPermissionCheck(permissions, perm))
-      .filter(([tab]) => hasAllSiteAccess || !ALL_SITE_TABS.has(tab))
-      .filter(([tab]) => !isFleetUser || FLEET_USER_TABS.has(tab))
-      .map(([tab]) => tab);
-  }, [permissions, hasAllSiteAccess, isFleetUser]);
+  const visibleTabs = useMemo(
+    () => visibleSettingsTabs({ permissions, hasAllSiteAccess, isFleetUser }),
+    [permissions, hasAllSiteAccess, isFleetUser],
+  );
 
-  const [securitySubTab, setSecuritySubTab] = useTab('recaptcha', 'sub');
+  // The System Information route and the charger certificates read the system settings.
+  const canReadSystemEverywhere = hasAllSiteAccess && canReadSystem;
+  const [securitySubTab, setSecuritySubTab] = useTab(
+    canReadSecurity ? 'recaptcha' : 'charger-certificates',
+    'sub',
+  );
 
   const defaultTab = visibleTabs[0] ?? 'company';
   const [activeTab, setActiveTab] = useTab(defaultTab, 'tab', ['sub']);
 
-  const tabVisible = (tab: string): boolean => visibleTabs.includes(tab);
+  // The address follows the tab shown: a tab this person does not have opens the first one.
+  const askedTab = useSearchParams()[0].get('tab');
+  const missingTab = askedTab != null && !visibleTabs.some((tab) => tab === askedTab);
+  useEffect(() => {
+    if (missingTab) setActiveTab(defaultTab);
+  }, [missingTab, setActiveTab, defaultTab]);
+
+  const tabVisible = (tab: SettingsTabId): boolean => visibleTabs.includes(tab);
 
   // A fleet user without its API key permission has no Settings tab at all.
   if (isFleetUser && visibleTabs.length === 0) return <Navigate to="/fleets" replace />;
@@ -171,9 +159,15 @@ export function Settings(): React.JSX.Element {
     <div className="space-y-6">
       <ListPageHeader
         title={t('settings.title')}
-        subtitle={t(isFleetUser ? 'settings.subtitleFleetUser' : 'settings.subtitle')}
+        subtitle={t(
+          isFleetUser
+            ? 'settings.subtitleFleetUser'
+            : NAMED_TABS.every(tabVisible)
+              ? 'settings.subtitle'
+              : 'settings.subtitleLimited',
+        )}
         actions={
-          hasAllSiteAccess ? (
+          canReadSystemEverywhere ? (
             <Button
               variant="outline"
               size="sm"
@@ -187,7 +181,7 @@ export function Settings(): React.JSX.Element {
           ) : null
         }
       />
-      {hasAllSiteAccess && (
+      {canReadSystemEverywhere && (
         <SystemInfoDialog open={showSystemInfo} onOpenChange={setShowSystemInfo} />
       )}
 
@@ -243,24 +237,32 @@ export function Settings(): React.JSX.Element {
         </TabsList>
 
         {tabVisible('company') && (
-          <TabsContent value="company" className="space-y-6">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => (
-                <>
-                  <CompanySettings settings={settings} svgDataUri={svgDataUri} hasIcon={hasIcon} />
-                  <PdfBrandingSettings settings={settings} />
-                </>
-              )}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="company" className="space-y-6">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => (
+                  <>
+                    <CompanySettings
+                      settings={settings}
+                      svgDataUri={svgDataUri}
+                      hasIcon={hasIcon}
+                    />
+                    <PdfBrandingSettings settings={settings} />
+                  </>
+                )}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('marketing') && (
-          <TabsContent value="marketing">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <MarketingSettings settings={settings} />}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="marketing">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <MarketingSettings settings={settings} />}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('content') && (
@@ -270,19 +272,23 @@ export function Settings(): React.JSX.Element {
         )}
 
         {tabVisible('notification') && (
-          <TabsContent value="notification">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <NotificationSettings settings={settings} />}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="notification">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <NotificationSettings settings={settings} />}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('sustainability') && (
-          <TabsContent value="sustainability">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <SustainabilitySettings settings={settings} />}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="sustainability">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <SustainabilitySettings settings={settings} />}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('payment') && (
@@ -300,54 +306,76 @@ export function Settings(): React.JSX.Element {
         )}
 
         {tabVisible('integrations') && (
-          <TabsContent value="integrations">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <IntegrationsSettings settings={settings} />}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="integrations">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <IntegrationsSettings settings={settings} />}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('security') && (
-          <TabsContent value="security">
-            <Tabs value={securitySubTab} onValueChange={setSecuritySubTab}>
-              <TabsList>
-                <TabsTrigger value="recaptcha">{t('settings.recaptcha')}</TabsTrigger>
-                <TabsTrigger value="mfa">{t('settings.mfa')}</TabsTrigger>
-                <TabsTrigger value="sso">{t('settings.sso')}</TabsTrigger>
-                <TabsTrigger value="passwords">{t('settings.passwordSessions.tab')}</TabsTrigger>
-              </TabsList>
-              <TabsContent value="recaptcha" className="mt-4">
-                <LoadedSettings {...securityLoad}>
-                  {(settings) => <SecurityRecaptchaSettings settings={settings} />}
-                </LoadedSettings>
-              </TabsContent>
-              <TabsContent value="mfa" className="mt-4">
-                <SecurityMfaSettings
-                  settings={securitySettings}
-                  canWrite={canWriteSecurity}
-                  loadFailed={securitySettingsFailed}
-                  onRetry={() => {
-                    void refetchSecuritySettings();
-                  }}
-                />
-              </TabsContent>
-              <TabsContent value="sso" className="mt-4">
-                <LoadedSettings {...securityLoad}>
-                  {(settings) => <SecuritySsoSettings settings={settings} />}
-                </LoadedSettings>
-              </TabsContent>
-              <TabsContent value="passwords" className="mt-4">
-                <SecurityPasswordSessionSettings
-                  settings={securitySettings}
-                  canWrite={canWriteSecurity}
-                  loadFailed={securitySettingsFailed}
-                  onRetry={() => {
-                    void refetchSecuritySettings();
-                  }}
-                />
-              </TabsContent>
-            </Tabs>
-          </TabsContent>
+          <FieldLock locked={!canWriteSecurity}>
+            <TabsContent value="security">
+              <Tabs value={securitySubTab} onValueChange={setSecuritySubTab}>
+                <TabsList>
+                  {canReadSecurity && (
+                    <>
+                      <TabsTrigger value="recaptcha">{t('settings.recaptcha')}</TabsTrigger>
+                      <TabsTrigger value="mfa">{t('settings.mfa')}</TabsTrigger>
+                      <TabsTrigger value="sso">{t('settings.sso')}</TabsTrigger>
+                      <TabsTrigger value="passwords">
+                        {t('settings.passwordSessions.tab')}
+                      </TabsTrigger>
+                    </>
+                  )}
+                  {canReadSystemEverywhere && (
+                    <TabsTrigger value="charger-certificates">
+                      {t('chargerCertificates.tab')}
+                    </TabsTrigger>
+                  )}
+                </TabsList>
+                {canReadSystemEverywhere && (
+                  <TabsContent value="charger-certificates" className="mt-4">
+                    <FieldLock locked={!canWriteSystem}>
+                      <ChargerCertificateSettings settings={settings} />
+                    </FieldLock>
+                  </TabsContent>
+                )}
+                <TabsContent value="recaptcha" className="mt-4">
+                  <LoadedSettings {...securityLoad}>
+                    {(settings) => <SecurityRecaptchaSettings settings={settings} />}
+                  </LoadedSettings>
+                </TabsContent>
+                <TabsContent value="mfa" className="mt-4">
+                  <SecurityMfaSettings
+                    settings={securitySettings}
+                    canWrite={canWriteSecurity}
+                    loadFailed={securitySettingsFailed}
+                    onRetry={() => {
+                      void refetchSecuritySettings();
+                    }}
+                  />
+                </TabsContent>
+                <TabsContent value="sso" className="mt-4">
+                  <LoadedSettings {...securityLoad}>
+                    {(settings) => <SecuritySsoSettings settings={settings} />}
+                  </LoadedSettings>
+                </TabsContent>
+                <TabsContent value="passwords" className="mt-4">
+                  <SecurityPasswordSessionSettings
+                    settings={securitySettings}
+                    canWrite={canWriteSecurity}
+                    loadFailed={securitySettingsFailed}
+                    onRetry={() => {
+                      void refetchSecuritySettings();
+                    }}
+                  />
+                </TabsContent>
+              </Tabs>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('apiKeys') && (
@@ -370,46 +398,46 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('smart-charging') && (
           <TabsContent value="smart-charging" className="space-y-6">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <SmartChargingDefaultsSettings settings={settings} />}
-            </LoadedSettings>
+            <FieldLock locked={!canWriteSystem}>
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <SmartChargingDefaultsSettings settings={settings} />}
+              </LoadedSettings>
+            </FieldLock>
             <SmartChargingTemplates embedded />
           </TabsContent>
         )}
 
         {tabVisible('ai') && (
-          <TabsContent value="ai">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => <AiSettings settings={settings} />}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteAi}>
+            <TabsContent value="ai">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => <AiSettings settings={settings} />}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('dataRetention') && (
-          <TabsContent value="dataRetention">
-            <DataRetentionSettings
-              canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
-            />
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="dataRetention">
+              <DataRetentionSettings canWrite={canWriteSystem} />
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('system') && (
-          <TabsContent value="system" className="space-y-6">
-            <LoadedSettings {...settingsLoad}>
-              {(settings) => (
-                <>
-                  <ListPageSizeSettings
-                    settings={settings}
-                    canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
-                  />
-                  <UpdateCheckSettings
-                    settings={settings}
-                    canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
-                  />
-                </>
-              )}
-            </LoadedSettings>
-          </TabsContent>
+          <FieldLock locked={!canWriteSystem}>
+            <TabsContent value="system" className="space-y-6">
+              <LoadedSettings {...settingsLoad}>
+                {(settings) => (
+                  <>
+                    <ListPageSizeSettings settings={settings} canWrite={canWriteSystem} />
+                    <UpdateCheckSettings settings={settings} canWrite={canWriteSystem} />
+                  </>
+                )}
+              </LoadedSettings>
+            </TabsContent>
+          </FieldLock>
         )}
 
         {tabVisible('conformance') && (
@@ -419,7 +447,12 @@ export function Settings(): React.JSX.Element {
         )}
 
         {tabVisible('history') && (
-          <TabsContent value="history">
+          <TabsContent value="history" className="space-y-4">
+            {SETTINGS_HISTORY_PERMISSIONS.filter(
+              (right) => !hasPermissionCheck(permissions, right),
+            ).map((right) => (
+              <MissingPermissionNote key={right} permission={right} />
+            ))}
             <EntityHistoryTab
               entityType="setting"
               entityId={null}

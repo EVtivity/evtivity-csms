@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ParseKeys, TFunction } from 'i18next';
-import { LANGUAGE_NAMES } from '@evtivity/lib/languages';
+import { stateText } from '@/lib/state-text';
+import { isUiLanguage, LANGUAGE_NAMES } from '@evtivity/lib/languages';
+import { parseLocalControllerFunctions } from '@evtivity/lib/local-controller-functions';
 import { DESIGNER_SITE_TYPES } from '@evtivity/lib/site-layout-design';
 
 /** The marker values the API and the database write for a hidden secret. */
@@ -18,6 +20,9 @@ export interface AuditFieldChange {
   /** The side that holds no value for the field at all (an erased field holds null). */
   notRecorded?: 'before' | 'after';
 }
+
+/** What the API reads to decide who may see a row: no change of the record. */
+const ACCESS_STAMPS = new Set(['auditSiteId', 'auditSiteIds', 'auditReport']);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value);
@@ -35,6 +40,7 @@ function flatten(snapshot: unknown): Map<string, unknown> {
     return fields;
   }
   for (const [key, value] of Object.entries(snapshot)) {
+    if (ACCESS_STAMPS.has(key)) continue;
     if (isPlainObject(value) && Object.keys(value).length > 0) {
       for (const [inner, innerValue] of Object.entries(value)) {
         fields.set(`${key}.${inner}`, innerValue);
@@ -116,13 +122,24 @@ export function isCentsField(key: string): boolean {
   return /(?:Cents|_cents)$/.test(key);
 }
 
-/** Fields of a nested record with a form label of their own: `maxCurrentA` alone is the limit of a tariff. */
+/** Fields whose form label is not the one of `audit.fields`, such as those of a nested record. */
 const FORM_FIELD_LABELS: Record<string, ParseKeys> = {
   'unitBudget.maxCurrentA': 'loadManagement.unitBudgetMaxCurrent',
   'unitBudget.phases': 'loadManagement.unitBudgetPhases',
   'unitBudget.maxPowerKw': 'loadManagement.unitBudgetMaxPower',
   'unitBudget.continuousLoadPercent': 'loadManagement.continuousLoad',
+  'idtech.apiKey': 'paymentTerminals.settings.apiKey',
+  'idtech.apiSecret': 'paymentTerminals.settings.apiSecret',
+  'idtech.webhookSecret': 'paymentTerminals.settings.webhookSecret',
+  configuredFunctions: 'localControllers.functions.title',
+  configuredCsoName: 'localControllers.csoName.title',
+  localEmaidCountry: 'settings.pncEmaidCountry',
+  localEmaidProviderId: 'settings.pncEmaidProviderId',
+  ocspAllowedPrivateHosts: 'settings.pncOcspAllowedPrivateHosts',
 };
+
+/** Whether the form labels this field on its own, so its record is not named beside it. */
+export const hasFormLabel = (key: string): boolean => Object.hasOwn(FORM_FIELD_LABELS, key);
 
 /**
  * The field's label: an `audit.fields.<key>` translation, else the humanized key. The texts are
@@ -137,6 +154,8 @@ export function auditFieldLabel(t: TFunction, key: string): string {
   const dot = key.indexOf('.');
   if (dot > 0) {
     const [record, field] = [key.slice(0, dot), key.slice(dot + 1)];
+    // A text per language (`names.de`) goes by the name of the language.
+    if (isUiLanguage(field)) return `${auditFieldLabel(t, record)}: ${LANGUAGE_NAMES[field]}`;
     const name = RECORD_ID.test(field) ? field : auditFieldLabel(t, field);
     return `${auditFieldLabel(t, record)}: ${name}`;
   }
@@ -148,6 +167,11 @@ const RECORD_ID = /^[a-z]{3}_[0-9a-z]{12}$/;
 
 /** The label of each fixed choice, by the field that stores it. */
 const CHOICES: Record<string, Record<string, string>> = {
+  holdRelease: {
+    released: 'paymentTerminals.payments.release.released',
+    nothing_to_release: 'paymentTerminals.payments.release.nothing_to_release',
+    not_confirmed: 'paymentTerminals.payments.release.not_confirmed',
+  },
   siteType: Object.fromEntries(
     DESIGNER_SITE_TYPES.map((type) => [type, `layoutDesigner.siteTypes.${type}`]),
   ),
@@ -175,6 +199,57 @@ const CHOICES: Record<string, Record<string, string>> = {
     api: 'loadManagement.telemetryApi',
     simulated: 'loadManagement.telemetrySimulated',
   },
+  detachReason: {
+    detached: 'sims.detail.attachments.reason.detached',
+    iccid_changed: 'sims.detail.attachments.reason.iccidChanged',
+    replaced: 'sims.detail.attachments.reason.replaced',
+    displaced: 'sims.detail.attachments.reason.displaced',
+    deactivated: 'sims.detail.attachments.reason.deactivated',
+    site_moved: 'sims.detail.attachments.reason.siteMoved',
+  },
+  // Other histories have a source of their own.
+  'attachment.source': {
+    reported: 'sims.detail.attachments.sourceLabel.reported',
+    entered: 'sims.detail.attachments.sourceLabel.entered',
+    attached: 'sims.detail.attachments.sourceLabel.attached',
+    imported: 'sims.detail.attachments.sourceLabel.imported',
+  },
+  // Why a reservation ended.
+  reason: Object.fromEntries(
+    [
+      'driver_initiated',
+      'operator_manual',
+      'expired_no_show',
+      'station_rejected_occupied',
+      'station_rejected_other',
+      'station_offline_at_activation',
+      'maintenance',
+      'system_cleanup',
+      'station_no_response',
+      'station_unavailable_during_hold',
+      'evse_in_use_at_activation',
+      'station_faulted_at_activation',
+    ].map((reason) => [reason, `reservations.cancelReason.${reason}`]),
+  ),
+  // A support case; other records store a number as their priority.
+  priority: Object.fromEntries(
+    ['low', 'medium', 'high', 'urgent'].map((priority) => [
+      priority,
+      `supportCases.priorities.${priority}`,
+    ]),
+  ),
+  category: Object.fromEntries(
+    [
+      'billing_dispute',
+      'charging_failure',
+      'connector_damage',
+      'account_issue',
+      'payment_problem',
+      'reservation_issue',
+      'general_inquiry',
+    ].map((category) => [category, `supportCases.categories.${category}`]),
+  ),
+  recipient: { fleet: 'audit.entities.fleet', member: 'audit.entities.driver' },
   payoutAccountStatus: Object.fromEntries(
     ['onboarding', 'action_required', 'pending', 'active', 'disabled'].map((status) => [
       status,
@@ -182,6 +257,14 @@ const CHOICES: Record<string, Record<string, string>> = {
     ]),
   ),
 };
+
+/** The stored functions of a Local Controller (`AuthorizationCache,Proxy`) as its page names them. */
+export function controllerFunctionNames(t: TFunction, value: string): string {
+  const names = parseLocalControllerFunctions(value).map((fn) =>
+    t(`localControllers.functions.names.${fn}`),
+  );
+  return names.length > 0 ? names.join(', ') : value;
+}
 
 /** A stored choice as its form shows it (`parking_lot` -> Parking Lot), else null. */
 export function auditChoiceLabel(t: TFunction, key: string, value: unknown): string | null {
@@ -191,6 +274,8 @@ export function auditChoiceLabel(t: TFunction, key: string, value: unknown): str
   if (field === 'stationMessageLanguage') {
     return (LANGUAGE_NAMES as Record<string, string>)[value] ?? null;
   }
-  const label = CHOICES[field]?.[value];
+  if (key === 'status') return stateText(t, value);
+  if (field === 'configuredFunctions') return controllerFunctionNames(t, value);
+  const label = (CHOICES[key] ?? CHOICES[field])?.[value];
   return label != null ? t(label as never) : null;
 }

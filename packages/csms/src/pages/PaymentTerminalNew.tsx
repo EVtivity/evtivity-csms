@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Navigate, useNavigate, useSearchParams } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -45,6 +46,8 @@ const DEVICE_ID = /^[\x21-\x7e]{1,128}$/;
  */
 export function PaymentTerminalNew(): React.JSX.Element {
   const { feature, isLoading } = usePaymentTerminalFeature();
+  const canWrite = useHasPermission('paymentTerminals:write');
+  if (!canWrite) return <Navigate to="/payment-terminals" replace />;
   if (isLoading) return <LoadingLogo />;
   const providers = feature?.providers ?? [];
   return <PaymentTerminalNewForm providers={providers} />;
@@ -83,7 +86,7 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
   });
   const freeDevices = (devices.data?.devices ?? []).filter((d) => !d.registered);
 
-  const create = useMutation({
+  const create = useCreateMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api.post<PaymentTerminal>('/v1/payment-terminals', body),
     onSuccess: (created) => {
@@ -102,6 +105,9 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
     else if (!DEVICE_ID.test(deviceId.trim()))
       errors.deviceId = t('paymentTerminals.new.deviceIdInvalid');
     if (label.trim().length > 100) errors.label = t('validation.maxLength', { max: 100 });
+    for (const [field, value] of Object.entries({ vendor, model, serialNumber })) {
+      if (value.trim().length > 255) errors[field] = t('validation.maxLength', { max: 255 });
+    }
     // A site-restricted user names one of their sites for an unpaired terminal.
     if (!paired && !allSites && siteId === '') errors.siteId = t('validation.selectRequired');
     return errors;
@@ -234,7 +240,11 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                   }}
                 />
               </FormField>
-              <FormField id="terminal-vendor" label={t('paymentTerminals.fields.vendor')}>
+              <FormField
+                id="terminal-vendor"
+                label={t('paymentTerminals.fields.vendor')}
+                error={shown.vendor}
+              >
                 <Input
                   id="terminal-vendor"
                   value={vendor}
@@ -243,7 +253,11 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                   }}
                 />
               </FormField>
-              <FormField id="terminal-model" label={t('paymentTerminals.fields.model')}>
+              <FormField
+                id="terminal-model"
+                label={t('paymentTerminals.fields.model')}
+                error={shown.model}
+              >
                 <Input
                   id="terminal-model"
                   value={model}
@@ -252,7 +266,11 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                   }}
                 />
               </FormField>
-              <FormField id="terminal-serial" label={t('paymentTerminals.fields.serialNumber')}>
+              <FormField
+                id="terminal-serial"
+                label={t('paymentTerminals.fields.serialNumber')}
+                error={shown.serialNumber}
+              >
                 <Input
                   id="terminal-serial"
                   value={serialNumber}

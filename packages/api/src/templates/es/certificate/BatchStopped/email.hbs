@@ -1,0 +1,23 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}Hola, {{firstName}}:{{else}}Hola:{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Lote de certificados detenido</h2>
+{{#if isStopped}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>El lote se ha detenido porque {{#if stationId}}el cargador {{stationId}}{{else}}un cargador{{/if}} no ha vuelto a estar en línea.</p>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Hasta que alguien lo revise, los lotes no cambian ningún otro cargador. Las renovaciones automáticas también esperan, como máximo 3 días, y menos si hay certificados que caducan pronto. Después siguen con un cargador, y con más a la vez mientras todos vuelvan a estar en línea. Revise el cargador en el sitio. Si solo afecta a este, elija Continuar de todos modos.</p>
+{{else}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>El lote está en pausa porque ha fallado más de la mitad de un grupo. Es probable que los demás cargadores fallen igual. Revise los motivos en la página del lote antes de reanudarlo.</p>
+{{/if}}
+<p style="margin:0 0 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+><a
+    href="{{batchUrl}}"
+    style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:16px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+  >Mostrar lote</a></p>

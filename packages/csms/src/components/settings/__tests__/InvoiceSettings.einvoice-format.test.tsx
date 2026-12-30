@@ -18,6 +18,7 @@ vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = {
     useHasPermission: () => false,
+    useHasAllSiteAccess: () => true,
     useHasCompanyWidePermission: () => true,
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };

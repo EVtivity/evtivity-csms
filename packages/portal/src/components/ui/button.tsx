@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 // Filled variants fade their colors when disabled instead of using opacity: Chromium
 // rasterizes an opacity layer per tile, which shows vertical seams across wide buttons.
 const buttonVariants = cva(
-  'inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none',
+  'inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none [&>svg]:shrink-0',
   {
     variants: {
       variant: {

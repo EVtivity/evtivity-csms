@@ -71,6 +71,9 @@ const schema = z.object({
   // the station identity. Needed to move a connected 2.1 station from plain
   // WebSocket to TLS (OCPP 2.1 A05); unset disables that upgrade.
   OCPP_STATION_TLS_URL: z.url().optional(),
+  // The other public address of the OCPP server, when OCPP_STATION_TLS_URL names a load balancer
+  // for client certificates: no certificate of the CSMS may carry either host.
+  OCPP_PUBLIC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   // The OCPP server endpoints the simulators connect to, plain and TLS: the
   // URLs the simulator pairing stores and the only simulator targets the API
   // accepts. The same defaults as the simulator's own config (local dev).

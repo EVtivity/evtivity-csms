@@ -197,7 +197,7 @@ describe('Record Payment page', () => {
     });
     const first = (h.post.mock.calls[0] as [string, Body])[1];
     const second = (h.post.mock.calls[1] as [string, Body])[1];
-    expect(second.requestId).toBe(first.requestId);
+    expect(second).toEqual(first);
   });
 
   it('never offers the provider method', () => {
@@ -226,6 +226,53 @@ describe('Record Payment page', () => {
     });
     const body = (h.post.mock.calls[0] as [string, Body])[1];
     expect(body['allocations']).toEqual([{ invoiceId: 'inv_1', amountCents: 1000 }]);
+  });
+
+  it('shows what an invoice owes now when it was paid meanwhile', async () => {
+    h.post.mockRejectedValueOnce(new ApiError(409, { code: 'INVOICE_NOT_PAYABLE' }));
+    h.get.mockResolvedValue({
+      invoice: {
+        status: 'paid',
+        kind: 'invoice',
+        totalCents: 1000,
+        amountPaidCents: 1000,
+        dueAt: null,
+      },
+    });
+    renderPage();
+    setAmount('finance.payments.amount', '10');
+    fireEvent.click(screen.getByRole('button', { name: 'finance.payments.addAllocation' }));
+    fireEvent.click(screen.getByTestId('allocation-invoice-1-pick'));
+    submit();
+    expect(await screen.findByText('finance.payments.invoiceChanged')).toBeTruthy();
+    submit();
+    expect(h.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that the own first try may have paid the invoice after a lost answer', async () => {
+    h.post
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockRejectedValueOnce(new ApiError(409, { code: 'PAYMENT_REQUEST_ID_REUSED' }));
+    h.get.mockResolvedValue({
+      invoice: {
+        status: 'paid',
+        kind: 'invoice',
+        totalCents: 1000,
+        amountPaidCents: 1000,
+        dueAt: null,
+      },
+    });
+    renderPage();
+    setAmount('finance.payments.amount', '10');
+    fireEvent.click(screen.getByRole('button', { name: 'finance.payments.addAllocation' }));
+    fireEvent.click(screen.getByTestId('allocation-invoice-1-pick'));
+    submit();
+    expect(await screen.findByText('network down')).toBeTruthy();
+    setAmount('finance.payments.reference', 'BANK-78');
+    submit();
+    expect(await screen.findByText('finance.payments.firstTrySaved')).toBeTruthy();
+    expect(await screen.findByText('invoices.maybeRecorded')).toBeTruthy();
+    expect(screen.queryByText('finance.payments.invoiceChanged')).toBeNull();
   });
 
   it('asks to confirm an invoice of another payer and sends the confirmation (review PP-L1)', async () => {

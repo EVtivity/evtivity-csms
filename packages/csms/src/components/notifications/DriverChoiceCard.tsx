@@ -8,6 +8,7 @@ import { InfoNote } from '@/components/ui/info-note';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { getErrorMessage } from '@/lib/error-message';
+import { eventName } from '@/lib/plain-names';
 import {
   DRIVER_NOTIFICATION_CHANNELS,
   isDriverPreferenceEventType,
@@ -94,7 +95,7 @@ export function DriverChoiceCard({
                       id={`driver-choice-${channel}`}
                       aria-label={t('notifications.driverChoice.selectLabel', {
                         channel: label,
-                        event: eventType,
+                        event: eventName(t, eventType),
                       })}
                       value={mandatory[channel] ? 'mandatory' : 'optional'}
                       disabled={!canEdit || saving}

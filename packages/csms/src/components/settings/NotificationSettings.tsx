@@ -7,6 +7,7 @@ import type { TFunction } from 'i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTab } from '@/hooks/use-tab';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { hostNameError } from '@/components/settings/host-name';
 import { SaveButton } from '@/components/save-button';
 import { WebhookSigningSecret } from '@/components/settings/WebhookSigningSecret';
 import { CopyableId } from '@/components/copyable-id';
@@ -38,6 +39,7 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { SaveError } from '@/components/ui/field-error';
+import { FieldLock } from '@/components/ui/field-lock';
 import { FormField } from '@/components/ui/form-field';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 
@@ -100,6 +102,16 @@ function testEmailError(error: unknown, t: TFunction): string {
   const known = EMAIL_TEST_REASONS.find((r) => r === reason);
   const failed = t('settings.testFailed');
   return known == null ? failed : `${failed} ${t(`settings.testEmailReason.${known}`)}`;
+}
+
+/** Why the test SMS failed, with what Twilio said (its text stays untranslated). */
+function testSmsError(error: unknown, t: TFunction): string {
+  const message = getErrorMessage(error, t);
+  if (getApiErrorCode(error) !== 'SMS_SEND_FAILED') return message;
+  const { error: reason } = (error as ApiError).body as { error?: unknown };
+  return typeof reason === 'string' && reason !== '' && reason !== message
+    ? `${message}: ${reason}`
+    : message;
 }
 
 function notificationValuesFrom(settings: Record<string, unknown> | undefined): NotificationValues {
@@ -185,6 +197,10 @@ export function smtpSaveBody(
     body.port = Number(values.port);
   }
   return body;
+}
+
+function lacksEmailContent(error: unknown): boolean {
+  return getApiErrorCode(error) === 'EMAIL_LAYOUT_CONTENT_MISSING';
 }
 
 interface NotificationSettingsProps {
@@ -288,6 +304,8 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
       // A result shown from before the save tested the old settings.
       testNotificationMutation.reset();
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
+      // The multi-factor page shows whether email and SMS are set up.
+      void queryClient.invalidateQueries({ queryKey: ['security-settings'] });
     },
   });
 
@@ -307,6 +325,8 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
     onSuccess: () => {
       testNotificationMutation.reset();
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
+      // The multi-factor page shows whether email and SMS are set up.
+      void queryClient.invalidateQueries({ queryKey: ['security-settings'] });
     },
   });
 
@@ -347,10 +367,18 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
     staleTime: 60_000,
     retry: false,
   });
-  const previewError = preview.isLoadingError
-    ? (getApiErrorFieldDetails(preview.error)['wrapperTemplate'] ??
-      getErrorMessage(preview.error, t))
-    : null;
+  // A layout without the text of the email is refused at its field, before the save.
+  // An empty one may be saved: it brings the built-in layout back.
+  const previewLacksContent =
+    emailWrapperTemplate !== '' &&
+    debouncedWrapperTemplate === emailWrapperTemplate &&
+    lacksEmailContent(preview.error);
+  const layoutLacksContent = previewLacksContent || lacksEmailContent(emailLayoutMutation.error);
+  const previewError =
+    preview.isLoadingError && !lacksEmailContent(preview.error)
+      ? (getApiErrorFieldDetails(preview.error)['wrapperTemplate'] ??
+        getErrorMessage(preview.error, t))
+      : null;
 
   return (
     <Tabs value={notificationSubTab} onValueChange={setNotificationSubTab}>
@@ -369,7 +397,11 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
             <p className="text-sm text-muted-foreground">{t('settings.smtpDescription')}</p>
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <FormField id="smtp-host" label={t('settings.smtpHost')}>
+              <FormField
+                id="smtp-host"
+                label={t('settings.smtpHost')}
+                error={smtpSubmitted ? hostNameError(smtpHost, t) : undefined}
+              >
                 <Input
                   id="smtp-host"
                   value={smtpHost}
@@ -452,7 +484,10 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 type="button"
                 onClick={() => {
                   setSmtpSubmitted(true);
-                  if (numberSettingTextError('smtp.port', smtpPort, t) != null) {
+                  if (
+                    hostNameError(smtpHost, t) != null ||
+                    numberSettingTextError('smtp.port', smtpPort, t) != null
+                  ) {
                     smtpMutation.reset();
                     return;
                   }
@@ -481,15 +516,17 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   });
                 }}
               />
-              <Input
-                aria-label={t('settings.testRecipientLabel')}
-                value={testEmailRecipient}
-                onChange={(e) => {
-                  setTestEmailRecipient(e.target.value);
-                }}
-                placeholder="test@example.com"
-                className="w-64"
-              />
+              <FieldLock locked={!canSendTest}>
+                <Input
+                  aria-label={t('settings.testRecipientLabel')}
+                  value={testEmailRecipient}
+                  onChange={(e) => {
+                    setTestEmailRecipient(e.target.value);
+                  }}
+                  placeholder="test@example.com"
+                  className="w-64"
+                />
+              </FieldLock>
               <SendButton
                 access={canSendTest}
                 variant="outline"
@@ -595,15 +632,17 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   );
                 }}
               />
-              <Input
-                aria-label={t('settings.testRecipientLabel')}
-                value={testSmsRecipient}
-                onChange={(e) => {
-                  setTestSmsRecipient(e.target.value);
-                }}
-                placeholder="+15551234567"
-                className="w-64"
-              />
+              <FieldLock locked={!canSendTest}>
+                <Input
+                  aria-label={t('settings.testRecipientLabel')}
+                  value={testSmsRecipient}
+                  onChange={(e) => {
+                    setTestSmsRecipient(e.target.value);
+                  }}
+                  placeholder="+15551234567"
+                  className="w-64"
+                />
+              </FieldLock>
               <SendButton
                 access={canSendTest}
                 variant="outline"
@@ -627,7 +666,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               <StatusMessage tone="success">{t('settings.testSuccess')}</StatusMessage>
             )}
             {testedChannel === 'sms' && testNotificationMutation.isError && (
-              <SaveError>{t('settings.testFailed')}</SaveError>
+              <SaveError>{testSmsError(testNotificationMutation.error, t)}</SaveError>
             )}
           </CardContent>
         </Card>
@@ -680,8 +719,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
             )}
             {webhookMutation.isError && (
               <SaveError>
-                {t('settings.webhooksSaveFailed')}
-                {getErrorMessage(webhookMutation.error, t)}
+                {t('settings.webhooksSaveFailed')} {getErrorMessage(webhookMutation.error, t)}
               </SaveError>
             )}
             <WebhookSigningSecret />
@@ -723,13 +761,18 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
 
             <div className="grid gap-4 lg:grid-cols-2 items-start">
               <div className="space-y-3">
-                <FormField id="email-wrapper-template" label="HTML Template">
+                <FormField
+                  id="email-wrapper-template"
+                  label="HTML Template"
+                  error={layoutLacksContent && t('errors.EMAIL_LAYOUT_CONTENT_MISSING')}
+                >
                   <Textarea
                     id="email-wrapper-template"
                     className="h-[500px] font-mono"
                     value={emailWrapperTemplate}
                     onChange={(e) => {
                       setEmailWrapperTemplate(e.target.value);
+                      if (emailLayoutMutation.isError) emailLayoutMutation.reset();
                     }}
                     spellCheck={false}
                   />
@@ -740,6 +783,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     isPending={emailLayoutMutation.isPending}
                     type="button"
                     onClick={() => {
+                      if (previewLacksContent) return;
                       const sent = emailLayout;
                       emailLayoutMutation.mutate(sent.wrapperTemplate, {
                         onSuccess: () => {
@@ -763,7 +807,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 {emailLayoutMutation.isSuccess && (
                   <SavedMessage>{t('settings.emailLayoutSaved')}</SavedMessage>
                 )}
-                {emailLayoutMutation.isError && <SaveError error={emailLayoutMutation.error} />}
+                {emailLayoutMutation.isError && !lacksEmailContent(emailLayoutMutation.error) && (
+                  <SaveError error={emailLayoutMutation.error} />
+                )}
                 {emailLayoutResetMutation.isSuccess && (
                   <StatusMessage tone="success">{t('settings.emailLayoutReset')}</StatusMessage>
                 )}
@@ -776,8 +822,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 error={
                   previewError != null ? (
                     <>
-                      {t('settings.emailLayoutInvalid')}
-                      {previewError}
+                      {t('settings.emailLayoutInvalid')} {previewError}
                     </>
                   ) : undefined
                 }

@@ -34,6 +34,7 @@ async function start(): Promise<void> {
       level: config.LOG_LEVEL,
       ...logFormatOptions,
       serializers: {
+        ...logFormatOptions.serializers,
         req: serializeRequestForLog,
       },
     },

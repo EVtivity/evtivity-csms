@@ -9,7 +9,12 @@ import { richTextRuns } from './invoice-rich-text.js';
 import type { RichText } from './invoice-rich-text.js';
 import { invoiceRulesProblems, resolveInvoiceRulesProfile } from './invoice-rules/index.js';
 import type { InvoiceRuleResult, InvoiceTemplateFacts } from './invoice-rules/index.js';
-import { INVOICE_TEMPLATE_LABEL_KEYS, isCustomInvoiceColumn } from './invoice-template-document.js';
+import {
+  INVOICE_TEMPLATE_LABEL_KEYS,
+  INVOICE_TEXT_TOO_LONG,
+  isCustomInvoiceColumn,
+  parseInvoiceTemplateDocument,
+} from './invoice-template-document.js';
 import type { InvoiceTemplateDocument } from './invoice-template-document.js';
 import { flattenTemplate } from './template-safety.js';
 
@@ -83,7 +88,7 @@ export function templateRulesProblems(
 /**
  * Why a document cannot be saved: a refuse item of its invoice rules profile
  * missing, a custom column without caption or text or
- * with a text outside its variables, a blank label, an accent too light for the text drawn in it,
+ * with a text outside its variables, a text over its length limit, a blank label, an accent too light for the text drawn in it,
  * seller details left to a letterhead without a letterhead, a text with a
  * variable or Handlebars feature outside the allowlist, or a number pattern
  * with a problem. A weighted column too narrow needs the measured widths of a
@@ -105,7 +110,7 @@ export function templateSaveProblems(
       if (labels[key].trim() === '') problems.push(`label_empty:${language}.${key}`);
     }
   }
-  problems.push(...customColumnProblems(document));
+  problems.push(...customColumnProblems(document), ...tooLongTexts(document));
   if (accentHidesText(document)) problems.push('accent_low_contrast');
   if (document.letterheadCarriesSellerDetails && !hasLetterhead) {
     problems.push('seller_details_need_letterhead');
@@ -118,6 +123,14 @@ export function templateSaveProblems(
   }
   problems.push(...invoiceNumberingProblems(document.numbering));
   return problems;
+}
+
+/** The texts over the limits of the document schema: `text_too_long:<field>`. */
+function tooLongTexts(document: InvoiceTemplateDocument): string[] {
+  const parsed = parseInvoiceTemplateDocument(document);
+  return parsed.ok
+    ? []
+    : parsed.problems.filter((problem) => problem.startsWith(`${INVOICE_TEXT_TOO_LONG}:`));
 }
 
 /**

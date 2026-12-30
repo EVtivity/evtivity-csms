@@ -214,6 +214,7 @@ export function FleetCardChargeScopeField({
           onChange={changeSites}
           idPrefix={`${idPrefix}-site`}
           invalid={error != null}
+          aria-describedby={error != null ? `${scopeId}-error` : undefined}
           emptyText={t('fleets.cards.chargeScope.noSites')}
           aria-label={t('fleets.cards.chargeScope.sitesLabel')}
           data-testid={`${idPrefix}-sites-list`}

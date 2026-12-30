@@ -193,6 +193,33 @@ describe('FleetCreditLimitCard', () => {
     });
   });
 
+  it('refuses a limit above the highest one at the field', async () => {
+    getMock.mockResolvedValue({
+      creditLimitCents: null,
+      warningPercent: 80,
+      exposure,
+      level: null,
+    } satisfies FleetCreditLimit);
+    wrap();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }));
+    fireEvent.change(screen.getByLabelText(/fleets.creditLimit.limit/), {
+      target: { value: '21474836.48' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(await screen.findByText('fleets.creditLimit.limitTooHigh')).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/fleets.creditLimit.limit/), {
+      target: { value: '21474836.47' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith('/v1/fleets/flt_1/credit-limit', {
+        creditLimitCents: 2_147_483_647,
+      });
+    });
+  });
+
   it('shows a German limit with a comma and saves it unchanged', async () => {
     ui.language = 'de';
     getMock.mockResolvedValue({
@@ -237,6 +264,11 @@ describe('FleetCreditLimitCard', () => {
 
     expect(await screen.findByText('fleets.creditLimit.invalidLimit')).toBeTruthy();
     expect(patchMock).not.toHaveBeenCalled();
+    // The message goes with the wrong value.
+    fireEvent.change(screen.getByLabelText(/fleets.creditLimit.limit/), {
+      target: { value: '5' },
+    });
+    expect(screen.queryByText('fleets.creditLimit.invalidLimit')).toBeNull();
   });
 
   it('removes the limit when the amount is empty', async () => {

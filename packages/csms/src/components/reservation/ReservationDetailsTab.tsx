@@ -25,36 +25,35 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Select } from '@/components/ui/select';
+import { ConnectorSelect } from '@/components/connector-select';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { StationCombobox } from '@/components/station-combobox';
 import { useToast } from '@/components/ui/toast';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import { formatCents } from '@/lib/formatting';
-import { formatConnectorPowerKw } from '@/lib/connector-rating';
 import { reservationFeeLabel } from '@/lib/reservation-fee';
-import type { ReservationCancellationFee } from '@/lib/reservation-fee';
-import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import type { CancellationFeeNow, ReservationCancellationFee } from '@/lib/reservation-fee';
+import { evseIdOfChoice, useConnectorChoices } from '@/hooks/use-connector-choices';
+import { usePortLabel } from '@/hooks/use-port-label';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useHasPermission } from '@/lib/auth';
+import { reservationFeePaymentsKey } from './ReservationFeePayments';
+import { ReservationCancelNotice, type ReservationCancelResult } from './ReservationCancelNotice';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
-interface Connector {
-  connectorId: number;
-  connectorType: string | null;
-  maxPowerKw: number | null;
-  status: string;
-}
-
-interface Evse {
-  evseId: number;
-  connectors: Connector[];
+/** The cancellation fee as the operator saw it when ticking the box. */
+interface AgreedFee {
+  cents: number;
+  currency: string;
+  driverId: string | null;
+  stationId: string;
 }
 
 interface ReservationData {
@@ -83,12 +82,16 @@ interface ReservationData {
   cancelReason: string | null;
   cancelNote: string | null;
   cancellationFeeCents: number;
+  /** The currency of its payment record; null without one. */
+  cancellationFeeCurrency?: string | null;
   /**
-   * The fee cancelling now would charge, tax included, on the terms
-   * snapshotted when the reservation was made. Null when it is not open or has
-   * no fee.
+   * The fee of a cancel inside the cancellation window, tax included, on the
+   * terms snapshotted when the reservation was made. Null when it is not open,
+   * has no driver or no fee.
    */
   cancellationFee: ReservationCancellationFee | null;
+  /** What cancelling charges now; absent when the server could not work it out. */
+  cancellationFeeNow?: CancellationFeeNow | null;
   sessionId: string | null;
   sessionStatus: string | null;
   sessionEnergyWh: string | null;
@@ -102,10 +105,27 @@ export interface ReservationDetailsTabProps {
   timezone: string;
 }
 
+/** The station did not take the change: the reservation is the one there was. */
+const STATION_SAID_NO = new Set(['RESERVATION_REJECTED', 'RESERVATION_TIMEOUT', 'STATION_OFFLINE']);
+
+function ChangeError({ error }: { error: unknown }): React.JSX.Element | null {
+  const { t } = useTranslation();
+  if (error == null) return null;
+  return (
+    <div className="space-y-1">
+      <SaveError error={error} />
+      {STATION_SAID_NO.has(getApiErrorCode(error) ?? '') && (
+        <p className="text-sm text-muted-foreground">{t('reservations.staysAsItWas')}</p>
+      )}
+    </div>
+  );
+}
+
 function reservationForm(reservation: ReservationData, timezone: string) {
   return {
-    editConnectorKey: reservation.evseOcppId != null ? `${String(reservation.evseOcppId)}-1` : '',
-    editStartsAt: toZonedInput(reservation.startsAt ?? reservation.createdAt, timezone),
+    // The EVSE alone: a reservation stores no connector, and its first one need not be number 1.
+    editConnectorKey: reservation.evseOcppId != null ? String(reservation.evseOcppId) : '',
+    editStartsAt: toZonedInput(reservationStart(reservation), timezone),
     editExpiresAt: toZonedInput(reservation.expiresAt, timezone),
     editDriver:
       reservation.driverId != null && reservation.driverFirstName
@@ -123,7 +143,7 @@ export function ReservationDetailsTab({
 }: ReservationDetailsTabProps): React.JSX.Element {
   const { t } = useTranslation();
   const canWriteReservations = useHasPermission('reservations:write');
-  const typeLabel = useConnectorTypeLabel();
+  const portLabel = usePortLabel();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -143,7 +163,9 @@ export function ReservationDetailsTab({
   const setEditDriver = setField('editDriver');
   const [editSubmitted, setEditSubmitted] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelChargeFee, setCancelChargeFee] = useState(false);
+  // The fee the operator agreed to charge, to whom and at which station, as it was shown;
+  // another one of these unchecks the box.
+  const [agreedFee, setAgreedFee] = useState<AgreedFee | null>(null);
   const [cancelNote, setCancelNote] = useState('');
   const [reassignOpen, setReassignOpen] = useState(false);
   const [reassignStation, setReassignStation] = useState<{ id: string; stationId: string } | null>(
@@ -151,29 +173,7 @@ export function ReservationDetailsTab({
   );
   const [reassignConnectorKey, setReassignConnectorKey] = useState('');
 
-  const connectorsQuery = useQuery({
-    queryKey: ['stations', reservation.stationId, 'connectors'],
-    queryFn: () => api.get<Evse[]>(`/v1/stations/${reservation.stationId}/connectors`),
-    enabled: editing,
-  });
-
-  const connectorOptions = useMemo(() => {
-    if (connectorsQuery.data == null) return [];
-    const options: Array<{ key: string; evseId: number; label: string }> = [];
-    for (const evse of connectorsQuery.data) {
-      for (const conn of evse.connectors) {
-        const type = typeLabel(conn.connectorType);
-        const power =
-          conn.maxPowerKw != null ? `${formatConnectorPowerKw(conn.maxPowerKw)} kW` : '';
-        options.push({
-          key: `${String(evse.evseId)}-${String(conn.connectorId)}`,
-          evseId: evse.evseId,
-          label: `Port ${String(evse.evseId)}-${String(conn.connectorId)}: ${type}${power ? ` (${power})` : ''}`,
-        });
-      }
-    }
-    return options;
-  }, [connectorsQuery.data, typeLabel]);
+  const connectorChoices = useConnectorChoices(reservation.stationId, editing);
 
   const editMutation = useMutation({
     mutationFn: (body: {
@@ -183,32 +183,45 @@ export function ReservationDetailsTab({
       startsAt?: string;
     }) => api.patch(`/v1/reservations/${reservation.id}`, body),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['reservations', reservation.id] });
-      void queryClient.invalidateQueries({ queryKey: ['reservations'] });
       setEditing(false);
       setEditSubmitted(false);
     },
+    // Also after a refusal: it can mean that the page shows an old status.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['reservations'] }),
   });
 
   const cancelMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: () =>
-      api.delete(`/v1/reservations/${reservation.id}`, {
-        chargeCancellationFee: cancelChargeFee,
+    // The reservation it was for: Next and Previous show another one in the same tab.
+    mutationFn: ({ id, fee }: { id: string; fee: AgreedFee | null }) =>
+      api.delete<ReservationCancelResult>(`/v1/reservations/${id}`, {
+        chargeCancellationFee: fee != null,
+        // What was shown: another amount, currency, driver or station now cancels and charges
+        // nothing.
+        ...(fee != null
+          ? {
+              agreedFeeCents: fee.cents,
+              agreedCurrency: fee.currency,
+              agreedDriverId: fee.driverId,
+              agreedStationId: fee.stationId,
+            }
+          : {}),
         reason: cancelNote.trim() === '' ? undefined : cancelNote.trim(),
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['reservations'] });
-      void queryClient.invalidateQueries({ queryKey: ['reservations', reservation.id] });
       setCancelOpen(false);
-      setCancelChargeFee(false);
       setCancelNote('');
+    },
+    // Also after a failure: the answer can be lost after the cancel, or the fee is another one.
+    onSettled: (_reply, _error, { id }) => {
+      setAgreedFee(null);
+      void queryClient.invalidateQueries({ queryKey: ['reservations'] });
+      void queryClient.invalidateQueries({ queryKey: reservationFeePaymentsKey(id) });
     },
   });
 
   // Cancellation policy is system-wide. Reuse the public /portal/features
-  // endpoint (no auth): the cancellation window and the currency the fee is
-  // charged in. The fee amount comes with the reservation (its own terms).
+  // endpoint (no auth): the cancellation window and the currency a fee of now
+  // is charged in. The fee amount comes with the reservation (its own terms).
   const policyQuery = useQuery({
     queryKey: ['reservation-cancellation-policy'],
     queryFn: () =>
@@ -219,20 +232,56 @@ export function ReservationDetailsTab({
     staleTime: 5 * 60_000,
   });
   const policyWindowMinutes = policyQuery.data?.reservationCancellationWindowMinutes ?? 0;
-  const feeCurrency = policyQuery.data?.currency;
+  const companyCurrency = policyQuery.data?.currency;
   const reservationFee = reservation.cancellationFee;
   const policyActive = reservationFee != null && policyWindowMinutes > 0;
   const policyFeeLabel =
-    reservationFee != null && feeCurrency != null
-      ? reservationFeeLabel(t, reservationFee, feeCurrency)
+    reservationFee != null && companyCurrency != null
+      ? reservationFeeLabel(t, reservationFee, companyCurrency)
       : '';
+  // A charged fee keeps the currency of its payment; the company can have changed its own.
+  const chargedFeeCurrency = reservation.cancellationFeeCurrency ?? companyCurrency;
+  const feeNow = reservation.cancellationFeeNow;
+  const feeDue = feeNow != null && feeNow.grossCents > 0;
+  const chargeFee =
+    feeDue &&
+    agreedFee?.cents === feeNow.grossCents &&
+    agreedFee.currency === feeNow.currency &&
+    agreedFee.driverId === reservation.driverId &&
+    agreedFee.stationId === reservation.stationId;
+
+  /** Why the fee is not offered; null when the reservation has none. */
+  function noFeeText(): string | null {
+    if (feeNow === null) return null;
+    if (feeNow === undefined) return t('reservations.noFeeNow.unknown');
+    switch (feeNow.noFeeReason) {
+      case 'no_driver':
+        return t('reservations.noFeeNow.no_driver');
+      case 'no_payment_method':
+        return t('reservations.noFeeNow.no_payment_method');
+      case 'payments_not_configured':
+        return t('reservations.noFeeNow.payments_not_configured');
+      case 'payout_not_ready':
+        return t('reservations.noFeeNow.payout_not_ready');
+      case 'not_chargeable':
+        return t('reservations.noFeeNow.not_chargeable');
+      case 'too_early':
+        return t('reservations.noFeeNow.too_early', {
+          time: feeNow.feeFrom != null ? formatDateTime(feeNow.feeFrom, timezone) : '',
+        });
+      default:
+        // A reservation without a fee: nothing to speak of.
+        return null;
+    }
+  }
+  const noFeeReason = noFeeText();
 
   const reassignMutation = useMutation({
     mutationFn: (body: { newStationOcppId: string; newEvseId?: number }) =>
       api.post(`/v1/reservations/${reservation.id}/reassign`, body),
+    // Also after a refusal: it can mean that the page shows an old status.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['reservations'] }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['reservations', reservation.id] });
-      void queryClient.invalidateQueries({ queryKey: ['reservations'] });
       setReassignOpen(false);
       setReassignStation(null);
       setReassignConnectorKey('');
@@ -243,31 +292,10 @@ export function ReservationDetailsTab({
     // every retry click).
   });
 
-  const reassignConnectorsQuery = useQuery({
-    queryKey: ['stations', reassignStation?.id, 'connectors'],
-    queryFn: () => api.get<Evse[]>(`/v1/stations/${reassignStation?.id ?? ''}/connectors`),
-    enabled: reassignStation != null,
-  });
+  const reassignChoices = useConnectorChoices(reassignStation?.id);
+  const ownStation = useMemo(() => new Set([reservation.stationId]), [reservation.stationId]);
 
-  const reassignConnectorOptions = useMemo(() => {
-    if (reassignConnectorsQuery.data == null) return [];
-    const options: Array<{ key: string; evseId: number; label: string }> = [];
-    for (const evse of reassignConnectorsQuery.data) {
-      for (const conn of evse.connectors) {
-        const type = typeLabel(conn.connectorType);
-        const power =
-          conn.maxPowerKw != null ? `${formatConnectorPowerKw(conn.maxPowerKw)} kW` : '';
-        options.push({
-          key: `${String(evse.evseId)}-${String(conn.connectorId)}`,
-          evseId: evse.evseId,
-          label: `Port ${String(evse.evseId)}-${String(conn.connectorId)}: ${type}${power ? ` (${power})` : ''}`,
-        });
-      }
-    }
-    return options;
-  }, [reassignConnectorsQuery.data, typeLabel]);
-
-  const startsAt = reservation.startsAt ?? reservation.createdAt;
+  const startsAt = reservationStart(reservation);
   // The station holds an active reservation: ReserveNow has no start time, so
   // the start is fixed (409 RESERVATION_START_FIXED).
   const startFixed = reservation.status !== 'scheduled';
@@ -279,8 +307,8 @@ export function ReservationDetailsTab({
   }
 
   const reservationBody = (values: typeof form) => ({
-    // Connector -> EVSE ID, from the key itself: the options may still load.
-    evseId: values.editConnectorKey === '' ? null : Number(values.editConnectorKey.split('-')[0]),
+    // From the key itself: the options may still load.
+    evseId: evseIdOfChoice(values.editConnectorKey),
     startsAt: zonedInputToIso(values.editStartsAt, timezone, startsAt),
     expiresAt: zonedInputToIso(values.editExpiresAt, timezone, reservation.expiresAt),
     driverId: values.editDriver?.id ?? null,
@@ -337,6 +365,12 @@ export function ReservationDetailsTab({
                 variant="destructive"
                 className="gap-1.5"
                 onClick={() => {
+                  // What the cancel costs is asked again now, not taken from an open page.
+                  void queryClient.invalidateQueries({
+                    queryKey: ['reservations', reservation.id],
+                    exact: true,
+                  });
+                  cancelMutation.reset();
                   setCancelOpen(true);
                 }}
               >
@@ -347,29 +381,24 @@ export function ReservationDetailsTab({
           ) : undefined
         }
       >
+        {cancelMutation.data != null && cancelMutation.variables.id === reservation.id && (
+          <ReservationCancelNotice
+            result={cancelMutation.data}
+            feeAsked={cancelMutation.variables.fee != null}
+            reservation={reservation}
+            timezone={timezone}
+          />
+        )}
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <FormField id="edit-connector-select" label={t('reservations.connector')} as="custom">
-              {connectorOptions.length > 0 ? (
-                <Select
-                  id="edit-connector-select"
-                  value={editConnectorKey}
-                  onChange={(e) => {
-                    setEditConnectorKey(e.target.value);
-                  }}
-                >
-                  <option value="">{t('reservations.selectConnector')}</option>
-                  {connectorOptions.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <Select id="edit-connector-select" disabled>
-                  <option value="">{t('common.loading')}</option>
-                </Select>
-              )}
+            <FormField id="edit-connector-select" label={t('reservations.connector')}>
+              <ConnectorSelect
+                id="edit-connector-select"
+                hasStation
+                choices={connectorChoices}
+                value={editConnectorKey}
+                onChange={setEditConnectorKey}
+              />
             </FormField>
             {startFixed && (
               <FormField
@@ -409,7 +438,7 @@ export function ReservationDetailsTab({
                 onSelect={setEditDriver}
               />
             </FormField>
-            {editMutation.isError && <SaveError error={editMutation.error} />}
+            <ChangeError error={editMutation.error} />
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -432,7 +461,11 @@ export function ReservationDetailsTab({
             </DescriptionItem>
             <DescriptionItem label={t('reservations.connector')}>
               {reservation.evseOcppId != null
-                ? `Port ${String(reservation.evseOcppId)}${reservation.connectorType ? `: ${typeLabel(reservation.connectorType)}` : ''}${reservation.connectorMaxPowerKw ? ` (${reservation.connectorMaxPowerKw} kW)` : ''}`
+                ? portLabel({
+                    id: reservation.evseOcppId,
+                    connectorType: reservation.connectorType,
+                    maxPowerKw: reservation.connectorMaxPowerKw,
+                  })
                 : '-'}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.statusLabel')}>
@@ -499,14 +532,14 @@ export function ReservationDetailsTab({
                     {reservation.cancelNote}
                   </DescriptionItem>
                 )}
-                {reservation.cancellationFeeCents > 0 && feeCurrency != null && (
+                {reservation.cancellationFeeCents > 0 && chargedFeeCurrency != null && (
                   <DescriptionItem label={t('reservations.cancellationFee')}>
-                    {formatCents(reservation.cancellationFeeCents, feeCurrency)}
+                    {formatCents(reservation.cancellationFeeCents, chargedFeeCurrency)}
                   </DescriptionItem>
                 )}
               </>
             )}
-            {policyActive && feeCurrency != null && reservation.status !== 'cancelled' && (
+            {policyActive && companyCurrency != null && reservation.status !== 'cancelled' && (
               <DescriptionItem label={t('reservations.cancellationPolicy')} span={2}>
                 {t('reservations.cancellationPolicyText', {
                   fee: policyFeeLabel,
@@ -523,33 +556,54 @@ export function ReservationDetailsTab({
         onOpenChange={(open) => {
           setCancelOpen(open);
           if (!open) {
-            setCancelChargeFee(false);
+            setAgreedFee(null);
             setCancelNote('');
           }
         }}
         title={t('reservations.cancelReservation')}
         description={t('reservations.confirmCancel')}
         confirmLabel={t('reservations.cancel')}
+        cancelLabel={t('reservations.keep')}
         variant="destructive"
         isPending={cancelMutation.isPending}
         // Closes with the answer (`onSuccess`): a failed cancel keeps the note.
         onConfirm={() => {
-          cancelMutation.mutate();
+          cancelMutation.mutate({
+            id: reservation.id,
+            fee: chargeFee ? agreedFee : null,
+          });
           return false;
         }}
       >
         <div className="grid gap-3">
-          {policyActive && feeCurrency != null && (
+          {feeDue ? (
             <CheckboxField
               id="reservation-cancel-charge-fee"
-              label={t('reservations.chargeCancellationFeeLabel', { fee: policyFeeLabel })}
+              label={t('reservations.chargeCancellationFeeLabel', {
+                fee: reservationFeeLabel(t, feeNow, feeNow.currency),
+              })}
               labelClassName="font-normal leading-5"
               rowClassName="items-start"
-              checked={cancelChargeFee}
+              checked={chargeFee}
               onChange={(e) => {
-                setCancelChargeFee(e.target.checked);
+                setAgreedFee(
+                  e.target.checked
+                    ? {
+                        cents: feeNow.grossCents,
+                        currency: feeNow.currency,
+                        driverId: reservation.driverId,
+                        stationId: reservation.stationId,
+                      }
+                    : null,
+                );
               }}
             />
+          ) : (
+            noFeeReason != null && (
+              <p className="text-sm text-muted-foreground" data-testid="no-cancellation-fee">
+                {noFeeReason}
+              </p>
+            )
           )}
           <FormField
             id="cancel-note"
@@ -568,6 +622,7 @@ export function ReservationDetailsTab({
               maxLength={500}
             />
           </FormField>
+          <SaveError error={cancelMutation.error} />
         </div>
       </ConfirmDialog>
 
@@ -581,43 +636,24 @@ export function ReservationDetailsTab({
               <StationCombobox
                 id="reservations-station-label"
                 value={reassignStation}
+                // A move within the station is an edit of its connector.
+                excludeIds={ownStation}
                 onSelect={(s) => {
                   setReassignStation(s);
                   setReassignConnectorKey('');
                 }}
               />
             </FormField>
-            <FormField
-              id="reassign-connector-select"
-              label={t('reservations.connector')}
-              as="custom"
-            >
-              {reassignStation != null && reassignConnectorOptions.length > 0 ? (
-                <Select
-                  id="reassign-connector-select"
-                  value={reassignConnectorKey}
-                  onChange={(e) => {
-                    setReassignConnectorKey(e.target.value);
-                  }}
-                >
-                  <option value="">{t('reservations.selectConnector')}</option>
-                  {reassignConnectorOptions.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <Select id="reassign-connector-select" disabled>
-                  <option value="">
-                    {reassignStation == null
-                      ? t('reservations.selectStationFirst')
-                      : t('common.loading')}
-                  </option>
-                </Select>
-              )}
+            <FormField id="reassign-connector-select" label={t('reservations.connector')}>
+              <ConnectorSelect
+                id="reassign-connector-select"
+                hasStation={reassignStation != null}
+                choices={reassignChoices}
+                value={reassignConnectorKey}
+                onChange={setReassignConnectorKey}
+              />
             </FormField>
-            {reassignMutation.isError && <SaveError error={reassignMutation.error} />}
+            <ChangeError error={reassignMutation.error} />
           </div>
           <DialogFooter>
             <CancelButton
@@ -633,15 +669,13 @@ export function ReservationDetailsTab({
                   const body: { newStationOcppId: string; newEvseId?: number } = {
                     newStationOcppId: reassignStation.stationId,
                   };
-                  const selectedOpt = reassignConnectorOptions.find(
-                    (o) => o.key === reassignConnectorKey,
-                  );
-                  if (selectedOpt != null) {
-                    body.newEvseId = selectedOpt.evseId;
-                  }
+                  const newEvseId = evseIdOfChoice(reassignConnectorKey);
+                  if (newEvseId != null) body.newEvseId = newEvseId;
                   reassignMutation.mutate(body);
                 }}
-                disabled={reassignMutation.isPending || reassignStation == null}
+                disabled={
+                  reassignMutation.isPending || reassignStation == null || !reassignChoices.isLoaded
+                }
               >
                 <ButtonPendingLabel pending={reassignMutation.isPending}>
                   {t('common.confirm')}

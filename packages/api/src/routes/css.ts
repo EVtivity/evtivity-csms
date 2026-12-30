@@ -3,6 +3,7 @@
 
 import { CABLE_ONLY_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
+import { defaultSerialNumber } from '@evtivity/lib/station-serial-number';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -18,8 +19,10 @@ import {
   connectors,
   sites,
 } from '@evtivity/database';
+import { keepCertificatesOnly } from '../lib/certificate-only.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, paginatedResponse, errorWith } from '../lib/response-schemas.js';
+import { stationChangeTimeoutResponse } from '../lib/command-failure.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -340,6 +343,39 @@ const createStationBody = z.object({
     ),
 });
 
+/** Why a simulator without a certificate on its row cannot use profile 3; null when its deployment has one. */
+async function missingClientCertificate(
+  stationId: string,
+): Promise<{ status: 409 | 504; body: { error: string; code: string } } | null> {
+  const probeId = randomUUID();
+  const probe = await waitForCssCommandResult(probeId, async () => {
+    await getPubSub().publish(
+      'css_commands',
+      JSON.stringify({
+        commandId: probeId,
+        stationId,
+        action: SIMULATOR_CLIENT_CERTIFICATE_PROBE,
+        params: {},
+      }),
+    );
+  });
+  if (probe.timedOut) {
+    return {
+      status: 504,
+      body: { error: 'Simulator did not respond within 30 seconds', code: 'CSS_ACTION_TIMEOUT' },
+    };
+  }
+  if (probe.data?.['available'] === true) return null;
+  return {
+    status: 409,
+    body: {
+      error:
+        'This simulator uses security profile 3 and has no client certificate, on its station record or in the simulator deployment, so it cannot connect',
+      code: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
+    },
+  };
+}
+
 const updateStationBody = z.object({
   ocppProtocol: z.enum(OCPP_PROTOCOLS).optional(),
   securityProfile: z.number().int().min(0).max(3).optional(),
@@ -349,6 +385,14 @@ const updateStationBody = z.object({
     .describe(
       'Network interface of the new network profile when an online OCPP 2.0.1 station moves to a higher security profile (required there, ignored otherwise)',
     ),
+  confirmMayStillSwitch: z
+    .boolean()
+    .optional()
+    .describe('As on PATCH /v1/stations/:id (409 CHARGER_MAY_STILL_SWITCH)'),
+  confirmCertificateUnknown: z
+    .boolean()
+    .optional()
+    .describe('As on PATCH /v1/stations/:id (409 STATION_CERTIFICATE_UNKNOWN)'),
   targetUrl: z
     .url()
     .optional()
@@ -1202,31 +1246,8 @@ function actionRoute(
       // simulator deployment (env), which only the simulator can see.
       if (actionName === 'comeOnline' && !station.enabled) {
         if (station.securityProfile === 3 && !station.hasClientCertificate) {
-          const probeId = randomUUID();
-          const probe = await waitForCssCommandResult(probeId, async () => {
-            await getPubSub().publish(
-              'css_commands',
-              JSON.stringify({
-                commandId: probeId,
-                stationId: station.stationId,
-                action: SIMULATOR_CLIENT_CERTIFICATE_PROBE,
-                params: {},
-              }),
-            );
-          });
-          if (probe.timedOut) {
-            return reply.status(504).send({
-              error: 'Simulator did not respond within 5s',
-              code: 'CSS_ACTION_TIMEOUT',
-            });
-          }
-          if (probe.data?.['available'] !== true) {
-            return reply.status(409).send({
-              error:
-                'This simulator uses security profile 3 and has no client certificate, on its station record or in the simulator deployment, so it cannot connect',
-              code: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
-            });
-          }
+          const lacking = await missingClientCertificate(station.stationId);
+          if (lacking != null) return reply.status(lacking.status).send(lacking.body);
         }
         const enabled = await enableCssStationRow(
           request,
@@ -1347,7 +1368,7 @@ function actionRoute(
 
       if (result.timedOut) {
         return reply.status(504).send({
-          error: 'Simulator did not respond within 5s',
+          error: 'Simulator did not respond within 30 seconds',
           code: 'CSS_ACTION_TIMEOUT',
         });
       }
@@ -1410,7 +1431,9 @@ interface CssCommandResult {
   data?: Record<string, unknown>;
 }
 
-const CSS_RESULT_TIMEOUT_MS = 5_000;
+// As long as the simulator waits for the CSMS to answer one of its messages
+// (`OcppClient.CALL_TIMEOUT_MS`): a start is an Authorize and a TransactionEvent.
+const CSS_RESULT_TIMEOUT_MS = 30_000;
 const CSS_RESULTS_CHANNEL = 'css_command_results';
 
 async function waitForCssCommandResult(
@@ -1490,15 +1513,31 @@ export function cssRoutes(app: FastifyInstance): void {
         body: zodSchema(createStationBody),
         response: {
           201: itemResponse(stationItem),
-          400: errorWith('Invalid password', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid password or certificate', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CERTIFICATE_ONLY,
+          ]),
           404: errorWith('Station or site not found', [
             ERROR_CODES.STATION_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
           ]),
-          409: errorWith('Duplicate station id', [ERROR_CODES.DUPLICATE_STATION_ID]),
+          409: errorWith(
+            'Duplicate station id, security profile 3 without a certificate, a certificate is being installed, or another change of the station runs',
+            [
+              ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+              ERROR_CODES.DUPLICATE_STATION_ID,
+              ERROR_CODES.SIMULATOR_CLIENT_CERTIFICATE_REQUIRED,
+              ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+            ],
+          ),
           502: errorWith('The station did not accept the password', [
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
+          ]),
+          504: errorWith('The station or the simulator did not respond', [
+            ERROR_CODES.CSS_ACTION_TIMEOUT,
+            ERROR_CODES.STATION_CHANGE_UNCONFIRMED,
+            ERROR_CODES.STATION_TIMEOUT,
           ]),
           500: errorWith('Internal server error', [ERROR_CODES.INTERNAL_ERROR]),
         },
@@ -1506,6 +1545,8 @@ export function cssRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const body = request.body as z.infer<typeof createStationBody>;
+      // The station reads return both texts, the key has its own field.
+      keepCertificatesOnly(body, 'clientCert', 'caCert');
       const { userId } = request.user as JwtPayload;
       // The simulator connects only to the OCPP server.
       if (await refuseSimulatorTarget(reply, body.targetUrl)) return;
@@ -1574,6 +1615,10 @@ export function cssRoutes(app: FastifyInstance): void {
       let simulatorPassword: string | null;
       let newStationPasswordHash: string | null = null;
       if (existingCs == null) {
+        if (body.securityProfile === 3 && (body.clientCert == null || body.clientKey == null)) {
+          const lacking = await missingClientCertificate(body.stationId);
+          if (lacking != null) return reply.status(lacking.status).send(lacking.body);
+        }
         const initial = await initialStationPassword({
           ocppProtocol: body.ocppProtocol ?? 'ocpp1.6',
           securityProfile: body.securityProfile ?? 1,
@@ -1605,7 +1650,7 @@ export function cssRoutes(app: FastifyInstance): void {
               stationId: body.stationId,
               siteId: body.siteId ?? null,
               model: body.model ?? 'CSS-1000',
-              serialNumber: body.serialNumber ?? `SN-${body.stationId}`,
+              serialNumber: body.serialNumber ?? defaultSerialNumber(body.stationId),
               firmwareVersion: body.firmwareVersion ?? '1.0.0',
               securityProfile: body.securityProfile ?? 1,
               ocppProtocol: body.ocppProtocol ?? 'ocpp1.6',
@@ -1848,25 +1893,36 @@ export function cssRoutes(app: FastifyInstance): void {
           ]),
           400: errorWith('Invalid security change', [
             ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CERTIFICATE_ONLY,
             ERROR_CODES.PASSWORD_REQUIRED,
             ERROR_CODES.SECURITY_PROFILE_DOWNGRADE,
             ERROR_CODES.STATION_TLS_URL_NOT_CONFIGURED,
             ERROR_CODES.STATION_ENDPOINT_URL_UNKNOWN,
           ]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
-          409: errorWith('The paired station reported its model or serial number at its boot', [
-            ERROR_CODES.STATION_REPORTED_FIELD_LOCKED,
-          ]),
+          409: errorWith(
+            'The paired station reported its model or serial number at its boot, or a certificate is being installed on it',
+            [
+              ERROR_CODES.STATION_REPORTED_FIELD_LOCKED,
+              ERROR_CODES.CERTIFICATE_INSTALL_RUNNING,
+              ERROR_CODES.CHARGER_MAY_STILL_SWITCH,
+              ERROR_CODES.STATION_CERTIFICATE_MISSING,
+              ERROR_CODES.STATION_CERTIFICATE_UNKNOWN,
+              ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+            ],
+          ),
           502: errorWith('The station did not accept the change', [
             ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
             ERROR_CODES.OCPP_COMMAND_FAILED,
           ]),
+          504: stationChangeTimeoutResponse,
         },
       },
     },
     async (request, reply) => {
       const { stationId } = request.params as z.infer<typeof stationIdParams>;
       const body = request.body as z.infer<typeof updateStationBody>;
+      keepCertificatesOnly(body, 'clientCert', 'caCert');
       const { userId } = request.user as JwtPayload;
       // A security profile change is station configuration.
       if (await refuseSecurityProfileChange(request, reply, body.securityProfile)) return;
@@ -1929,7 +1985,11 @@ export function cssRoutes(app: FastifyInstance): void {
             body.securityProfile,
             body.password,
             securityCtx,
-            { ocppInterface: body.ocppInterface },
+            {
+              ocppInterface: body.ocppInterface,
+              confirmMayStillSwitch: body.confirmMayStillSwitch,
+              confirmCertificateUnknown: body.confirmCertificateUnknown,
+            },
           );
         } else if (body.password != null) {
           await changeStationPassword(pairedCs.id, body.password, securityCtx);

@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
+import { stateTexts } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -50,7 +51,9 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
   const timezone = useUserTimezone();
   const navigate = useNavigate();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const listSort = useListSort(CONFIG_PUSH_SORT_KEYS);
+  const listSort = useListSort(CONFIG_PUSH_SORT_KEYS, {
+    status: stateTexts(t, ['active', 'completed']),
+  });
   // A new sort starts again at page 1.
   const sort = {
     ...listSort,

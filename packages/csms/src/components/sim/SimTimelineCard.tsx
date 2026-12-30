@@ -34,7 +34,7 @@ import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SimCoverageStrip } from './SimCoverageStrip';
 import { attachmentSourceKey, detachReasonKey } from '@/components/sims/sim-detail';
 import {
-  formatDataBytes,
+  formatSimData,
   maskIccid,
   notFetchedRuns,
   providerName,
@@ -203,7 +203,8 @@ export function SimTimelineCard({
             <option value="custom">
               {t('stations.sim.timelineCustom', {
                 from: formatDateTime(range.from, timezone),
-                to: formatDateTime(range.to, timezone),
+                // The last moment of the range: midnight is the start of a day it does not hold.
+                to: formatDateTime(new Date(Date.parse(range.to) - 1).toISOString(), timezone),
               })}
             </option>
           )}
@@ -222,7 +223,7 @@ export function SimTimelineCard({
             <Info className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
             {t('stations.sim.reportingNote', {
               provider: providerName(info.provider),
-              hours: reportingDelayHours,
+              count: reportingDelayHours,
             })}
           </p>
         )}
@@ -329,7 +330,9 @@ function TimelineRow({
   if (item.kind === 'session') {
     const ended = stringOf(item.details.endedAt);
     if (ended != null) details.push(formatDuration(item.at, ended));
-    if (typeof item.details.bytes === 'number') details.push(formatDataBytes(item.details.bytes));
+    if (typeof item.details.bytes === 'number') {
+      details.push(formatSimData(item.details.bytes, stringOf(item.details.provider)));
+    }
     const network = stringOf(item.details.networkName);
     const rat = stringOf(item.details.radioAccessTechnology);
     if (network != null) details.push(rat != null ? `${network} (${rat})` : network);

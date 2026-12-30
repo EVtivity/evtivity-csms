@@ -58,6 +58,31 @@ describe('SearchCombobox', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('closes the list when Enter sends the form, which may show an error under the field', () => {
+    render(
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+        }}
+      >
+        <SearchCombobox
+          aria-label="Find"
+          query=""
+          onQueryChange={vi.fn()}
+          items={ITEMS}
+          getKey={(i) => i.id}
+          renderItem={(i) => i.name}
+          onSelect={vi.fn()}
+        />
+      </form>,
+    );
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    fireEvent.submit(input);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
   it('moves with the arrow keys, picks with Enter and closes with Escape', () => {
     const onSelect = vi.fn();
     render(<Harness onSelect={onSelect} />);
@@ -138,5 +163,35 @@ describe('SearchCombobox', () => {
     view.rerender(box(true, ''));
     fireEvent.focus(input);
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+});
+
+describe('a failed search', () => {
+  it('goes back into the field on Retry, where the choices open when they arrive', () => {
+    const onRetry = vi.fn();
+    const field = (items: typeof ITEMS, failed: boolean): React.JSX.Element => (
+      <SearchCombobox
+        aria-label="Find"
+        query="a"
+        onQueryChange={() => undefined}
+        items={items}
+        searched={items.length > 0}
+        loadError={failed ? { message: 'Not loaded', onRetry } : null}
+        getKey={(i) => i.id}
+        renderItem={(i) => i.name}
+        onSelect={() => undefined}
+      />
+    );
+    const { rerender } = render(field([], true));
+    expect(screen.getByRole('alert').textContent).toContain('Not loaded');
+    const retry = screen.getByRole('button');
+    retry.focus();
+    fireEvent.click(retry);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    const input = screen.getByRole('combobox', { name: 'Find' });
+    expect(document.activeElement).toBe(input);
+    rerender(field(ITEMS, false));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
   });
 });

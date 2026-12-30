@@ -9,6 +9,26 @@ export const FIRMWARE_RETRIES_MAX = 100;
 /** Longest wait between download retries, in seconds (UpdateFirmware `retryInterval`). */
 export const FIRMWARE_RETRY_INTERVAL_MAX_SECONDS = 86_400;
 
+/** Longest campaign name (the `firmware_campaigns.name` column). */
+export const FIRMWARE_CAMPAIGN_NAME_MAX_LENGTH = 200;
+/** Longest firmware version of a campaign (the `firmware_campaigns.version` column). */
+export const FIRMWARE_VERSION_MAX_LENGTH = 100;
+/** Longest firmware URL (OCPP 2.1 `firmware.location`). */
+export const FIRMWARE_URL_MAX_LENGTH = 2000;
+
+/**
+ * A URL a station can download firmware from: http, https, ftp, ftps or sftp
+ * with a host (the OCPP file transfer protocols). Written without a flag, so
+ * the same rule holds in the request schemas, where JSON Schema drops flags.
+ */
+export const FIRMWARE_URL_PATTERN =
+  /^(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp][Ss]?|[Ss][Ff][Tt][Pp]):\/\/[^/?#]/;
+
+/** Whether a station can download firmware from this URL (`FIRMWARE_URL_PATTERN`). */
+export function isFirmwareUrl(value: string): boolean {
+  return FIRMWARE_URL_PATTERN.test(value) && URL.canParse(value);
+}
+
 export interface FirmwareCampaignCommandSource {
   firmwareUrl: string;
   signingCertificate: string | null;

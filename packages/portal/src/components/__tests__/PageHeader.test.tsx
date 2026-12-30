@@ -25,7 +25,7 @@ function renderAt(node: React.ReactNode): void {
 describe('PageHeader', () => {
   it('draws the chevron Back, the wrapping title, the subtitle and the actions', () => {
     renderAt(
-      <PageHeader title="Reservation" subtitle={<span>res_1</span>}>
+      <PageHeader title="Reservation" subtitle={<span>res_1</span>} fallbackTo="/list">
         <span>Confirmed</span>
       </PageHeader>,
     );
@@ -38,10 +38,17 @@ describe('PageHeader', () => {
     expect(screen.getByText('Confirmed').parentElement?.className).toContain('shrink-0');
   });
 
-  it('goes back in the history by default', () => {
-    renderAt(<PageHeader title="Detail" />);
+  it('goes to the page before, or to fallbackTo on the first page of a visit', () => {
+    window.history.replaceState({ idx: 1 }, '');
+    renderAt(<PageHeader title="Detail" fallbackTo="/home" />);
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }));
     expect(screen.getByText('List page')).toBeTruthy();
+    cleanup();
+    window.history.replaceState({ idx: 0 }, '');
+    renderAt(<PageHeader title="Detail" fallbackTo="/home" />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }));
+    expect(screen.getByText('Home page')).toBeTruthy();
+    window.history.replaceState(null, '');
   });
 
   it('goes to backTo, or runs onBack instead', () => {

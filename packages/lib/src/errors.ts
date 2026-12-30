@@ -13,6 +13,39 @@ export class AppError extends Error {
   }
 }
 
+/**
+ * A refusal with a code of its own that names the input to fix (`field`) or
+ * the values of its text (`details`), so a form shows the translated reason.
+ */
+export class RefusedError extends AppError {
+  constructor(
+    message: string,
+    statusCode: number,
+    code: string,
+    public readonly about: { field?: string; details?: Record<string, string | number> },
+  ) {
+    super(message, statusCode, code);
+    this.name = 'RefusedError';
+  }
+}
+
+/**
+ * The station did not take a command. Its answer (`Rejected`, `Occupied`, the
+ * refused settings) goes to the caller as `details.stationAnswer`, so the CSMS
+ * names the reason in the user's language.
+ */
+export class StationRefusedError extends AppError {
+  constructor(
+    message: string,
+    statusCode: number,
+    code: string,
+    public readonly stationAnswer: string,
+  ) {
+    super(message, statusCode, code);
+    this.name = 'StationRefusedError';
+  }
+}
+
 export class ValidationError extends AppError {
   public readonly details: unknown;
 

@@ -8,7 +8,17 @@ import * as offlineCommandCleanupModule from '../../handlers/offline-command-cle
 // The handler runs a single tagged-template UPDATE ... RETURNING id and reads
 // the returned array length. The mock captures the rendered SQL and returns a
 // configurable array of expired rows.
-const { mockClient, lastQuery, mockReject, mockFailTimedOut, mockPublish } = vi.hoisted(() => {
+const {
+  mockClient,
+  lastQuery,
+  mockReject,
+  mockFailTimedOut,
+  mockEndCancelled,
+  mockEndLost,
+  mockCompleteFinished,
+  mockDispatchUnsent,
+  mockPublish,
+} = vi.hoisted(() => {
   const lastQuery: { sql: string | null } = { sql: null };
   const mockClient = vi.fn((strings: TemplateStringsArray, ..._values: unknown[]) => {
     lastQuery.sql = strings.join('?');
@@ -17,18 +27,37 @@ const { mockClient, lastQuery, mockReject, mockFailTimedOut, mockPublish } = vi.
   mockClient.rows = [];
   const mockReject = vi.fn().mockResolvedValue(null);
   const mockFailTimedOut = vi.fn().mockResolvedValue([]);
+  const mockEndCancelled = vi.fn().mockResolvedValue([]);
+  const mockEndLost = vi.fn().mockResolvedValue([]);
+  const mockCompleteFinished = vi.fn().mockResolvedValue([]);
+  const mockDispatchUnsent = vi.fn().mockResolvedValue([]);
   const mockPublish = vi.fn().mockResolvedValue(undefined);
-  return { mockClient, lastQuery, mockReject, mockFailTimedOut, mockPublish };
+  return {
+    mockClient,
+    lastQuery,
+    mockReject,
+    mockFailTimedOut,
+    mockEndCancelled,
+    mockEndLost,
+    mockCompleteFinished,
+    mockDispatchUnsent,
+    mockPublish,
+  };
 });
 
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: mockPublish }),
 }));
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  ...(await vi.importActual<object>('../../../../database/src/lib/firmware-campaign-notice.js')),
   client: mockClient,
   rejectFirmwareUpdate: mockReject,
   failTimedOutFirmwareUpdates: mockFailTimedOut,
+  endCancelledFirmwareCampaignStations: mockEndCancelled,
+  endLostFirmwareCommands: mockEndLost,
+  completeFinishedFirmwareCampaigns: mockCompleteFinished,
+  dispatchUnsentPublishedMembers: mockDispatchUnsent,
 }));
 
 function makeLog(): Logger {
@@ -41,6 +70,14 @@ beforeEach(() => {
   mockReject.mockResolvedValue(null);
   mockFailTimedOut.mockReset();
   mockFailTimedOut.mockResolvedValue([]);
+  mockEndCancelled.mockReset();
+  mockEndCancelled.mockResolvedValue([]);
+  mockEndLost.mockReset();
+  mockEndLost.mockResolvedValue([]);
+  mockCompleteFinished.mockReset();
+  mockCompleteFinished.mockResolvedValue([]);
+  mockDispatchUnsent.mockReset();
+  mockDispatchUnsent.mockResolvedValue([]);
   mockPublish.mockReset();
   mockPublish.mockResolvedValue(undefined);
   mockClient.rows = [];
@@ -55,11 +92,11 @@ describe('offlineCommandCleanupHandler', () => {
     ]);
     const log = makeLog();
     await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
-    expect(mockFailTimedOut).toHaveBeenCalledWith(mockClient, {
-      graceMs: 600_000,
-      actor: 'system',
-      actorLabel: 'Firmware update timeout',
-    });
+    expect(mockFailTimedOut).toHaveBeenCalledWith(
+      mockClient,
+      { graceMs: 600_000, actor: 'system', actorLabel: 'Firmware update timeout' },
+      log,
+    );
     expect(log.info).toHaveBeenCalledWith(
       { count: 2 },
       'Ended firmware updates the station never answered',
@@ -101,6 +138,91 @@ describe('offlineCommandCleanupHandler', () => {
         },
       ],
     ]);
+  });
+
+  it('ends the open stations of cancelled campaigns and goes on when that fails', async () => {
+    mockEndCancelled.mockResolvedValueOnce([
+      { stationUuid: 'sta_1', siteId: 'sit_1', campaignId: 'fwc_1', campaignCompleted: false },
+      { stationUuid: 'sta_2', siteId: null, campaignId: 'fwc_1', campaignCompleted: false },
+    ]);
+    const log = makeLog();
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(mockEndCancelled).toHaveBeenCalledWith(mockClient, log);
+    expect(log.info).toHaveBeenCalledWith(
+      { count: 2 },
+      'Ended open stations of cancelled campaigns',
+    );
+    // Open campaign pages refresh.
+    expect(
+      mockPublish.mock.calls.map((call) => JSON.parse(call[1] as string) as unknown),
+    ).toMatchObject([
+      { eventType: 'firmwareCampaign.stationUpdated', stationId: 'sta_1', siteId: 'sit_1' },
+      { eventType: 'firmwareCampaign.stationUpdated', stationId: 'sta_2', campaignId: 'fwc_1' },
+    ]);
+
+    const err = new Error('db down');
+    mockEndCancelled.mockRejectedValueOnce(err);
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(log.warn).toHaveBeenCalledWith(
+      { err },
+      'Failed to end the stations of cancelled campaigns; the next run retries',
+    );
+    expect(mockFailTimedOut).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends the stations whose command was lost, tells the pages, and goes on when that fails', async () => {
+    mockEndLost.mockResolvedValueOnce([
+      { stationUuid: 'sta_1', siteId: 'sit_1', campaignId: 'fwc_1', campaignCompleted: true },
+    ]);
+    const log = makeLog();
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(mockEndLost).toHaveBeenCalledWith(mockClient, log);
+    expect(
+      mockPublish.mock.calls.map((call) => JSON.parse(call[1] as string) as unknown),
+    ).toMatchObject([
+      { eventType: 'firmwareCampaign.stationUpdated', stationId: 'sta_1' },
+      { eventType: 'firmwareCampaign.completed', campaignId: 'fwc_1' },
+    ]);
+
+    const err = new Error('db down');
+    mockEndLost.mockRejectedValueOnce(err);
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(log.warn).toHaveBeenCalledWith(
+      { err },
+      'Failed to end the lost firmware commands; the next run retries',
+    );
+    expect(mockFailTimedOut).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends published firmware, then completes finished campaigns, each on its own', async () => {
+    mockDispatchUnsent.mockRejectedValueOnce(new Error('redis down'));
+    mockCompleteFinished.mockResolvedValueOnce([
+      { stationUuid: 'sta_1', siteId: 'sit_1', campaignId: 'fwc_1', campaignCompleted: true },
+    ]);
+    const log = makeLog();
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(mockDispatchUnsent).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({ publish: mockPublish }),
+      log,
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      { err: expect.any(Error) as Error },
+      'Failed to send published firmware to members; the next run retries',
+    );
+    expect(
+      mockPublish.mock.calls.map((call) => JSON.parse(call[1] as string) as unknown),
+    ).toMatchObject([
+      { eventType: 'firmwareCampaign.stationUpdated', campaignId: 'fwc_1' },
+      { eventType: 'firmwareCampaign.completed', campaignId: 'fwc_1' },
+    ]);
+
+    mockCompleteFinished.mockRejectedValueOnce(new Error('db down'));
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(log.warn).toHaveBeenCalledWith(
+      { err: expect.any(Error) as Error },
+      'Failed to complete finished firmware campaigns; the next run retries',
+    );
   });
 
   it('logs a failed timeout sweep and goes on', async () => {

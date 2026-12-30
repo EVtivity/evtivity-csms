@@ -78,7 +78,7 @@ import { CHARGER_SPACE_M, missingAccessibleSpace, type ChargerBoxes } from './se
 import { acceptDrag } from './accept-drag';
 import { PALETTE_DRAG, PaletteStrip } from './PaletteStrip';
 import { paletteElement, type PaletteTile } from './palette-defaults';
-import type { DesignerSceneApi } from './scene-api';
+import type { DesignerSceneApi, ItemFrame } from './scene-api';
 import { DesignerRibbon, NotSavedMark, type CameraMode, type DesignerMode } from './DesignerRibbon';
 import { ToolButton, ToolCaptions } from './ToolButton';
 import { RibbonMenuItem } from './RibbonGroup';
@@ -289,6 +289,12 @@ export function DesignerEditor({
   // The bars at the bottom, one to three rows: what stands over them keeps clear of them.
   const [barsHeight, barsRef] = useBarHeight();
   const overBars = compact ? undefined : { bottom: barsHeight + 24 };
+  /** The left corner over the bars, beside the open item list and not under it. */
+  const besideList = compact
+    ? COMPACT_ABOVE_NAV
+    : browserOpen
+      ? 'left-76 pointer-coarse:left-88'
+      : 'left-3';
   const underToolbar = (topPx: number, morePx = 0) =>
     compact ? undefined : { top: Math.max(topPx, toolbarHeight + UNDER_TOOLBAR_PX + morePx) };
   // The phone layout's More Tools and History sheets.
@@ -402,6 +408,7 @@ export function DesignerEditor({
     dims: siteDims,
     boxSelect: camera === 'plan',
     boxTool,
+    panDrag: drag === 'pan' && camera !== 'plan',
     ...(layout.freeStations
       ? {}
       : {
@@ -415,13 +422,16 @@ export function DesignerEditor({
     canvasMiddle,
   });
   const { select } = editing;
+  const lookAt = (frame: ItemFrame | null) => {
+    if (frame != null) api?.focusOn({ ...frame, sizeM: Math.max(frame.sizeM, ITEM_VIEW_M) });
+  };
   // A double click or double tap on an item frames it.
   // Two fingers on the drawing move the view, whatever the first one began.
   const fingers = useTwoFingers();
   const doublePress = useDoublePress((at, touch) => {
     const id = editing.itemAt(at, touch ? THIN_REACH_TOUCH_PX : undefined);
     const frame = id == null ? null : editing.frameOf(id);
-    if (frame != null) api?.focusOn(frame.at, Math.max(frame.sizeM, ITEM_VIEW_M));
+    lookAt(frame);
   });
   const refusedText = (refused: Refusal | null) =>
     refused == null ? null : t(`layoutDesigner.notice.${refused}`);
@@ -673,7 +683,7 @@ export function DesignerEditor({
       (q) => q.kind === 'station' && (q.refId === id || q.refId === stationIdOfViewId(id)),
     );
     if (at == null) return;
-    api?.focusOn(at.at, STATION_VIEW_M);
+    api?.focusOn({ ids: [`eq:${at.id}`], at: at.at, sizeM: STATION_VIEW_M });
     if (on === floorIndex) editing.selectIds([`eq:${at.id}`]);
   };
 
@@ -687,27 +697,24 @@ export function DesignerEditor({
     setFocusRequest((prev) => ({ id, n: (prev?.n ?? 0) + 1, sizeM: STATION_VIEW_M }));
   };
 
-  const status = (
-    <>
-      {(warning != null || report.length > 0) && (
-        <Tooltip
-          side="bottom"
-          content={[
-            ...(warning != null ? [t('layoutDesigner.notice.draftUnreadable')] : []),
-            ...report,
-          ].join(' · ')}
+  const status =
+    warning != null || report.length > 0 ? (
+      <Tooltip
+        side="bottom"
+        content={[
+          ...(warning != null ? [t('layoutDesigner.notice.draftUnreadable')] : []),
+          ...report,
+        ].join(' · ')}
+      >
+        <span
+          className="inline-flex text-warning-text"
+          role="img"
+          aria-label={t('layoutDesigner.notice.report', { count: report.length })}
         >
-          <span
-            className="inline-flex text-warning-text"
-            role="img"
-            aria-label={t('layoutDesigner.notice.report', { count: report.length })}
-          >
-            <AlertTriangle className="h-4 w-4" />
-          </span>
-        </Tooltip>
-      )}
-    </>
-  );
+          <AlertTriangle className="h-4 w-4" />
+        </span>
+      </Tooltip>
+    ) : null;
 
   const stylePicker =
     draft != null && styling != null && picker != null ? (
@@ -923,6 +930,15 @@ export function DesignerEditor({
           {planLost && api != null && plan?.calibration != null && (
             <PlanOutline api={api} plan={plan} calibration={plan.calibration} />
           )}
+          {camera === 'plan' && api != null && (
+            <>
+              <PlanStationLabels scene={sceneRef.current} stations={sceneStations} />
+              {/* Before the overlays: a measurement and a handle over the scale bar stay in sight. */}
+              <div className={cn('pointer-events-none absolute', besideList)} style={overBars}>
+                <PlanScaleBar api={api} />
+              </div>
+            </>
+          )}
           {editMode && plan?.calibration != null && !plan.locked && planShown && (
             <PlanOverlay
               api={api}
@@ -947,9 +963,6 @@ export function DesignerEditor({
           )}
           {/* The orbit center: Edit mode has the tools that move it. */}
           {editMode && camera !== 'plan' && api != null && <PivotMarker scene={sceneRef.current} />}
-          {camera === 'plan' && api != null && (
-            <PlanStationLabels scene={sceneRef.current} stations={sceneStations} />
-          )}
           {api != null && <NewStationMarks scene={sceneRef.current} ids={newChargers} />}
           {editMode && (
             <SelectionOverlay
@@ -1247,8 +1260,7 @@ export function DesignerEditor({
                   if (editMode) editing.selectIds(ids);
                 }}
                 onLookAt={(id) => {
-                  const frame = editing.frameOf(id);
-                  if (frame != null) api?.focusOn(frame.at, Math.max(frame.sizeM, ITEM_VIEW_M));
+                  lookAt(editing.frameOf(id));
                 }}
                 onPin={(id, on) => {
                   editing.pinIds([id], on);
@@ -1300,14 +1312,12 @@ export function DesignerEditor({
           <div
             className={cn(
               'pointer-events-none absolute flex flex-col items-start gap-2',
-              compact
-                ? COMPACT_ABOVE_NAV
-                : // Beside the open item list, not under it.
-                  cn(browserOpen ? 'left-76 pointer-coarse:left-88' : 'left-3'),
+              besideList,
+              // Room for the scale bar, which lies under the measurements.
+              camera === 'plan' && 'pb-11',
             )}
             style={overBars}
           >
-            {camera === 'plan' && api != null && <PlanScaleBar api={api} />}
             <DesignerNotes
               noAccessible={editMode && showWarnings && missingAccessibleSpace(floor, siteType)}
               notSaved={dirty && !editMode}
@@ -1382,8 +1392,7 @@ export function DesignerEditor({
                   sceneRef.current?.fit();
                 }}
                 onLookAt={() => {
-                  const frame = editing.frameOfSelection();
-                  if (frame != null) api?.focusOn(frame.at, Math.max(frame.sizeM, ITEM_VIEW_M));
+                  lookAt(editing.frameOfSelection());
                 }}
                 canLookAt={editing.selection.length > 0}
                 camera={camera}

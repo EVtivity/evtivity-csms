@@ -1107,6 +1107,56 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'stationId', description: 'OCPP ID of the charging station' },
     { name: 'siteName', description: 'Site name (empty when unknown)' },
   ],
+  'certificate.RenewalFailed': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'chargerCount', description: 'Number of chargers without a new certificate' },
+    {
+      name: 'chargers',
+      description:
+        'The first 20 of them, one line each: name (site): last day of the certificate, reason',
+    },
+    { name: 'moreCount', description: 'Number of further chargers (empty when all are listed)' },
+    { name: 'expiresAt', description: 'When the first of the certificates ends' },
+    { name: 'chargersUrl', description: 'Link to the Certificates page' },
+  ],
+  'certificate.ChargerLost': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'chargerCount', description: 'Number of chargers that did not come back online' },
+    { name: 'chargers', description: 'The names of the first 20, one line each' },
+    { name: 'moreCount', description: 'Number of further chargers (empty when all are listed)' },
+    {
+      name: 'onlyControllers',
+      description:
+        'Set when only other Local Controllers wait; empty when batches and renewals wait too',
+    },
+    { name: 'chargersUrl', description: 'Link to the Certificates page' },
+  ],
+  'certificate.BatchStopped': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    {
+      name: 'isStopped',
+      description:
+        'Set when a charger did not come back online; empty when more than half of a group failed',
+    },
+    {
+      name: 'stationId',
+      description: 'OCPP ID of the charger that stopped the batch (empty when unknown)',
+    },
+    { name: 'batchUrl', description: 'Link to the page of the batch' },
+  ],
+  'certificate.AuthorityExpiring': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'expiresAt', description: 'When the certificate authority ends' },
+    { name: 'authorityUrl', description: 'Link to the settings of the authority' },
+  ],
   'localController.CertificateExpiring': [
     { name: 'firstName', description: 'Operator first name' },
     { name: 'lastName', description: 'Operator last name' },
@@ -1126,6 +1176,15 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'dnsName', description: 'Registered DNS name of the local controller' },
     { name: 'memberCount', description: 'Number of its member stations' },
     { name: 'offlineSince', description: 'When its own connection dropped' },
+  ],
+  'localController.SetupCodeUsed': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'stationId', description: 'OCPP ID of the Local Controller' },
+    { name: 'siteName', description: 'Site name (empty when unknown)' },
+    { name: 'fromAddress', description: 'IP address the setup code was used from' },
+    { name: 'controllerUrl', description: 'Link to the page of the Local Controller' },
   ],
   'localController.Online': [
     { name: 'firstName', description: 'Operator first name' },

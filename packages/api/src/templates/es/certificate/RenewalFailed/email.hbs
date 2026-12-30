@@ -1,0 +1,28 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}Hola, {{firstName}}:{{else}}Hola:{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Certificados de cargadores sin renovar</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Cargadores aún sin certificado nuevo: {{chargerCount}}. Después del día indicado, un cargador ya no puede iniciar sesión. El primero caduca el {{expiresAt}}.</p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0 0 4px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>Cargador: último día en que puede iniciar sesión, motivo</p>
+<p
+  style="color:#1a1a1a;line-height:1.8;margin:0 0 16px 0;font-size:15px;white-space:pre-line;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{chargers}}</p>
+{{#if moreCount}}
+<p
+  style="color:#1a1a1a;line-height:1.6;margin:0 0 16px 0;font-size:15px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>y {{moreCount}} más</p>
+{{/if}}
+<p style="margin:0 0 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+><a
+    href="{{chargersUrl}}"
+    style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:16px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+  >Mostrar cargadores</a></p>
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>El CSMS lo sigue intentando mientras el cargador esté en línea. Vuelva a conectar los cargadores sin conexión y consulte en la página de los demás qué hacer.</p>

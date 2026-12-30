@@ -58,7 +58,11 @@ export function StationSimulatorConflict({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <AlertDescription>
-            {t('stations.simulatorConflict', { time: formatDateTime(conflictAt, timezone) })}
+            {canWriteStations
+              ? t('stations.simulatorConflict', { time: formatDateTime(conflictAt, timezone) })
+              : t('stations.simulatorConflictReadOnly', {
+                  time: formatDateTime(conflictAt, timezone),
+                })}
           </AlertDescription>
         </div>
         {canWriteStations && (

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { WORKER_LOG_QUEUES } from '@evtivity/lib/worker-queues';
 import * as queuesModule from '../queues.js';
 import * as libModule from '@evtivity/lib';
 
@@ -38,7 +39,7 @@ describe('createQueues', () => {
     }
   });
 
-  it('creates all twenty queues with the expected names', async () => {
+  it('creates all twenty-one queues with the expected names', async () => {
     const { createQueues, QUEUE_NAMES } = queuesModule;
     const queues = createQueues('redis://localhost:6379');
 
@@ -61,6 +62,7 @@ describe('createQueues', () => {
     expect(queues.driverAiQueue).toBeDefined();
     expect(queues.paymentStopQueue).toBeDefined();
     expect(queues.paymentTerminalEventsQueue).toBeDefined();
+    expect(queues.certificateInstallQueue).toBeDefined();
 
     const names = queueCalls.map((c) => c.name);
     expect(names).toEqual([
@@ -84,6 +86,7 @@ describe('createQueues', () => {
       QUEUE_NAMES.AI_WORKERS,
       QUEUE_NAMES.AI_INSIGHTS,
       QUEUE_NAMES.DRIVER_AI,
+      QUEUE_NAMES.CERTIFICATE_INSTALLS,
     ]);
     expect(names).toEqual([
       'cron-jobs',
@@ -106,6 +109,7 @@ describe('createQueues', () => {
       'ai-workers',
       'ai-insights',
       'driver-ai',
+      'certificate-installs',
     ]);
   });
 
@@ -114,7 +118,7 @@ describe('createQueues', () => {
     const { createQueues } = queuesModule;
     createQueues('redis://localhost:6379');
 
-    expect(createBullMQConnection).toHaveBeenCalledTimes(20);
+    expect(createBullMQConnection).toHaveBeenCalledTimes(21);
     expect(createBullMQConnection).toHaveBeenCalledWith('redis://localhost:6379');
     for (const call of queueCalls) {
       expect(call.opts.connection).toBe(mockConnection);
@@ -198,6 +202,13 @@ describe('createQueues', () => {
       attempts: 5,
       backoff: { type: 'exponential', delay: 5000 },
     });
+  });
+
+  it('names every queue for the Queue filter of the worker logs', () => {
+    // `load-allocation-log` is a label of the load management worker, not a queue.
+    expect([...WORKER_LOG_QUEUES].sort()).toEqual(
+      [...Object.values(queuesModule.QUEUE_NAMES), 'load-allocation-log'].sort(),
+    );
   });
 
   it('retries delayed payment stops three times with exponential backoff', async () => {

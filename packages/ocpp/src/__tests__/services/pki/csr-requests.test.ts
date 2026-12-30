@@ -70,7 +70,19 @@ describe('recordCsrRequest', () => {
     expect(call(1).text).toContain("SET status = 'expired'");
     expect(call(1).values).toEqual(['sta_1', 'V2GCertificate']);
     expect(call(2).text).toContain("'pending'");
-    expect(call(2).values).toEqual(['pem', 'V2GCertificate', 'sta_1', 4]);
+    expect(call(2).values).toEqual(['pem', 'V2GCertificate', 'sta_1', 4, null, null]);
+  });
+
+  it('keeps the security profile the request came on, also when it is repeated', async () => {
+    clientMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    clientMock.mockResolvedValueOnce([{ id: 8 }]);
+    await recordCsrRequest({ ...request, requestId: 4, securityProfile: 0 });
+    expect(call(2).text).toContain('security_profile');
+    expect(call(2).values.at(-1)).toBe(0);
+    clientMock.mockResolvedValueOnce([{ id: 8 }]);
+    await recordCsrRequest({ ...request, requestId: 5, securityProfile: 2 });
+    expect(call(3).text).toContain('security_profile = ?');
+    expect(call(3).values).toContain(2);
   });
 
   it('keeps the open row of a request the station repeats', async () => {

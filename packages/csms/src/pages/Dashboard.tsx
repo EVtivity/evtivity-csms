@@ -15,6 +15,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { ChartCard } from '@/components/charts/ChartCard';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api } from '@/lib/api';
+import { NotRenewedNotice } from '@/components/charger-certificates/NotRenewedNotice';
 import { useAuth, useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { EnergyChart } from '@/components/charts/EnergyChart';
 import { SessionsChart } from '@/components/charts/SessionsChart';
@@ -36,12 +37,15 @@ import { queryState, type QueryState } from '@/components/charts/ChartBody';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useDateRange } from '@/hooks/useDateRange';
 import { CHART_MAX_RANGE_DAYS } from '@/lib/date-range';
+import { usePlacedBeside } from '@/hooks/use-placed-beside';
 import { useUpdateCheck } from '@/hooks/use-update-check';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts } from '@/lib/sort-texts';
 import { ActiveInsightsWidget } from '@/components/ai/insights/ActiveInsightsWidget';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useDashboardLayout } from '@/hooks/use-dashboard-layout';
 import { SortableZone } from '@/components/dashboard/SortableZone';
+import { AccessRefused } from '@/components/AccessRefused';
 import { SortableWidget } from '@/components/dashboard/SortableWidget';
 import { SiteLayoutWidget } from '@/components/dashboard/SiteLayoutWidget';
 import { LoadManagementWidget } from '@/components/dashboard/LoadManagementWidget';
@@ -105,8 +109,11 @@ import {
   formatCents,
   formatNumber,
   formatNumberUpTo,
+  formatPercentChange,
   uiLocale,
+  formatPercentUpTo,
 } from '@/lib/formatting';
+import { notAcceptedText } from '@/lib/count-text';
 import { formatUnitPrice } from '@evtivity/lib/currency';
 import { StatCard, StatGrid, useAnimatedValue } from '@/components/dashboard/StatCard';
 import { Label } from '@/components/ui/label';
@@ -283,8 +290,7 @@ function TrendStatCard({
             isGood ? 'text-success' : isBad ? 'text-destructive' : 'text-muted-foreground'
           }`}
         >
-          {delta > 0 ? '+' : ''}
-          {formatNumberUpTo(delta, 1)}%
+          {formatPercentChange(delta, 1)}
         </div>
       )}
     </StatTile>
@@ -318,7 +324,7 @@ function ModeToggle({
   range: ReturnType<typeof useDateRange>;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const today = zonedDay(new Date(), useUserTimezone());
+  const today = zonedDay(new Date(), range.timezone);
   // Bound the historical date picker to dates that actually have snapshots so
   // operators can't pick pre-history dates that would only render a "No Data"
   // overlay. The endpoint returns dates DESC, so [-1] is the oldest.
@@ -332,6 +338,12 @@ function ModeToggle({
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const windowRef = usePlacedBeside<HTMLDivElement>(
+    mode === 'historical' && pickerOpen,
+    containerRef,
+    'end',
+  );
 
   // Close the date-range dropdown when clicking outside the toggle.
   useEffect(() => {
@@ -385,11 +397,13 @@ function ModeToggle({
       )}
       {mode === 'historical' && pickerOpen && (
         <div
+          ref={windowRef}
           id="dashboard-historical-range"
-          className="absolute right-0 top-full z-20 mt-2 w-[calc(100vw-2rem)] max-w-sm rounded-md border border-border bg-popover p-3 shadow-md animate-slide-in-from-top sm:w-auto sm:max-w-none"
+          className="fixed z-20 w-[calc(100vw-2rem)] max-w-sm rounded-md border border-border bg-popover p-3 shadow-md animate-fade-in sm:w-auto sm:max-w-none"
         >
           <DateRangeControl
             days={range.days}
+            timezone={range.timezone}
             from={range.customFrom}
             to={range.customTo}
             onPresetChange={range.handlePreset}
@@ -434,6 +448,7 @@ function DashboardBody({
   const hasAllSiteAccess = useHasAllSiteAccess();
   const canSeeMoney = useHasPermission('payments:read');
   const canSeeSessions = useHasPermission('sessions:read');
+  const canReadInvoices = useHasPermission('invoices:read');
   const canReadInsights = useHasPermission('aiInsights:read');
   // The site Layout tab reads with sites:read.
   const canReadSites = useHasPermission('sites:read');
@@ -676,7 +691,10 @@ function DashboardBody({
     pageSize: activeSessionsPageSize,
     pageCount: activeSessionsPageCount,
   } = useListPage();
-  const activeSessionsSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS);
+  const activeSessionsSort = useListSort<SessionSortKey>(
+    ALL_SESSIONS_SORT_KEYS,
+    sessionSortTexts(t),
+  );
   // A new sort starts again at page 1.
   const activeSessionsTableSort: ListSort<SessionSortKey> = {
     ...activeSessionsSort,
@@ -748,6 +766,7 @@ function DashboardBody({
     return (
       <DateRangeControl
         days={range.days}
+        timezone={range.timezone}
         from={range.customFrom}
         to={range.customTo}
         maxRangeDays={CHART_MAX_RANGE_DAYS}
@@ -780,14 +799,11 @@ function DashboardBody({
   const fin = financialStats.data;
 
   // Pending and blocked stations are not in the counts; a note names them.
-  const notAccepted = {
-    pending: stats?.onboardingStatusCounts['pending'] ?? 0,
-    blocked: stats?.onboardingStatusCounts['blocked'] ?? 0,
-  };
-  const stationsNote =
-    notAccepted.pending + notAccepted.blocked > 0
-      ? t('dashboard.stationsNotAccepted', notAccepted)
-      : undefined;
+  const stationsNote = notAcceptedText(
+    t,
+    stats?.onboardingStatusCounts['pending'] ?? 0,
+    stats?.onboardingStatusCounts['blocked'] ?? 0,
+  );
 
   /** The fleet picker and date range the fleet cards and charts share. */
   function fleetControls(): React.JSX.Element {
@@ -878,9 +894,7 @@ function DashboardBody({
           {fleetBilling && (
             <StatCard
               title={t('dashboard.fleet.creditUsed')}
-              value={
-                credit == null ? t('common.na') : `${formatNumberUpTo(credit.usedPercent, 1)}%`
-              }
+              value={credit == null ? t('common.na') : formatPercentUpTo(credit.usedPercent, 1)}
               info={t('dashboard.fleet.creditUsedInfo')}
               state={fleetState}
               extra={cardNote(creditNote)}
@@ -1060,7 +1074,7 @@ function DashboardBody({
     const onlineCard = (
       <StatCard
         title={t('dashboard.online')}
-        value={`${formatNumberUpTo(stats?.onlinePercent ?? 0, 1)}%`}
+        value={formatPercentUpTo(stats?.onlinePercent ?? 0, 1)}
         info={t('dashboard.info.online')}
         dayDelta={dayDelta(yd?.onlinePercent, db?.onlinePercent)}
         deltaLabel={deltaLabel}
@@ -1073,7 +1087,7 @@ function DashboardBody({
         value={
           uptime?.uptimePercent == null || uptime.totalPorts === 0
             ? t('common.na')
-            : `${formatNumberUpTo(uptime.uptimePercent, 2)}%`
+            : formatPercentUpTo(uptime.uptimePercent, 2)
         }
         info={t('dashboard.info.uptime')}
         dayDelta={dayDelta(yd?.uptimePercent, db?.uptimePercent)}
@@ -1171,7 +1185,7 @@ function DashboardBody({
     const pingSuccessCard = (
       <StatCard
         title={t('dashboard.pingSuccessRate')}
-        value={`${formatNumberUpTo(ocppHealth.data?.pingSuccessRate ?? 0, 1)}%`}
+        value={formatPercentUpTo(ocppHealth.data?.pingSuccessRate ?? 0, 1)}
         info={t('dashboard.info.pingSuccessRate')}
         dayDelta={dayDelta(yd?.pingSuccessRate, db?.pingSuccessRate)}
         deltaLabel={deltaLabel}
@@ -1394,14 +1408,12 @@ function DashboardBody({
           />
           <StatCard
             title={t('dashboard.online')}
-            value={`${formatNumberUpTo(s.onlinePercent, 1)}%`}
+            value={formatPercentUpTo(s.onlinePercent, 1)}
             info={t('dashboard.historicalInfo.online', d)}
           />
           <StatCard
             title={t('dashboard.uptime')}
-            value={
-              s.uptimePercent == null ? t('common.na') : `${formatNumberUpTo(s.uptimePercent, 2)}%`
-            }
+            value={s.uptimePercent == null ? t('common.na') : formatPercentUpTo(s.uptimePercent, 2)}
             info={t('dashboard.historicalInfo.uptime', d)}
           />
           <StatCard
@@ -1503,13 +1515,13 @@ function DashboardBody({
         />
         <TrendStatCard
           title={t('dashboard.online')}
-          value={`${formatNumberUpTo(avg('onlinePercent'), 1)}%`}
+          value={formatPercentUpTo(avg('onlinePercent'), 1)}
           data={pluck('onlinePercent')}
           info={t('dashboard.trendInfo.online', tr)}
         />
         <TrendStatCard
           title={t('dashboard.uptime')}
-          value={uptimes.length === 0 ? t('common.na') : `${formatNumberUpTo(mean(uptimes), 1)}%`}
+          value={uptimes.length === 0 ? t('common.na') : formatPercentUpTo(mean(uptimes), 1)}
           data={uptimes}
           info={t('dashboard.trendInfo.uptime', tr)}
         />
@@ -1667,6 +1679,7 @@ function DashboardBody({
           ) : (
             <div className="space-y-4">
               <SessionsTable
+                compact
                 sessions={activeSessions.data?.data}
                 page={activeSessionsPage}
                 totalPages={activeSessionsTotalPages}
@@ -1788,6 +1801,7 @@ function DashboardBody({
       render: () => (
         <RevenueChart
           title={t('dashboard.fleet.costChart')}
+          seriesName={t('dashboard.fleet.cost')}
           data={(fleetSummary.data?.history ?? []).map((d) => ({
             date: d.date,
             revenueCents: d.costCents ?? 0,
@@ -1803,7 +1817,8 @@ function DashboardBody({
     },
     'chart.fleetInvoices': {
       name: t('dashboard.fleet.invoicesChart'),
-      visible: fleetUserView && fleetBilling,
+      // The API leaves the invoices out without invoices:read: "No fleet invoices" would be wrong.
+      visible: fleetUserView && fleetBilling && canReadInvoices,
       render: () => (
         <FleetInvoicesWidget
           invoices={fleetSummary.data?.invoices ?? []}
@@ -1975,6 +1990,7 @@ function DashboardBody({
   return (
     <>
       {canSeeMoney && company.isError && <ErrorState onRetry={company.refetch} />}
+      {operatorView && <NotRenewedNotice />}
       {editing && dashboardLayout.layout != null && (
         <DashboardCustomizeBar
           hidden={hiddenWidgets}
@@ -1984,7 +2000,8 @@ function DashboardBody({
         />
       )}
       {/* Historical and Trend keep the Live cards' height so the charts do not
-          jump between modes; both share one grid cell, so the taller one sets it. */}
+          jump between modes; both share one grid cell, so the taller one sets it, and
+          the rows of the shorter one grow to fill it. */}
       {chartsAvailable && (
         <div className="grid">
           {mode !== 'live' && (
@@ -1995,7 +2012,7 @@ function DashboardBody({
               {renderLiveStatCards()}
             </div>
           )}
-          <div className="col-start-1 row-start-1 space-y-4">
+          <div className="col-start-1 row-start-1 grid grid-cols-[minmax(0,1fr)] gap-4">
             {mode === 'live' && renderLiveStatCards()}
             {mode === 'historical' && renderHistoricalStatCards()}
             {mode === 'trend' && renderTrendStatCards()}
@@ -2051,9 +2068,19 @@ export function Dashboard(): React.JSX.Element {
   const operatorView = useHasPermission('dashboard:read');
   const chartsAvailable = useChartsAvailable();
   const showFinance = useShowFinance();
+  const canReadInvoices = useHasPermission('invoices:read');
+  const isFleetUser = useIsFleetUser();
+  const hasAllSiteAccess = useHasAllSiteAccess();
+  // The finance cards show the whole company: they need every site.
+  const financeNeedsAllSites = canReadInvoices && !isFleetUser && !hasAllSiteAccess;
   const [mode, setMode] = useState<DashboardMode>('live');
   const [editing, setEditing] = useState(false);
   const historical = useDateRange();
+
+  // Nothing of the Dashboard is for this user: say so, never an empty page.
+  if (!operatorView && !chartsAvailable && !showFinance) {
+    return <AccessRefused reason={financeNeedsAllSites ? 'allSites' : 'permission'} />;
+  }
 
   return (
     <div className="space-y-6">

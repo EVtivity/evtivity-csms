@@ -20,7 +20,7 @@ import {
   webhookSetupPath,
   type WebhookEndpoint,
 } from './PaymentWebhookSetup';
-import { providerErrorMessage } from './payment-provider-errors';
+import { notConfiguredText, providerErrorMessage } from './payment-provider-errors';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError } from '@/components/ui/field-error';
 
@@ -72,11 +72,11 @@ function SecretState({
 
 export function StripeWebhookCard({
   canWrite,
-  secretKeyConfigured,
+  missingKeys,
 }: {
   canWrite: boolean;
-  /** From GET /v1/settings/stripe; undefined while it loads. */
-  secretKeyConfigured: boolean | undefined;
+  /** The labels of the keys that are not stored; undefined while the settings load. */
+  missingKeys: readonly string[] | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -90,16 +90,16 @@ export function StripeWebhookCard({
       api.get<StripeWebhookSetup>(
         webhookSetupPath('/v1/settings/stripe/webhook', urlState.queryUrl),
       ),
-    // Without a secret key the API answers 400 PAYMENT_PROVIDER_NOT_CONFIGURED,
+    // Without both keys the API answers 400 PAYMENT_PROVIDER_NOT_CONFIGURED,
     // so the card shows the not-configured state without asking.
-    enabled: secretKeyConfigured === true,
+    enabled: missingKeys?.length === 0,
     staleTime: 30_000,
     retry: false,
     placeholderData: keepPreviousData,
   });
 
   const notConfigured =
-    secretKeyConfigured === false ||
+    (missingKeys != null && missingKeys.length > 0) ||
     getApiErrorCode(setup.error) === 'PAYMENT_PROVIDER_NOT_CONFIGURED';
   const missingEvents = setup.data == null ? [] : missingWebhookEvents(setup.data);
   const listenUrl = defaultWebhookUrl(STRIPE_WEBHOOK_PATH);
@@ -135,16 +135,15 @@ export function StripeWebhookCard({
 
         <div className="space-y-3">
           <SectionHeading title={t('settings.stripeWebhookEndpoints')} />
-          {secretKeyConfigured === undefined || setup.isLoading ? (
+          {missingKeys === undefined || setup.isLoading ? (
             <LoadingLogo size="inline" />
           ) : notConfigured ? (
             <p className="text-sm text-muted-foreground">
-              {t('settings.stripeWebhookNotConfigured')}
+              {notConfiguredText(t, 'settings.stripeWebhookNotConfigured', missingKeys)}
             </p>
           ) : setup.isLoadingError ? (
             <FieldError>
-              {t('settings.stripeWebhookLoadFailed')}
-              {providerErrorMessage(setup.error, t)}
+              {t('settings.stripeWebhookLoadFailed')} {providerErrorMessage(setup.error, t)}
             </FieldError>
           ) : setup.data != null ? (
             <>
@@ -200,7 +199,7 @@ export function StripeWebhookCard({
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              {t('settings.stripeWebhookNotConfigured')}
+              {notConfiguredText(t, 'settings.stripeWebhookNotConfigured', missingKeys ?? [])}
             </p>
           )}
         </Collapsible>

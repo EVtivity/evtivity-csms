@@ -90,6 +90,7 @@ export async function pushStationDataPlan(
       const commands = buildDataPlanCommands(state.ocppProtocol, values, state.chargingKind, {
         includeHeartbeat: true,
         scope: options.scope ?? 'all',
+        metering: !state.isLocalController,
       });
       for (const command of commands) {
         await publishOcppCommand(pubsub, {

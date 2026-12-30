@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, delete: deleteMock },
+  ApiError: class ApiError extends Error {},
 }));
 
 import { WebhookSigningSecret } from '../settings/WebhookSigningSecret';
@@ -59,6 +60,21 @@ describe('WebhookSigningSecret', () => {
       expect(postMock).toHaveBeenCalledWith(PATH, {});
     });
     expect((await screen.findByTestId('webhook-signing-secret')).textContent).toBe('whsec_abc');
+  });
+
+  it('offers no new secret while it is not known whether one is stored', async () => {
+    getMock.mockRejectedValueOnce(new Error('down'));
+    getMock.mockResolvedValue({ configured: true });
+    renderIt();
+    expect(screen.queryByText('settings.webhookSigningSecretNotConfigured')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'settings.webhookSigningSecretGenerate' }),
+    ).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByText('settings.webhookSigningSecretConfigured')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'settings.webhookSigningSecretGenerate' }),
+    ).toBeNull();
   });
 
   it('asks before replacing a stored secret', async () => {

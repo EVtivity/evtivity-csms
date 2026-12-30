@@ -241,12 +241,14 @@ async function lockActiveAccount(
 /** The request of a renewal: where it came from, and its log. */
 type RenewalRequest = Pick<FastifyRequest, 'ip' | 'headers' | 'log'>;
 
-/** Records a repeated renewal or a reused token on the history of its account. */
+/**
+ * Notes a repeated renewal or a reused token on the history of its account, after the commit: a
+ * problem with the audit table never ends a session.
+ */
 async function auditRenewal(
   row: Pick<TokenRow, 'userId' | 'driverId'>,
   action: 'session_renewal_repeated' | 'session_token_reused',
   request: RenewalRequest,
-  executor: SessionExecutor,
 ): Promise<void> {
   const accountId = row.userId ?? row.driverId ?? '';
   await writeAudit(
@@ -262,7 +264,7 @@ async function auditRenewal(
       actorLabel: 'session renewal',
       after: { ...authRequestOrigin(request) },
     },
-    executor,
+    db,
     request.log,
   );
 }
@@ -315,6 +317,7 @@ export async function renewSession(
       return { status: 'account_disabled' as const };
     }
 
+    let repeated = false;
     // A token from before v0.1.57 starts its sign-in here.
     const familyId = row.familyId ?? crypto.randomUUID();
     const client = row.client === 'mobile' ? ('mobile' as const) : null;
@@ -348,7 +351,7 @@ export async function renewSession(
       }
       // Two tabs at once are no event of the account.
       if (row.revokedAt != null && now.getTime() - row.revokedAt.getTime() > RENEWAL_GRACE_MS) {
-        await auditRenewal(row, 'session_renewal_repeated', request, tx);
+        repeated = true;
       }
     }
     return {
@@ -357,9 +360,15 @@ export async function renewSession(
       sessionVersion: account.sessionVersion,
       client,
       refreshToken: next.rawToken,
+      repeatedRow: repeated ? row : null,
     };
   });
 
+  if (outcome.status === 'renewed') {
+    const { repeatedRow, ...renewed } = outcome;
+    if (repeatedRow != null) await auditRenewal(repeatedRow, 'session_renewal_repeated', request);
+    return renewed;
+  }
   if (outcome.status !== 'reused') return outcome;
   const { row } = outcome;
   request.log.warn(
@@ -368,6 +377,6 @@ export async function renewSession(
   );
   if (row.userId != null) await endUserSessions(row.userId, { apiKeys: false });
   if (row.driverId != null) await endDriverSessions(row.driverId);
-  await auditRenewal(row, 'session_token_reused', request, db);
+  await auditRenewal(row, 'session_token_reused', request);
   return { status: 'refused' };
 }

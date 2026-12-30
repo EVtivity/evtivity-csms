@@ -7,7 +7,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { DRIVER_AI_STATES } from '@evtivity/lib/driver-ai';
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, extra } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  extra: { permissions: [] as string[] },
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -16,7 +19,7 @@ vi.mock('@/lib/auth', () => ({
   useHasPermission: () => true,
   useAuth: (select: (s: Record<string, unknown>) => unknown) =>
     select({
-      permissions: ['support:read', 'users:read'],
+      permissions: ['support:read', 'users:read', ...extra.permissions],
       hasAllSiteAccess: true,
       accessScope: 'sites',
       fleetIds: [],
@@ -79,6 +82,16 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+describe('support case search', () => {
+  it('says that it finds the driver, also without the right to read drivers', async () => {
+    extra.permissions = [];
+    renderPage();
+    await screen.findByText('SC-0001');
+    // One search in the filter bar, one above the list on a phone.
+    expect(screen.getAllByPlaceholderText('supportCases.searchPlaceholder')).toHaveLength(2);
+  });
 });
 
 describe('support case list AI filters (TC-AI-DR-UI-08)', () => {

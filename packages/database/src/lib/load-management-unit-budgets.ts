@@ -25,7 +25,8 @@
 // of a station of the site whose EVSEs are all AC or all DC, of that kind; an
 // AC budget without phases takes the conductor phases of the station circuit.
 // Its Continuous Load (%) is 50 to 100 or null (the site country default); an
-// AC budget must leave at least 6 A of continuous current.
+// AC budget must leave at least 6 A of continuous current. Every connector of
+// the unit needs the value the budget counts it by (`missesUnitRatingValue`).
 //
 // Seeds insert rows with fixed ids only while the id is free (`ifMissing`: no
 // row written and no audit when it exists), and move a row of an earlier plan
@@ -33,7 +34,7 @@
 // row changed).
 
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { circuitConductorPhases, evseChargingKind } from '@evtivity/lib';
+import { circuitConductorPhases, evseChargingKind, missesUnitRatingValue } from '@evtivity/lib';
 import {
   type ContinuousLoad,
   continuousLoad,
@@ -120,7 +121,9 @@ export type UnitBudgetWriteResult =
       /** Set when the first budget of a station balanced per EVSE moved its method to EVSE Default Limits level 1. */
       loadLimitMethod?: { before: string | null; after: string };
     }
-  | { ok: false; reason: UnitBudgetRefusal };
+  | { ok: false; reason: UnitBudgetRefusal }
+  /** The EVSEs with a connector without the value the budget counts it by. */
+  | { ok: false; reason: 'rating_missing'; evseNumbers: number[] };
 
 export type UnitBudgetClearResult =
   | { ok: true; removed: boolean }
@@ -175,6 +178,95 @@ export async function unitChargingKind(
     kind = evseKind;
   }
   return kind;
+}
+
+/**
+ * The numbers of the given in-service EVSEs that have an in-service connector
+ * without the value a budget of this kind counts it by.
+ */
+export async function evsesWithoutUnitRating(
+  tx: TreeTx,
+  budgetKind: 'ac' | 'dc',
+  evseIds: readonly string[],
+): Promise<number[]> {
+  if (evseIds.length === 0) return [];
+  const rows = await tx
+    .select({
+      evseNumber: evses.evseId,
+      maxPowerKw: connectors.maxPowerKw,
+      maxCurrentAmps: connectors.maxCurrentAmps,
+    })
+    .from(evses)
+    .innerJoin(connectors, eq(connectors.evseId, evses.id))
+    .where(
+      and(inArray(evses.id, [...evseIds]), isNull(evses.retiredAt), isNull(connectors.retiredAt)),
+    );
+  return evseNumbersWithoutRating(rows.map((row) => ({ ...row, kind: budgetKind })));
+}
+
+function evseNumbersWithoutRating(
+  rows: ReadonlyArray<{
+    kind: 'ac' | 'dc';
+    evseNumber: number;
+    maxPowerKw: string | null;
+    maxCurrentAmps: number | null;
+  }>,
+): number[] {
+  const missing = rows.filter((row) => missesUnitRatingValue(row.kind, row));
+  return [...new Set(missing.map((row) => row.evseNumber))].sort((a, b) => a - b);
+}
+
+/** A unit with a budget and EVSEs that lack the value the budget counts them by. */
+export interface UnitWithoutRatings {
+  /** Station row id. */
+  stationDbId: string;
+  /** OCPP station identifier. */
+  stationId: string;
+  unitId: string;
+  unitName: string;
+  evseNumbers: number[];
+}
+
+/** The units of the stations whose budget may not be held, because an EVSE lacks its value. */
+export async function readUnitsWithoutRatings(
+  stationIds: readonly string[],
+): Promise<UnitWithoutRatings[]> {
+  if (stationIds.length === 0) return [];
+  const rows = await db
+    .select({
+      stationDbId: stationUnitLoadBudgets.stationId,
+      stationId: chargingStations.stationId,
+      unitId: stationUnitLoadBudgets.unitId,
+      unitName: stationUnits.name,
+      kind: stationUnitLoadBudgets.kind,
+      evseNumber: evses.evseId,
+      maxPowerKw: connectors.maxPowerKw,
+      maxCurrentAmps: connectors.maxCurrentAmps,
+    })
+    .from(stationUnitLoadBudgets)
+    .innerJoin(stationUnits, eq(stationUnits.id, stationUnitLoadBudgets.unitId))
+    .innerJoin(chargingStations, eq(chargingStations.id, stationUnitLoadBudgets.stationId))
+    .innerJoin(evses, eq(evses.unitId, stationUnitLoadBudgets.unitId))
+    .innerJoin(connectors, eq(connectors.evseId, evses.id))
+    .where(
+      and(
+        inArray(stationUnitLoadBudgets.stationId, [...stationIds]),
+        isNull(evses.retiredAt),
+        isNull(connectors.retiredAt),
+      ),
+    )
+    .orderBy(chargingStations.stationId, stationUnits.sortOrder, stationUnits.name);
+  const byUnit = new Map<string, typeof rows>();
+  for (const row of rows) byUnit.set(row.unitId, [...(byUnit.get(row.unitId) ?? []), row]);
+  return [...byUnit.values()].flatMap((unitRows) => {
+    const [first] = unitRows;
+    const evseNumbers = evseNumbersWithoutRating(
+      unitRows.map((row) => ({ ...row, kind: row.kind === 'dc' ? 'dc' : 'ac' })),
+    );
+    if (first == null || evseNumbers.length === 0) return [];
+    const { stationDbId, stationId, unitId, unitName } = first;
+    return [{ stationDbId, stationId, unitId, unitName, evseNumbers }];
+  });
 }
 
 interface LockedStation {
@@ -319,7 +411,8 @@ function budgetAfterChange(
  * lock the unit writer takes. A field left out keeps its stored value, and the
  * rules check the whole budget that results. Refuses a station of another site, a unit of
  * another station, a unit whose EVSEs mix AC and DC and a budget of the other
- * kind; an AC budget without phases takes the circuit's (else refused with
+ * kind, and a unit with an EVSE that lacks the value the budget counts it by
+ * (`rating_missing`); an AC budget without phases takes the circuit's (else refused with
  * LoadTreeValidationError on `phases`). Writing the same budget again changes
  * and audits nothing.
  */
@@ -353,6 +446,22 @@ export async function setUnitLoadBudget(
     const budget = budgetAfterChange(previous, input.budget);
     if (kind != null && kind !== budget.kind) {
       return { ok: false as const, reason: 'kind_mismatch' as const };
+    }
+    // The EVSE rows stay locked until the budget is stored: a change of a
+    // connector value takes the same lock, so of two at once one sees the other.
+    const unitEvses = await tx
+      .select({ id: evses.id })
+      .from(evses)
+      .where(eq(evses.unitId, unitId))
+      .orderBy(evses.id)
+      .for('no key update');
+    const evseNumbers = await evsesWithoutUnitRating(
+      tx,
+      budget.kind,
+      unitEvses.map((e) => e.id),
+    );
+    if (evseNumbers.length > 0) {
+      return { ok: false as const, reason: 'rating_missing' as const, evseNumbers };
     }
     assertContinuousLoadPercent(budget.continuousLoadPercent);
     let phases: 1 | 3 | null = null;

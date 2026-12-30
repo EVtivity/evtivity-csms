@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState, LoadingState } from '@/components/ui/content-state';
 import { CopyButton } from '@/components/ui/copy-button';
 import { FormField } from '@/components/ui/form-field';
 import { api } from '@/lib/api';
@@ -32,6 +33,7 @@ export function WebhookSigningSecret(): React.JSX.Element {
     queryFn: () => api.get<{ configured: boolean }>(PATH),
     staleTime: 60_000,
   });
+  const loaded = status.data != null;
   const configured = status.data?.configured === true;
 
   const generate = useMutation({
@@ -58,11 +60,18 @@ export function WebhookSigningSecret(): React.JSX.Element {
       as="group"
       help={t('settings.webhookSigningSecretHint')}
     >
-      <p className="text-sm">
-        {configured
-          ? t('settings.webhookSigningSecretConfigured')
-          : t('settings.webhookSigningSecretNotConfigured')}
-      </p>
+      {/* Not known yet is never "no secret": a new one would replace the stored one unasked. */}
+      {loaded ? (
+        <p className="text-sm">
+          {configured
+            ? t('settings.webhookSigningSecretConfigured')
+            : t('settings.webhookSigningSecretNotConfigured')}
+        </p>
+      ) : status.isLoadingError ? (
+        <ErrorState onRetry={() => void status.refetch()} error={status.error} />
+      ) : (
+        <LoadingState />
+      )}
       {shown != null && (
         <div className="space-y-1 rounded-md border p-3">
           <p className="text-xs text-muted-foreground">
@@ -76,7 +85,7 @@ export function WebhookSigningSecret(): React.JSX.Element {
           </div>
         </div>
       )}
-      {canWriteSystem && (
+      {canWriteSystem && loaded && (
         <div className="flex justify-end gap-2">
           {configured && (
             <Button

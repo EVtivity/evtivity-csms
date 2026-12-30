@@ -11,7 +11,37 @@ export type ListSortOrder = 'asc' | 'desc';
 export interface ListSortParams {
   sort?: string | undefined;
   order?: ListSortOrder | undefined;
+  /** The values of a `worded` column in the order of their texts, separated by commas. */
+  valueOrder?: string | undefined;
+  /** The text the page shows for an empty value of a `standIn` column. */
+  emptyText?: string | undefined;
 }
+
+/**
+ * The query field of a list with `worded` columns. The page shows such a value as a text in the
+ * reader's language, and only the page knows the order of those texts.
+ */
+const valueOrderQuery = {
+  valueOrder: z
+    .string()
+    // The actions of the audit log are the longest list, about 3600 characters.
+    .max(5000)
+    .optional()
+    .describe(
+      'The values of the sorted column in the order to list them, separated by commas, for a column whose values are shown as translated texts. Values left out come last.',
+    ),
+};
+
+/** The query field of a list with `standIn` columns: only the page knows the text in its language. */
+const emptyTextQuery = {
+  emptyText: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'The text shown for an empty value of the sorted column, such as "Unnamed reservation". Rows without a value then sort by this text instead of last.',
+    ),
+};
 
 /** A sortable column of a list: a Drizzle column or an SQL expression over the list's FROM. */
 export type ListSortExpression = AnyColumn | SQL;
@@ -37,6 +67,16 @@ export interface ListSortDefinition<K extends string> {
   orderBy(params: ListSortParams): SQL[];
 }
 
+/** A list with `worded` columns: its query takes the `valueOrder` of the page too. */
+export interface WordedListSortDefinition<K extends string> extends ListSortDefinition<K> {
+  readonly query: ListSortDefinition<K>['query'] & typeof valueOrderQuery;
+}
+
+/** A list with `standIn` columns: its query takes the `emptyText` of the page too. */
+export interface StandInListSortDefinition<K extends string> extends WordedListSortDefinition<K> {
+  readonly query: WordedListSortDefinition<K>['query'] & typeof emptyTextQuery;
+}
+
 function isNotNullColumn(expression: ListSortExpression): boolean {
   // Read as data, not with drizzle's is(): route tests mock drizzle-orm and the tables.
   const value: unknown = expression;
@@ -59,7 +99,7 @@ function isColumnList(
   return Array.isArray(value);
 }
 
-interface ListSortOptions {
+interface ListSortOptions<K extends string> {
   /**
    * The primary key of the listed rows: the last ORDER BY term of every sorted request.
    * A key of several columns lists them, each sorted in the chosen direction.
@@ -67,6 +107,12 @@ interface ListSortOptions {
   tieBreaker: ListSortExpression | readonly ListSortExpression[];
   /** The order of a request without a sort key (the list's order before sorting existed). */
   defaultOrder: SQL[];
+  /** Columns whose values are shown as translated texts: they follow `valueOrder` when it is sent. */
+  worded?: readonly NoInfer<K>[];
+  /** The value the text of a worded column depends on, where it is not the column alone. */
+  shownAs?: { readonly [P in NoInfer<K>]?: ListSortExpression };
+  /** Text columns whose empty value the page shows as a text of its own ("Unnamed reservation"). */
+  standIn?: readonly NoInfer<K>[];
 }
 
 /**
@@ -77,7 +123,22 @@ interface ListSortOptions {
  */
 export function defineListSort<const K extends string>(
   columns: { readonly [P in K]: ListSortExpression },
-  options: ListSortOptions,
+  options: ListSortOptions<K> & {
+    worded: readonly NoInfer<K>[];
+    standIn: readonly NoInfer<K>[];
+  },
+): StandInListSortDefinition<K>;
+export function defineListSort<const K extends string>(
+  columns: { readonly [P in K]: ListSortExpression },
+  options: ListSortOptions<K> & { worded: readonly NoInfer<K>[] },
+): WordedListSortDefinition<K>;
+export function defineListSort<const K extends string>(
+  columns: { readonly [P in K]: ListSortExpression },
+  options: ListSortOptions<K>,
+): ListSortDefinition<K>;
+export function defineListSort<const K extends string>(
+  columns: { readonly [P in K]: ListSortExpression },
+  options: ListSortOptions<K>,
 ): ListSortDefinition<K> {
   const keys = Object.keys(columns) as K[];
   if (keys.length === 0) {
@@ -97,6 +158,8 @@ export function defineListSort<const K extends string>(
     query: {
       sort: sortSchema,
       order: orderSchema,
+      ...(options.worded == null ? {} : valueOrderQuery),
+      ...(options.standIn == null ? {} : emptyTextQuery),
     },
     orderBy(params: ListSortParams): SQL[] {
       const key = params.sort;
@@ -113,6 +176,18 @@ export function defineListSort<const K extends string>(
         (order, column) => sql`${order}, ${column} ${direction}`,
         sql`${first} ${direction}`,
       );
+      if (params.valueOrder != null && options.worded?.includes(key as K) === true) {
+        return [
+          sql`array_position(string_to_array(${params.valueOrder}, ','), (${options.shownAs?.[key as K] ?? expression})::text) ${direction} nulls last`,
+          tieBreaker,
+        ];
+      }
+      if (params.emptyText != null && options.standIn?.includes(key as K) === true) {
+        return [
+          sql`coalesce(nullif(${expression}, ''), ${params.emptyText}) ${direction}`,
+          tieBreaker,
+        ];
+      }
       // A NOT NULL column has no nulls to place: leaving NULLS LAST out lets a plain index
       // serve the descending sort too (a backward scan reads DESC NULLS FIRST).
       if (isNotNullColumn(expression)) {

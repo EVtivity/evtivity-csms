@@ -5,6 +5,7 @@ import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useNavigate } from 'react-router';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -56,7 +57,10 @@ export function SmartChargingTemplates({
   const navigate = useNavigate();
   const timezone = useUserTimezone();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const listSort = useListSort(SMART_CHARGING_TEMPLATE_SORT_KEYS);
+  const listSort = useListSort(SMART_CHARGING_TEMPLATE_SORT_KEYS, {
+    profilePurpose: textsAt(t, 'smartCharging.purposes'),
+    profileKind: textsAt(t, 'smartCharging.kinds'),
+  });
   // A new sort starts again at page 1.
   const sort = {
     ...listSort,

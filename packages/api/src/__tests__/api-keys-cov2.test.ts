@@ -240,6 +240,7 @@ describe('API key routes: validation and update paths', () => {
       expect(res.json()).toEqual({
         error: 'Invalid permissions: bogus:perm, other:thing',
         code: 'INVALID_PERMISSIONS',
+        details: { permissions: ['bogus:perm', 'other:thing'] },
       });
       expect(mockApiKeyService.createApiKey).not.toHaveBeenCalled();
     });
@@ -400,6 +401,7 @@ describe('API key routes: validation and update paths', () => {
       expect(res.json()).toEqual({
         error: 'Invalid permissions: nope:nope',
         code: 'INVALID_PERMISSIONS',
+        details: { permissions: ['nope:nope'] },
       });
       expect(db.update).not.toHaveBeenCalled();
     });
@@ -459,7 +461,7 @@ describe('API key routes: validation and update paths', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toHaveLength(1);
-      expect(mockApiKeyService.listApiKeys).toHaveBeenCalledWith(TARGET);
+      expect(mockApiKeyService.listApiKeys).toHaveBeenCalledWith(TARGET, { activeOnly: true });
     });
 
     it('answers 404 USER_NOT_FOUND for a user the actor cannot administer', async () => {

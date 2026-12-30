@@ -6,10 +6,11 @@ import { hasPermission } from '@evtivity/lib/permissions';
 import { PAGE_ACCOUNT_HEADER, SESSION_ACCOUNT_CHANGED } from '@evtivity/lib/page-account';
 import { createSessionRenewal, sendWithSession } from '@evtivity/lib/session-request';
 import { API_BASE_URL } from './config';
+import { ACCOUNT_RESOURCE, accountAction } from './account-actions';
 import { pageAccount } from './page-account';
 import { actionLogPermissions } from './action-log-permissions';
 import { loginPathFor } from './return-to';
-import { UNREADABLE_NUMBER } from './typed-decimal';
+import { numberRefused, UNREADABLE_NUMBER } from './typed-decimal';
 
 const BASE_URL = API_BASE_URL;
 
@@ -109,6 +110,7 @@ export async function refusedWrite(res: Response): Promise<ApiError> {
 async function send<T>(method: string, path: string, body: unknown): Promise<T> {
   const json = JSON.stringify(body, (_key, value: unknown) => {
     if (value === UNREADABLE_NUMBER || (typeof value === 'number' && !Number.isFinite(value))) {
+      numberRefused();
       throw new ApiError(400, { code: 'NUMBER_NOT_CLEAR' });
     }
     return value;
@@ -224,6 +226,8 @@ function deriveAction(method: string, path: string): string | null {
   const segments = pathOnly.replace(/^\/v1\//, '').split('/');
   const resource = segments[0];
   if (resource == null || resource === '') return null;
+  const account = accountAction(method, pathOnly);
+  if (account != null) return `${ACCOUNT_RESOURCE}.${account}`;
   const singular = resource.replace(/-/g, '_').replace(/s$/, '');
   return `${singular}.${verb}`;
 }

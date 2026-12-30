@@ -68,7 +68,7 @@ vi.mock('@evtivity/database', () => ({
           ? Promise.reject(new Error('db down'))
           : Promise.resolve(h.operatorRows);
       }
-      if (text.includes('UPDATE invoices SET overdue_notice_sent_at')) {
+      if (text.includes('UPDATE invoices i SET overdue_notice_claimed_at')) {
         return Promise.resolve(h.claimRows);
       }
       if (text.includes('SELECT i.id FROM invoices i')) return Promise.resolve(h.overdueRows);
@@ -107,7 +107,9 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: () => pubsub }));
 
 vi.mock('../fleet-invoice-notice.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../fleet-invoice-notice.js')>()),
-  sendAccountInvoiceEmail: vi.fn(() => Promise.resolve({ status: 'sent', recipients: 1 })),
+  sendAccountInvoiceEmail: vi.fn(() =>
+    Promise.resolve({ status: 'sent', recipients: 1, emailed: true }),
+  ),
   notifyFleetManagersOfInvoice: vi.fn(() => Promise.resolve(0)),
 }));
 
@@ -208,6 +210,10 @@ function createdInvoice(): unknown {
     excludedCount: 2,
   };
 }
+
+/** The statements that store when an overdue notice went out. */
+const sentTimes = () =>
+  h.statements.filter((s) => s.text.includes('SET overdue_notice_sent_at = now()'));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -397,6 +403,17 @@ describe('runScheduledFleetInvoice', () => {
     vi.mocked(sendAccountInvoiceEmail).mockRejectedValue(new Error('pdf failed'));
     await expect(runScheduledFleetInvoice('flt_1', '2026-09', deps, log, now)).rejects.toThrow(
       'pdf failed',
+    );
+  });
+
+  it.each([
+    ['no mail server accepted it', { status: 'sent', recipients: 1, emailed: false } as const],
+    ['another process holds the send', { status: 'sending' } as const],
+  ])('fails the attempt when %s, so the job tries again', async (_label, sent) => {
+    vi.mocked(createFleetInvoice).mockResolvedValue(createdInvoice() as never);
+    vi.mocked(sendAccountInvoiceEmail).mockResolvedValueOnce(sent);
+    await expect(runScheduledFleetInvoice('flt_1', '2026-09', deps, log, now)).rejects.toThrow(
+      /email/,
     );
   });
 
@@ -696,6 +713,9 @@ describe('sendFleetInvoiceOverdueNotice', () => {
     const claim = h.statements.find((s) => s.text.includes('UPDATE invoices'));
     expect(claim?.text).toContain('overdue_notice_sent_at IS NULL');
     expect(claim?.text).toContain("status = 'issued'");
+    expect(claim?.values.join()).toContain("interval '1 day'");
+    // The time is set after a mail server took it, and only then.
+    expect(sentTimes()).toHaveLength(1);
     expect(announceInvoiceChange).toHaveBeenCalledTimes(1);
     const calls = vi.mocked(dispatchSystemNotification).mock.calls;
     expect(calls.map((c) => (c[2] as { email: string }).email)).toEqual([
@@ -781,6 +801,26 @@ describe('sendFleetInvoiceOverdueNotice', () => {
 
   it('answers not found for an unknown invoice', async () => {
     await expect(sendFleetInvoiceOverdueNotice('inv_x', deps, now)).resolves.toBe('not_found');
+  });
+});
+
+describe('an overdue notice no mail server accepts', () => {
+  it('sets no sent time and keeps the claim, so the next try comes a day later', async () => {
+    h.details.set('inv_1', invoiceDetail('inv_1'));
+    vi.mocked(dispatchSystemNotification).mockResolvedValue({ delivered: [] });
+    h.overdueRows = [{ id: 'inv_1' }];
+    await expect(sendFleetInvoiceOverdueNotices(deps, log, now)).resolves.toMatchObject({
+      sent: 0,
+      failed: 1,
+    });
+    expect(sentTimes()).toEqual([]);
+    expect(h.statements.some((s) => s.text.includes('overdue_notice_claimed_at = NULL'))).toBe(
+      false,
+    );
+    expect(announceInvoiceChange).not.toHaveBeenCalled();
+    vi.mocked(dispatchSystemNotification).mockImplementation((_sql, _event, to) =>
+      Promise.resolve({ delivered: [{ channel: 'email', recipient: to.email ?? '' }] }),
+    );
   });
 });
 
@@ -884,7 +924,11 @@ describe('sendFleetInvoiceOverdueNotices', () => {
     expect(select?.text).toContain('NOT i.member_billed');
     expect(select?.text).toContain('i.overdue_notice_sent_at IS NULL');
     expect(select?.text).toContain('cardinality(f.billing_contact_emails) > 0');
-    expect(select?.values).toEqual([now, 500]);
+    expect(select?.values).toEqual([
+      now,
+      expect.stringContaining('overdue_notice_claimed_at'),
+      500,
+    ]);
     expect(log.warn).toHaveBeenCalledTimes(1);
   });
 });
@@ -922,7 +966,7 @@ describe('runMemberInvoiceJob', () => {
     // Drop any queued one-off answer an earlier test left unused.
     vi.mocked(sendAccountInvoiceEmail)
       .mockReset()
-      .mockResolvedValue({ status: 'sent', recipients: 1 });
+      .mockResolvedValue({ status: 'sent', recipients: 1, emailed: true });
   });
 
   function created(): unknown {
@@ -1015,6 +1059,27 @@ describe('runMemberInvoiceJob', () => {
     expect(sendAccountInvoiceEmail).not.toHaveBeenCalled();
   });
 
+  it('tells the operators of an email that failed and does not push to the driver again', async () => {
+    vi.mocked(createMemberInvoice).mockResolvedValue(created() as never);
+    vi.mocked(findMemberPeriodInvoice).mockResolvedValue({
+      id: 'inv_m',
+      invoiceNumber: 'INV-202610-0002',
+      status: 'issued',
+    });
+    vi.mocked(sendAccountInvoiceEmail).mockResolvedValueOnce({
+      status: 'sent',
+      recipients: 1,
+      emailed: false,
+    });
+    await expect(
+      runMemberInvoiceJob({ fleetId: 'f', driverId: 'd', period: '2026-09' }, deps, log, now),
+    ).resolves.toMatchObject({ status: 'invoiced', email: 'not_emailed' });
+    const insert = h.statements.find((s) =>
+      s.text.includes('INSERT INTO fleet_member_invoice_run_failures'),
+    );
+    expect(insert?.values.slice(0, 4)).toEqual(['f', 'd', '2026-09-01', 'INV-202610-0002']);
+  });
+
   it('rethrows other errors so the job retries, and warns for a driver without email', async () => {
     vi.mocked(createMemberInvoice).mockRejectedValueOnce(new Error('db down'));
     await expect(
@@ -1068,7 +1133,11 @@ describe('sendMemberInvoiceOverdueNotices', () => {
     expect(select?.text).toContain('i.member_billed');
     expect(select?.text).toContain('i.overdue_notice_sent_at IS NULL');
     expect(select?.text).toContain("coalesce(d.email, '') <> ''");
-    expect(select?.values).toEqual([now, 500]);
+    expect(select?.values).toEqual([
+      now,
+      expect.stringContaining('overdue_notice_claimed_at'),
+      500,
+    ]);
   });
 
   it('selects nothing while Fleets is off', async () => {

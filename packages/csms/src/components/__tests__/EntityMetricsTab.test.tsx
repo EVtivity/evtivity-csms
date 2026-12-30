@@ -43,7 +43,9 @@ vi.mock('@/components/charts/StationEnergyChart', () => ({
     </div>
   ),
 }));
-vi.mock('@/components/charts/PopularTimesChart', () => ({ PopularTimesChart: () => null }));
+vi.mock('@/components/charts/PopularTimesChart', () => ({
+  PopularTimesChart: ({ timezone }: { timezone: string }) => <p>popular in {timezone}</p>,
+}));
 vi.mock('@/components/charts/StationUptimeChart', () => ({
   StationUptimeChart: () => <div>uptime-chart</div>,
 }));
@@ -53,6 +55,7 @@ vi.mock('@/components/charts/RevenueChart', () => ({
 
 import { ApiError } from '@/lib/api';
 import { EntityMetricsTab } from '../EntityMetricsTab';
+import { SiteTimeZone } from '@/lib/site-timezone';
 
 const METRICS = {
   uptimePercent: 100,
@@ -108,6 +111,32 @@ describe('EntityMetricsTab', () => {
     expect(label.closest('.bg-card')).not.toBeNull();
     expect(screen.getAllByText('100%')[0]?.className).toContain('text-success');
     expect(screen.getByText('3/3').className).toContain('text-xs');
+  });
+
+  it('shows Popular Times in the zone of the site, and in the one the API uses without a site', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/metrics')
+          ? METRICS
+          : url.includes('popular-times')
+            ? [{ dow: 1, hour: 9, avgSessions: 1 }]
+            : [],
+      ),
+    );
+    const inZone = (timezone: string | null): void => {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <SiteTimeZone timezone={timezone}>
+            <EntityMetricsTab kind="station" id="sta_1" />
+          </SiteTimeZone>
+        </QueryClientProvider>,
+      );
+    };
+    inZone('Europe/Berlin');
+    expect(await screen.findByText('popular in Europe/Berlin')).toBeTruthy();
+    cleanup();
+    inZone(null);
+    expect(await screen.findByText('popular in America/New_York')).toBeTruthy();
   });
 
   it('says which months the tiles cover', async () => {

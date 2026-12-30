@@ -129,6 +129,7 @@ describe('MCP exposure', () => {
       'ocppv16_ChangeConfiguration',
       'setStationCredentials',
       'rotateStationCredentials',
+      'dropUnconfirmedStationPasswords',
     ]) {
       expect(mcpOffers(operationId), operationId).toBe(false);
       const tool = AI_TOOL_CATALOG.find((t) => t.operationId === operationId);

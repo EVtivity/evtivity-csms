@@ -3,9 +3,11 @@
 
 import { useState, useCallback } from 'react';
 import { presetRange } from '@/lib/date-range';
-import { useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 
 interface DateRangeState {
+  /** The time zone the days are counted in; `DateRangeControl` takes it. */
+  timezone: string;
   days: number;
   customFrom: string | null;
   customTo: string | null;
@@ -17,8 +19,14 @@ interface DateRangeState {
   handleCustom: (from: string, to: string) => void;
 }
 
-export function useDateRange(defaultDays = 7): DateRangeState {
-  const timezone = useUserTimezone();
+/**
+ * The days of a chart. `zone` is the time zone its API counts days in, the company's by
+ * default (`resolveCalendarRange`): with the user's own, a day ahead of the API's today is
+ * refused and the fields stand a day off from the chart.
+ */
+export function useDateRange(defaultDays = 7, zone?: string): DateRangeState {
+  const companyTimezone = useCompanyTimezone();
+  const timezone = zone ?? companyTimezone;
   const [days, setDays] = useState(defaultDays);
   const [customFrom, setCustomFrom] = useState<string | null>(null);
   const [customTo, setCustomTo] = useState<string | null>(null);
@@ -42,6 +50,7 @@ export function useDateRange(defaultDays = 7): DateRangeState {
   }, []);
 
   return {
+    timezone,
     days,
     customFrom,
     customTo,

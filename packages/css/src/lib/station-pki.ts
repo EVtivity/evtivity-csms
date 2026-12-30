@@ -113,7 +113,8 @@ export function isWithinValidity(cert: crypto.X509Certificate, now: number = Dat
 
 /**
  * True when the certificate may issue certificates: basicConstraints cA is true
- * and keyUsage includes keyCertSign (IETF RFC 5280 4.2.1.3 and 4.2.1.9).
+ * and keyUsage, when it is present, includes keyCertSign (IETF RFC 5280 6.1.4 (k) and (n)).
+ * Many own roots have no keyUsage (`openssl req -x509`), and real chargers take them.
  */
 export function isCaCertificate(cert: crypto.X509Certificate): boolean {
   return caConstraints(cert).isCa;
@@ -128,7 +129,8 @@ function caConstraints(cert: crypto.X509Certificate): {
   const usage = parsed.getExtension(x509.KeyUsagesExtension);
   return {
     isCa:
-      basic?.ca === true && usage != null && (usage.usages & x509.KeyUsageFlags.keyCertSign) !== 0,
+      basic?.ca === true &&
+      (usage == null || (usage.usages & x509.KeyUsageFlags.keyCertSign) !== 0),
     pathLength: basic?.pathLength,
   };
 }
@@ -179,11 +181,19 @@ export async function generateKeyPairAndCsr(subject: {
   commonName: string;
   organizationName: string;
   iso15118?: boolean;
+  rsa?: boolean;
 }): Promise<GeneratedKeyPairCsr> {
   const algorithm =
     subject.iso15118 === true
       ? ({ name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const)
-      : ({ name: 'ECDSA', namedCurve: 'P-384', hash: 'SHA-384' } as const);
+      : subject.rsa === true
+        ? ({
+            name: 'RSASSA-PKCS1-v1_5',
+            modulusLength: 2048,
+            publicExponent: new Uint8Array([1, 0, 1]),
+            hash: 'SHA-256',
+          } as const)
+        : ({ name: 'ECDSA', namedCurve: 'P-384', hash: 'SHA-384' } as const);
   const keys = (await webcrypto.subtle.generateKey(algorithm, true, [
     'sign',
     'verify',

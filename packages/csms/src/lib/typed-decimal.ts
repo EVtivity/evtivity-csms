@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { focusFirstInvalid } from '@evtivity/lib/focus-invalid';
 import { getDecimalSeparator } from '@/lib/formatting';
 
 /**
@@ -9,6 +10,33 @@ import { getDecimalSeparator } from '@/lib/formatting';
  * no request that holds it.
  */
 export const UNREADABLE_NUMBER = 'not a number';
+
+type Form = Element | null;
+
+const refusedListeners = new Set<(form: Form) => void>();
+
+/** The form or dialog an element belongs to; null on a page that saves without one. */
+export function formOf(element: Element | null): Form {
+  return element?.closest('form, [role="dialog"]') ?? null;
+}
+
+/** Calls the listener with the form whose save was refused: a number field holds no clear number. */
+export function onNumberRefused(listener: (form: Form) => void): () => void {
+  refusedListeners.add(listener);
+  return () => {
+    refusedListeners.delete(listener);
+  };
+}
+
+/**
+ * The wrong number fields of the form that is saved say what is wrong, and the focus goes to the
+ * first one. Another form on the page is left alone.
+ */
+export function numberRefused(): void {
+  const form = formOf(document.activeElement);
+  for (const listener of [...refusedListeners]) listener(form);
+  focusFirstInvalid(form ?? document.body, (field) => formOf(field) === form);
+}
 
 export type TypedDecimalProblem = 'unclear' | 'negative' | 'decimals';
 

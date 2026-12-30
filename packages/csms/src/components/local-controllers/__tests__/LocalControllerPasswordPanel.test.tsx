@@ -70,14 +70,15 @@ describe('LocalControllerPasswordPanel', () => {
     );
   });
 
-  it('keeps the dialog open and reports no success when the controller refuses', async () => {
-    apiMock.post.mockRejectedValue(
-      new ApiError(502, { error: 'refused', code: 'STATION_SECURITY_CHANGE_REJECTED' }),
-    );
+  it.each([
+    [502, 'STATION_SECURITY_CHANGE_REJECTED', 'localControllers.password.refused'],
+    [409, 'STATION_OFFLINE', 'localControllers.password.wentOffline'],
+  ])('keeps the dialog open and speaks of the controller on %i %s', async (status, code, text) => {
+    apiMock.post.mockRejectedValue(new ApiError(status, { error: 'refused', code }));
     fireEvent.click(setup(true));
     confirm();
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toBe(text);
     });
     expect(screen.getByText('localControllers.password.confirm')).toBeTruthy();
     expect(toastMock).not.toHaveBeenCalled();

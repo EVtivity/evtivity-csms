@@ -14,6 +14,18 @@ const { patchMock, getMock, toastMock, permission } = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
+  // The key, then every element the text holds.
+  Trans: ({
+    i18nKey,
+    components,
+  }: {
+    i18nKey: string;
+    components: Record<string, React.ReactNode>;
+  }) => (
+    <>
+      {i18nKey} {Object.values(components)}
+    </>
+  ),
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     i18n: { language: 'en' },
@@ -298,8 +310,9 @@ describe('DriverBillingCard', () => {
       />,
     );
     expect(screen.getByTestId('driver-pricing-override').textContent).toBe(
-      'drivers.billing.pricingDriverGroup',
+      'drivers.billing.pricingDriverGroup VIP',
     );
+    expect(screen.getByRole('link', { name: 'VIP' }).getAttribute('href')).toBe('/pricing/pgr_1');
   });
 
   it('shows that an account driver is invoiced personally', () => {
@@ -509,6 +522,29 @@ describe('FleetBillingProfileCard', () => {
       );
     });
     expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('einvoiceFormat');
+  });
+
+  it.each([
+    ['0088', '', 'fleets.billingProfile.einvoice.endpointIdMissing', 'endpointId'],
+    ['', '123', 'settings.invoiceSellerEndpointSchemeInvalid', 'endpointScheme'],
+    ['88', '123', 'settings.invoiceSellerEndpointSchemeInvalid', 'endpointScheme'],
+  ])('marks the endpoint field that is wrong for "%s" and "%s"', (scheme, id, message, field) => {
+    wrap(<FleetBillingProfileCard fleet={fleet} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    for (const [name, value] of [
+      ['endpointScheme', scheme],
+      ['endpointId', id],
+    ]) {
+      fireEvent.change(screen.getByLabelText(`fleets.billingProfile.einvoice.${String(name)}`), {
+        target: { value },
+      });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(
+      screen.getByLabelText(`fleets.billingProfile.einvoice.${field}`).getAttribute('aria-invalid'),
+    ).toBe('true');
+    expect(patchMock).not.toHaveBeenCalled();
   });
 
   it('refuses reverse charge without a VAT ID before sending', () => {

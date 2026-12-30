@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
@@ -74,7 +75,7 @@ describe('RulesChecklist', () => {
     rerender(<RulesChecklist document={hidden} companyCountry="DE" facts={FACTS} />);
     const row = screen.getByTestId('rules-item-netPerRate');
     expect(within(row).getByText('invoiceTemplates.rules.status.missing')).toBeTruthy();
-    expect(row.getAttribute('data-status')).toBe('missing');
+    expect(row.getAttribute('data-state')).toBe('problem');
   });
 
   it('names the condition of an item with its limit and marks fact items as checked at issue', () => {
@@ -107,8 +108,14 @@ describe('RulesChecklist', () => {
 });
 
 describe('RecipientFieldsList', () => {
-  it('says beside the recipient VAT ID that reverse charge invoices need it', () => {
-    render(<RecipientFieldsList document={doc()} onChange={vi.fn()} />);
+  it('says beside a hidden recipient VAT ID that reverse charge invoices need it', () => {
+    const { rerender } = render(<RecipientFieldsList document={doc()} onChange={vi.fn()} />);
+    expect(screen.queryByText('invoiceTemplates.rules.recipientTaxIdNote')).toBeNull();
+    const hidden = doc();
+    hidden.recipientFields = hidden.recipientFields.map((one) =>
+      one.field === 'taxId' ? { ...one, visible: false } : one,
+    );
+    rerender(<RecipientFieldsList document={hidden} onChange={vi.fn()} />);
     expect(
       within(screen.getByTestId('invoice-recipient-field-taxId')).getByText(
         'invoiceTemplates.rules.recipientTaxIdNote',
@@ -119,5 +126,21 @@ describe('RecipientFieldsList', () => {
         'invoiceTemplates.rules.recipientTaxIdNote',
       ),
     ).toBeNull();
+  });
+
+  it('hides a recipient field, prints it and hides it again', () => {
+    function Editor(): React.JSX.Element {
+      const [document, setDocument] = useState(doc());
+      return <RecipientFieldsList document={document} onChange={setDocument} />;
+    }
+    render(<Editor />);
+    const row = within(screen.getByTestId('invoice-recipient-field-taxId'));
+    const box = row.getByRole<HTMLInputElement>('checkbox');
+    for (const printed of [false, true, false]) {
+      fireEvent.click(box);
+      expect(box.checked).toBe(printed);
+      expect(box.disabled).toBe(false);
+      expect(row.queryByText('invoiceTemplates.rules.recipientTaxIdNote') == null).toBe(printed);
+    }
   });
 });

@@ -141,10 +141,10 @@ export function SiteLayoutWidget({
   const [picking, setPicking] = useState(false);
 
   const headerActions = siteId !== '' && (
-    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
       <SiteCombobox
         aria-label={t('dashboard.siteLayout.siteLabel')}
-        className="col-span-2 sm:w-64"
+        className="w-full sm:w-64"
         value={picking ? '' : siteId}
         valueLabel={siteName}
         onChange={(id) => {
@@ -168,7 +168,7 @@ export function SiteLayoutWidget({
       <EntityLink
         fallback={null}
         to={`/sites/${encodeURIComponent(siteId)}?tab=layout`}
-        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'col-start-2')}
+        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'grow sm:grow-0')}
       >
         <MapIcon className="h-4 w-4" />
         {t('dashboard.siteLayout.openLayout')}

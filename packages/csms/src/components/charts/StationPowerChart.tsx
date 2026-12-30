@@ -7,7 +7,7 @@ import type { ApexOptions } from 'apexcharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
+import { blueLineColor, getGridColor, axisTitle, lineMarkers, valueAxis } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { formatChartTime, useUserTimezone } from '@/lib/timezone';
 import { EmptyState } from '@/components/ui/content-state';
@@ -53,6 +53,7 @@ export function StationPowerChart({ data }: StationPowerChartProps): React.JSX.E
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
       stroke: { curve: 'smooth', width: 2 },
+      markers: lineMarkers(seriesData.length),
       xaxis: {
         type: 'datetime',
         labels: {
@@ -64,13 +65,13 @@ export function StationPowerChart({ data }: StationPowerChartProps): React.JSX.E
         },
       },
       yaxis: {
-        // Anchor at zero so an idle station draws a visible flat line on the
+        // From zero, so an idle station draws a visible flat line on the
         // baseline instead of an apparently empty chart.
-        min: 0,
-        title: { text: t('charts.kW') },
-        labels: {
-          formatter: (val: number) => formatNumber(val, 1),
-        },
+        ...valueAxis(
+          seriesData.map((p) => p.y),
+          { smallestStep: 0.1 },
+        ),
+        ...axisTitle(t('charts.kW'), (val) => formatNumber(val, 1)),
       },
       tooltip: {
         x: { formatter: (val: number) => formatChartTime(val, timezone) },
@@ -78,7 +79,7 @@ export function StationPowerChart({ data }: StationPowerChartProps): React.JSX.E
           formatter: (val: number) => t('charts.powerValue', { value: formatNumber(val, 2) }),
         },
       },
-      colors: [CHART_COLORS.primary],
+      colors: [blueLineColor(isDark)],
       responsive: [
         {
           breakpoint: 768,
@@ -88,7 +89,7 @@ export function StationPowerChart({ data }: StationPowerChartProps): React.JSX.E
         },
       ],
     }),
-    [isDark, t, timezone, i18n.language],
+    [isDark, t, timezone, seriesData, i18n.language],
   );
 
   const series = useMemo(() => [{ name: t('charts.power'), data: seriesData }], [t, seriesData]);

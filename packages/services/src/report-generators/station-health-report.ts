@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, type SQL } from 'drizzle-orm';
-import { db, getSystemTimezone, operatorStationSql } from '@evtivity/database';
+import { db, getSystemTimezone, countedStationSql } from '@evtivity/database';
 import { portOutageCtes, roundedUptime } from '../port-outages.js';
 import { buildCsv } from './csv-builder.js';
 import { buildXlsx } from './xlsx-builder.js';
@@ -11,7 +11,7 @@ import { loadPdfBranding } from '../pdf-branding.js';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import type { ReportGeneratorResult } from '../report-registry.js';
 import type { ReportSiteScope } from '../report-scope.js';
-import { csvRows, dateCell, pdfRows, percentCell } from './report-cells.js';
+import { codeCell, csvRows, dateCell, pdfRows, percentCell } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
 import { reportDayBounds, reportFileName } from './report-dates.js';
 import {
@@ -26,12 +26,12 @@ interface Filters extends StationReportFilters {
 }
 
 /**
- * `AND ...` conditions on the station alias `cs`: an operator station (never a
- * conformance test station), the site and station filters and the report's site scope.
+ * `AND ...` conditions on the station alias `cs`: a station that counts (accepted,
+ * never a conformance test station), the site and station filters and the report's site scope.
  */
 function stationCondition(filters: Filters): SQL {
   const conditions = [
-    sql.raw(operatorStationSql('cs')),
+    sql.raw(countedStationSql('cs')),
     ...stationFilterConditions(filters, {
       siteId: sql.raw('cs.site_id'),
       stationId: sql.raw('cs.id'),
@@ -40,8 +40,8 @@ function stationCondition(filters: Filters): SQL {
   return sql`AND ${sql.join(conditions, sql` AND `)}`;
 }
 
-/** Shown for the uptime of a station without a recorded status. */
-const NOT_AVAILABLE = 'n/a';
+/** The CSV and XLSX value of the uptime of a station without a recorded status. */
+const NO_UPTIME = 'n/a';
 
 export interface HealthPeriod {
   since: Date;
@@ -98,7 +98,7 @@ async function queryStationUptime(
 
   const rows = await db.execute(sql`
     WITH ports AS (
-      SELECT DISTINCT e.station_id, e.evse_id
+      SELECT e.id, e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
       WHERE e.retired_at IS NULL ${stationFilter}
@@ -182,7 +182,7 @@ async function queryDowntimeIncidents(
   // The outages that began in the period, until the port could charge again or the period end.
   const rows = await db.execute(sql`
     WITH ports AS (
-      SELECT DISTINCT e.station_id, e.evse_id
+      SELECT e.id, e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
       WHERE true ${stationFilter}
@@ -253,7 +253,9 @@ export async function generateStationHealthReport(
     r.stationName,
     r.siteName,
     r.portCount,
-    r.uptimePercent == null ? NOT_AVAILABLE : percentCell(r.uptimePercent),
+    r.uptimePercent == null
+      ? codeCell(NO_UPTIME, { [NO_UPTIME]: common.notAvailable })
+      : percentCell(r.uptimePercent),
     r.downtimeMinutes,
   ]);
   const faultHeaders = [columns.station, l.columns.faultCount];
@@ -268,7 +270,7 @@ export async function generateStationHealthReport(
   const incidentRow = (i: DowntimeIncident): unknown[] => [
     i.stationName,
     i.evseId,
-    i.status,
+    codeCell(i.status, rl.labels.values.portStatuses),
     dateCell(i.startedAt),
     i.durationMinutes,
   ];
@@ -317,9 +319,11 @@ export async function generateStationHealthReport(
   pdf.addSubtitle(rl.period(filters.dateFrom, filters.dateTo, common.last30Days));
   pdf.addSummaryRow(
     rl.summary(l.summary.averageUptime),
-    avgUptime == null ? NOT_AVAILABLE : rl.percent(avgUptime),
+    avgUptime == null ? common.notAvailable : rl.percent(avgUptime),
   );
   pdf.addSummaryRow(rl.summary(l.summary.stationsReported), rl.number(uptime.length));
+  if (uptime.length === 0) pdf.addNote(common.noStations);
+  else if (avgUptime == null) pdf.addNote(l.noUptime);
 
   pdf.addTable(uptimeHeaders, pdfRows(uptimeRows, rl));
 

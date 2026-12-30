@@ -330,6 +330,70 @@ describe('generic OCPP command routes refuse station credential writes', () => {
   });
 });
 
+describe('firmware URL scheme on the generic OCPP command routes', () => {
+  let app: FastifyInstance;
+  let token: string;
+
+  beforeAll(async () => {
+    app = Fastify();
+    await registerAuth(app);
+    ocppCommandRoutes(app);
+    await app.ready();
+    token = app.jwt.sign({ userId: 'usr_000000000001', roleId: 'rol_000000000001' });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const bodies = (location: string): Array<[string, Record<string, unknown>]> => [
+    [
+      '/ocpp/commands/v16/UpdateFirmware',
+      { stationId: 'CS-16', location, retrieveDate: '2026-10-27T00:00:00Z' },
+    ],
+    [
+      '/ocpp/commands/v16/SignedUpdateFirmware',
+      {
+        stationId: 'CS-16',
+        requestId: 1,
+        firmware: {
+          location,
+          retrieveDateTime: '2026-10-27T00:00:00Z',
+          signingCertificate: 'x',
+          signature: 'x',
+        },
+      },
+    ],
+    [
+      '/ocpp/commands/v21/UpdateFirmware',
+      {
+        stationId: 'CS-21',
+        requestId: 1,
+        firmware: { location, retrieveDateTime: '2026-10-27T00:00:00Z' },
+      },
+    ],
+  ];
+
+  it.each(['file:///fw.bin', 'javascript:alert(1)', 'files.example.com/fw.bin'])(
+    'refuses %s',
+    async (location) => {
+      pubsub.publish.mockClear();
+      for (const [url, payload] of bodies(location)) {
+        const res = await app.inject({
+          method: 'POST',
+          url,
+          headers: { authorization: `Bearer ${token}` },
+          payload,
+        });
+        expect(res.statusCode, url).toBe(400);
+        // The request schema refuses it, before the signing fields are read.
+        expect(res.json(), url).toMatchObject({ code: 'FST_ERR_VALIDATION' });
+      }
+      expect(pubsub.publish).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('file transfer URL length on the generic OCPP command routes', () => {
   let app: FastifyInstance;
   let token: string;

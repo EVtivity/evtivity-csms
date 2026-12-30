@@ -4,7 +4,6 @@
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/ui/form-field';
-import { FieldError } from '@/components/ui/field-error';
 
 interface ContinuousLoadFieldProps {
   id: string;
@@ -27,10 +26,13 @@ export function ContinuousLoadField({
   error,
 }: ContinuousLoadFieldProps): React.JSX.Element {
   const { t } = useTranslation();
-  const helpId = `${id}-help`;
-  const errorId = `${id}-error`;
   return (
-    <FormField id={id} label={t('loadManagement.continuousLoad')} as="custom">
+    <FormField
+      id={id}
+      label={t('loadManagement.continuousLoad')}
+      error={error}
+      help={t('loadManagement.continuousLoadHelp')}
+    >
       <Input
         id={id}
         type="number"
@@ -42,14 +44,7 @@ export function ContinuousLoadField({
         onChange={(e) => {
           onChange(e.target.value);
         }}
-        aria-invalid={error != null}
-        aria-describedby={error != null ? `${errorId} ${helpId}` : helpId}
-        invalid={error != null}
       />
-      {error != null && <FieldError id={errorId}>{error}</FieldError>}
-      <p id={helpId} className="text-xs text-muted-foreground">
-        {t('loadManagement.continuousLoadHelp')}
-      </p>
     </FormField>
   );
 }

@@ -92,6 +92,7 @@ const { applyLimitsToRunningSessions } = vi.hoisted(() => ({
   applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
 }));
 vi.mock('@evtivity/database', () => ({
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
   applyLimitsToRunningSessions,
   getSystemTimezone: () => Promise.resolve('UTC'),
   stationUnits: {},
@@ -130,6 +131,7 @@ vi.mock('@evtivity/database', () => ({
   fleetDrivers: {},
   fleetStations: {},
   fleetReservations: {},
+  userFleetAssignments: {},
   drivers: {},
   vehicles: {},
   chargingStations: {},
@@ -143,6 +145,8 @@ vi.mock('@evtivity/database', () => ({
   pricingGroupFleets: {},
   pricingGroups: {},
   driverTokens: {},
+  invoices: {},
+  receivedPayments: {},
   users: {},
   evses: {},
   connectors: {},
@@ -332,88 +336,113 @@ describe('updateFleet', () => {
   });
 });
 
+describe('the description of a fleet', () => {
+  it('stores an emptied text as none, and leaves a missing one alone', async () => {
+    const values = vi.fn(() => ({ returning: () => Promise.resolve([{ id: 'f1' }]) }));
+    vi.mocked(db.insert).mockReturnValueOnce({ values } as never);
+    await createFleet({ name: 'Buses', description: ' ' });
+    expect(values).toHaveBeenCalledWith({ name: 'Buses', description: null });
+
+    for (const [sent, stored] of [
+      [{ description: '' }, { description: null }],
+      [{ description: ' North ' }, { description: ' North ' }],
+      [{ name: 'Vans' }, { name: 'Vans' }],
+    ] as const) {
+      const where = () => ({ returning: () => Promise.resolve([{ id: 'f1' }]) });
+      const set = vi.fn(() => ({ where }));
+      vi.mocked(db.update).mockReturnValueOnce({ set } as never);
+      await updateFleet('f1', sent);
+      expect(set).toHaveBeenCalledWith({ ...stored, updatedAt: expect.any(Date) as Date });
+    }
+  });
+});
+
 describe('deleteFleet', () => {
-  it('returns deleted fleet when found', async () => {
-    const fleet = { id: 'f1', name: 'Deleted' };
-    setupDbResults([], [], [], [fleet]);
+  const FLEET = { id: 'f1', name: 'Deleted' };
+  // The reads after the lock, in order: what each one found refuses the delete.
+  const CHECKS = [
+    ['a session billed to it', 'FLEET_HAS_OPEN_BILLING'],
+    ['an invoice', 'FLEET_HAS_INVOICES'],
+    ['a received payment', 'FLEET_HAS_INVOICES'],
+    ['a fleet reservation', 'FLEET_HAS_RESERVATIONS'],
+    ['an RFID card', 'FLEET_HAS_CARDS'],
+    ['a driver', 'FLEET_HAS_DRIVERS'],
+    ['a station', 'FLEET_HAS_STATIONS'],
+  ] as const;
 
-    const result = await deleteFleet('f1');
+  /** Runs the delete over a transaction whose calls the test can read. */
+  function captureTx(del?: () => unknown) {
+    const lock = vi.fn();
+    const tx = {
+      select: vi.fn(() => {
+        const chain = makeChain();
+        const locked = chain['for'] as () => unknown;
+        chain['for'] = (mode: string) => {
+          lock(mode);
+          return locked();
+        };
+        return chain;
+      }),
+      delete: vi.fn(del ?? (() => makeChain())),
+    };
+    vi.mocked(db.transaction).mockImplementationOnce(((fn: (t: unknown) => unknown) =>
+      Promise.resolve(fn(tx))) as never);
+    return { tx, lock };
+  }
 
-    expect(result).toEqual(fleet);
-  });
+  it('locks the fleet first and deletes an empty one', async () => {
+    const { tx, lock } = captureTx();
+    setupDbResults(
+      [FLEET],
+      ...CHECKS.map(() => []),
+      [
+        { userId: 'usr_1', fleetId: 'f2' },
+        { userId: 'usr_1', fleetId: 'f1' },
+      ],
+      [FLEET],
+    );
 
-  it('returns null when not found', async () => {
-    setupDbResults([], [], [], []);
-
-    const result = await deleteFleet('nonexistent');
-
-    expect(result).toBeNull();
-  });
-
-  it('refuses with 409 FLEET_HAS_OPEN_BILLING while sessions are billed to the fleet', async () => {
-    setupDbResults([{ id: 'ses_1' }]);
-
-    await expect(deleteFleet('f1')).rejects.toMatchObject({
-      statusCode: 409,
-      code: 'FLEET_HAS_OPEN_BILLING',
+    expect(await deleteFleet('f1')).toEqual({
+      fleet: FLEET,
+      fleetUsers: new Map([['usr_1', ['f1', 'f2']]]),
     });
-    expect(db.delete).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledExactlyOnceWith('update');
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.select.mock.invocationCallOrder[1] ?? 0,
+    );
   });
 
-  it('answers a session stamped between the check and the delete with 409', async () => {
-    setupDbResults([], []);
-    vi.mocked(db.delete).mockImplementationOnce(() => {
-      throw Object.assign(new Error('fk'), {
-        code: '23503',
-        constraint_name: 'charging_sessions_billing_fleet_id_fleets_id_fk',
-      });
-    });
+  it('returns null when not found, without a check or a delete', async () => {
+    const { tx } = captureTx();
+    setupDbResults([]);
 
-    await expect(deleteFleet('f1')).rejects.toMatchObject({ code: 'FLEET_HAS_OPEN_BILLING' });
+    expect(await deleteFleet('nonexistent')).toBeNull();
+    expect(tx.select).toHaveBeenCalledTimes(1);
+    expect(tx.delete).not.toHaveBeenCalled();
   });
 
-  it('refuses with 409 FLEET_HAS_RESERVATIONS while a fleet reservation names the fleet', async () => {
-    setupDbResults([], [{ id: 'fr_1' }]);
+  it.each(CHECKS.map(([what, code], index) => ({ what, code, index })))(
+    'refuses with 409 $code while the fleet has $what',
+    async ({ code, index }) => {
+      const { tx } = captureTx();
+      setupDbResults([FLEET], ...CHECKS.slice(0, index).map(() => []), [{ id: 'x' }]);
 
-    await expect(deleteFleet('f1')).rejects.toMatchObject({
-      statusCode: 409,
-      code: 'FLEET_HAS_RESERVATIONS',
+      await expect(deleteFleet('f1')).rejects.toMatchObject({ statusCode: 409, code });
+      expect(tx.delete).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['charging_sessions_billing_fleet_id_fleets_id_fk', 'FLEET_HAS_OPEN_BILLING'],
+    ['driver_tokens_fleet_id_fleets_id_fk', 'FLEET_HAS_CARDS'],
+    ['fleet_reservations_fleet_id_fleets_id_fk', 'FLEET_HAS_RESERVATIONS'],
+  ])('answers a delete the database refuses on %s with %s', async (constraint, code) => {
+    captureTx(() => {
+      throw Object.assign(new Error('fk'), { code: '23503', constraint_name: constraint });
     });
-    expect(db.delete).not.toHaveBeenCalled();
-  });
+    setupDbResults([FLEET]);
 
-  it('refuses with 409 FLEET_HAS_CARDS while the fleet owns RFID cards', async () => {
-    setupDbResults([], [], [{ id: 'dtk_1' }]);
-
-    await expect(deleteFleet('f1')).rejects.toMatchObject({
-      statusCode: 409,
-      code: 'FLEET_HAS_CARDS',
-    });
-    expect(db.delete).not.toHaveBeenCalled();
-  });
-
-  it('maps a card added between the check and the delete by constraint name', async () => {
-    setupDbResults([], [], []);
-    vi.mocked(db.delete).mockImplementationOnce(() => {
-      throw Object.assign(new Error('fk'), {
-        code: '23503',
-        constraint_name: 'driver_tokens_fleet_id_fleets_id_fk',
-      });
-    });
-
-    await expect(deleteFleet('f1')).rejects.toMatchObject({ code: 'FLEET_HAS_CARDS' });
-  });
-
-  it('maps a fleet reservation added between the check and the delete by constraint name', async () => {
-    setupDbResults([], [], []);
-    vi.mocked(db.delete).mockImplementationOnce(() => {
-      throw Object.assign(new Error('fk'), {
-        code: '23503',
-        constraint_name: 'fleet_reservations_fleet_id_fleets_id_fk',
-      });
-    });
-
-    await expect(deleteFleet('f1')).rejects.toMatchObject({ code: 'FLEET_HAS_RESERVATIONS' });
+    await expect(deleteFleet('f1')).rejects.toMatchObject({ statusCode: 409, code });
   });
 });
 
@@ -1350,6 +1379,31 @@ describe('getFleetVehicles', () => {
 
     expect(result).toEqual({ data: vehicles, total: 1 });
   });
+
+  it('searches the VIN for an operator and never for a fleet user', async () => {
+    const patternsOf = async (reader?: FleetReader) => {
+      vi.mocked(drizzleIlike).mockClear();
+      setupDbResults([], [{ count: 0 }]);
+      await getFleetVehicles('f1', 1, 10, {}, reader, { search: ' 50%_x ' });
+      return vi.mocked(drizzleIlike).mock.calls.map((call) => call[1]);
+    };
+    const operator = await patternsOf();
+    // The typed wildcards are text, the blanks around them are not.
+    expect(new Set(operator)).toEqual(new Set(['%50\\%\\_x%']));
+    const fleetUser = await patternsOf({
+      kind: 'fleets',
+      fleetIds: ['f1'],
+      paymentsRead: false,
+    });
+    expect(fleetUser).toHaveLength(operator.length - 1);
+  });
+
+  it('filters nothing for an empty search', async () => {
+    vi.mocked(drizzleIlike).mockClear();
+    setupDbResults([], [{ count: 0 }]);
+    await getFleetVehicles('f1', 1, 10, {}, undefined, { search: '  ' });
+    expect(drizzleIlike).not.toHaveBeenCalled();
+  });
 });
 
 describe('searchAvailableVehicles', () => {
@@ -1900,6 +1954,30 @@ describe('fleet user fields', () => {
     setupDbResults([sessionRow], [{ count: 1 }]);
     const result = await getFleetSessions('f1', 1, 10, { kind: 'sites', siteIds: null });
     expect(result.data).toEqual([sessionRow]);
+  });
+
+  it('gives the vehicle to an operator with sessions:read, never to a fleet user', async () => {
+    const row = {
+      ...sessionRow,
+      vehicleId: 'veh_1',
+      vehicleName: 'B-EV 1',
+      vehicleIdValue: 'WVWZZZ1JZXW000001',
+      vehicleIdType: 'VIN',
+      vehicleIdSource: 'autocharge',
+      autocharge: true,
+    };
+    const read = async (reader: Parameters<typeof getFleetSessions>[3], sessionsRead: boolean) => {
+      setupDbResults([row], [{ count: 1 }]);
+      return (await getFleetSessions('f1', 1, 10, reader, {}, {}, sessionsRead)).data[0];
+    };
+    const operator = { kind: 'sites', siteIds: null } as const;
+    expect(await read(operator, true)).toMatchObject({
+      vehicleName: 'B-EV 1',
+      vehicleCapture: { value: 'WVWZZZ1JZXW000001', type: 'VIN', source: 'autocharge' },
+    });
+    for (const without of [await read(operator, false), await read(READER, true)]) {
+      expect(JSON.stringify(without)).not.toMatch(/B-EV 1|WVWZZZ1JZXW000001|veh_1|vehicle/);
+    }
   });
 
   it('reads one fleet session in the reduced view, with the cost only when asked', async () => {

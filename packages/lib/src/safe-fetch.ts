@@ -286,7 +286,13 @@ export type SafeFetchResponse = Response;
  * `allowPrivateNetworks` unroutable (isUnroutableAddress).
  */
 export async function safeFetch(url: string, init: SafeFetchInit = {}): Promise<Response> {
-  const parsed = new URL(url);
+  // Both errors name no address: it can hold a secret, and callers log what they catch. The errors
+  // of `new URL` and `fetch` hold it whole. `fetch` itself refuses a user name or password in it.
+  const parsed = URL.parse(url);
+  if (parsed == null) throw new TypeError('The request address is not a web address');
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new TypeError('The request address contains a user name or password');
+  }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new BlockedDestinationError(parsed.hostname, parsed.protocol);
   }

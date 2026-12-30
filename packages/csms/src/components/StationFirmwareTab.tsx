@@ -11,9 +11,9 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
-import { Tooltip } from '@/components/ui/tooltip';
 import { useListPage } from '@/hooks/use-list-page';
 
 interface FirmwareUpdate {
@@ -64,7 +64,9 @@ function firmwareReason(t: TFunction, code: string): string {
 export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const firmwareListSort = useListSort(STATION_FIRMWARE_SORT_KEYS);
+  const firmwareListSort = useListSort(STATION_FIRMWARE_SORT_KEYS, {
+    status: textsAt(t, 'stations.firmwareStatuses'),
+  });
   // A new sort starts again at page 1.
   const firmwareSort: ListSort<StationFirmwareSortKey> = {
     ...firmwareListSort,
@@ -133,21 +135,19 @@ export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.El
                           ? t(`stations.firmwareStatuses.${fw.status}`, { defaultValue: fw.status })
                           : '-'}
                       </Badge>
-                      {fw.statusInfo?.reasonCode != null &&
-                        (fw.statusInfo.additionalInfo != null ? (
-                          <Tooltip content={fw.statusInfo.additionalInfo}>
-                            <span className="text-xs text-muted-foreground">
-                              {firmwareReason(t, fw.statusInfo.reasonCode)}
-                            </span>
-                          </Tooltip>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">
-                            {firmwareReason(t, fw.statusInfo.reasonCode)}
-                          </span>
-                        ))}
+                      {fw.statusInfo?.reasonCode != null && (
+                        <span className="text-xs text-muted-foreground">
+                          {firmwareReason(t, fw.statusInfo.reasonCode)}
+                        </span>
+                      )}
+                      {fw.statusInfo?.additionalInfo != null && (
+                        <span className="max-w-xs text-xs whitespace-normal text-muted-foreground wrap-anywhere">
+                          {fw.statusInfo.additionalInfo}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs max-w-xs truncate">{fw.firmwareUrl}</TableCell>
+                  <TableCell className="text-xs max-w-xs wrap-anywhere">{fw.firmwareUrl}</TableCell>
                   <TableCell className="text-xs">{fw.version ?? '-'}</TableCell>
                   <TableCell className="text-xs">
                     {formatDateTime(fw.initiatedAt, timezone)}

@@ -57,6 +57,7 @@ function editorOf(floor: DesignFloor, pick: DesignerPick, commitFloor: (f: Desig
       dims: lotDimensions('us'),
       boxSelect: false,
       boxTool: false,
+      panDrag: false,
       commitFloor,
       notify: vi.fn(),
       canvasMiddle: () => null,

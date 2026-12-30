@@ -111,10 +111,27 @@ describe('cancelling', () => {
     deleteMock.mockResolvedValue({});
     confirm();
     await waitFor(() => {
-      expect(deleteMock).toHaveBeenCalledWith('/v1/portal/reservations/rsv_1?agreedFeeCents=756');
+      expect(deleteMock).toHaveBeenCalledWith(
+        `/v1/portal/reservations/rsv_1?agreedFeeCents=756&agreedCurrency=${FEE.currency}`,
+      );
     });
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
+  it.each([
+    [{ alreadyCancelled: true }, 'reservations.alreadyCancelled'],
+    [{ feeChargeFailed: true }, 'reservations.cancelledFeeNotTaken'],
+    [{ feeChargeFailed: true, feeUnconfirmed: true }, 'reservations.cancelledFeeUnconfirmed'],
+  ])('tells the driver what became of the fee: %j', async (reply, title) => {
+    await open('active', { cancellationFeeNow: FREE });
+    askCancel();
+    await screen.findByRole('dialog');
+    deleteMock.mockResolvedValue(reply);
+    confirm();
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ title }));
     });
   });
 
@@ -166,5 +183,40 @@ describe('a cancelled reservation', () => {
     cleanup();
     await open('cancelled', { cancelCause: null });
     expect(screen.queryByTestId('reservation-cancel-cause')).toBeNull();
+  });
+});
+
+describe('a reservation that does not load', () => {
+  function openFailing(error: Error): void {
+    getMock.mockRejectedValue(error);
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter initialEntries={['/reservations/rsv_1']}>
+          <Routes>
+            <Route path="/reservations/:id" element={<ReservationDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('says "not found" for a 404, without Retry', async () => {
+    openFailing(new ApiError(404, { error: 'Not there', code: 'RESERVATION_NOT_FOUND' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Not there');
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
+  });
+
+  it('says "not found" for an id of the wrong form too', async () => {
+    openFailing(new ApiError(400, { error: 'Bad id', code: 'VALIDATION_ERROR' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('common.recordNotFound');
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
+  });
+
+  it('offers Retry for every other error', async () => {
+    openFailing(new TypeError('Failed to fetch'));
+    expect(await screen.findByText('common.loadError')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeTruthy();
   });
 });

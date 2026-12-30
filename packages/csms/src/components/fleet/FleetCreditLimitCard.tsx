@@ -19,9 +19,12 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
-import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
+import {
+  CREDIT_LIMIT_MAX_CENTS,
+  centsToMajorInput,
+  parseMajorInputToCents,
+} from '@evtivity/lib/currency';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { FieldError } from '@/components/ui/field-error';
 
 /** GET and PATCH /v1/fleets/:id/credit-limit. */
 export interface FleetCreditLimit {
@@ -60,7 +63,7 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
   const canWritePayments = useHasPermission('payments:write');
   const canWrite = canWriteFleets && canWritePayments;
   const [editing, setEditing] = useState(false);
-  const [errors, setErrors] = useState<{ limit?: string; percent?: string }>({});
+  const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const queryKey = ['fleets', fleetId, 'credit-limit'];
   const {
@@ -103,28 +106,36 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
     },
   });
 
+  const currency = data?.exposure.currency ?? '';
+
   function startEdit(): void {
     if (data == null) return;
-    setErrors({});
+    setHasSubmitted(false);
     setEditing(true);
   }
 
+  const problems: { limit?: string; percent?: string } = {};
+  // DecimalInput accepts "10,5" and "10.5" in any language and reports the
+  // canonical "10.5"; parsed from the text, so no float rounding.
+  const trimmed = limit.trim();
+  const limitCents = trimmed === '' ? null : parseMajorInputToCents(trimmed);
+  if (trimmed !== '' && (limitCents == null || limitCents <= 0)) {
+    problems.limit = t('fleets.creditLimit.invalidLimit');
+  } else if (limitCents != null && limitCents > CREDIT_LIMIT_MAX_CENTS) {
+    problems.limit = t('fleets.creditLimit.limitTooHigh', {
+      max: formatCents(CREDIT_LIMIT_MAX_CENTS, currency),
+    });
+  }
+  const warningPercent = Number(percent);
+  if (!Number.isInteger(warningPercent) || warningPercent < 1 || warningPercent > 99) {
+    problems.percent = t('fleets.creditLimit.invalidPercent');
+  }
+  const errors = hasSubmitted ? problems : {};
+
   function save(e: React.SyntheticEvent): void {
     e.preventDefault();
-    const next: { limit?: string; percent?: string } = {};
-    // DecimalInput accepts "10,5" and "10.5" in any language and reports the
-    // canonical "10.5"; parsed from the text, so no float rounding.
-    const trimmed = limit.trim();
-    const limitCents = trimmed === '' ? null : parseMajorInputToCents(trimmed);
-    if (trimmed !== '' && (limitCents == null || limitCents <= 0)) {
-      next.limit = t('fleets.creditLimit.invalidLimit');
-    }
-    const warningPercent = Number(percent);
-    if (!Number.isInteger(warningPercent) || warningPercent < 1 || warningPercent > 99) {
-      next.percent = t('fleets.creditLimit.invalidPercent');
-    }
-    setErrors(next);
-    if (next.limit != null || next.percent != null) return;
+    setHasSubmitted(true);
+    if (problems.limit != null || problems.percent != null) return;
     mutation.mutate(
       changedFields(
         { creditLimitCents: limitCents, warningPercent },
@@ -135,8 +146,6 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
       ),
     );
   }
-
-  const currency = data?.exposure.currency ?? '';
 
   return (
     <TabPanel
@@ -167,25 +176,21 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
                   {currency !== '' ? ` (${currency})` : ''}
                 </>
               }
-              as="custom"
+              error={errors.limit}
+              help={t('fleets.creditLimit.limitHelp')}
             >
               <DecimalInput
                 id="fleet-credit-limit"
                 value={limit}
                 onChange={setLimit}
                 decimalScale={2}
-                invalid={errors.limit != null}
               />
-              {errors.limit != null ? (
-                <FieldError>{errors.limit}</FieldError>
-              ) : (
-                <p className="text-muted-foreground">{t('fleets.creditLimit.limitHelp')}</p>
-              )}
             </FormField>
             <FormField
               id="fleet-credit-warning"
               label={t('fleets.creditLimit.warningPercent')}
-              as="custom"
+              error={errors.percent}
+              help={t('fleets.creditLimit.warningHelp')}
             >
               <Input
                 id="fleet-credit-warning"
@@ -197,13 +202,7 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
                 onChange={(e) => {
                   setPercent(e.target.value);
                 }}
-                invalid={errors.percent != null}
               />
-              {errors.percent != null ? (
-                <FieldError>{errors.percent}</FieldError>
-              ) : (
-                <p className="text-muted-foreground">{t('fleets.creditLimit.warningHelp')}</p>
-              )}
             </FormField>
           </div>
           <div className="flex justify-end gap-2">

@@ -253,6 +253,16 @@ describe('buildDataPlanCommands', () => {
   it('measurandsForProtocol keeps only the protocol enum', () => {
     expect(measurandsForProtocol(' SoC , RPM ,Voltage', 'ocpp2.1')).toBe('SoC,Voltage');
   });
+
+  it('gives a Local Controller the heartbeat only', () => {
+    const build = (includeHeartbeat: boolean) =>
+      buildDataPlanCommands('ocpp2.1', DATA_PLAN_DEFAULTS.cellular, 'ac', {
+        includeHeartbeat,
+        metering: false,
+      });
+    expect(names(build(true))).toEqual(['OCPPCommCtrlr.HeartbeatInterval=3600']);
+    expect(build(false)).toEqual([]);
+  });
 });
 
 describe('BOOT_OWNED_STATION_SETTINGS', () => {

@@ -312,6 +312,16 @@ describe('only recordRefunds writes what follows from the refunds', () => {
     ]);
   });
 
+  it('and the request ids of refunds only in refund-requests.ts', () => {
+    const users = ['api', 'payments', 'worker', 'services', 'ocpp', 'database']
+      .flatMap((name) => sources(join(root, name, 'src')))
+      .filter((path) =>
+        /paymentRefundRequests|payment_refund_requests/.test(readFileSync(path, 'utf8')),
+      )
+      .map((path) => path.slice(root.length + 1));
+    expect(users).toEqual(['payments/src/refund-requests.ts', 'database/src/schema/payments.ts']);
+  });
+
   it('nowhere else in payment-records.ts', () => {
     const code = readFileSync(join(import.meta.dirname, '../payment-records.ts'), 'utf8');
     const start = code.indexOf('export async function recordRefunds(');

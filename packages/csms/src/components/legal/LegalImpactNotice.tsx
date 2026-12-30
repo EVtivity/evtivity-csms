@@ -39,17 +39,21 @@ export function useLegalImpact(
 /**
  * What the change does to drivers. When drivers are asked: how many, that the
  * portal and app stay blocked for them until they answer (charging goes on),
- * and that it cannot be undone. Otherwise: nobody is asked, the text applies at once.
+ * and for a publish that it cannot be undone (a requirement can be set back).
+ * Otherwise: nobody is asked, the text applies at once.
  */
 export function LegalImpactNotice({
   documentKey,
   change,
   asksDrivers,
+  firstVersion = false,
 }: {
   documentKey: LegalDocumentKey;
   change: LegalImpactChange;
-  /** False for a minor change: drivers are not asked. */
+  /** False when drivers are not asked: a minor change, or a document that asks nothing. */
   asksDrivers: boolean;
+  /** The publish of a document's first version: it asks drivers whatever the choice. */
+  firstVersion?: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const {
@@ -81,8 +85,9 @@ export function LegalImpactNotice({
             })}
           </p>
         )}
+        {firstVersion && <p>{t('legalDocuments.impact.firstVersion')}</p>}
         <p>{t('legalDocuments.impact.blocked')}</p>
-        {change.kind !== 'unarchive' && <p>{t('legalDocuments.impact.irreversible')}</p>}
+        {change.kind === 'publish' && <p>{t('legalDocuments.impact.irreversible')}</p>}
       </AlertDescription>
     </Alert>
   );

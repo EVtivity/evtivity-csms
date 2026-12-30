@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PDFDocument from 'pdfkit';
 import { PdfReportBuilder } from '../report-generators/pdf-builder.js';
+import { getReportLabels } from '@evtivity/lib/report-labels';
 import type { PdfBranding } from '../pdf-branding.js';
 
 const PNG = Buffer.from(
@@ -56,6 +57,59 @@ describe('PdfReportBuilder cells', () => {
     expect(labels).toContain('Only');
     expect(labels).toEqual(expect.arrayContaining(['X', 'Y', '1', '']));
   });
+
+  it('says in words that a table has no rows', async () => {
+    const text = vi.spyOn(PDFDocument.prototype, 'text');
+    await new PdfReportBuilder('de', BRANDING).addTable(['Station'], []).build();
+    const labels = text.mock.calls.map((c) => c[0]);
+    expect(labels).toContain(getReportLabels('de').common.noData);
+  });
+
+  it.each(['en', 'de', 'es'] as const)(
+    'breaks no word of the widest table, the revenue by site, in %s',
+    async (language) => {
+      const { revenue, columns, common } = getReportLabels(language);
+      const c = revenue.columns;
+      const money = (label: string, tax?: string): string =>
+        `${label} (${tax != null ? `${tax}, ` : ''}USD)`;
+      const headers = [
+        columns.site,
+        money(c.revenue, common.inclTax),
+        money(c.tax),
+        money(c.revenue, common.exclTax),
+        money(c.electricityCost),
+        money(c.profit),
+        money(c.billedOnAccount, common.inclTax),
+        money(c.uncollected, common.inclTax),
+        columns.sessions,
+        c.sessionsWithoutElectricityCost,
+        columns.energyKwh,
+      ];
+      const text = vi.spyOn(PDFDocument.prototype, 'text');
+      const sizes = vi.spyOn(PDFDocument.prototype, 'fontSize');
+      const row = [
+        'Parkhaus am Hauptbahnhof',
+        ...headers.slice(1).map(() => '1.234.567,89\u00a0$'),
+      ];
+      await new PdfReportBuilder(language, BRANDING).addTable(headers, [row]).build();
+      const size = Math.min(...sizes.mock.calls.map(([value]) => value as number));
+      expect(size).toBeGreaterThanOrEqual(6);
+      const measure = new PDFDocument().fontSize(size).font('Helvetica-Bold');
+      const drawn = text.mock.calls.filter(([label]) => headers.includes(String(label)));
+      expect(drawn).toHaveLength(headers.length);
+      let right = 0;
+      for (const [label, x, , options] of drawn) {
+        const { width } = options as { width: number };
+        for (const word of String(label).split(' ')) {
+          // pdfkit breaks a word that does not fit with the space after it.
+          expect(measure.widthOfString(`${word} `), word).toBeLessThanOrEqual(width);
+        }
+        right = Math.max(right, (x as number) + width);
+      }
+      // A4 landscape less its margin.
+      expect(right).toBeLessThanOrEqual(792);
+    },
+  );
 
   it('falls back to the default logo when pdfkit refuses the company logo', async () => {
     const image = vi.spyOn(PDFDocument.prototype, 'image');

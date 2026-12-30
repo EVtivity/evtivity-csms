@@ -11,6 +11,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { StationsTable } from '@/components/StationsTable';
 import type { Station } from '@/components/StationsTable';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
@@ -47,9 +48,9 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
   const canWrite = useHasPermission('fleets:write');
 
   const removeStationMutation = useMutation({
-    meta: { errorToast: true },
     mutationFn: (stationId: string) => api.delete(`/v1/fleets/${fleetId}/stations/${stationId}`),
     onSuccess: () => {
+      setRemoveStationId(null);
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'stations'] });
     },
   });
@@ -71,6 +72,7 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
         <StationsTable
           stations={stations}
           timezone={timezone}
+          showSite
           emptyMessage={t('fleets.noStations')}
           isLoading={isLoading}
           isError={isError}
@@ -89,20 +91,22 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
       <ConfirmDialog
         open={removeStationId != null}
         onOpenChange={(open) => {
-          if (!open) setRemoveStationId(null);
+          if (open) return;
+          setRemoveStationId(null);
+          removeStationMutation.reset();
         }}
         title={t('fleets.removeStation')}
         description={t('fleets.confirmRemoveStation')}
-        confirmLabel={t('common.delete')}
+        confirmLabel={t('fleets.removeStation')}
         confirmIcon={<Trash2 className="h-4 w-4" />}
         isPending={removeStationMutation.isPending}
         onConfirm={() => {
-          if (removeStationId != null) {
-            removeStationMutation.mutate(removeStationId);
-            setRemoveStationId(null);
-          }
+          if (removeStationId != null) removeStationMutation.mutate(removeStationId);
+          return false;
         }}
-      />
+      >
+        {removeStationMutation.isError && <SaveError error={removeStationMutation.error} />}
+      </ConfirmDialog>
     </>
   );
 }

@@ -29,7 +29,7 @@ import { api } from '@/lib/api';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { settingPlace } from '@/lib/setting-place';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 import { SectionHeading } from '@/components/ui/section-heading';
 
 interface OcppProcessConfig {
@@ -38,6 +38,8 @@ interface OcppProcessConfig {
   tlsEnabled: boolean;
   tlsPort: number | null;
   clientCaConfigured: boolean;
+  /** The charger certificate authorities stored in the CSMS; absent from an older process. */
+  chargerAuthorities?: string[];
   maxConnectionsPerIp: number;
   maxMessagesPerIpPerSecond: number;
   maxPendingAuthPerIp: number;
@@ -281,6 +283,15 @@ function buildSections(data: SystemInfo, t: T, timezone: string): InfoSection[] 
               onOffRow('OCPP_TLS', c.tlsEnabled, t),
               textRow('OCPP_TLS_PORT', c.tlsPort, t),
               configuredRow('OCPP_TLS_CA', c.clientCaConfigured, t),
+              textRow(
+                t('systemInfo.chargerAuthorities'),
+                c.chargerAuthorities == null
+                  ? t('systemInfo.notReported')
+                  : c.chargerAuthorities.length === 0
+                    ? t('systemInfo.notSet')
+                    : c.chargerAuthorities.join('; '),
+                t,
+              ),
               textRow('OCPP_MAX_CONNECTIONS_PER_IP', c.maxConnectionsPerIp, t),
               textRow('OCPP_MAX_MESSAGES_PER_IP_PER_SECOND', c.maxMessagesPerIpPerSecond, t),
               textRow('OCPP_MAX_PENDING_AUTH_PER_IP', c.maxPendingAuthPerIp, t),
@@ -530,7 +541,11 @@ export function SystemInfoDialog({ open, onOpenChange }: Props): React.JSX.Eleme
   const timezone = useUserTimezone();
   const [search, setSearch] = useState('');
   const [sectionId, setSectionId] = useState('');
-  const { data, isLoading } = useQuery({
+  const {
+    data,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['system-info'],
     queryFn: () => api.get<SystemInfo>('/v1/system/info'),
     enabled: open,
@@ -554,7 +569,13 @@ export function SystemInfoDialog({ open, onOpenChange }: Props): React.JSX.Eleme
           <DialogTitle>{t('systemInfo.title')}</DialogTitle>
           <DialogDescription>{t('systemInfo.description')}</DialogDescription>
         </DialogHeader>
-        {isLoading || data == null ? (
+        {isError ? (
+          <ErrorState
+            onRetry={() => {
+              void refetch();
+            }}
+          />
+        ) : data == null ? (
           <LoadingLogo size="inline" />
         ) : (
           <div className="space-y-6">

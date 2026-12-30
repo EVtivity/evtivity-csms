@@ -5,8 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 interface NoticeState {
   contacts: { emails: string[]; language: string | null };
-  // Rows the sent_at update returns (empty: already sent).
-  markRows: Array<{ id: string }>;
+  // The claim of a send (empty: somebody else has it, or it was emailed).
+  claimRows: Array<{ claim: string }>;
+  sent: boolean;
   statements: string[];
   detail: unknown;
   managers: Array<Record<string, unknown>>;
@@ -17,7 +18,8 @@ interface NoticeState {
 const h = vi.hoisted(
   (): NoticeState => ({
     contacts: { emails: [], language: 'de' },
-    markRows: [{ id: 'inv_f1' }],
+    claimRows: [],
+    sent: false,
     statements: [],
     detail: null,
     managers: [],
@@ -34,8 +36,10 @@ vi.mock('@evtivity/database', () => ({
   announceInvoiceChange,
   announceLedgerChange,
   client: vi.fn((strings: TemplateStringsArray) => {
-    h.statements.push(strings.join('?').replace(/\s+/g, ' '));
-    return Promise.resolve(h.markRows);
+    const text = strings.join('?').replace(/\s+/g, ' ');
+    h.statements.push(text);
+    if (text.includes('AS sent FROM')) return Promise.resolve([{ sent: h.sent }]);
+    return Promise.resolve(h.claimRows);
   }),
   getSystemTimezone: vi.fn(() => Promise.resolve('Europe/Berlin')),
   loadFleetBillingContacts: vi.fn(() => Promise.resolve(h.contacts)),
@@ -148,7 +152,8 @@ const audit = {
 beforeEach(() => {
   vi.clearAllMocks();
   h.contacts = { emails: ['ap@acme.test', 'cfo@acme.test'], language: 'en' };
-  h.markRows = [{ id: 'inv_f1' }];
+  h.claimRows = [{ claim: '2026-10-02 09:00:00+00' }];
+  h.sent = false;
   h.statements = [];
   h.detail = detail();
   h.fleetEnabled = true;
@@ -213,7 +218,7 @@ describe('sendAccountInvoiceEmail', () => {
   it('emails each billing contact once with the PDF attached, in the invoice language', async () => {
     const result = await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit);
 
-    expect(result).toEqual({ status: 'sent', recipients: 2 });
+    expect(result).toEqual({ status: 'sent', recipients: 2, emailed: true });
     expect(dispatchSystemNotification).toHaveBeenCalledTimes(2);
     expect(dispatchSystemNotification).toHaveBeenCalledWith(
       expect.anything(),
@@ -234,7 +239,10 @@ describe('sendAccountInvoiceEmail', () => {
         LOGO,
       ],
     );
+    expect(h.statements[0]).toContain('SET email_claimed_at = now()');
     expect(h.statements[0]).toContain('sent_at IS NULL');
+    expect(h.statements[0]).toContain("interval '15 minutes'");
+    expect(h.statements[1]).toContain('SET sent_at = now(), email_claimed_at = NULL');
     // The sent time shows in the invoice lists: refreshed at once (autocommit).
     expect(announceInvoiceChange.mock.calls).toEqual([[]]);
   });
@@ -281,13 +289,49 @@ describe('sendAccountInvoiceEmail', () => {
   });
 
   it('sends nothing when the issue was emailed already', async () => {
-    h.markRows = [];
+    h.claimRows = [];
+    h.sent = true;
     expect(await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit)).toEqual({
       status: 'already_sent',
+    });
+    h.sent = false;
+    // Not emailed yet, another process has the claim.
+    expect(await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit)).toEqual({
+      status: 'sending',
     });
     expect(dispatchSystemNotification).not.toHaveBeenCalled();
     expect(writeInvoiceSentAudit).not.toHaveBeenCalled();
     expect(announceInvoiceChange).not.toHaveBeenCalled();
+  });
+
+  it('gives the claim back and sets no sent time when no mail server accepts it', async () => {
+    vi.mocked(dispatchSystemNotification)
+      .mockResolvedValueOnce({ delivered: [] })
+      .mockResolvedValueOnce({ delivered: [] });
+    expect(await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit)).toEqual({
+      status: 'sent',
+      recipients: 2,
+      emailed: false,
+    });
+    expect(h.statements).toHaveLength(2);
+    expect(h.statements[1]).toContain('SET email_claimed_at = NULL');
+    // Only its own claim, never one that another process took after it ran out.
+    expect(h.statements[1]).toContain('AND email_claimed_at = ?::timestamptz');
+    expect(announceInvoiceChange).not.toHaveBeenCalled();
+  });
+
+  it('gives the claim back when the send throws', async () => {
+    vi.mocked(dispatchSystemNotification).mockRejectedValueOnce(new Error('down'));
+    await expect(sendAccountInvoiceEmail('inv_f1', 'once', deps, audit)).rejects.toThrow('down');
+    expect(h.statements[1]).toContain('SET email_claimed_at = NULL');
+  });
+
+  it('keeps the time of the last email when a resend fails', async () => {
+    vi.mocked(dispatchSystemNotification)
+      .mockResolvedValueOnce({ delivered: [] })
+      .mockResolvedValueOnce({ delivered: [] });
+    await sendAccountInvoiceEmail('inv_f1', 'resend', deps, audit);
+    expect(h.statements).toEqual([]);
   });
 
   it('resends without the once guard', async () => {
@@ -347,10 +391,16 @@ describe('sendAccountInvoiceEmail for a member invoice', () => {
     expect(dispatchDriverNotification).not.toHaveBeenCalled();
   });
 
+  it('says that no email went out when no mail server accepted one', async () => {
+    vi.mocked(dispatchDriverNotification).mockResolvedValueOnce({ delivered: [] });
+    const result = await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit);
+    expect(result).toEqual({ status: 'sent', recipients: 1, emailed: false });
+  });
+
   it('emails the driver only, with the PDF and no SMS, never the fleet contacts', async () => {
     const result = await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit);
 
-    expect(result).toEqual({ status: 'sent', recipients: 1 });
+    expect(result).toEqual({ status: 'sent', recipients: 1, emailed: true });
     expect(loadFleetBillingContacts).not.toHaveBeenCalled();
     expect(dispatchSystemNotification).not.toHaveBeenCalled();
     expect(dispatchDriverNotification).toHaveBeenCalledWith(
@@ -437,7 +487,8 @@ describe('sendAccountInvoiceEmail for a member invoice', () => {
   });
 
   it('sends nothing when the issue was emailed already', async () => {
-    h.markRows = [];
+    h.claimRows = [];
+    h.sent = true;
     expect(await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit)).toEqual({
       status: 'already_sent',
     });

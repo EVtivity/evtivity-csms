@@ -24,7 +24,7 @@ import { dcGuardParts } from './site-layout-dc-guards';
 import { regionProfile } from './regions';
 import { wallBoxOffset, type LogoPanelSpec } from './site-layout-grid';
 import { WALL_BOX_BOTTOM_M, chargerModelTopM, markerY } from './site-layout-marker';
-import { dcEvsePlate, type EvsePlateMount } from './regions/generic/site-layout-model-evse-plate';
+import { dcEvsePlate } from './regions/generic/site-layout-model-evse-plate';
 import {
   AC_WALL_BOX,
   createAcWallBoxKit,
@@ -213,13 +213,14 @@ const STYLE_LOGO_PANELS: Readonly<Partial<Record<ChargerStyleId, LogoPanelSpec>>
 })();
 
 export function installStyledChargers(scn: StyledCtx): void {
-  function wallBoxMaterials(m: StationMaterials): Record<WallBoxSlot, THREE.Material> {
+  function wallBoxMaterials(
+    m: StationMaterials,
+  ): Record<Exclude<WallBoxSlot, 'light'>, THREE.Material> {
     return {
       body: m.shell,
       plate: m.accent,
       bezel: m.dark,
       screen: m.glass,
-      light: m.light,
       metal: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.45 }),
       rubber: m.rubber,
     };
@@ -257,26 +258,32 @@ export function installStyledChargers(scn: StyledCtx): void {
     const cableD = chargerCableDiameterM(kind, true);
     const box = new THREE.Group();
     box.position.z = o.wallZ;
+    // A box of a two-EVSE station: its EVSE's number plate above it, and the box lit in that
+    // EVSE's state like the plate, not in the station's.
+    const lamp = o.plate
+      ? scn.addEvsePlate(parent, s, o.evse, {
+          at: [0, o.bottomM + AC_WALL_BOX.heightM + 0.05 + UNIT_PLATE.heightM / 2, o.wallZ + 0.006],
+          turnY: 0,
+        }).light
+      : null;
     box.add(
       scn.modelOf(
         scn.modelKit(`wall-box:1:${String(cableD)}:${String(o.bottomM)}`, () =>
           createAcWallBoxKit(o.bottomM, cableD, 1),
         ),
         'ac-wall-box',
-        wallBoxMaterials(m),
+        { ...wallBoxMaterials(m), light: lamp ?? m.light },
       ),
     );
+    if (lamp != null) {
+      // Out of the station merge: its light animates with the EVSE's plate light.
+      box.traverse((part) => {
+        if (part instanceof THREE.Mesh && part.material === lamp) part.userData['evseLight'] = true;
+      });
+    }
     parent.add(box);
     for (const reader of wallBoxRingReaders(o.bottomM, 1))
       scn.addRingReader(parent, reader, o.wallZ);
-    // A box of a two-EVSE station: its EVSE's number plate above it, in that EVSE's light.
-    if (o.plate) {
-      const mount: EvsePlateMount = {
-        at: [0, o.bottomM + AC_WALL_BOX.heightM + 0.05 + UNIT_PLATE.heightM / 2, o.wallZ + 0.006],
-        turnY: 0,
-      };
-      scn.addEvsePlate(parent, s, o.evse, mount);
-    }
     const dockY = AC_WALL_BOX.dock.centerFromBottomM;
     if (o.socket) {
       socketOutlet(parent, s, m, [0, o.bottomM + dockY, o.wallZ + wallBoxFrontZ(dockY) + 0.004]);

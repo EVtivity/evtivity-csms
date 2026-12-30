@@ -81,9 +81,18 @@ export function Layout(): React.JSX.Element {
   // every page load.
   const { data: features } = usePortalFeatures();
   const reservationEnabled = features?.reservationEnabled ?? true;
+  // While reservations are off, the entry stays for a driver with an open one.
+  const { data: openReservations } = useQuery({
+    queryKey: ['portal-reservations', 'open-exist'],
+    queryFn: () =>
+      api.get<{ total: number }>('/v1/portal/reservations?period=upcoming&page=1&limit=1'),
+    staleTime: 60_000,
+    enabled: verified && !reservationEnabled,
+  });
+  const reservationsShown = reservationEnabled || (openReservations?.total ?? 0) > 0;
   const { data: avatar } = useDriverAvatar(verified);
   const visibleNavItems = navItems.filter(
-    (item) => item.to !== '/reservations' || reservationEnabled,
+    (item) => item.to !== '/reservations' || reservationsShown,
   );
 
   return (

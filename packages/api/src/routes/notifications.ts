@@ -7,7 +7,7 @@ import { mergeEdits } from '@evtivity/lib/merge-edits';
 import { hasEmailShape } from '@evtivity/lib/email-address';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, count, and, or, ilike, like, sql } from 'drizzle-orm';
+import { eq, count, and, getTableColumns, ilike, inArray, like, or, sql } from 'drizzle-orm';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import {
   db,
   getCompanyCurrency,
   getDriverEventSettingRow,
+  getSystemTimezone,
   listDriverEventSettings,
   setDriverEventMandatory,
   setDriverEventSwitch,
@@ -39,17 +40,22 @@ import {
   DEFAULT_SMTP_PORT,
   EMAIL_BODY_TEMPLATE,
   EMAIL_LAYOUT_TEMPLATE,
+  formatDateVariables,
   formatLocalizedVariables,
+  namesSiteTimezone,
   loadSubjectTemplate,
   notificationMoney,
   notificationTaxRate,
   notificationUnitPrice,
   securityTemplateSaveProblems,
   wrapEmailHtml,
-  readBodyPrefix,
+  EmailLayoutContentMissingError,
+  sendSmsWithReason,
+  getNotificationTestSinkUrl,
   clearNotificationSettingsCache,
   driverNotificationChannels,
   getNotificationSettings,
+  templateChannelsOf,
 } from '@evtivity/lib';
 import type { AllowedTemplateOptions } from '@evtivity/lib';
 import { isMissingFileError } from '../lib/fs-errors.js';
@@ -62,6 +68,8 @@ import {
   isSecurityTemplateEventType,
   OCPP_NOTIFICATION_EVENT_TYPES,
   REQUIRED_DRIVER_EVENT_TYPES,
+  TEMPLATE_BODY_MAX,
+  TEMPLATE_SUBJECT_MAX,
 } from '@evtivity/lib/notification-events';
 
 const OCPP_CACHE_INVALIDATE_CHANNEL = 'cache_invalidate';
@@ -133,11 +141,13 @@ import {
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
+import { readsFullRecipients, recipientRefusal } from '../lib/recipient-view.js';
+import { shownRecipientOf } from '@evtivity/lib/recipient-address';
 import { config as apiConfig } from '../lib/config.js';
 import { portalUrls } from '../lib/portal-url.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
-import { notificationListSort } from '../lib/sorts/notification-list-sort.js';
+import { notificationListSort, shownRecipient } from '../lib/sorts/notification-list-sort.js';
 import { containsPattern } from '../lib/like-pattern.js';
 
 type AuditFields = Record<string, unknown>;
@@ -169,6 +179,23 @@ async function auditNotificationTemplate(
     before = Object.fromEntries(changed.map((field) => [field, change.before?.[field] ?? null]));
     after = Object.fromEntries(changed.map((field) => [field, change.after?.[field] ?? null]));
   }
+  // The history shows the host of a web call only. When nothing but the hidden part changed, the
+  // notes say so.
+  const recipients = [before?.['recipient'], after?.['recipient']];
+  const shown = (fields: AuditFields | null): AuditFields | null =>
+    typeof fields?.['recipient'] === 'string'
+      ? {
+          ...fields,
+          recipient: shownRecipientOf(String(change.key['channel']), fields['recipient']),
+        }
+      : fields;
+  before = shown(before);
+  after = shown(after);
+  const hiddenChange =
+    before != null &&
+    after != null &&
+    recipients[0] !== recipients[1] &&
+    before['recipient'] === after['recipient'];
   await writeAudit(
     { table: notificationTemplateAuditLog, idColumn: 'notification_template_id' },
     {
@@ -178,7 +205,7 @@ async function auditNotificationTemplate(
       ...getAuditActor(request),
       before: before == null ? null : { ...change.key, ...before },
       after: after == null ? null : { ...change.key, ...after },
-      notes: change.notes ?? null,
+      notes: change.notes ?? (hiddenChange ? 'Webhook address changed' : null),
     },
     db,
     request.log,
@@ -207,7 +234,12 @@ const ocppEventSettingItem = z
       .string()
       .max(255)
       .describe('OCPP event type (e.g. station.Connected, ocpp.BootNotification)'),
-    recipient: z.string().max(500).describe('Recipient address (email or webhook URL)'),
+    recipient: z
+      .string()
+      .max(500)
+      .describe(
+        'Recipient address (email or webhook URL). The list holds the full webhook URL only for a user with notifications:write and access to all sites, everybody else gets its host',
+      ),
     channel: z
       .enum(['email', 'webhook', 'sms', 'log'])
       .describe('Delivery channel (email, webhook, sms, log)'),
@@ -221,6 +253,13 @@ const ocppEventSettingItem = z
     updatedAt: z.coerce.date().describe('Timestamp when the setting was last updated'),
   })
   .loose();
+
+const ocppEventSettingSaved = ocppEventSettingItem.extend({
+  template: z
+    .object({ subject: z.string().nullable(), bodyHtml: z.string().nullable() })
+    .optional()
+    .describe('The template now stored, when the request held one'),
+});
 
 // Item shape of the driver event settings (driver_event_settings).
 const eventToggleSettingItem = z
@@ -256,7 +295,12 @@ const notificationHistoryItem = z
     channel: z
       .enum(['email', 'webhook', 'sms', 'push', 'log'])
       .describe('Delivery channel (email, webhook, sms, push, log)'),
-    recipient: z.string().max(500).describe('Recipient address (email, phone, or webhook URL)'),
+    recipient: z
+      .string()
+      .max(500)
+      .describe(
+        'Recipient: email address or phone number. For a webhook only the host, because its address can hold a secret',
+      ),
     status: z
       .enum(['pending', 'sent', 'failed'])
       .describe('Delivery status (pending, sent, failed)'),
@@ -318,7 +362,9 @@ const emailWrapperPreviewBody = z.object({
   wrapperTemplate: z
     .string()
     .max(100_000)
-    .describe('Draft email layout (Handlebars HTML). Use {{{content}}} for the email body.'),
+    .describe(
+      'Draft email layout (Handlebars HTML). It needs {{{content}}}, the text of the email, outside of every if and unless block.',
+    ),
 });
 
 const emailWrapperPreviewResponse = z
@@ -453,6 +499,84 @@ async function mayChangeTemplate(
 }
 
 /** What the save rules of a security template compare a draft with, or null for another event. */
+type StoredTemplate = typeof notificationTemplates.$inferSelect;
+type StoreTemplateResult =
+  | { problems: Record<string, string> }
+  | {
+      problems?: undefined;
+      existing: Pick<StoredTemplate, 'subject' | 'bodyHtml'> | undefined;
+      saved: StoredTemplate | undefined;
+    };
+
+/**
+ * Checks and writes one template in the caller's transaction. One save of a
+ * template at a time, also of one that has no row yet: the checks and the write
+ * see the subject and body that are stored now.
+ */
+async function storeTemplate(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  sent: Omit<z.infer<typeof templateUpsertBody>, 'base'>,
+  base: z.infer<typeof templateBase>,
+  rules: Awaited<ReturnType<typeof securityTemplateRules>>,
+): Promise<StoreTemplateResult> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`evtivity:notification-template:${sent.eventType}:${sent.channel}:${sent.language}`}))`,
+  );
+  const [existing] = await tx
+    .select({
+      subject: notificationTemplates.subject,
+      bodyHtml: notificationTemplates.bodyHtml,
+    })
+    .from(notificationTemplates)
+    .where(
+      and(
+        eq(notificationTemplates.eventType, sent.eventType),
+        eq(notificationTemplates.channel, sent.channel),
+        eq(notificationTemplates.language, sent.language),
+      ),
+    );
+  // Left out beside `base` is unchanged.
+  const edited = {
+    subject: sent.subject === undefined ? (base?.subject ?? null) : sent.subject,
+    bodyHtml: sent.bodyHtml === undefined ? (base?.bodyHtml ?? null) : sent.bodyHtml,
+  };
+  const template = base == null || existing == null ? edited : mergeEdits(edited, base, existing);
+  const details: Record<string, string> = {};
+  const subjectError = templateError(template.subject);
+  const bodyError = templateError(template.bodyHtml, bodyTemplateOptions(sent.channel));
+  if (subjectError != null) details['subject'] = subjectError;
+  if (bodyError != null) details['bodyHtml'] = bodyError;
+  if (Object.keys(details).length > 0) return { problems: details };
+  const problems =
+    rules == null
+      ? null
+      : securityTemplateSaveProblems({
+          eventType: sent.eventType,
+          channel: sent.channel,
+          ...template,
+          ...rules,
+        });
+  if (problems != null) return { problems };
+  const [saved] = await tx
+    .insert(notificationTemplates)
+    .values({
+      eventType: sent.eventType,
+      channel: sent.channel,
+      language: sent.language,
+      ...template,
+    })
+    .onConflictDoUpdate({
+      target: [
+        notificationTemplates.eventType,
+        notificationTemplates.channel,
+        notificationTemplates.language,
+      ],
+      set: { ...template, updatedAt: new Date() },
+    })
+    .returning();
+  return { existing, saved };
+}
+
 async function securityTemplateRules(
   draft: { eventType: string; channel: string; language: string },
   log: FastifyBaseLogger,
@@ -523,6 +647,28 @@ const driverEventSettingBody = z.object({
     ),
 });
 
+const templateSubjectInput = z
+  .string()
+  .max(TEMPLATE_SUBJECT_MAX)
+  .nullable()
+  .optional()
+  .describe(`Subject, at most ${String(TEMPLATE_SUBJECT_MAX)} characters`);
+const templateBodyInput = z
+  .string()
+  .max(TEMPLATE_BODY_MAX)
+  .nullable()
+  .optional()
+  .describe(`Body, at most ${String(TEMPLATE_BODY_MAX)} characters`);
+const templateBase = z
+  .object({
+    subject: z.string().nullable().describe('The subject the caller loaded'),
+    bodyHtml: z.string().nullable().describe('The body the caller loaded'),
+  })
+  .optional()
+  .describe(
+    'What the caller loaded. With it a subject or body that equals it or is left out is not changed, so one somebody else saved meanwhile stays, and the reply holds the template now stored. Left out, both replace the stored template',
+  );
+
 const ocppEventSettingsBody = z.object({
   eventType: z
     .string()
@@ -536,6 +682,17 @@ const ocppEventSettingsBody = z.object({
   channel: z.enum(['email', 'webhook']).optional().describe('Notification delivery channel'),
   templateHtml: z.string().nullable().optional(),
   language: z.string().max(10).nullable().optional().describe('ISO language code'),
+  template: z
+    .object({
+      language: z.string().max(10).describe('ISO language code'),
+      subject: templateSubjectInput,
+      bodyHtml: templateBodyInput,
+      base: templateBase,
+    })
+    .optional()
+    .describe(
+      'The notification template of this event and channel, saved in one step with the setting: a refused template saves neither. The same rules as PUT /v1/notification-templates',
+    ),
 });
 
 const testBody = z.object({
@@ -552,18 +709,27 @@ const PHONE_RE = /^[+]?[0-9\s().-]{7,}$/;
 function isValidPhone(value: string): boolean {
   return PHONE_RE.test(value);
 }
-function isValidWebhookUrl(value: string): boolean {
-  const url = URL.parse(value);
-  return url != null && (url.protocol === 'http:' || url.protocol === 'https:');
-}
 
 const notificationChannelValues = ['email', 'sms', 'webhook', 'push', 'log'] as const;
+
+const NOTIFICATION_CATEGORIES = ['driver', 'system', 'ocpp'] as const;
+const CATEGORY_EVENT_TYPES: Readonly<
+  Record<(typeof NOTIFICATION_CATEGORIES)[number], readonly string[]>
+> = {
+  driver: DRIVER_EVENT_TYPES,
+  system: OPERATOR_EVENT_TYPES,
+  ocpp: OCPP_NOTIFICATION_EVENT_TYPES,
+};
 
 const notificationListQuery = paginationQuery.extend(
   z.object({
     channel: z.enum(notificationChannelValues).optional(),
     status: z.enum(['pending', 'sent', 'failed']).optional(),
     eventType: z.string().optional().describe('Filter by event type'),
+    category: z
+      .enum(NOTIFICATION_CATEGORIES)
+      .optional()
+      .describe('Filter by kind of event: driver, system (operators) or ocpp'),
     ...notificationListSort.query,
   }).shape,
 );
@@ -578,40 +744,17 @@ const templateUpsertBody = z.object({
   eventType: z.string().describe('Event type identifier'),
   channel: z.enum(notificationChannelValues).describe('Notification delivery channel'),
   language: z.string().describe('ISO language code'),
-  subject: z.string().nullable().optional(),
-  bodyHtml: z.string().nullable().optional(),
-  base: z
-    .object({
-      subject: z.string().nullable().describe('The subject the caller loaded'),
-      bodyHtml: z.string().nullable().describe('The body the caller loaded'),
-    })
-    .optional()
-    .describe(
-      'What the caller loaded. With it a subject or body that equals it or is left out is not changed, so one somebody else saved meanwhile stays, and the reply holds the template now stored. Left out, both replace the stored template',
-    ),
+  subject: templateSubjectInput,
+  bodyHtml: templateBodyInput,
+  base: templateBase,
 });
-
-// The longest subject and body a stored template returns: a preview, open to
-// readers, renders nothing longer.
-const TEMPLATE_SUBJECT_MAX = 500;
-const TEMPLATE_BODY_MAX = 50000;
 
 const templatePreviewBody = z.object({
   eventType: z.string().max(255).describe('Event type identifier'),
   channel: z.string().max(20).describe('Notification delivery channel'),
   language: z.string().max(10).describe('ISO language code'),
-  subject: z
-    .string()
-    .max(TEMPLATE_SUBJECT_MAX)
-    .nullable()
-    .optional()
-    .describe(`Subject to render, at most ${String(TEMPLATE_SUBJECT_MAX)} characters`),
-  bodyHtml: z
-    .string()
-    .max(TEMPLATE_BODY_MAX)
-    .nullable()
-    .optional()
-    .describe(`Body to render, at most ${String(TEMPLATE_BODY_MAX)} characters`),
+  subject: templateSubjectInput,
+  bodyHtml: templateBodyInput,
 });
 
 function getEncryptionKey(): string | null {
@@ -791,6 +934,35 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'breachNode',
     'breachForeignProfile',
   ],
+  'certificate.RenewalFailed': [
+    'firstName',
+    'lastName',
+    'email',
+    'chargerCount',
+    'chargers',
+    'moreCount',
+    'expiresAt',
+    'chargersUrl',
+  ],
+  'certificate.ChargerLost': [
+    'firstName',
+    'lastName',
+    'email',
+    'chargerCount',
+    'chargers',
+    'moreCount',
+    'onlyControllers',
+    'chargersUrl',
+  ],
+  'certificate.BatchStopped': [
+    'firstName',
+    'lastName',
+    'email',
+    'isStopped',
+    'stationId',
+    'batchUrl',
+  ],
+  'certificate.AuthorityExpiring': ['firstName', 'lastName', 'email', 'expiresAt', 'authorityUrl'],
   'localController.CertificateExpiring': [
     'firstName',
     'lastName',
@@ -811,6 +983,15 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'dnsName',
     'memberCount',
     'offlineSince',
+  ],
+  'localController.SetupCodeUsed': [
+    'firstName',
+    'lastName',
+    'email',
+    'stationId',
+    'siteName',
+    'fromAddress',
+    'controllerUrl',
   ],
   'localController.Online': [
     'firstName',
@@ -1401,9 +1582,15 @@ export function notificationRoutes(app: FastifyInstance): void {
         response: { 200: arrayResponse(ocppEventSettingItem) },
       },
     },
-    async () => {
+    async (request) => {
       const rows = await db.select().from(ocppEventSettings);
-      return rows;
+      // The address of a web call can hold a secret: only who may save it (the PUT below) reads it.
+      return (await readsFullRecipients(request, 'notifications:write'))
+        ? rows
+        : rows.map((row) => ({
+            ...row,
+            recipient: shownRecipientOf(row.channel, row.recipient),
+          }));
     },
   );
 
@@ -1418,8 +1605,11 @@ export function notificationRoutes(app: FastifyInstance): void {
         security: [{ bearerAuth: [] }],
         body: zodSchema(ocppEventSettingsBody),
         response: {
-          200: itemResponse(ocppEventSettingItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          200: itemResponse(ocppEventSettingSaved),
+          400: errorWith('Validation error', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.WEB_ADDRESS_HAS_SIGN_IN,
+          ]),
           404: errorWith('Setting not found, or the user is restricted to some sites', [
             ERROR_CODES.SETTING_NOT_FOUND,
           ]),
@@ -1442,21 +1632,10 @@ export function notificationRoutes(app: FastifyInstance): void {
       // Validate the recipient against the channel format so misconfigured
       // settings fail at save time with a clear error, not silently at
       // dispatch time with an SMTP/webhook rejection deep in the worker log.
-      if (body.recipient != null && body.recipient !== '') {
-        if (channel === 'email' && !hasEmailShape(body.recipient)) {
-          await reply.status(400).send({
-            error: 'recipient must be a valid email address for email channel',
-            code: 'VALIDATION_ERROR',
-          });
-          return;
-        }
-        if (channel === 'webhook' && !isValidWebhookUrl(body.recipient)) {
-          await reply.status(400).send({
-            error: 'recipient must be a valid http(s) URL for webhook channel',
-            code: 'VALIDATION_ERROR',
-          });
-          return;
-        }
+      const refusal = recipientRefusal(channel, body.recipient ?? '', 'recipient');
+      if (refusal != null) {
+        await reply.status(400).send(refusal);
+        return;
       }
       const templateHtmlError = templateError(body.templateHtml, bodyTemplateOptions(channel));
       if (templateHtmlError != null) {
@@ -1472,33 +1651,72 @@ export function notificationRoutes(app: FastifyInstance): void {
       if (body.templateHtml !== undefined) updates['templateHtml'] = body.templateHtml;
       if (body.language !== undefined) updates['language'] = body.language;
 
-      const [existing] = await db
-        .select({
-          recipient: ocppEventSettings.recipient,
-          templateHtml: ocppEventSettings.templateHtml,
-          language: ocppEventSettings.language,
-        })
-        .from(ocppEventSettings)
-        .where(
-          and(
-            eq(ocppEventSettings.eventType, body.eventType),
-            eq(ocppEventSettings.channel, channel),
-          ),
-        );
-      const [saved] = await db
-        .insert(ocppEventSettings)
-        .values({
+      // The setting and its template are one save: a refused template keeps both as they were.
+      const outcome = await db.transaction(async (tx) => {
+        const { template } = body;
+        const stored =
+          template == null
+            ? null
+            : await storeTemplate(
+                tx,
+                {
+                  eventType: body.eventType,
+                  channel,
+                  language: template.language,
+                  subject: template.subject,
+                  bodyHtml: template.bodyHtml,
+                },
+                template.base,
+                null,
+              );
+        if (stored?.problems != null) return { problems: stored.problems };
+        const [existing] = await tx
+          .select({
+            recipient: ocppEventSettings.recipient,
+            templateHtml: ocppEventSettings.templateHtml,
+            language: ocppEventSettings.language,
+          })
+          .from(ocppEventSettings)
+          .where(
+            and(
+              eq(ocppEventSettings.eventType, body.eventType),
+              eq(ocppEventSettings.channel, channel),
+            ),
+          );
+        const [saved] = await tx
+          .insert(ocppEventSettings)
+          .values({
+            eventType: body.eventType,
+            recipient: body.recipient ?? '',
+            channel,
+            templateHtml: body.templateHtml ?? null,
+            language: body.language ?? null,
+          })
+          .onConflictDoUpdate({
+            target: [ocppEventSettings.eventType, ocppEventSettings.channel],
+            set: updates,
+          })
+          .returning();
+        return { existing, saved, stored };
+      });
+      if (outcome.problems != null) {
+        await reply.status(400).send({
+          error: 'Template is invalid',
+          code: 'VALIDATION_ERROR',
+          details: outcome.problems,
+        });
+        return;
+      }
+      const { existing, saved, stored } = outcome;
+      if (stored?.saved != null && body.template != null) {
+        await auditNotificationTemplate(request, {
           eventType: body.eventType,
-          recipient: body.recipient ?? '',
-          channel,
-          templateHtml: body.templateHtml ?? null,
-          language: body.language ?? null,
-        })
-        .onConflictDoUpdate({
-          target: [ocppEventSettings.eventType, ocppEventSettings.channel],
-          set: updates,
-        })
-        .returning();
+          action: 'updated',
+          key: { channel, language: body.template.language },
+          before: stored.existing ?? { subject: null, bodyHtml: null },
+          after: { subject: stored.saved.subject, bodyHtml: stored.saved.bodyHtml },
+        });
+      }
       if (saved != null) {
         await auditNotificationTemplate(request, {
           eventType: body.eventType,
@@ -1513,7 +1731,12 @@ export function notificationRoutes(app: FastifyInstance): void {
         });
       }
       await invalidateOcppEventSettingsCache(request.log);
-      return saved;
+      return stored?.saved == null
+        ? saved
+        : {
+            ...saved,
+            template: { subject: stored.saved.subject, bodyHtml: stored.saved.bodyHtml },
+          };
     },
   );
 
@@ -1602,7 +1825,7 @@ export function notificationRoutes(app: FastifyInstance): void {
         const pattern = containsPattern(params.search);
         conditions.push(
           or(
-            ilike(notifications.recipient, pattern),
+            ilike(shownRecipient, pattern),
             ilike(notifications.eventType, pattern),
             ilike(sql`${notifications.channel}::text`, pattern),
             ilike(sql`${notifications.status}::text`, pattern),
@@ -1618,12 +1841,17 @@ export function notificationRoutes(app: FastifyInstance): void {
       if (params.eventType != null) {
         conditions.push(eq(notifications.eventType, params.eventType));
       }
+      if (params.category != null) {
+        conditions.push(
+          inArray(notifications.eventType, [...CATEGORY_EVENT_TYPES[params.category]]),
+        );
+      }
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;
 
       const [data, [totalRow]] = await Promise.all([
         db
-          .select()
+          .select({ ...getTableColumns(notifications), recipient: shownRecipient })
           .from(notifications)
           .where(where)
           .orderBy(...notificationListSort.orderBy(params))
@@ -1755,9 +1983,10 @@ export function notificationRoutes(app: FastifyInstance): void {
         }
       }
 
-      // channel === 'sms' (only remaining option after email branch)
-      const accountSid = settingsMap.get('twilio.accountSid') as string | undefined;
-      if (accountSid == null || accountSid === '') {
+      // channel === 'sms' (only remaining option after email branch). With the
+      // notification test sink on, the test goes there and needs no Twilio.
+      const accountSid = (settingsMap.get('twilio.accountSid') as string | undefined) ?? '';
+      if (accountSid === '' && getNotificationTestSinkUrl() == null) {
         await reply
           .status(400)
           .send({ error: 'Twilio not configured', code: 'SMS_NOT_CONFIGURED' });
@@ -1780,39 +2009,23 @@ export function notificationRoutes(app: FastifyInstance): void {
         }
       }
 
-      const fromNumber = (settingsMap.get('twilio.fromNumber') as string | undefined) ?? '';
-      const url = `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`;
-      const auth = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
-      const smsParams = new URLSearchParams({
-        To: recipient,
-        From: fromNumber,
-        Body: 'EVtivity test notification. If you received this, SMS notifications are working.',
-      });
-
-      try {
-        // Cap at 10s to match sendSms in @evtivity/lib so a hanging Twilio
-        // request can't stall the operator's settings test indefinitely.
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${auth}`,
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: smsParams.toString(),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (!response.ok) {
-          // A prefix of Twilio's error body only.
-          const text = await readBodyPrefix(response, 2048);
-          await reply.status(500).send({ error: text, code: 'SMS_SEND_FAILED' });
-          return;
-        }
-        return { success: true };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        await reply.status(500).send({ error: message, code: 'SMS_SEND_FAILED' });
+      const sent = await sendSmsWithReason(
+        accountSid === ''
+          ? null
+          : {
+              accountSid,
+              authToken,
+              fromNumber: (settingsMap.get('twilio.fromNumber') as string | undefined) ?? '',
+            },
+        recipient,
+        'EVtivity test notification. If you received this, SMS notifications are working.',
+      );
+      if (!sent.ok) {
+        // What Twilio said, for the operator who tests the settings.
+        await reply.status(500).send({ error: sent.reason, code: 'SMS_SEND_FAILED' });
         return;
       }
+      return { success: true };
     },
   );
 
@@ -1988,28 +2201,33 @@ export function notificationRoutes(app: FastifyInstance): void {
     async (request) => {
       const { eventType, channel, language } = request.query as z.infer<typeof templateCrudQuery>;
 
-      const [row] = await db
+      // The text that goes out: a web call without one of its own sends that of the email.
+      const sources = templateChannelsOf(channel);
+      const rows = await db
         .select()
         .from(notificationTemplates)
         .where(
           and(
             eq(notificationTemplates.eventType, eventType),
-            eq(notificationTemplates.channel, channel),
+            inArray(notificationTemplates.channel, [...sources]),
             eq(notificationTemplates.language, language),
           ),
-        )
-        .limit(1);
+        );
+      const row = sources
+        .map((source) => rows.find((stored) => stored.channel === source))
+        .find((stored) => stored != null);
 
       if (row != null) {
         return {
           eventType: row.eventType,
-          channel: row.channel,
+          channel,
           language: row.language,
           subject: row.subject,
           bodyHtml: row.bodyHtml,
-          isCustomized: true,
+          isCustomized: row.channel === channel,
         };
       }
+      const shippedChannel = sources.at(-1) ?? channel;
 
       // Fall back to .hbs file for any channel
       const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -2019,16 +2237,16 @@ export function notificationRoutes(app: FastifyInstance): void {
       const apiTemplatesDir =
         process.env['API_TEMPLATES_DIR'] ?? resolve(currentDir, '..', 'templates');
 
-      const defaultSubject = await getDefaultSubject(eventType, channel, language, [
+      const defaultSubject = await getDefaultSubject(eventType, shippedChannel, language, [
         ocppTemplatesDir,
         apiTemplatesDir,
       ]);
 
       const candidates = [
-        safeTemplatePath(ocppTemplatesDir, language, eventType, channel),
-        safeTemplatePath(ocppTemplatesDir, 'en', eventType, channel),
-        safeTemplatePath(apiTemplatesDir, language, eventType, channel),
-        safeTemplatePath(apiTemplatesDir, 'en', eventType, channel),
+        safeTemplatePath(ocppTemplatesDir, language, eventType, shippedChannel),
+        safeTemplatePath(ocppTemplatesDir, 'en', eventType, shippedChannel),
+        safeTemplatePath(apiTemplatesDir, language, eventType, shippedChannel),
+        safeTemplatePath(apiTemplatesDir, 'en', eventType, shippedChannel),
       ];
 
       for (const filePath of candidates) {
@@ -2052,7 +2270,7 @@ export function notificationRoutes(app: FastifyInstance): void {
           }
         }
       }
-      const defaultBody = generateDefaultTemplate(eventType, channel);
+      const defaultBody = generateDefaultTemplate(eventType, shippedChannel);
       return {
         eventType,
         channel,
@@ -2092,67 +2310,8 @@ export function notificationRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_TEMPLATE_NOT_FOUND))) return;
       const { base, ...sent } = request.body as z.infer<typeof templateUpsertBody>;
       if (!(await mayChangeTemplate(request, reply, sent.eventType))) return;
-      const key = and(
-        eq(notificationTemplates.eventType, sent.eventType),
-        eq(notificationTemplates.channel, sent.channel),
-        eq(notificationTemplates.language, sent.language),
-      );
       const rules = await securityTemplateRules(sent, request.log);
-      // One save of a template at a time, also of one that has no row yet: the
-      // checks and the write see the subject and body that are stored now.
-      const outcome = await db.transaction(async (tx) => {
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(hashtext(${`evtivity:notification-template:${sent.eventType}:${sent.channel}:${sent.language}`}))`,
-        );
-        const [existing] = await tx
-          .select({
-            subject: notificationTemplates.subject,
-            bodyHtml: notificationTemplates.bodyHtml,
-          })
-          .from(notificationTemplates)
-          .where(key);
-        // Left out beside `base` is unchanged.
-        const edited = {
-          subject: sent.subject === undefined ? (base?.subject ?? null) : sent.subject,
-          bodyHtml: sent.bodyHtml === undefined ? (base?.bodyHtml ?? null) : sent.bodyHtml,
-        };
-        const template =
-          base == null || existing == null ? edited : mergeEdits(edited, base, existing);
-        const details: Record<string, string> = {};
-        const subjectError = templateError(template.subject);
-        const bodyError = templateError(template.bodyHtml, bodyTemplateOptions(sent.channel));
-        if (subjectError != null) details['subject'] = subjectError;
-        if (bodyError != null) details['bodyHtml'] = bodyError;
-        if (Object.keys(details).length > 0) return { problems: details };
-        const problems =
-          rules == null
-            ? null
-            : securityTemplateSaveProblems({
-                eventType: sent.eventType,
-                channel: sent.channel,
-                ...template,
-                ...rules,
-              });
-        if (problems != null) return { problems };
-        const [saved] = await tx
-          .insert(notificationTemplates)
-          .values({
-            eventType: sent.eventType,
-            channel: sent.channel,
-            language: sent.language,
-            ...template,
-          })
-          .onConflictDoUpdate({
-            target: [
-              notificationTemplates.eventType,
-              notificationTemplates.channel,
-              notificationTemplates.language,
-            ],
-            set: { ...template, updatedAt: new Date() },
-          })
-          .returning();
-        return { existing, saved };
-      });
+      const outcome = await db.transaction((tx) => storeTemplate(tx, sent, base, rules));
       if (outcome.problems != null) {
         await reply.status(400).send({
           error: 'Template is invalid',
@@ -2245,8 +2404,9 @@ export function notificationRoutes(app: FastifyInstance): void {
         body: zodSchema(emailWrapperPreviewBody),
         response: {
           200: itemResponse(emailWrapperPreviewResponse),
-          400: errorWith('The draft layout is not valid Handlebars', [
+          400: errorWith('The draft layout is not valid Handlebars, or lacks {{{content}}}', [
             ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.EMAIL_LAYOUT_CONTENT_MISSING,
           ]),
         },
       },
@@ -2283,6 +2443,12 @@ export function notificationRoutes(app: FastifyInstance): void {
         });
         return { html };
       } catch (err: unknown) {
+        if (err instanceof EmailLayoutContentMissingError) {
+          await reply
+            .status(400)
+            .send({ error: err.message, code: ERROR_CODES.EMAIL_LAYOUT_CONTENT_MISSING });
+          return;
+        }
         await reply.status(400).send({
           error: 'Email layout template is invalid',
           code: 'VALIDATION_ERROR',
@@ -2323,6 +2489,7 @@ export function notificationRoutes(app: FastifyInstance): void {
       const wrapperTemplate = (wrapperRow?.value as string | undefined) ?? null;
 
       const companyCurrency = await getCompanyCurrency();
+      const timezone = await getSystemTimezone();
 
       const allCompanySettings = await db.select().from(settings);
       const companyMap = new Map<string, string>();
@@ -2490,11 +2657,20 @@ export function notificationRoutes(app: FastifyInstance): void {
         invoiceUrl: 'https://csms.example.com/invoices/inv_example',
       };
 
+      // Dates as the dispatcher formats them: a time at a site names its zone.
+      const variables = formatDateVariables(
+        namesSiteTimezone(body.eventType)
+          ? { ...sampleVariables, siteTimezone: timezone }
+          : sampleVariables,
+        timezone,
+        body.language,
+      );
+
       // A disallowed or unparsable template is operator input, not a server error.
       const render = (template: string, options: AllowedTemplateOptions = {}): string | Error => {
         try {
           assertTemplateAllowed(template, options);
-          return compileAllowedTemplate(template, options)(sampleVariables);
+          return compileAllowedTemplate(template, options)(variables);
         } catch (err: unknown) {
           return err instanceof Error ? err : new Error(String(err));
         }

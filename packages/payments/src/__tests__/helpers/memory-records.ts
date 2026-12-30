@@ -5,6 +5,7 @@ import type { OpenPaymentCall, PendingPaymentOperation } from '@evtivity/databas
 import type { HoldRecordInput, PaymentRecord } from '../../payment-records.js';
 import type { TopUpCharge } from '../../top-ups.js';
 import type { PaymentStatus } from '../../types.js';
+import { paymentTransactionOf } from './payment-tx.js';
 import { recordedRefunds } from './refund-state.js';
 
 /** The `metadata.topUps` append of payment-records.ts (skips a listed payment). */
@@ -116,6 +117,7 @@ function insert(
 }
 
 export const records = {
+  inPaymentTransaction: paymentTransactionOf((fn) => fn({ tag: 'tx' } as never)),
   recordHold: (input: HoldRecordInput) =>
     Promise.resolve(insert({ ...input, status: 'pre_authorized' })),
   recordFailedHold: (

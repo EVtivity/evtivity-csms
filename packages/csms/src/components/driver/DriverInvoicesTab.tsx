@@ -32,6 +32,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CancelButton } from '@/components/cancel-button';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { changedInvoiceTotal, type InvoiceTotalQuestion } from '@/lib/invoice-total';
 import { InvoiceTotalChanged } from '@/components/invoices/InvoiceTotalChanged';
 import {
@@ -98,7 +99,6 @@ interface InvoicePreview {
 
 interface Props {
   driverId: string;
-  timezone: string;
 }
 
 /** One day, or the first and the last. */
@@ -108,7 +108,7 @@ function dayRange(from: string, to: string): string {
     : `${formatCalendarDate(from)} - ${formatCalendarDate(to)}`;
 }
 
-export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Element {
+export function DriverInvoicesTab({ driverId }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
@@ -118,7 +118,11 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const companyTimezone = useCompanyTimezone();
   const canWrite = useHasPermission('invoices:write');
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const urlSort = useListSort(INVOICE_SORT_KEYS);
+  const urlSort = useListSort(INVOICE_SORT_KEYS, {
+    kind: textsAt(t, 'invoices.kinds'),
+    status: textsAt(t, 'invoices.status'),
+    paymentState: textsAt(t, 'finance.paymentStates'),
+  });
   // A new sort starts again at page 1.
   const listSort: ListSort<InvoiceSortKey> = {
     ...urlSort,
@@ -154,6 +158,11 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
     enabled: driverId !== '',
   });
 
+  // Part of the mutations, not of one call: a reset in onSuccess drops the callbacks of the call,
+  // and the next Show Total would do nothing.
+  const onSettled = (): void => {
+    generating.current = false;
+  };
   const generateMutation = useMutation({
     mutationFn: (expectedTotalCents: number) =>
       api.post('/v1/invoices/aggregated', {
@@ -173,6 +182,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
       if (changed != null) setQuestion({ ...changed, changed: true });
       else toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
+    onSettled,
   });
 
   // The total is read before the question, so the user confirms an amount.
@@ -188,6 +198,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
+    onSettled,
   });
   const waiting = previewMutation.data;
   const isPending = generateMutation.isPending || previewMutation.isPending;
@@ -228,13 +239,8 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
     // The ref answers a double click before the pending state is on the page.
     if (Object.keys(errors).length > 0 || generating.current) return;
     generating.current = true;
-    const settled = {
-      onSettled: () => {
-        generating.current = false;
-      },
-    };
-    if (question == null) previewMutation.mutate(undefined, settled);
-    else generateMutation.mutate(question.totalCents, settled);
+    if (question == null) previewMutation.mutate();
+    else generateMutation.mutate(question.totalCents);
   }
 
   const totalPages = pageCount(data?.total ?? 0);
@@ -326,10 +332,10 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    {inv.issuedAt != null ? formatDateTime(inv.issuedAt, timezone) : '-'}
+                    {inv.issuedAt != null ? formatDateTime(inv.issuedAt, companyTimezone) : '-'}
                   </TableCell>
                   <TableCell>
-                    {inv.dueAt != null ? formatDateTime(inv.dueAt, timezone) : '-'}
+                    {inv.dueAt != null ? formatDateTime(inv.dueAt, companyTimezone) : '-'}
                   </TableCell>
                   <TableCell className="text-right">
                     {formatCents(inv.totalCents, inv.currency)}

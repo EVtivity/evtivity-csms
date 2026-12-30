@@ -100,6 +100,21 @@ const save = (): void => {
   fireEvent.submit(document.getElementById('edit-email')?.closest('form') as HTMLFormElement);
 };
 
+describe('the names of a user', () => {
+  it('cannot be taken away, and are sent trimmed', async () => {
+    const first = screen.getByLabelText('users.firstName');
+    fireEvent.change(first, { target: { value: '  ' } });
+    save();
+    expect(await screen.findByText('validation.required')).toBeTruthy();
+    expect(apiMock.patch).not.toHaveBeenCalled();
+    fireEvent.change(first, { target: { value: ' Ana ' } });
+    save();
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/users/usr_1', { firstName: 'Ana' });
+    });
+  });
+});
+
 describe('the site access of a user', () => {
   it('goes with the sites that were loaded, so one taken away meanwhile does not come back', async () => {
     fireEvent.click(screen.getByText('add site'));

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -36,10 +36,12 @@ import { api } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { useAuth, useIsFleetUser } from '@/lib/auth';
 import { useToast } from '@/components/ui/toast';
-import { hasPermission } from '@evtivity/lib/permissions';
+import { hasPermission, permissionCatalog } from '@evtivity/lib/permissions';
 import { PermissionEditor } from '@/components/PermissionEditor';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
+import { useWriteAllowed } from '@/lib/write-access';
+import { wholeNumberError } from '@/lib/field-checks';
 import {
   FactorProofField,
   proofRejection,
@@ -49,7 +51,7 @@ import {
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import { EditIconButton } from '@/components/edit-icon-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { CancelButton } from '@/components/cancel-button';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -96,19 +98,33 @@ const DEFAULT_EXPIRY = '90';
 /** The API refuses a key name longer than this. */
 const API_KEY_NAME_MAX = 255;
 
+/** The API refuses a key that lives longer than this. */
+const API_KEY_MAX_DAYS = 3650;
+
 /** The rights of a key in one word: every right of its user, reads only, or how many. */
 function rightsLabel(permissions: string[] | null, t: TFunction): string {
   if (permissions == null) return t('settings.apiKeyAllRights');
   if (permissions.every((p) => !p.endsWith(':write'))) return t('users.readOnlyRights');
-  return t('settings.apiKeyRightsCount', { count: permissions.length });
+  // As many as the dialog shows ticked: a read or write right covers its search right.
+  const covered = permissionCatalog
+    .all()
+    .filter((p) => p.endsWith(':search') && !permissions.includes(p))
+    .filter((p) => permissions.some((own) => own.split(':')[0] === p.split(':')[0]));
+  return t('settings.apiKeyRightsCount', { count: permissions.length + covered.length });
 }
 
 export function ApiKeysSettings(): React.JSX.Element {
   const timezone = useUserTimezone();
+  const canWriteKeys = useWriteAllowed('settings.apiKeys:write');
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const userPermissions = useAuth((s) => s.permissions);
+  // A key never holds a permission its owner lacks (the API answers 403), so only these are offered.
+  const ownPermissions = useMemo(
+    () => permissionCatalog.all().filter((p) => hasPermission(userPermissions, p)),
+    [userPermissions],
+  );
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
@@ -145,14 +161,21 @@ export function ApiKeysSettings(): React.JSX.Element {
     setProofRound((n) => n + 1);
   }
 
-  const { data: keys = [] } = useQuery({
+  const {
+    data: keys = [],
+    isLoading: keysLoading,
+    isLoadingError: keysError,
+    refetch: refetchKeys,
+  } = useQuery({
     queryKey: ['api-keys'],
     queryFn: () => api.get<ApiKey[]>('/v1/api-keys'),
   });
 
   // The permissions as the list holds them now, else as they were opened.
   const liveKey = editKey == null ? null : (keys.find((k) => k.id === editKey.id) ?? editKey);
-  const permissionsOf = (key: ApiKey | null): string[] => key?.permissions ?? userPermissions;
+  // A permission its owner lost since does nothing in a key and would refuse the save.
+  const permissionsOf = (key: ApiKey | null): string[] =>
+    key?.permissions?.filter((p) => hasPermission(userPermissions, p)) ?? userPermissions;
   const [editPerms, setEditPerms, , editBase] = useLoadedValues<string[]>(
     permissionsOf(liveKey),
     undefined,
@@ -234,11 +257,8 @@ export function ApiKeysSettings(): React.JSX.Element {
       errors['name'] = t('validation.maxLength', { max: API_KEY_NAME_MAX });
     }
     if (expiryOption === 'custom') {
-      const parsed = Number(customDays);
-      if (customDays.trim() === '') errors['customDays'] = t('validation.required');
-      else if (!Number.isInteger(parsed) || parsed < 1) {
-        errors['customDays'] = t('validation.min', { min: 1 });
-      }
+      const daysError = wholeNumberError(t, customDays, 1, API_KEY_MAX_DAYS);
+      if (daysError != null) errors['customDays'] = daysError;
     }
     if (selectedKeyPerms.length === 0) errors['permissions'] = t('settings.apiKeyNoPermissions');
     return errors;
@@ -348,8 +368,19 @@ print(data)`;
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">{t('settings.apiKeysDescription')}</p>
 
-          {keys.length === 0 ? (
-            <EmptyState icon={Key} title={t('settings.noApiKeys')} />
+          {keysLoading ? (
+            <LoadingState />
+          ) : keysError ? (
+            <ErrorState
+              onRetry={() => {
+                void refetchKeys();
+              }}
+            />
+          ) : keys.length === 0 ? (
+            <EmptyState
+              icon={Key}
+              title={t(canWriteKeys ? 'settings.noApiKeys' : 'settings.noApiKeysView')}
+            />
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -494,6 +525,7 @@ print(data)`;
                     onChange={setSelectedKeyPerms}
                     columns={1}
                     maxHeight="14rem"
+                    allowed={ownPermissions}
                     presets={userPermissions}
                   />
                 </FormField>
@@ -608,6 +640,7 @@ print(data)`;
                 onChange={setEditPerms}
                 columns={1}
                 maxHeight="14rem"
+                allowed={ownPermissions}
               />
               {editSubmitted && editPermsError != null && <FieldError>{editPermsError}</FieldError>}
               {editWidens && (

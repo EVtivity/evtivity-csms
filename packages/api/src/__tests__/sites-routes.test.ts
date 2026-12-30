@@ -318,6 +318,7 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
   return {
     AppError: actual.AppError,
     ValidationError: actual.ValidationError,
+    PUSH_STATION_MOVED: actual.PUSH_STATION_MOVED,
     isValidTimezone: actual.isValidTimezone,
     zonedDay: actual.zonedDay,
     zonedDayRange: actual.zonedDayRange,
@@ -343,6 +344,9 @@ vi.mock('../lib/ocpi-location-push.js', () => ({
   keepDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
   publishOcpiDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
 }));
+
+const announceSiteChanged = vi.hoisted(() => vi.fn());
+vi.mock('../lib/site-events.js', () => ({ announceSiteChanged }));
 
 vi.mock('../services/site-import.service.js', () => ({
   exportSitesCsv: vi.fn().mockResolvedValue('name,address\nSite1,123 Main St\n'),
@@ -527,8 +531,8 @@ describe('Site routes - handler logic', () => {
       expect(body).toHaveProperty('total');
       expect(body.data).toHaveLength(1);
       expect(body.data[0].name).toBe('Test Site');
-      // Conformance test stations do not count at a site.
-      expect(databaseModule.isOperatorStation).toHaveBeenCalled();
+      // The count at a site is the one of the Dashboard: accepted stations only.
+      expect(databaseModule.isCountedStation).toHaveBeenCalled();
     });
 
     it('returns empty when no sites', async () => {
@@ -854,6 +858,7 @@ describe('Site routes - handler logic', () => {
         typeChanged: true,
         placementChanged: false,
       });
+      announceSiteChanged.mockClear();
       // Name pre-check, then the insert and the re-read in the transaction.
       setupDbResults([], [created], [withType]);
       const response = await app.inject({
@@ -863,6 +868,7 @@ describe('Site routes - handler logic', () => {
         payload: { name: 'Curb Site', siteType: 'curbside' },
       });
       expect(response.statusCode).toBe(201);
+      expect(announceSiteChanged.mock.calls).toEqual([[VALID_SITE_ID]]);
       expect(mockSetSiteType.mock.calls[0]?.[1]).toBe(VALID_SITE_ID);
       expect(mockSetSiteType.mock.calls[0]?.[2]).toBe('curbside');
       expect(response.json().siteType).toBe('curbside');
@@ -1150,6 +1156,23 @@ describe('Site routes - handler logic', () => {
       });
       // The OCPI location carries the address and coordinates.
       expect(publishOcpiLocationPush).toHaveBeenCalledWith(VALID_SITE_ID, null, expect.anything());
+    });
+
+    it('tells the open pages of the site, and nobody when nothing was saved', async () => {
+      announceSiteChanged.mockClear();
+      const patch = () =>
+        app.inject({
+          method: 'PATCH',
+          url: `/sites/${VALID_SITE_ID}`,
+          headers: { authorization: 'Bearer ' + token },
+          payload: { city: 'Boston' },
+        });
+      setupDbResults([], []);
+      expect((await patch()).statusCode).toBe(404);
+      expect(announceSiteChanged).not.toHaveBeenCalled();
+      setupDbResults([FULL_SITE_ROW], [{ ...FULL_SITE_ROW, city: 'Boston' }]);
+      expect((await patch()).statusCode).toBe(200);
+      expect(announceSiteChanged.mock.calls).toEqual([[FULL_SITE_ROW.id]]);
     });
 
     it('changes the site type through its writer and audits it', async () => {
@@ -1511,6 +1534,7 @@ describe('Site routes - handler logic', () => {
         [], // no stations
         [], // no payment config
       );
+      announceSiteChanged.mockClear();
 
       const response = await app.inject({
         method: 'DELETE',
@@ -1520,6 +1544,8 @@ describe('Site routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json().name).toBe('Deleted Site');
+      // An open page of the site reads it again and says that it is gone.
+      expect(announceSiteChanged.mock.calls).toEqual([[site.id]]);
       expect(databaseModule.db.transaction).toHaveBeenCalled();
     });
 
@@ -1632,6 +1658,7 @@ describe('Site routes - handler logic', () => {
         [{ id: 7, siteId: VALID_SITE_ID }], // payment config
         [{ id: 99 }], // a payment made with it
       );
+      announceSiteChanged.mockClear();
 
       const response = await app.inject({
         method: 'DELETE',
@@ -1642,6 +1669,7 @@ describe('Site routes - handler logic', () => {
       expect(response.statusCode).toBe(409);
       expect(response.json().code).toBe('SITE_PAYMENT_CONFIG_IN_USE');
       expect(databaseModule.writeAudit).not.toHaveBeenCalled();
+      expect(announceSiteChanged).not.toHaveBeenCalled();
     });
 
     it('deletes a site whose payment config has no payments and audits the config', async () => {
@@ -2002,6 +2030,22 @@ describe('Site routes - handler logic', () => {
         isGuestSession: false,
       });
       expect(body.data[0]).not.toHaveProperty('vehicleIdValue');
+
+      vi.mocked(requestHasPermission).mockImplementation(
+        async (_r, permission) => permission !== 'payments:read',
+      );
+      setupDbResults([{ ...session, manualBilling: true }], [{ count: 1 }]);
+      const hidden = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}/sessions`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+      vi.mocked(requestHasPermission).mockResolvedValue(true);
+      expect(hidden.json().data[0]).toMatchObject({
+        checkBilling: true,
+        rebillStatus: null,
+        manualBilling: null,
+      });
       // Sessions of conformance test stations are never listed.
       expect(databaseModule.inOperatorStation).toHaveBeenCalledWith(
         databaseModule.chargingSessions.stationId,
@@ -2065,8 +2109,12 @@ describe('Site routes - handler logic', () => {
       expect(databaseModule.inOperatorStation).toHaveBeenCalledWith(
         databaseModule.chargingSessions.stationId,
       );
-      expect(databaseModule.operatorStationSql).toHaveBeenCalledWith('charging_stations');
-      expect(databaseModule.operatorStationSql).toHaveBeenCalledWith('cs');
+      // Ports, uptime, utilization and disconnects count accepted stations only.
+      expect(databaseModule.countedStationSql).toHaveBeenCalledWith('charging_stations');
+      expect(databaseModule.countedStationSql).toHaveBeenCalledWith('cs');
+      expect(databaseModule.inCountedStation).toHaveBeenCalledWith(
+        databaseModule.chargingSessions.stationId,
+      );
     });
 
     it('leaves sessions without an electricity cost out of profit and reports them', async () => {

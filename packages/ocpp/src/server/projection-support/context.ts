@@ -6,6 +6,7 @@ import type { EventBus, Logger, PubSubClient } from '@evtivity/lib';
 import type { PaymentContext } from '@evtivity/payments';
 import type { ProjectionLookups } from './lookups.js';
 import type { ProjectionNotifier } from './notify.js';
+import type { SiteRowQueue } from '../site-row-queue.js';
 
 /** The dependencies registerProjections builds once and hands to extracted handlers. */
 export interface ProjectionDeps {
@@ -16,4 +17,6 @@ export interface ProjectionDeps {
   payments: PaymentContext;
   lookups: ProjectionLookups;
   notify: ProjectionNotifier;
+  /** Every write of a site's load management row goes through it. */
+  siteRows: SiteRowQueue;
 }

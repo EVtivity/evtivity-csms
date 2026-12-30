@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { SUPPORT_TEXT_FILE_KEPT_BYTES } from '@evtivity/lib/support-case-options';
 import { IMAGE_MIMES, TEXT_DOCUMENT_MIMES, listProviderEntries } from '@evtivity/ai/core';
 import type { ImageMime, TextDocumentMime } from '@evtivity/ai/core';
 
@@ -25,7 +26,7 @@ export const MAX_IMAGE_LONG_EDGE_PX = 2576;
  */
 export const MAX_IMAGE_INPUT_PIXELS = 64_000_000;
 /** Text attachments are cut to this many bytes, on a UTF-8 boundary. */
-export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+export const MAX_TEXT_BYTES = SUPPORT_TEXT_FILE_KEPT_BYTES;
 
 const EXTENSION_TYPES: Readonly<Record<string, AttachmentMime>> = {
   jpg: 'image/jpeg',

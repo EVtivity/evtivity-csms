@@ -198,6 +198,7 @@ export function useInsight(id: string | null): {
   isLoading: boolean;
   isError: boolean;
   error: unknown;
+  refetch: () => unknown;
 } {
   const canRead = useHasPermission('aiInsights:read');
   const language = useInsightLanguage();
@@ -206,6 +207,7 @@ export function useInsight(id: string | null): {
     isLoading,
     isLoadingError: isError,
     error,
+    refetch,
   } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'detail', id, language],
     queryFn: () =>
@@ -220,7 +222,7 @@ export function useInsight(id: string | null): {
         ? PENDING_TEXT_REFETCH_MS
         : false,
   });
-  return { insight: data, isLoading: canRead && id != null && isLoading, isError, error };
+  return { insight: data, isLoading: canRead && id != null && isLoading, isError, error, refetch };
 }
 
 /**
@@ -307,9 +309,7 @@ function refreshInsight(queryClient: QueryClient, insightId: string): void {
   void queryClient.invalidateQueries({ queryKey: ['audit', 'ai_insight', insightId] });
 }
 
-function useInsightMutation<TBody>(
-  verb: 'regenerate' | 'dismiss' | 'feedback',
-): InsightMutation<TBody> {
+function useInsightMutation<TBody>(verb: 'dismiss' | 'feedback'): InsightMutation<TBody> {
   const queryClient = useQueryClient();
   return useMutation<unknown, unknown, { id: string; body?: TBody }>({
     mutationFn: ({ id, body }) =>
@@ -320,8 +320,16 @@ function useInsightMutation<TBody>(
   });
 }
 
-export function useRegenerateInsight(): InsightMutation<never> {
-  return useInsightMutation<never>('regenerate');
+/** Asks for a new analysis; answers the id of the new insight, analyzing until it is generated. */
+export function useRegenerateInsight(): UseMutationResult<{ id: string }, unknown, { id: string }> {
+  const queryClient = useQueryClient();
+  return useMutation<{ id: string }, unknown, { id: string }>({
+    mutationFn: ({ id }) =>
+      api.post<{ id: string }>(`/v1/ai/insights/${encodeURIComponent(id)}/regenerate`, {}),
+    onSuccess: (_data, { id }) => {
+      refreshInsight(queryClient, id);
+    },
+  });
 }
 
 export function useDismissInsight(): InsightMutation<never> {
@@ -423,16 +431,14 @@ export type InsightActionDecision =
   | { verb: 'confirm'; insightId: string; argsHash: string }
   | { verb: 'reject'; insightId: string };
 
+export type DecideInsightAction = UseMutationResult<AiInsightView, unknown, InsightActionDecision>;
+
 /**
  * Confirms (with the `argsHash` the user saw) or rejects the action an
  * insight carries. Answers the insight. Every insight view refreshes either
  * way (decided, stale, expired).
  */
-export function useDecideInsightAction(): UseMutationResult<
-  AiInsightView,
-  unknown,
-  InsightActionDecision
-> {
+export function useDecideInsightAction(): DecideInsightAction {
   const queryClient = useQueryClient();
   return useMutation<AiInsightView, unknown, InsightActionDecision>({
     mutationFn: (d) =>

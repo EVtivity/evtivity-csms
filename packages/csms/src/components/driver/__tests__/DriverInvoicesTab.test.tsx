@@ -25,7 +25,7 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 vi.mock('@/lib/timezone', () => ({
-  formatDateTime: (value: string) => value,
+  formatDateTime: (value: string, zone: string) => (zone === 'UTC' ? value : `${value} in ${zone}`),
   useUserTimezone: () => 'UTC',
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
@@ -38,7 +38,7 @@ function renderTab(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <DriverInvoicesTab driverId="drv_1" timezone="UTC" />
+        <DriverInvoicesTab driverId="drv_1" />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -50,6 +50,30 @@ afterEach(() => {
 });
 
 describe('DriverInvoicesTab', () => {
+  it('shows the issue and due day of the company, not of the user', async () => {
+    const invoice = {
+      id: 'inv_1',
+      invoiceNumber: 'INV-1',
+      driverId: 'drv_1',
+      status: 'issued',
+      kind: 'invoice',
+      issuedAt: '2026-06-01T20:00:00.000Z',
+      dueAt: '2026-06-15T20:00:00.000Z',
+      currency: 'EUR',
+      totalCents: 1190,
+      outstandingCents: 690,
+      paymentState: 'unpaid',
+    };
+    h.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === '/v1/portal/branding' ? { timezone: 'Asia/Tokyo' } : { data: [invoice], total: 1 },
+      ),
+    );
+    renderTab();
+    expect(await screen.findByText('2026-06-01T20:00:00.000Z in Asia/Tokyo')).toBeTruthy();
+    expect(screen.getByText('2026-06-15T20:00:00.000Z in Asia/Tokyo')).toBeTruthy();
+  });
+
   it('shows the outstanding amount and the payment state of each invoice', async () => {
     h.get.mockResolvedValue({
       data: [
@@ -111,6 +135,40 @@ describe('DriverInvoicesTab', () => {
     });
     expect(h.post).toHaveBeenCalledTimes(1);
     expect(h.post.mock.calls[0]?.[1]).toMatchObject({ expectedTotalCents: 2970 });
+    h.canWrite = false;
+  });
+
+  it('asks for the total again after an invoice was issued on the same page', async () => {
+    h.canWrite = true;
+    const preview = vi.fn<() => Promise<unknown>>().mockResolvedValue({
+      totalCents: 2970,
+      currency: 'USD',
+      sessionCount: 2,
+      feeCount: 0,
+    });
+    h.get.mockImplementation((path: string) =>
+      path.startsWith('/v1/invoices/aggregated/preview')
+        ? preview()
+        : Promise.resolve({ data: [], total: 0 }),
+    );
+    h.post.mockResolvedValue({});
+    renderTab();
+    const submit = (): void => {
+      act(() => {
+        (screen.getByRole('dialog').querySelector('form') as HTMLFormElement).requestSubmit();
+      });
+    };
+    fireEvent.click(await screen.findByText('invoices.generateInvoice'));
+    submit();
+    await screen.findByTestId('invoice-total-question');
+    submit();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    fireEvent.click(screen.getByText('invoices.generateInvoice'));
+    submit();
+    await screen.findByTestId('invoice-total-question');
+    expect(preview).toHaveBeenCalledTimes(2);
     h.canWrite = false;
   });
 

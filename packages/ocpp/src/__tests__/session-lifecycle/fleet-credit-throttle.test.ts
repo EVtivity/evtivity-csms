@@ -39,7 +39,7 @@ vi.mock('../../server/session-lifecycle/payment-stop.js', () => ({
 
 const { trackRunningFleetCreditNotices } =
   await import('../../server/session-lifecycle/payment-gate.js');
-const { FleetCreditThrottle } = await import('../../server/session-lifecycle/state.js');
+const { FleetCreditThrottle } = await import('@evtivity/payments');
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const tracked: Array<Promise<unknown>> = [];

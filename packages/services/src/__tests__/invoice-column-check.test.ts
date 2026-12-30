@@ -56,6 +56,21 @@ describe('templateColumnWidthProblems', () => {
     expect(templateColumnWidthProblems(fits, 'EUR')).toEqual([]);
   });
 
+  it('refuses a weighted number column narrower than its widest value', () => {
+    // A share between the narrowest column (24 pt) and the amounts of the sample.
+    const weighted = (net: number) =>
+      withColumns([
+        { ...defaultInvoiceColumn('description'), width: 10 },
+        { ...defaultInvoiceColumn('gross'), width: 9 },
+        { ...defaultInvoiceColumn('tax'), width: 8 },
+        { ...defaultInvoiceColumn('taxRate'), width: 8 },
+        { ...defaultInvoiceColumn('unitPrice'), width: 8 },
+        { ...defaultInvoiceColumn('net'), width: net },
+      ]);
+    expect(templateColumnWidthProblems(weighted(3), 'EUR')).toEqual(['column_too_narrow:net']);
+    expect(templateColumnWidthProblems(weighted(6), 'EUR')).toEqual([]);
+  });
+
   it('measures a Helvetica template in the wider Noto Sans of its PDF/A copy too', () => {
     // Weights 5 and 4 fit the description in Helvetica, not in the Noto Sans of an e-invoice.
     const helvetica: InvoiceTemplateDocument = {

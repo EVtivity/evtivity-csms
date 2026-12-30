@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { X } from 'lucide-react';
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { cn } from '@/lib/utils';
 
 interface RemovableChipProps {
   children: React.ReactNode;
-  onRemove: () => void;
+  onRemove: (event: React.MouseEvent<HTMLButtonElement>) => void;
   /** The remove button's accessible name ("Remove tag Front"). */
   removeLabel: string;
   disabled?: boolean | undefined;
@@ -18,9 +19,10 @@ export function RemovableChip({
   children,
   onRemove,
   removeLabel,
-  disabled,
+  disabled: ownDisabled,
   className,
 }: RemovableChipProps): React.JSX.Element {
+  const disabled = useFieldDisabled(ownDisabled);
   return (
     <span
       className={cn(

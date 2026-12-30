@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { eq, and, ne, count, sql, desc, or, ilike } from 'drizzle-orm';
+import { eq, and, ne, count, sql, desc, or, ilike, getTableColumns } from 'drizzle-orm';
 import {
   db,
   client,
@@ -54,6 +54,7 @@ import type { GroupDefaultTariff } from '@evtivity/lib';
 import type { TariffRestrictions } from '@evtivity/lib';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { hasAtMostDecimals } from '@evtivity/lib/connector-power';
+import { TARIFF_PRICE_PATTERN } from '@evtivity/lib/price-display';
 import {
   DEFAULT_TARIFF_LOAD_PRIORITY,
   TARIFF_LOAD_PRIORITY_RANGE,
@@ -69,17 +70,27 @@ import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse, PaginationParams } from '../lib/pagination.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
-import { checkStationSiteAccess, requireAllSiteAccess } from '../lib/site-access.js';
+import { checkStationSiteAccess, isAllSiteUser, requireAllSiteAccess } from '../lib/site-access.js';
+import { auditLostPricingGroup } from '../lib/pricing-assignment-audit.js';
+import { pricingGroupExists } from '../lib/pricing-group-lookup.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
 import {
   publishedSitesOfPricingGroup,
   publishOcpiLocationPush,
 } from '../lib/ocpi-location-push.js';
 import { getAuditActor } from '../lib/audit-actor.js';
+import {
+  PRICING_GROUP_USERS,
+  pricingGroupUsage,
+  pricingGroupUserIds,
+  pricingGroupUsersAudit,
+  type PricingGroupUser,
+} from '../lib/pricing-group-usage.js';
+import type { JwtPayload } from '../plugins/auth.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
 // read or write (requireAllSiteAccess, features/site-access-control.md).
-const ALL_SITES_PRICING_GROUP_NOT_FOUND = {
+const PRICING_GROUP_NOT_FOUND = {
   error: 'Pricing group not found',
   code: 'PRICING_GROUP_NOT_FOUND',
 } as const;
@@ -88,6 +99,42 @@ const ALL_SITES_PRICING_NOT_FOUND = {
   code: 'PRICING_NOT_FOUND',
 } as const;
 const ALL_SITES_TARIFF_NOT_FOUND = { error: 'Tariff not found', code: 'TARIFF_NOT_FOUND' } as const;
+
+const groupUsageItem = z.object({
+  stations: z.number().int().describe('Stations the group is assigned to'),
+  sites: z.number().int().describe('Sites the group is assigned to'),
+  drivers: z.number().int().describe('Drivers the group is assigned to'),
+  fleets: z.number().int().describe('Fleets the group is assigned to'),
+  roamingTariffs: z
+    .number()
+    .int()
+    .describe(
+      'Tariffs published to roaming partners that are made from the group or its tariffs; they go with it',
+    ),
+  defaultGroupName: z
+    .string()
+    .nullable()
+    .describe(
+      'The default pricing group, which prices whoever no other group applies to; null without one',
+    ),
+});
+
+/** The number of users the caller was shown (`usage`); a group with more of them is not deleted. */
+const confirmedCount = (users: string) =>
+  z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(0)
+    .describe(`How many ${users} the caller knows use the group (usage of the group)`);
+
+const deleteGroupQuery = z.object({
+  confirmedStations: confirmedCount('stations'),
+  confirmedSites: confirmedCount('sites'),
+  confirmedDrivers: confirmedCount('drivers'),
+  confirmedFleets: confirmedCount('fleets'),
+  confirmedRoamingTariffs: confirmedCount('roaming tariffs'),
+});
 
 const pricingGroupItem = z
   .object({
@@ -100,6 +147,11 @@ const pricingGroupItem = z
       .optional()
       .describe(
         'GET /v1/pricing-groups/:id only: whether its tariffs may be limited to selected sites (a driver or fleet group: not the default group, no station or site assignment)',
+      ),
+    usage: groupUsageItem
+      .optional()
+      .describe(
+        'GET /v1/pricing-groups/:id only, and only for an all-site user: who uses the group',
       ),
     createdAt: z.coerce.date().describe('Timestamp when the pricing group was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the pricing group was last updated'),
@@ -199,6 +251,12 @@ const scheduleItem = z
       .string()
       .nullable()
       .describe('Cost per minute after the configured idle grace period'),
+    reservationFeePerMinute: z
+      .string()
+      .nullable()
+      .describe(
+        'Reservation holding fee per minute, charged from reservation start to session start',
+      ),
     taxRate: z.string().nullable().describe('Decimal tax rate (e.g. "0.0825" for 8.25%)'),
     restrictions: z
       .unknown()
@@ -317,8 +375,11 @@ const stationParams = z.object({
 // so a refine here would let "0,49" through to Postgres and surface as a 500.
 // The API accepts "." as the only decimal separator; locale formats are
 // handled by the frontend.
-const nonNegativePrice = z.string().regex(/^(\d+(\.\d*)?|\.\d+)$/, {
-  error: 'Price must be a non-negative decimal number using "." as decimal separator',
+// The database columns are numeric without precision or scale and take anything,
+// so the range and the decimals are decided here (`tariffPriceProblem` in the forms).
+const nonNegativePrice = z.string().max(50).regex(TARIFF_PRICE_PATTERN, {
+  error:
+    'Price must be a decimal number from 0 to 999999.9999 with at most 4 decimals, using "." as decimal separator',
 });
 
 // Tax rate is a decimal fraction (0.0825 = 8.25%), NOT a percent. A value > 1
@@ -349,7 +410,7 @@ const MAX_CURRENT_DESCRIPTION =
   'Maximum charging current per phase in A (6 to 500, at most 1 decimal), applied by load management to each session on this tariff. Null: no limit. Not allowed on a DC tariff; on a Both tariff it applies to AC sessions only.';
 
 const LOAD_PRIORITY_DESCRIPTION =
-  'Load management priority, 1 (lowest) to 10 (highest), default 5. Under the Priority strategy, sessions on this tariff are served before sessions on lower-priority tariffs at stations of the same priority on a circuit. Station priority ranks first.';
+  'Load management priority, 1 (lowest) to 10 (highest), default 5. Under the Priority Based strategy, sessions on this tariff are served before sessions on lower-priority tariffs at stations of the same priority on a circuit. Station priority ranks first.';
 
 const loadPriority = z
   .number()
@@ -593,7 +654,7 @@ export function pricingRoutes(app: FastifyInstance): void {
         tags: ['Pricing'],
         summary: 'List pricing groups',
         description:
-          'Pricing groups newest first, a page at a time. `search` matches the name or the description.',
+          'Pricing groups newest first, a page at a time. `search` matches the name, the description or the ID.',
         operationId: 'listPricingGroups',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(paginationQuery),
@@ -605,7 +666,11 @@ export function pricingRoutes(app: FastifyInstance): void {
       const pattern = search != null && search !== '' ? `%${escapeLikePattern(search)}%` : null;
       const where =
         pattern != null
-          ? or(ilike(pricingGroups.name, pattern), ilike(pricingGroups.description, pattern))
+          ? or(
+              ilike(pricingGroups.name, pattern),
+              ilike(pricingGroups.description, pattern),
+              ilike(pricingGroups.id, pattern),
+            )
           : undefined;
       const [data, totalRows] = await Promise.all([
         db
@@ -648,7 +713,13 @@ export function pricingRoutes(app: FastifyInstance): void {
           .send({ error: 'Pricing group not found', code: 'PRICING_GROUP_NOT_FOUND' });
         return;
       }
-      return { ...group, siteAvailabilityAllowed: !(await groupBlocksSiteAvailability(db, id)) };
+      const { userId } = request.user as JwtPayload;
+      const usage = (await isAllSiteUser(userId)) ? await pricingGroupUsage(db, id) : null;
+      return {
+        ...group,
+        siteAvailabilityAllowed: !(await groupBlocksSiteAvailability(db, id)),
+        ...(usage != null ? { usage } : {}),
+      };
     },
   );
 
@@ -674,7 +745,7 @@ export function pricingRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      if (!(await requireAllSiteAccess(request, reply, ALL_SITES_PRICING_GROUP_NOT_FOUND))) return;
+      if (!(await requireAllSiteAccess(request, reply, PRICING_GROUP_NOT_FOUND))) return;
       const body = request.body as z.infer<typeof createGroupBody>;
       // One default pricing group (uq_pricing_groups_one_default). A second
       // one is refused, not swapped: the default group prices every station
@@ -743,7 +814,7 @@ export function pricingRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      if (!(await requireAllSiteAccess(request, reply, ALL_SITES_PRICING_GROUP_NOT_FOUND))) return;
+      if (!(await requireAllSiteAccess(request, reply, PRICING_GROUP_NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof groupParams>;
       const body = request.body as z.infer<typeof updateGroupBody>;
 
@@ -785,20 +856,25 @@ export function pricingRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Pricing'],
         summary: 'Delete a pricing group and its tariffs',
+        description:
+          'The default pricing group cannot be deleted. A group in use is deleted only when the confirmed counts cover every station, site, driver, fleet and roaming tariff that uses it (usage of GET /v1/pricing-groups/:id); with fewer it answers 409 PRICING_GROUP_IN_USE. Their price then comes from the next pricing group that applies to them, else from the default group; its roaming tariffs are no longer published.',
         operationId: 'deletePricingGroup',
         security: [{ bearerAuth: [] }],
         params: zodSchema(groupParams),
+        querystring: zodSchema(deleteGroupQuery),
         response: {
           204: { type: 'null' as const },
           404: errorWith('Pricing group not found', [ERROR_CODES.PRICING_GROUP_NOT_FOUND]),
-          409: errorWith('Pricing group tariffs in use', [
+          409: errorWith('The default group, or a group or its tariffs in use', [
+            ERROR_CODES.PRICING_GROUP_IS_DEFAULT,
+            ERROR_CODES.PRICING_GROUP_IN_USE,
             ERROR_CODES.PRICING_GROUP_TARIFFS_IN_USE,
           ]),
         },
       },
     },
     async (request, reply) => {
-      if (!(await requireAllSiteAccess(request, reply, ALL_SITES_PRICING_GROUP_NOT_FOUND))) return;
+      if (!(await requireAllSiteAccess(request, reply, PRICING_GROUP_NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof groupParams>;
 
       const [group] = await db.select().from(pricingGroups).where(eq(pricingGroups.id, id));
@@ -806,6 +882,17 @@ export function pricingRoutes(app: FastifyInstance): void {
         await reply
           .status(404)
           .send({ error: 'Pricing group not found', code: 'PRICING_GROUP_NOT_FOUND' });
+        return;
+      }
+
+      const sendIsDefault = async (): Promise<void> => {
+        await reply.status(409).send({
+          error: 'The default pricing group cannot be deleted',
+          code: 'PRICING_GROUP_IS_DEFAULT',
+        });
+      };
+      if (group.isDefault) {
+        await sendIsDefault();
         return;
       }
 
@@ -835,12 +922,39 @@ export function pricingRoutes(app: FastifyInstance): void {
         return;
       }
 
+      const query = request.query as z.infer<typeof deleteGroupQuery>;
+      const confirmed: Record<PricingGroupUser, number> = {
+        stations: query.confirmedStations,
+        sites: query.confirmedSites,
+        drivers: query.confirmedDrivers,
+        fleets: query.confirmedFleets,
+        roamingTariffs: query.confirmedRoamingTariffs,
+      };
       const groupTariffs = await db.select().from(tariffs).where(eq(tariffs.pricingGroupId, id));
       // Read before the assignments go with the group.
       const pricedSites = await publishedSitesOfPricingGroup(id);
+      let outcome: 'missing' | 'default' | 'in_use' | { users: Record<PricingGroupUser, string[]> };
       try {
-        await db.delete(tariffs).where(eq(tariffs.pricingGroupId, id));
-        await db.delete(pricingGroups).where(eq(pricingGroups.id, id));
+        outcome = await db.transaction(async (tx) => {
+          // The lock keeps a new assignment (its foreign key) and a change of the
+          // default out until the group is gone.
+          const [locked] = await tx
+            .select({ isDefault: pricingGroups.isDefault })
+            .from(pricingGroups)
+            .where(eq(pricingGroups.id, id))
+            .for('update');
+          // Another delete was first: it wrote the history.
+          if (locked == null) return 'missing';
+          if (locked.isDefault) return 'default';
+          const users = await pricingGroupUserIds(tx, id);
+          if (PRICING_GROUP_USERS.some((kind) => users[kind].length > confirmed[kind])) {
+            return 'in_use';
+          }
+          await tx.delete(tariffs).where(eq(tariffs.pricingGroupId, id));
+          await tx.delete(pricingGroups).where(eq(pricingGroups.id, id));
+          await auditLostPricingGroup(tx, group, users, getAuditActor(request));
+          return { users };
+        });
       } catch (err) {
         // Race window: a session could start between the check above and the
         // delete here. Map FK violation back to 409 so the operator sees the
@@ -853,6 +967,23 @@ export function pricingRoutes(app: FastifyInstance): void {
           return;
         }
         throw err;
+      }
+      if (outcome === 'missing') {
+        await reply
+          .status(404)
+          .send({ error: 'Pricing group not found', code: 'PRICING_GROUP_NOT_FOUND' });
+        return;
+      }
+      if (outcome === 'default') {
+        await sendIsDefault();
+        return;
+      }
+      if (outcome === 'in_use') {
+        await reply.status(409).send({
+          error: 'Stations, sites, drivers, fleets or roaming tariffs use this pricing group',
+          code: 'PRICING_GROUP_IN_USE',
+        });
+        return;
       }
       // Audit the cascading deletes too so the pricing audit log shows every
       // tariff that disappeared with the group, not just the group itself.
@@ -878,7 +1009,7 @@ export function pricingRoutes(app: FastifyInstance): void {
           entityIdSnapshot: id,
           action: 'deleted',
           ...getAuditActor(request),
-          before: group,
+          before: { ...group, ...pricingGroupUsersAudit(outcome.users) },
         },
         db,
         request.log,
@@ -905,13 +1036,23 @@ export function pricingRoutes(app: FastifyInstance): void {
         summary: 'List all tariffs across every pricing group',
         operationId: 'listAllTariffs',
         security: [{ bearerAuth: [] }],
-        response: { 200: paginatedResponse(tariffItem) },
+        response: {
+          200: paginatedResponse(
+            tariffItem.extend({
+              pricingGroupName: z
+                .string()
+                .nullish()
+                .describe('Name of the pricing group the tariff belongs to'),
+            }),
+          ),
+        },
       },
     },
     async (request) => {
       const rows = await db
-        .select()
+        .select({ ...getTableColumns(tariffs), pricingGroupName: pricingGroups.name })
         .from(tariffs)
+        .leftJoin(pricingGroups, eq(tariffs.pricingGroupId, pricingGroups.id))
         .orderBy(desc(tariffs.createdAt), desc(tariffs.id));
       return { data: await tariffViews(request, rows), total: rows.length };
     },
@@ -997,7 +1138,8 @@ export function pricingRoutes(app: FastifyInstance): void {
             ERROR_CODES.TARIFF_DEFAULT_REQUIRED,
             ERROR_CODES.TARIFF_SITE_AVAILABILITY_NOT_ALLOWED,
           ]),
-          404: errorWith('Tariff not found, or the user is restricted to some sites', [
+          404: errorWith('Pricing group not found, or the user is restricted to some sites', [
+            ERROR_CODES.PRICING_GROUP_NOT_FOUND,
             ERROR_CODES.TARIFF_NOT_FOUND,
           ]),
         },
@@ -1007,6 +1149,10 @@ export function pricingRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_TARIFF_NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof groupParams>;
       const body = parseZodRequest(createTariffBody, request.body);
+      if (!(await pricingGroupExists(id))) {
+        await reply.status(404).send(PRICING_GROUP_NOT_FOUND);
+        return;
+      }
       if (body.maxCurrentA != null && body.chargingType === 'dc') {
         await reply.status(400).send(CURRENT_LIMIT_DC);
         return;
@@ -1118,6 +1264,11 @@ export function pricingRoutes(app: FastifyInstance): void {
       } catch (err) {
         if (err instanceof ScopeRefused) {
           await reply.status(err.refusal.status).send(err.refusal.body);
+          return;
+        }
+        // Somebody deleted the group between the check above and the insert.
+        if (pgErrorCode(err) === PG_FOREIGN_KEY_VIOLATION && !(await pricingGroupExists(id))) {
+          await reply.status(404).send(PRICING_GROUP_NOT_FOUND);
           return;
         }
         throw err;
@@ -1534,6 +1685,7 @@ export function pricingRoutes(app: FastifyInstance): void {
           pricePerMinute: t.pricePerMinute,
           pricePerSession: t.pricePerSession,
           idleFeePricePerMinute: t.idleFeePricePerMinute,
+          reservationFeePerMinute: t.reservationFeePerMinute,
           taxRate: t.taxRate,
           restrictions: t.restrictions,
           priority: t.priority,

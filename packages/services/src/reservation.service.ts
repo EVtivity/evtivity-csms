@@ -24,19 +24,25 @@ import {
   writeReservationAudit,
 } from '@evtivity/database';
 import type { ReservationFeeSnapshot, ReservationFeeTerms } from '@evtivity/database';
-import { AppError, OCPP_VERSION_MISMATCH, publishOcppCommand } from '@evtivity/lib';
+import {
+  AppError,
+  OCPP_VERSION_MISMATCH,
+  publishOcppCommand,
+  StationRefusedError,
+} from '@evtivity/lib';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { assertNoMaintenanceConflict, isUnderMaintenance } from './maintenance-check.js';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
 import type { CommandResult } from './ocpp-command.js';
 import { applyReservationCancellation } from './reservation-cancel.js';
-import { ReservationTooLongError } from './reservation-errors.js';
+import { ReservationConflictError, ReservationTooLongError } from './reservation-errors.js';
 import type {
   ReservationCancelInput,
   ReservationCancelReason,
   ReservationCancelResult,
 } from './reservation-cancel.js';
+import { refreshFleetReservationStatuses } from './fleet-reservation-status.js';
 import { cancelReasonNoticeFlags, notifyReservationDriver } from './reservation-notify.js';
 
 /**
@@ -66,6 +72,39 @@ export type ReservationActor =
 
 /** The shortest reservation, and the slack for a start or an end close to now. */
 export const RESERVATION_MIN_DURATION_MS = 60_000;
+
+/**
+ * A start this far back counts as now: a person who typed "now" fills in the rest of the
+ * form for a while. What is stored is the moment of the save (`notBeforeNow`), so no fee
+ * and no maximum duration counts time from before it.
+ */
+const START_GRACE_MS = 5 * 60_000;
+
+/** The start as it is stored and checked: never before `now`, the one moment of its request. */
+const notBeforeNow = (start: Date, now: Date): Date =>
+  new Date(Math.max(start.getTime(), now.getTime()));
+
+/**
+ * A start this near is now: a person enters minutes, so "now" is up to a minute
+ * ahead. A change of such a reservation is confirmed by the station before it is
+ * stored, since there is no time to try anything else after a refusal.
+ */
+const START_NOW_MS = 60_000;
+
+/** A start is not moved this near to now at an offline station: it would be cancelled there. */
+const OFFLINE_START_MS = 5 * 60_000;
+
+const isWithin = (start: Date, ms: number): boolean => start.getTime() <= Date.now() + ms;
+
+/** What every caller says for a station that did not answer; never the text of the wait. */
+const NO_STATION_ANSWER =
+  'The station did not answer, so the reservation was not made or changed. Try again in a moment.';
+
+/** The station, or the OCPP server for its OCPP version, said no. Any other error is no answer. */
+const wasRefused = (result: CommandResult): boolean =>
+  result.callError === true || result.code === OCPP_VERSION_MISMATCH;
+
+const STATION_OFFLINE = (): AppError => new AppError('Station is offline', 400, 'STATION_OFFLINE');
 
 function auditActor(actor: ReservationActor): {
   actor: 'operator' | 'driver';
@@ -100,8 +139,20 @@ function publishReservationChanged(
 }
 
 /**
- * System-wide, site and station reservation switches, and the station-level
- * availability the start gate applies. Every create and reassign runs it.
+ * The system-wide switch (`reservation.enabled`) blocks new reservations only:
+ * every create runs this. An existing reservation is changed, moved, cancelled
+ * and honoured (activation, expiry, fees) while it is off.
+ */
+export async function assertNewReservationsAllowed(): Promise<void> {
+  const { enabled } = await getReservationSettings();
+  if (!enabled) {
+    throw new AppError('Reservations are disabled system-wide', 403, 'RESERVATION_DISABLED');
+  }
+}
+
+/**
+ * Site and station reservation switches, and the station-level availability the
+ * start gate applies. Every create, reassign and change of the start runs it.
  */
 export async function assertReservationsAllowed(
   station: Pick<
@@ -109,10 +160,6 @@ export async function assertReservationsAllowed(
     'reservationsEnabled' | 'siteId' | 'disabledReason' | 'firmwareState' | 'reportedStatus'
   >,
 ): Promise<void> {
-  const config = await getReservationSettings();
-  if (!config.enabled) {
-    throw new AppError('Reservations are disabled system-wide', 403, 'RESERVATION_DISABLED');
-  }
   if (station.siteId != null) {
     const [site] = await db
       .select({ reservationsEnabled: sites.reservationsEnabled })
@@ -132,7 +179,7 @@ export async function assertReservationsAllowed(
 
 /**
  * The reservation window rules of create and edit: at least 60 seconds long,
- * an explicit start not in the past (60 seconds slack for form drift), an end
+ * an explicit start not in the past (`START_GRACE_MS` back counts as now), an end
  * at least 60 seconds ahead, and no longer than `reservation.maxHours`.
  */
 export async function assertReservationWindow(window: {
@@ -156,7 +203,7 @@ export async function assertReservationWindow(window: {
   if (
     window.checkStartInPast &&
     window.startsAt != null &&
-    window.startsAt.getTime() < now - RESERVATION_MIN_DURATION_MS
+    window.startsAt.getTime() < now - START_GRACE_MS
   ) {
     throw new AppError(
       'Reservation start time cannot be in the past',
@@ -273,12 +320,37 @@ async function isDisabled(stationUuid: string): Promise<boolean> {
   return station?.disabledReason != null;
 }
 
+const DRIVER_INACTIVE = (): AppError => new AppError('Driver is inactive', 409, 'DRIVER_INACTIVE');
+
+/**
+ * Whether the driver is active, asked in the transaction that gives him the reservation. The
+ * share lock waits for a deactivation under way and holds back the next one until that ends.
+ */
+async function lockActiveDriver(tx: Tx, driverId: string): Promise<boolean> {
+  const [driver] = await tx
+    .select({ isActive: drivers.isActive })
+    .from(drivers)
+    .where(eq(drivers.id, driverId))
+    .for('share');
+  return driver?.isActive === true;
+}
+
+/** The check of a move, which gives a reservation its driver again at another station. */
+async function assertDriverActive(driverId: string): Promise<void> {
+  const [driver] = await db
+    .select({ isActive: drivers.isActive })
+    .from(drivers)
+    .where(eq(drivers.id, driverId));
+  if (driver?.isActive !== true) throw DRIVER_INACTIVE();
+}
+
 async function assertDriverCanReserve(driverId: string, fleetId: string | null): Promise<void> {
   const [driver] = await db
-    .select({ id: drivers.id })
+    .select({ id: drivers.id, isActive: drivers.isActive })
     .from(drivers)
     .where(eq(drivers.id, driverId));
   if (driver == null) throw new AppError('Driver not found', 400, 'DRIVER_NOT_FOUND');
+  if (!driver.isActive) throw DRIVER_INACTIVE();
   if (fleetId != null) {
     const [member] = await db
       .select({ id: fleetDrivers.id })
@@ -286,7 +358,7 @@ async function assertDriverCanReserve(driverId: string, fleetId: string | null):
       .where(and(eq(fleetDrivers.fleetId, fleetId), eq(fleetDrivers.driverId, driverId)))
       .limit(1);
     if (member == null) {
-      throw new AppError('Driver is not a member of this fleet', 400, 'VALIDATION_ERROR');
+      throw new AppError('Driver is not a member of this fleet', 400, 'DRIVER_NOT_FLEET_MEMBER');
     }
   }
   // A no-show or cancellation fee needs a card on file.
@@ -374,12 +446,15 @@ async function hasConflict(
   return row != null;
 }
 
-const CONFLICT = (): AppError =>
-  new AppError(
-    'A reservation already exists for this connector during the requested window',
-    409,
-    'RESERVATION_CONFLICT',
-  );
+/** The conflict of a request, named by the EVSE number of the connector it asks for. */
+async function conflictOf(tx: Tx, evseUuid: string | null): Promise<ReservationConflictError> {
+  if (evseUuid == null) return new ReservationConflictError(null);
+  const [evse] = await tx
+    .select({ evseId: evses.evseId })
+    .from(evses)
+    .where(eq(evses.id, evseUuid));
+  return new ReservationConflictError(evse?.evseId ?? null);
+}
 
 export interface CreateReservationInput {
   station: ReservationStation;
@@ -413,12 +488,12 @@ export interface CreateReservationInput {
 export async function createReservation(input: CreateReservationInput): Promise<ReservationRow> {
   const { station } = input;
   const now = new Date();
-  const startsAt = input.startsAt ?? null;
+  const startsAt = input.startsAt != null ? notBeforeNow(input.startsAt, now) : null;
   const effectiveStart = startsAt ?? now;
   const isFuture = startsAt != null && startsAt.getTime() > now.getTime();
 
   await assertReservationWindow({
-    startsAt,
+    startsAt: input.startsAt ?? null,
     effectiveStart,
     expiresAt: input.expiresAt,
     checkStartInPast: true,
@@ -427,6 +502,7 @@ export async function createReservation(input: CreateReservationInput): Promise<
   if (!station.isOnline && !isFuture) {
     throw new AppError('Station is offline', 400, 'STATION_OFFLINE');
   }
+  await assertNewReservationsAllowed();
   await assertReservationsAllowed(station);
   await assertNoMaintenanceConflict(station.id, effectiveStart, input.expiresAt);
   const evseUuid = await resolveEvse(station.id, input.evseOcppId);
@@ -450,7 +526,10 @@ export async function createReservation(input: CreateReservationInput): Promise<
 
   const row = await db.transaction(async (tx) => {
     await lockStation(tx, station.id);
-    if (input.driverId != null) await requirePaymentMethod(input.driverId, tx);
+    if (input.driverId != null) {
+      if (!(await lockActiveDriver(tx, input.driverId))) throw DRIVER_INACTIVE();
+      await requirePaymentMethod(input.driverId, tx);
+    }
     if (
       await hasConflict(tx, {
         stationUuid: station.id,
@@ -459,7 +538,7 @@ export async function createReservation(input: CreateReservationInput): Promise<
         end: input.expiresAt,
       })
     ) {
-      throw CONFLICT();
+      throw new ReservationConflictError(evseUuid == null ? null : (input.evseOcppId ?? null));
     }
     const [idRow] = await tx.execute<{ next_val: string }>(
       sql`SELECT nextval('reservation_id_seq')::int AS next_val`,
@@ -522,12 +601,12 @@ export interface ReserveNowToken {
  * driver gets `operator`. The data model has no token groups, so no
  * `groupIdToken` is sent.
  */
-export async function reserveNowToken(reservation: {
-  tokenId: string | null;
-  driverId: string | null;
-}): Promise<ReserveNowToken> {
+export async function reserveNowToken(
+  reservation: { tokenId: string | null; driverId: string | null },
+  reader: Pick<Tx, 'select'> = db,
+): Promise<ReserveNowToken> {
   if (reservation.tokenId != null) {
-    const [token] = await db
+    const [token] = await reader
       .select({ idToken: driverTokens.idToken, type: driverTokens.tokenType })
       .from(driverTokens)
       .where(eq(driverTokens.id, reservation.tokenId))
@@ -542,20 +621,23 @@ export async function reserveNowToken(reservation: {
  * `version`: the command listener translates it for an OCPP 1.6 station
  * (reservationId, connectorId, idTag, expiryDate).
  */
-export async function reserveNowPayload(reservation: {
-  reservationId: number;
-  expiresAt: Date;
-  evseId: string | null;
-  tokenId: string | null;
-  driverId: string | null;
-}): Promise<Record<string, unknown>> {
+export async function reserveNowPayload(
+  reservation: {
+    reservationId: number;
+    expiresAt: Date;
+    evseId: string | null;
+    tokenId: string | null;
+    driverId: string | null;
+  },
+  reader: Pick<Tx, 'select'> = db,
+): Promise<Record<string, unknown>> {
   const payload: Record<string, unknown> = {
     id: reservation.reservationId,
     expiryDateTime: reservation.expiresAt.toISOString(),
-    ...(await reserveNowToken(reservation)),
+    ...(await reserveNowToken(reservation, reader)),
   };
   if (reservation.evseId != null) {
-    const [evse] = await db
+    const [evse] = await reader
       .select({ evseId: evses.evseId })
       .from(evses)
       .where(eq(evses.id, reservation.evseId))
@@ -611,44 +693,61 @@ export async function reserveNowMatchesStoredHold(
   return sameTerms(reserveNowTerms(request), reserveNowTerms(await reserveNowPayload(row)));
 }
 
+interface StationToTell {
+  stationDbId: string;
+  stationOcppId: string;
+  cause: string;
+  pubsub?: PubSubClient | undefined;
+  logger?: ServiceLogger | undefined;
+}
+
 /**
- * Sends the station the hold the database stores again (ReserveNow with the
- * same id replaces a reservation in OCPP 2.1 H01 and 1.6 ReserveNow), with an
- * `updated` audit row naming why. Used when an edit got no answer and was
- * rolled back, and when a late Accepted of such an edit arrives: the station
- * may hold the edit's values, the database holds the previous ones. Only an
- * `active` hold is on the station. Fail-open: logged.
+ * Tells one station what the database stores for a reservation, decided by the row under
+ * its lock: the hold again when it is `active` at this station (ReserveNow with the same id
+ * replaces a reservation in OCPP 2.1 H01 and 1.6 ReserveNow), else, with `releaseOcppId`,
+ * that there is none (CancelReservation). Whoever changes the row next waits for the lock,
+ * so its own command goes out behind this one. True when the hold was sent. Fail-open: logged.
  */
-export async function resendStoredHold(
+async function tellStation(
   reservationDbId: string,
-  options: {
-    stationOcppId: string;
-    cause: string;
-    pubsub?: PubSubClient | undefined;
-    logger?: ServiceLogger | undefined;
-  },
+  options: StationToTell & { releaseOcppId?: number },
 ): Promise<boolean> {
+  const pubsub = options.pubsub ?? getPubSub();
   try {
-    const [row] = await db
-      .select()
-      .from(reservations)
-      .where(and(eq(reservations.id, reservationDbId), eq(reservations.status, 'active')))
-      .limit(1);
-    if (row == null) return false;
-    await publishOcppCommand(options.pubsub ?? getPubSub(), {
-      stationId: options.stationOcppId,
-      action: 'ReserveNow',
-      payload: await reserveNowPayload(row),
+    const held = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(reservations)
+        .where(eq(reservations.id, reservationDbId))
+        .for('update');
+      if (row?.status === 'active' && row.stationId === options.stationDbId) {
+        await publishOcppCommand(pubsub, {
+          stationId: options.stationOcppId,
+          action: 'ReserveNow',
+          payload: await reserveNowPayload(row, tx),
+        });
+        return row;
+      }
+      if (options.releaseOcppId != null) {
+        await publishCancelReservation(
+          pubsub,
+          options.stationOcppId,
+          options.releaseOcppId,
+          options.logger,
+        );
+      }
+      return null;
     });
+    if (held == null) return false;
     await writeReservationAudit(
       {
-        reservationId: row.id,
+        reservationId: held.id,
         action: 'updated',
         actor: 'system',
-        statusBefore: row.status,
-        statusAfter: row.status,
-        expiresAtBefore: row.expiresAt,
-        expiresAtAfter: row.expiresAt,
+        statusBefore: held.status,
+        statusAfter: held.status,
+        expiresAtBefore: held.expiresAt,
+        expiresAtAfter: held.expiresAt,
         notes: `ReserveNow re-sent with the stored values: ${options.cause}`,
       },
       undefined,
@@ -656,12 +755,25 @@ export async function resendStoredHold(
     );
     return true;
   } catch (err) {
-    options.logger?.warn(
-      { err, reservationId: reservationDbId },
-      'Re-sending the stored reservation to the station failed',
+    // fail-open: the station drops the hold itself when it ends (P9).
+    options.logger?.error(
+      { err, reservationId: reservationDbId, stationOcppId: options.stationOcppId },
+      'Telling the station which reservation is stored failed',
     );
     return false;
   }
+}
+
+/**
+ * Sends the station the hold the database stores again, with an `updated` audit row naming
+ * why: a late Accepted left it with other values. Nothing for a reservation that is not
+ * `active` at this station.
+ */
+export async function resendStoredHold(
+  reservationDbId: string,
+  options: StationToTell,
+): Promise<boolean> {
+  return tellStation(reservationDbId, options);
 }
 
 /** Records that the station accepted the hold (G5): a no-show fee needs it. */
@@ -677,9 +789,9 @@ export type DispatchOutcome =
   | { kind: 'accepted' }
   /** The station answered with another status; the hold is cancelled. */
   | { kind: 'rejected'; status: string; reason: ReservationCancelReason }
-  /** No answer (timeout or queued for an offline station); the hold is cancelled. */
+  /** No answer (timeout, lost, not sent, queued for an offline station); the hold is cancelled. */
   | { kind: 'no_response'; error: string }
-  /** The command could not be sent; the hold is cancelled. */
+  /** The station answered with an error, or its OCPP version cannot take it; the hold is cancelled. */
   | { kind: 'failed'; error: string };
 
 export interface DispatchReservationOptions {
@@ -761,7 +873,6 @@ export async function dispatchReservation(
     return { kind: 'accepted' };
   }
 
-  const noAnswer = result.error != null && (result.queued === true || result.timedOut === true);
   // Refused by the OCPP server for the station's OCPP version (2.0.1): never
   // sent, and it never will be, so it is a rejection, not a missing answer.
   const versionRefused = result.code === OCPP_VERSION_MISMATCH;
@@ -804,9 +915,9 @@ export async function dispatchReservation(
     );
   }
   if (result.error == null) return { kind: 'rejected', status: status ?? 'Rejected', reason };
-  return noAnswer
-    ? { kind: 'no_response', error: result.error }
-    : { kind: 'failed', error: result.error };
+  return wasRefused(result)
+    ? { kind: 'failed', error: result.error }
+    : { kind: 'no_response', error: NO_STATION_ANSWER };
 }
 
 /** Best-effort CancelReservation (fire-and-forget, fail-open). */
@@ -864,8 +975,10 @@ export type CancelWithStationResult = ReservationCancelResult & {
 export async function cancelReservationWithStation(
   input: CancelWithStationInput,
 ): Promise<CancelWithStationResult> {
-  const { stationOcppId, reservationOcppId, waitForStation, ...cancelInput } = input;
+  const { stationOcppId: readOcppId, reservationOcppId, waitForStation, ...cancelInput } = input;
   const result = await applyReservationCancellation(cancelInput);
+  // The station of the locked row: the reservation can have moved since the caller read it.
+  const stationOcppId = result.stationOcppId ?? readOcppId;
   if (!result.cancelled || result.statusBefore !== 'active') return result;
 
   const pubsub = input.pubsub ?? getPubSub();
@@ -955,15 +1068,70 @@ export interface UpdateReservationInput {
   logger?: ServiceLogger | undefined;
 }
 
-function reserveNowFailure(result: CommandResult): AppError | null {
+/**
+ * Asks a station to hold a changed reservation. Nothing is kept for a station that is
+ * offline, and a refusal is for the caller to handle: it cancels no reservation.
+ */
+async function askStation(
+  stationOcppId: string,
+  reservation: Parameters<typeof reserveNowPayload>[0] & { id: string },
+  logger: ServiceLogger | undefined,
+): Promise<CommandResult> {
+  const result = await sendOcppCommandAndWait(
+    stationOcppId,
+    'ReserveNow',
+    await reserveNowPayload(reservation),
+    undefined,
+    { noQueue: true, callerSettles: true },
+  );
   if (result.error != null) {
-    return result.timedOut === true || result.queued === true
-      ? new AppError(result.error, 504, 'RESERVATION_TIMEOUT')
-      : new AppError(result.error, 502, 'RESERVATION_REJECTED');
+    // The person reads one plain text for every missing answer, so the cause is kept here.
+    logger?.warn(
+      { reservationId: reservation.id, stationOcppId, error: result.error, code: result.code },
+      'The station did not confirm a changed reservation',
+    );
+  }
+  return result;
+}
+
+/** Whether the station may have taken a ReserveNow that failed here, or may still take it. */
+const mayHaveTaken = (result: CommandResult): boolean =>
+  result.error != null && result.offline !== true && !wasRefused(result);
+
+/**
+ * Tells a station that may hold values the database did not store what it stores: the
+ * hold of a reservation that is `active` there, else that there is none.
+ */
+async function settleStation(
+  reservation: Pick<ReservationRow, 'id' | 'reservationId'>,
+  station: Pick<StationToTell, 'stationDbId' | 'stationOcppId'>,
+  cause: string,
+  input: Pick<StationToTell, 'pubsub' | 'logger'>,
+): Promise<void> {
+  await tellStation(reservation.id, {
+    ...station,
+    cause,
+    pubsub: input.pubsub,
+    logger: input.logger,
+    releaseOcppId: reservation.reservationId,
+  });
+}
+
+function reserveNowFailure(result: CommandResult): AppError | null {
+  if (result.offline === true) return STATION_OFFLINE();
+  if (result.error != null) {
+    return wasRefused(result)
+      ? new StationRefusedError(result.error, 502, 'RESERVATION_REJECTED', result.error)
+      : new AppError(NO_STATION_ANSWER, 504, 'RESERVATION_TIMEOUT');
   }
   const status = result.response?.['status'] as string | undefined;
   if (status != null && status !== 'Accepted') {
-    return new AppError(`Station rejected reservation: ${status}`, 502, 'RESERVATION_REJECTED');
+    return new StationRefusedError(
+      `Station rejected reservation: ${status}`,
+      502,
+      'RESERVATION_REJECTED',
+      status,
+    );
   }
   return null;
 }
@@ -972,16 +1140,20 @@ function reserveNowFailure(result: CommandResult): AppError | null {
  * Edits a live reservation (G14): the create window rules on a new expiry,
  * driver, payment method and token checks, then the overlap check (scheduled
  * and station-wide holds included) and a guarded UPDATE in one transaction
- * under the station lock. A row cancelled meanwhile answers 409. An edit of
- * an active hold that changes what the station holds re-sends ReserveNow with
- * the same id (OCPP replaces it); when the station refuses or does not answer,
- * the row goes back to its previous values and the edit answers 502 or 504.
+ * under the station lock. A row cancelled meanwhile answers 409.
  *
  * The start of a `scheduled` reservation can move, with every check of a
  * create (window, eligibility, maintenance, busy EVSE, station online for a
  * start that is due), the activation job moved with it and the driver told.
  * The UPDATE is guarded on `scheduled`, so an activation that runs meanwhile
  * wins and the edit answers 409 RESERVATION_START_FIXED.
+ *
+ * A change of what the station holds, or is about to hold (an `active` reservation, or a
+ * `scheduled` one that starts within `START_NOW_MS`), asks the station first and is stored,
+ * `active`, only after Accepted (ReserveNow with the same id replaces the hold). Refused,
+ * unanswered or offline: the reservation stays as it was, the edit answers 502, 504 or 400,
+ * and a station that may have taken it is told what is stored (`settleStation`). An edit
+ * never costs the driver the reservation there was.
  *
  * Two edits at once: the row is read again, locked, in the transaction that
  * writes it. When another edit changed it since the checks, the edit starts
@@ -1078,21 +1250,21 @@ async function tryUpdateReservation(input: UpdateReservationInput): Promise<Rese
       ? await resolveEvse(existing.stationId, changes.evseOcppId)
       : existing.evseId;
   const expiresAt = changes.expiresAt ?? existing.expiresAt;
-  const startsAt = startChanged ? (changes.startsAt ?? existing.startsAt) : existing.startsAt;
+  const startsAt =
+    startChanged && changes.startsAt != null
+      ? notBeforeNow(changes.startsAt, new Date())
+      : existing.startsAt;
   const start = startsAt ?? existing.createdAt;
   if (startChanged || changes.expiresAt !== undefined) {
     await assertReservationWindow({
-      startsAt,
+      startsAt: changes.startsAt ?? startsAt,
       effectiveStart: start,
       expiresAt,
       checkStartInPast: startChanged,
     });
   }
   if (startChanged) {
-    // A start that is due activates at once, which needs the station online.
-    if (!station.isOnline && start.getTime() <= Date.now()) {
-      throw new AppError('Station is offline', 400, 'STATION_OFFLINE');
-    }
+    if (!station.isOnline && isWithin(start, OFFLINE_START_MS)) throw STATION_OFFLINE();
     await assertReservationsAllowed(station);
     await assertEvseFree(existing.stationId, evseId, start);
   }
@@ -1109,84 +1281,91 @@ async function tryUpdateReservation(input: UpdateReservationInput): Promise<Rese
     before.driverId !== after.driverId ||
     before.evseId !== after.evseId ||
     before.expiresAt.getTime() !== after.expiresAt.getTime();
+  // The station has to say yes before this is stored.
+  const askFirst =
+    existing.status === 'active'
+      ? stationSideChanged
+      : (startChanged || stationSideChanged) && isWithin(start, START_NOW_MS);
+  if (askFirst && !station.isOnline) throw STATION_OFFLINE();
+  const here = { stationDbId: existing.stationId, stationOcppId };
+
+  const assertNoOverlap = async (tx: Tx, next: EditableValues): Promise<void> => {
+    const overlaps = await hasConflict(tx, {
+      stationUuid: existing.stationId,
+      evseUuid: next.evseId,
+      start: next.startsAt ?? existing.createdAt,
+      end: next.expiresAt,
+      excludeId: existing.id,
+    });
+    if (overlaps) throw await conflictOf(tx, next.evseId);
+  };
 
   const write = async (
     tx: Tx,
     row: ReservationRow,
     values: Partial<EditableValues>,
   ): Promise<ReservationRow | undefined> => {
-    const next = { ...editableValues(row), ...values };
-    if (
-      await hasConflict(tx, {
-        stationUuid: existing.stationId,
-        evseUuid: next.evseId,
-        start: next.startsAt ?? existing.createdAt,
-        end: next.expiresAt,
-        excludeId: existing.id,
-      })
-    ) {
-      throw CONFLICT();
-    }
+    await assertNoOverlap(tx, { ...editableValues(row), ...values });
     const [written] = await tx
       .update(reservations)
-      .set({ ...values, updatedAt: new Date() })
+      .set({
+        ...values,
+        updatedAt: new Date(),
+        ...(askFirst
+          ? { status: 'active' as const, stationAckAt: row.stationAckAt ?? new Date() }
+          : {}),
+      })
       .where(eq(reservations.id, existing.id))
       .returning();
     return written;
   };
 
-  const updated = await db.transaction(async (tx) => {
+  if (askFirst) {
+    // The station is not asked for a reservation that is over, nor for a window somebody else has.
+    await db.transaction(async (tx) => {
+      await lockStation(tx, existing.stationId);
+      if ((await lockLiveReservation(tx, existing)) == null) throw NO_LONGER_ACTIVE();
+      await assertNoOverlap(tx, after);
+    });
+    const answer = await askStation(stationOcppId, { ...existing, ...after }, input.logger);
+    const failure = reserveNowFailure(answer);
+    if (failure != null) {
+      if (mayHaveTaken(answer)) {
+        await settleStation(existing, here, 'the edit got no answer', input);
+      }
+      throw failure;
+    }
+  }
+
+  const store = db.transaction(async (tx) => {
     await lockStation(tx, existing.stationId);
+    if (driverChanged && driverId != null && !(await lockActiveDriver(tx, driverId))) {
+      throw DRIVER_INACTIVE();
+    }
     const row = await lockLiveReservation(tx, existing);
     if (row == null) throw NO_LONGER_ACTIVE();
     if (startChanged && row.status !== 'scheduled') throw START_FIXED();
+    // Activated since: the edit starts over for the hold the station has now.
+    if (row.status !== existing.status) return null;
     // The checks above ran for the row as it was read: another edit came first.
     if (Object.keys(changedValues(editableValues(row), before)).length > 0) return null;
     return write(tx, row, changedValues(before, after));
   });
+  let updated: ReservationRow | null | undefined;
+  try {
+    updated = await store;
+  } catch (err) {
+    if (askFirst) await settleStation(existing, here, 'the edit was not stored', input);
+    throw err;
+  }
+  if (updated == null && askFirst) {
+    await settleStation(existing, here, 'the edit was not stored', input);
+  }
   if (updated === null) return null;
   if (updated == null) throw NO_LONGER_ACTIVE();
 
-  if (updated.status === 'active' && stationSideChanged) {
-    const answer = await sendOcppCommandAndWait(
-      stationOcppId,
-      'ReserveNow',
-      await reserveNowPayload(updated),
-    );
-    const failure = reserveNowFailure(answer);
-    if (failure != null) {
-      // The station keeps the hold it had: put the row back to match it, except
-      // for what another edit changed since.
-      await db
-        .transaction(async (tx) => {
-          await lockStation(tx, existing.stationId);
-          const row = await lockLiveReservation(tx, existing);
-          if (row?.status !== 'active') return;
-          const theirs = changedValues(after, editableValues(row));
-          const restore = Object.fromEntries(
-            Object.entries(changedValues(after, before)).filter(([c]) => !(c in theirs)),
-          );
-          await write(tx, row, restore);
-        })
-        .catch((err: unknown) => {
-          input.logger?.error(
-            { err, reservationId: existing.id },
-            'Restoring a reservation after a refused edit failed',
-          );
-        });
-      // No answer (timeout, queued, send error): the station may still apply
-      // the edit later, so it gets the stored values again behind it. A
-      // station that answered with a refusal keeps the hold it had.
-      if (answer.error != null) {
-        await resendStoredHold(existing.id, {
-          stationOcppId,
-          cause: 'the edit got no answer from the station and was rolled back',
-          pubsub: input.pubsub,
-          logger: input.logger,
-        });
-      }
-      throw failure;
-    }
+  if (askFirst) {
+    await refreshFleetReservationStatuses([updated.fleetReservationId], input.logger);
   }
 
   if (stationSideChanged || startChanged) {
@@ -1213,7 +1392,7 @@ async function tryUpdateReservation(input: UpdateReservationInput): Promise<Rese
     );
   }
   if (startChanged) {
-    await scheduleActivation(updated, input);
+    if (!askFirst) await scheduleActivation(updated, input);
     await notifyReservationDriver(
       'reservation.Created',
       {
@@ -1245,10 +1424,13 @@ export interface ReassignReservationInput {
  * Moves a live reservation to another station (G14): online (active only),
  * eligibility, maintenance, EVSE, busy EVSE and overlap checks on the new
  * station. A scheduled one moves with a guarded UPDATE (the worker sends
- * ReserveNow at its start). An active one sends ReserveNow to the new station
+ * ReserveNow at its start). One that starts now (`START_NOW_MS`) is asked for at
+ * the new station first and is `active` there after Accepted; else it stays
+ * scheduled where it was. An active one sends ReserveNow to the new station
  * first, then moves the row under the new station's lock with a status guard:
  * a row cancelled (or a window taken) meanwhile gets CancelReservation on the
- * new station and answers 409 (one edited meanwhile starts over from the
+ * new station (`settleStation`: the stored hold when another person moved it there first)
+ * and answers 409 (one edited meanwhile starts over from the
  * stored row); a moved row gets CancelReservation on the old
  * station. Both publish `reservation.changed`.
  */
@@ -1280,6 +1462,7 @@ async function tryReassignReservation(
   const { newStation } = input;
   const isScheduled = existing.status === 'scheduled';
   const start = existing.startsAt ?? existing.createdAt;
+  const asksStation = !isScheduled || isWithin(start, START_NOW_MS);
 
   // A move within the station is an edit of its EVSE: updateReservation
   // restores the row when the station refuses, a reassign could not.
@@ -1290,21 +1473,27 @@ async function tryReassignReservation(
       'VALIDATION_ERROR',
     );
   }
-  if (!isScheduled && !newStation.isOnline) {
-    throw new AppError('Station is offline', 400, 'STATION_OFFLINE');
+  if (!newStation.isOnline && (asksStation || isWithin(start, OFFLINE_START_MS))) {
+    throw STATION_OFFLINE();
   }
+  if (existing.driverId != null) await assertDriverActive(existing.driverId);
   await assertReservationsAllowed(newStation);
   await assertNoMaintenanceConflict(newStation.id, start, existing.expiresAt);
   const evseUuid = await resolveEvse(newStation.id, input.newEvseOcppId);
-  await assertEvseFree(newStation.id, evseUuid, isScheduled ? start : new Date());
+  await assertEvseFree(newStation.id, evseUuid, asksStation ? new Date() : start);
 
   const move = async (
     guard: 'active' | 'scheduled',
-  ): Promise<ReservationRow | 'conflict' | 'changed' | null> =>
+  ): Promise<ReservationRow | 'conflict' | 'changed' | 'driver_inactive' | null> =>
     db.transaction(async (tx) => {
       await lockStation(tx, newStation.id);
+      if (existing.driverId != null && !(await lockActiveDriver(tx, existing.driverId))) {
+        return 'driver_inactive' as const;
+      }
       const current = await lockLiveReservation(tx, existing);
-      if (current?.status !== guard) return null;
+      if (current == null) return null;
+      // Activated since: the move starts over for the hold the old station has now.
+      if (current.status !== guard) return 'changed' as const;
       // The window, driver and RFID card checked above (and sent to the new
       // station) are the ones read before the lock.
       if (
@@ -1329,7 +1518,7 @@ async function tryReassignReservation(
           stationId: newStation.id,
           evseId: evseUuid,
           updatedAt: new Date(),
-          ...(guard === 'active' ? { stationAckAt: new Date() } : {}),
+          ...(asksStation ? { status: 'active' as const, stationAckAt: new Date() } : {}),
         })
         .where(
           and(
@@ -1343,42 +1532,49 @@ async function tryReassignReservation(
     });
 
   const pubsub = input.pubsub ?? getPubSub();
-  let moved: ReservationRow | 'conflict' | 'changed' | null;
-  if (isScheduled) {
+  const there = { stationDbId: newStation.id, stationOcppId: newStation.stationId };
+  let moved: ReservationRow | 'conflict' | 'changed' | 'driver_inactive' | null;
+  if (!asksStation) {
     moved = await move('scheduled');
   } else {
-    const answer = await sendOcppCommandAndWait(
+    const answer = await askStation(
       newStation.stationId,
-      'ReserveNow',
-      await reserveNowPayload({ ...existing, evseId: evseUuid }),
+      { ...existing, evseId: evseUuid },
+      input.logger,
     );
     const failure = reserveNowFailure(answer);
     if (failure != null) {
       // A late Accepted would leave the new station holding an EVSE for a
       // reservation that stays on the old one (G3).
-      if (answer.error != null) {
-        await publishCancelReservation(
-          pubsub,
-          newStation.stationId,
-          existing.reservationId,
-          input.logger,
-        );
+      if (mayHaveTaken(answer)) {
+        await settleStation(existing, there, 'the move got no answer', input);
       }
-      throw new AppError(failure.message, 400, 'RESERVATION_REJECTED');
-    }
-    moved = await move('active');
-    if (moved == null || typeof moved === 'string') {
-      // The new station holds an EVSE for a reservation that no longer moves.
-      await publishCancelReservation(
-        pubsub,
-        newStation.stationId,
-        existing.reservationId,
-        input.logger,
+      if (!(failure instanceof StationRefusedError)) throw failure;
+      throw new StationRefusedError(
+        failure.message,
+        400,
+        'RESERVATION_REJECTED',
+        failure.stationAnswer,
       );
+    }
+    try {
+      moved = await move(isScheduled ? 'scheduled' : 'active');
+    } catch (err) {
+      // Not stored: the new station must not keep an EVSE for it.
+      await settleStation(existing, there, 'the move was not stored', input);
+      throw err;
+    }
+    if (moved == null || typeof moved === 'string') {
+      // The new station holds an EVSE for a reservation that did not move, unless another
+      // person moved it there meanwhile: that hold has the same id and stays.
+      await settleStation(existing, there, 'another change of the reservation came first', input);
     }
   }
   if (moved === 'changed') return null;
-  if (moved === 'conflict') throw CONFLICT();
+  if (moved === 'driver_inactive') throw DRIVER_INACTIVE();
+  if (moved === 'conflict') {
+    throw new ReservationConflictError(evseUuid == null ? null : (input.newEvseOcppId ?? null));
+  }
   if (moved == null) throw NO_LONGER_ACTIVE();
 
   await writeReservationAudit(
@@ -1393,8 +1589,16 @@ async function tryReassignReservation(
     undefined,
     input.logger,
   );
+  if (isScheduled && asksStation) {
+    await refreshFleetReservationStatuses([moved.fleetReservationId], input.logger);
+  }
   if (!isScheduled) {
-    await publishCancelReservation(pubsub, oldStationOcppId, existing.reservationId, input.logger);
+    await settleStation(
+      existing,
+      { stationDbId: existing.stationId, stationOcppId: oldStationOcppId },
+      'the reservation was moved back',
+      input,
+    );
   }
   publishReservationChanged(pubsub, existing.stationId, oldSiteId, input.logger);
   publishReservationChanged(pubsub, newStation.id, newStation.siteId, input.logger);

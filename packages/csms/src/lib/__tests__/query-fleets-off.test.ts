@@ -29,6 +29,62 @@ describe('queryClient and Fleets turned off', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['settings', 'features'] });
   });
 
+  it('reads the feature flags again when the SIM features are off, for a load and an action', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockClear();
+    const fail = () =>
+      Promise.reject(new ApiError(400, { error: 'off', code: 'SIM_FEATURE_DISABLED' }));
+    await queryClient
+      .query({ queryKey: ['t', 'sims'], queryFn: fail, retry: false })
+      .catch(() => undefined);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: fail })
+      .execute(undefined)
+      .catch(() => undefined);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ['settings', 'features'] });
+  });
+
+  it.each([
+    'STATION_OFFLINE',
+    'STATION_NOT_FOUND',
+    'STATION_REPORTED_FIELD_LOCKED',
+    'STATION_HAS_RECORDS',
+  ])(
+    'reads the station again after an action refused with %s, never after a load',
+    async (code) => {
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockClear();
+      const fail = () => Promise.reject(new ApiError(400, { error: 'refused', code }));
+      await queryClient
+        .query({ queryKey: ['t', code], queryFn: fail, retry: false })
+        .catch(() => undefined);
+      expect(invalidate).not.toHaveBeenCalled();
+      await queryClient
+        .getMutationCache()
+        .build(queryClient, { mutationFn: fail })
+        .execute(undefined)
+        .catch(() => undefined);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['stations'] });
+    },
+  );
+
+  it('reads the page again after an action on something that is gone', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockClear();
+    const fail = (status: number) => () =>
+      Promise.reject(new ApiError(status, { error: 'refused', code: 'CONNECTOR_NOT_FOUND' }));
+    const act = (status: number) =>
+      queryClient
+        .getMutationCache()
+        .build(queryClient, { mutationFn: fail(status) })
+        .execute(undefined)
+        .catch(() => undefined);
+    await act(400);
+    expect(invalidate).not.toHaveBeenCalled();
+    await act(404);
+    expect(invalidate).toHaveBeenCalledWith();
+  });
+
   it('reads the user access again after a 403 FLEET_USER_NO_FLEETS answer', async () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     await queryClient

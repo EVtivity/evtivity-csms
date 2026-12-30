@@ -5,6 +5,7 @@ import { useCallback } from 'react';
 import { hasPermission, type Permission } from '@evtivity/lib/permissions';
 import { useAuth } from '@/lib/auth';
 import { fleetUserPathAllowed } from './fleet-user-paths';
+import { settingsRefusal } from './settings-tabs';
 
 /**
  * The read permission of a CSMS page, by path prefix. One map for the page
@@ -60,18 +61,36 @@ export const ROUTE_ACCESS: readonly RouteAccess[] = [
   { prefix: '/audit', permission: 'audit:read' },
 ];
 
-/** Create pages: the write permission their form needs, so nobody fills a form without a button. */
-const CREATE_PAGES: ReadonlyArray<readonly [RegExp, Permission]> = [
-  [/^\/stations\/new$/, 'stations:write'],
-  [/^\/reservations\/new$/, 'reservations:write'],
-  [/^\/drivers\/new$/, 'drivers:write'],
-  [/^\/pricing\/new$/, 'pricing:write'],
-  [/^\/pricing\/[^/]+\/tariffs\/new$/, 'pricing:write'],
-  [/^\/fleets\/new$/, 'fleets:write'],
-  [/^\/support-cases\/new$/, 'support:write'],
-  [/^\/firmware-campaigns\/new$/, 'settings.firmware:write'],
-  [/^\/smart-charging\/new$/, 'smartCharging:write'],
-  [/^\/station-configurations\/new$/, 'settings.stationConfig:write'],
+interface CreatePage {
+  page: RegExp;
+  /** Every permission the route behind the form asks for. */
+  needs: readonly Permission[];
+  /** The route answers 404 to a user of some sites. */
+  allSites?: true;
+}
+
+/** Create and add pages: what the route behind their form needs, so nobody fills a form in vain. */
+const CREATE_PAGES: readonly CreatePage[] = [
+  { page: /^\/stations\/new$/, needs: ['stations:write'] },
+  { page: /^\/reservations\/new$/, needs: ['reservations:write'] },
+  { page: /^\/drivers\/new$/, needs: ['drivers:write'] },
+  { page: /^\/pricing\/new$/, needs: ['pricing:write'], allSites: true },
+  { page: /^\/pricing\/[^/]+\/tariffs\/new$/, needs: ['pricing:write'], allSites: true },
+  { page: /^\/fleets\/new$/, needs: ['fleets:write'] },
+  { page: /^\/support-cases\/new$/, needs: ['support:write'] },
+  { page: /^\/firmware-campaigns\/new$/, needs: ['settings.firmware:write'] },
+  { page: /^\/certificates\/batches\/new$/, needs: ['certificates:write'] },
+  { page: /^\/smart-charging\/new$/, needs: ['smartCharging:write'] },
+  { page: /^\/station-configurations\/new$/, needs: ['settings.stationConfig:write'] },
+  { page: /^\/sites\/new$/, needs: ['sites:write'], allSites: true },
+  { page: /^\/sites\/[^/]+\/pricing\/add$/, needs: ['sites:write'] },
+  { page: /^\/stations\/[^/]+\/pricing\/add$/, needs: ['stations:write'] },
+  { page: /^\/drivers\/[^/]+\/pricing\/add$/, needs: ['drivers:write'], allSites: true },
+  { page: /^\/drivers\/[^/]+\/tokens\/new$/, needs: ['tokens:write', 'drivers:write'] },
+  { page: /^\/drivers\/[^/]+\/vehicles\/new$/, needs: ['drivers:write'] },
+  { page: /^\/fleets\/[^/]+\/pricing\/add$/, needs: ['fleets:write'], allSites: true },
+  // A fleet with account billing asks for more, which its pages read from the fleet.
+  { page: /^\/fleets\/[^/]+\/(drivers|vehicles|stations)\/add$/, needs: ['fleets:write'] },
 ];
 
 /** The path part of a link target: no query string or fragment, no trailing slash. */
@@ -112,14 +131,18 @@ export function routeRefusal(target: string, viewer: ViewerAccess): RouteRefusal
       return 'permission';
     }
   }
+  if (path === '/settings') return settingsRefusal(viewer);
   const rule = routeAccessFor(path);
   if (rule == null) return null;
   if (rule.permission != null && !hasPermission([...viewer.permissions], rule.permission)) {
     return 'permission';
   }
-  const create = CREATE_PAGES.find(([page]) => page.test(path));
-  if (create != null && !hasPermission([...viewer.permissions], create[1])) return 'permission';
-  if (rule.allSites === true && !viewer.hasAllSiteAccess && !viewer.isFleetUser) {
+  const create = CREATE_PAGES.find(({ page }) => page.test(path));
+  if (create != null && !create.needs.every((p) => hasPermission([...viewer.permissions], p))) {
+    return 'permission';
+  }
+  const allSites = rule.allSites === true || create?.allSites === true;
+  if (allSites && !viewer.hasAllSiteAccess && !viewer.isFleetUser) {
     return 'allSites';
   }
   return null;

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { USER_ACCESS_SCOPES } from '@evtivity/lib/user-access-scope';
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -29,11 +30,13 @@ import { ListPageHeader } from '@/components/ui/list-page-header';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { useUrlFilters } from '@/hooks/use-url-filters';
+import { URL_IDS, useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { activeTexts } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api } from '@/lib/api';
+import { explainUserRefusal } from '@/lib/user-write';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import {
@@ -51,6 +54,7 @@ import {
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import { roleLabel } from '@/lib/role-label';
+import { useToast } from '@/components/ui/toast';
 
 interface User {
   id: string;
@@ -77,6 +81,14 @@ interface Role {
   name: string;
 }
 
+/**
+ * The user never signed in with the invitation. A user whose password was reset, or who is
+ * inactive, also has to set a password, but waits for no invitation.
+ */
+function invitePending(user: User): boolean {
+  return user.isActive && user.mustResetPassword && user.lastLoginAt == null;
+}
+
 /** The sort keys of `GET /v1/users` (`userListSort` in the API). */
 const USER_SORT_KEYS = ['name', 'email', 'role', 'status', 'lastLoginAt', 'createdAt'] as const;
 
@@ -95,25 +107,37 @@ function FleetNamesCell({ user }: { user: User }): React.JSX.Element {
   );
 }
 
-const FILTER_KEYS = ['roleId', 'status', 'accessScope'] as const;
+const FILTERS = {
+  roleId: URL_IDS.role,
+  status: ['active', 'inactive'],
+  accessScope: USER_ACCESS_SCOPES,
+} as const;
 
 export function UsersPage(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const urlFilters = useUrlFilters(FILTER_KEYS);
+  const urlFilters = useUrlFilters(FILTERS);
   // A site-restricted user never sees a fleet user, so it gets no access filter.
   const showAccessFilter = useHasAllSiteAccess();
   // Resend Invite needs users:write, as the API.
   const canWriteUsers = useHasPermission('users:write');
-  const listSort = useListSort(USER_SORT_KEYS);
+  const { data: roles } = useQuery({
+    queryKey: ['roles'],
+    queryFn: () => api.get<Role[]>('/v1/roles'),
+  });
+  const listSort = useListSort(USER_SORT_KEYS, {
+    ...activeTexts(t),
+    role: Object.fromEntries((roles ?? []).map((role) => [role.id, roleLabel(role.name, t)])),
+  });
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: users,
     isLoading,
     isError,
+    refetch,
     page,
     totalPages,
     setPage,
@@ -131,14 +155,10 @@ export function UsersPage(): React.JSX.Element {
     { search: listSearch },
   );
 
-  const { data: roles } = useQuery({
-    queryKey: ['roles'],
-    queryFn: () => api.get<Role[]>('/v1/roles'),
-  });
-
   // Resending the setup link of another account takes a fresh proof of the signed-in account.
   const { data: mfaStatus } = useMfaStatus();
   const proofKinds = mfaStatus?.factorProofKinds ?? [];
+  const { toast } = useToast();
   const [inviteUser, setInviteUser] = useState<User | null>(null);
   const [proof, setProof] = useState<FactorProof | null>(null);
   const [proofFailure, setProofFailure] = useState<ProofRejection | null>(null);
@@ -146,12 +166,20 @@ export function UsersPage(): React.JSX.Element {
   const [proofRound, setProofRound] = useState(0);
 
   const resendInviteMutation = useMutation({
-    mutationFn: ({ id, proof: inviteProof }: { id: string; proof?: FactorProof }) =>
-      api.post(`/v1/users/${id}/resend-invite`, inviteProof != null ? { proof: inviteProof } : {}),
+    mutationFn: ({ id, proof: inviteProof }: { id: string; proof?: FactorProof }) => {
+      const path = `/v1/users/${id}/resend-invite`;
+      return api
+        .post(path, inviteProof != null ? { proof: inviteProof } : {})
+        .catch(explainUserRefusal(path));
+    },
     onError: (err: unknown) => {
       setProofFailure(proofRejection(err));
     },
     onSuccess: () => {
+      toast({
+        variant: 'success',
+        title: t('users.inviteSent', { email: inviteUser?.email ?? '' }),
+      });
       setInviteUser(null);
     },
   });
@@ -183,7 +211,7 @@ export function UsersPage(): React.JSX.Element {
     <div className="space-y-6">
       <ListPageHeader
         title={t('users.title')}
-        subtitle={t('users.subtitle')}
+        subtitle={t(showAccessFilter ? 'users.subtitle' : 'users.subtitleOwnSites')}
         actions={
           <CreateButton
             access="users:write"
@@ -200,7 +228,7 @@ export function UsersPage(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('users.searchPlaceholder')}
             className="w-full"
           />
@@ -268,7 +296,6 @@ export function UsersPage(): React.JSX.Element {
                 onClearAll={() => {
                   urlFilters.clear();
                 }}
-                gridClassName={showAccessFilter ? 'md:grid-cols-4' : 'md:grid-cols-3'}
               />
             </CardContent>
           </Card>
@@ -310,7 +337,7 @@ export function UsersPage(): React.JSX.Element {
               )}
               {isError && (
                 <TableStateRow colSpan={8}>
-                  <ErrorState />
+                  <ErrorState onRetry={refetch} />
                 </TableStateRow>
               )}
               {users?.map((user) => (
@@ -349,7 +376,7 @@ export function UsersPage(): React.JSX.Element {
                     )}
                   </TableCell>
                   <TableCell>
-                    {user.mustResetPassword ? (
+                    {invitePending(user) ? (
                       <Badge variant="warning">{t('users.invitePending')}</Badge>
                     ) : (
                       <Badge variant={user.isActive ? 'default' : 'outline'}>
@@ -369,7 +396,7 @@ export function UsersPage(): React.JSX.Element {
                       e.stopPropagation();
                     }}
                   >
-                    {canWriteUsers && user.mustResetPassword && (
+                    {canWriteUsers && invitePending(user) && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -387,7 +414,9 @@ export function UsersPage(): React.JSX.Element {
               ))}
               {users?.length === 0 && (
                 <TableStateRow colSpan={8}>
-                  <EmptyState>{t('users.noUsersFound')}</EmptyState>
+                  <EmptyState>
+                    {search !== '' ? t('common.noResults') : t('users.noUsersFound')}
+                  </EmptyState>
                 </TableStateRow>
               )}
             </TableBody>

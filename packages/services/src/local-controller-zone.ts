@@ -189,6 +189,13 @@ function zoneStation(station: StationPowerInfo): ZoneConfigStation {
     const value = station[key];
     if (value !== undefined) out[key] = inOneOrder(value);
   }
+  // One EVSE has no connector yet, so the station is not one with DC only. No field says that to a
+  // controller, and an older one refuses a new field: every version reads an untyped kind.
+  if (station.hasUntypedEvse === true) {
+    out['stationEvses'] = station.stationEvses?.map((e) =>
+      e.typedKind === 'dc' ? { ...e, typedKind: null } : e,
+    );
+  }
   // F78: inside a zone every member is held by its station limit (the method the
   // controller sends), whatever its settings say for direct load management.
   out['limitMethod'] = 'station_max';

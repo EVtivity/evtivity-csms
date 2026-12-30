@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parse } from 'tldts';
-import { servedHostsOf } from '@evtivity/lib/local-controller';
+import { client, fleetServedHosts, getOcppFleetHealth } from '@evtivity/database';
+import { isServedHost, servedHostsOf } from '@evtivity/lib/local-controller';
 import { config } from './config.js';
 
 /**
@@ -17,11 +18,22 @@ export function csmsServedHosts(): string[] {
     config.CSMS_URL,
     config.PORTAL_URL,
     config.OCPP_STATION_TLS_URL,
+    config.OCPP_PUBLIC_URL,
     config.OCPP_SERVER_URL,
     config.OCPP_TLS_SERVER_URL,
     // The OCPI service's public address; the API reads it from the shared env.
     process.env['OCPI_BASE_URL'],
   ]);
+}
+
+/**
+ * The hosts both authorities of the CSMS (Local Controllers and chargers) may never sign for:
+ * the configured ones and what every running OCPP process reports, the names on its TLS
+ * certificate included. The TLS host can stand in no setting of the API.
+ */
+export async function allServedHosts(): Promise<string[]> {
+  const { instances } = await getOcppFleetHealth(client);
+  return [...new Set([...csmsServedHosts(), ...fleetServedHosts(instances)])];
 }
 
 /**
@@ -32,7 +44,7 @@ export function csmsServedHosts(): string[] {
  */
 export function controllerDnsNameProblem(
   dnsName: string,
-  servedHosts: readonly string[] = csmsServedHosts(),
+  servedHosts: readonly string[],
 ): string | null {
   const name = dnsName.toLowerCase();
   const parsed = parse(name, { allowPrivateDomains: true });
@@ -42,7 +54,7 @@ export function controllerDnsNameProblem(
   if (parsed.domain == null || parsed.publicSuffix === name) {
     return 'dnsName must be a name under a domain, not a public suffix such as co.uk';
   }
-  if (servedHosts.includes(name)) {
+  if (isServedHost(name, servedHosts)) {
     return 'dnsName must not be a host the CSMS serves (CSMS, portal or OCPP address)';
   }
   return null;
@@ -56,7 +68,7 @@ export function controllerDnsNameProblem(
  */
 export function controllerDnsSuffixProblem(
   suffix: string,
-  servedHosts: readonly string[] = csmsServedHosts(),
+  servedHosts: readonly string[],
 ): string | null {
   const name = suffix.toLowerCase();
   const parsed = parse(name, { allowPrivateDomains: true });

@@ -7,8 +7,15 @@ import type { ApexOptions } from 'apexcharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor, categoryChartResponsive } from '@/lib/chart-theme';
-import { formatNumber } from '@/lib/formatting';
+import {
+  CHART_COLORS,
+  categoryAxis,
+  categoryChartResponsive,
+  formatChartDateLabel,
+  getGridColor,
+  lineMarkers,
+} from '@/lib/chart-theme';
+import { formatPercentFixed } from '@/lib/formatting';
 import { EmptyState } from '@/components/ui/content-state';
 
 interface StationUptimeChartProps {
@@ -18,19 +25,6 @@ interface StationUptimeChartProps {
 export function StationUptimeChart({ data }: StationUptimeChartProps): React.JSX.Element {
   const { t } = useTranslation();
   const isDark = useAuth((s) => s.theme) === 'dark';
-
-  if (data.length === 0) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('charts.uptimePerDay')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <EmptyState>{t('charts.noUptimeData')}</EmptyState>
-        </CardContent>
-      </Card>
-    );
-  }
 
   const options = useMemo<ApexOptions>(
     () => ({
@@ -45,17 +39,15 @@ export function StationUptimeChart({ data }: StationUptimeChartProps): React.JSX
       grid: { borderColor: getGridColor(isDark) },
       dataLabels: { enabled: false },
       stroke: { curve: 'smooth', width: 2 },
+      markers: lineMarkers(data.length),
       fill: {
         type: 'gradient',
         gradient: { opacityFrom: 0.4, opacityTo: 0.05 },
       },
       xaxis: {
-        categories: data.map((d) => d.date),
+        ...categoryAxis(data.map((d) => d.date)),
         labels: {
-          formatter: (val: string) => {
-            const date = new Date(val);
-            return `${String(date.getMonth() + 1)}/${String(date.getDate())}`;
-          },
+          formatter: formatChartDateLabel,
         },
       },
       yaxis: {
@@ -63,12 +55,12 @@ export function StationUptimeChart({ data }: StationUptimeChartProps): React.JSX
         min: 0,
         max: 100,
         labels: {
-          formatter: (val: number) => `${formatNumber(val, 0)}%`,
+          formatter: (val: number) => formatPercentFixed(val, 0),
         },
       },
       tooltip: {
         y: {
-          formatter: (val: number) => `${formatNumber(val, 1)}%`,
+          formatter: (val: number) => formatPercentFixed(val, 1),
         },
       },
       colors: [CHART_COLORS.success],
@@ -81,6 +73,19 @@ export function StationUptimeChart({ data }: StationUptimeChartProps): React.JSX
     () => [{ name: t('charts.uptime'), data: data.map((d) => d.uptimePercent) }],
     [t, data],
   );
+
+  if (data.length === 0) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">{t('charts.uptimePerDay')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <EmptyState>{t('charts.noUptimeData')}</EmptyState>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>

@@ -107,6 +107,8 @@ export const VDV463_MAX_FRAME_BYTES = 1024 * 1024;
 export const VDV463_MAX_MESSAGES_PER_MINUTE = 60;
 export const VDV463_MAX_CHARGING_REQUESTS = 2000;
 export const VDV463_PING_INTERVAL_MS = 30_000;
+/** An open connection is recorded every ping interval; one not seen this long is gone. */
+export const VDV463_CONNECTION_SEEN_MS = 3 * VDV463_PING_INTERVAL_MS;
 
 /** Depot system settings ranges (depot_systems columns). */
 export const VDV463_INFO_INTERVAL_SECONDS = { min: 10, max: 600, default: 30 } as const;

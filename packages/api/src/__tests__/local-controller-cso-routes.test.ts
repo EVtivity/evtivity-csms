@@ -115,7 +115,22 @@ describe('PUT /local-controllers/:id/station-certificate-organization', () => {
       'sta_lc0000000001',
       '  Example CPO ',
       expect.objectContaining({ actor: expect.anything() }),
+      undefined,
     );
+  });
+
+  it('hands over the organization the caller loaded and refuses any other base', async () => {
+    const res = await put({ csoName: 'Example CPO', base: { csoName: 'First CPO' } });
+    expect(res.statusCode).toBe(200);
+    expect(state.set).toHaveBeenCalledWith(
+      'sta_lc0000000001',
+      'Example CPO',
+      expect.anything(),
+      'First CPO',
+    );
+    state.set.mockClear();
+    expect((await put({ csoName: 'Example CPO', base: {} })).statusCode).toBe(400);
+    expect(state.set).not.toHaveBeenCalled();
   });
 
   it('replies a null delivery while the controller is offline', async () => {

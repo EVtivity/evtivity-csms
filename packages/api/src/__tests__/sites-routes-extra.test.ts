@@ -67,6 +67,8 @@ function makeChain() {
 // The AI insights scope reads the database; these tests cover the routes only.
 // The station and site pricing assignment runs on the mocked db (the scope
 // lock and the Selected Sites check are covered in tariff-sites.test.ts).
+const announceSiteChanged = vi.hoisted(() => vi.fn());
+vi.mock('../lib/site-events.js', () => ({ announceSiteChanged }));
 vi.mock('../lib/tariff-sites.js', async () => {
   const { db } = await import('@evtivity/database');
   class SiteLimitedGroupError extends Error {}
@@ -1139,6 +1141,7 @@ describe('Site routes - extra coverage', () => {
     });
 
     it('PUT stores a valid region and audits the change', async () => {
+      announceSiteChanged.mockClear();
       setupDbResults([siteRow], [{ id: 1 }], [{ ...siteRow, carbonRegionCode: 'DE' }]);
       const res = await app.inject({
         method: 'PUT',
@@ -1147,6 +1150,7 @@ describe('Site routes - extra coverage', () => {
         payload: { regionCode: 'DE' },
       });
       expect(res.statusCode).toBe(200);
+      expect(announceSiteChanged.mock.calls).toEqual([[SITE_ID]]);
       expect(res.json()).toEqual({ success: true });
       expect(setWrites()[0]?.['carbonRegionCode']).toBe('DE');
       expect(auditCalls()[0]).toMatchObject({

@@ -48,6 +48,7 @@ export const QUEUE_NAMES = {
   DRIVER_AI: DRIVER_AI_QUEUE,
   DRIVER_AVATAR_CLEANUP: DRIVER_AVATAR_CLEANUP_QUEUE,
   PAYMENT_TERMINAL_EVENTS: PAYMENT_TERMINAL_EVENTS_QUEUE,
+  CERTIFICATE_INSTALLS: 'certificate-installs',
 } as const;
 
 /** Attempts of one automatic insight job (exponential from 30 s: 30 s, 60 s). */
@@ -89,6 +90,7 @@ export interface WorkerQueues {
   driverAiQueue: Queue;
   driverAvatarCleanupQueue: Queue;
   paymentTerminalEventsQueue: Queue;
+  certificateInstallQueue: Queue;
 }
 
 /**
@@ -262,6 +264,11 @@ export function createQueues(redisUrl: string): WorkerQueues {
         attempts: DRIVER_AI_JOB_ATTEMPTS,
         backoff: { type: 'exponential', delay: DRIVER_AI_JOB_BACKOFF_MS },
       },
+    }),
+    // One tick every few seconds: only the last ones are worth keeping.
+    certificateInstallQueue: new Queue(QUEUE_NAMES.CERTIFICATE_INSTALLS, {
+      connection: createBullMQConnection(redisUrl),
+      defaultJobOptions: { removeOnComplete: 20, removeOnFail: { count: 100 }, attempts: 1 },
     }),
   };
   for (const [name, queue] of Object.entries(queues)) {

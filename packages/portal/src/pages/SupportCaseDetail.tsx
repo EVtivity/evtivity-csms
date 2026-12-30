@@ -3,6 +3,7 @@
 
 import { driverTone } from '@evtivity/lib/record-status';
 import { supportSystemMessageLabel } from '@/lib/support-system-message';
+import { DetailLoadError } from '@/components/DetailLoadError';
 import { PageHeader } from '@/components/PageHeader';
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
@@ -26,7 +27,6 @@ import { AiCaseStatus } from '@/components/support/AiCaseStatus';
 import { isAiAnalyzing } from '@/components/support/driver-ai';
 import type { PortalCaseAi } from '@/components/support/driver-ai';
 import { Pagination } from '@/components/ui/pagination';
-import { FieldError } from '@/components/ui/field-error';
 import { useListPage } from '@/hooks/use-list-page';
 import { PressArea } from '@/components/ui/press-area';
 
@@ -96,7 +96,12 @@ export function SupportCaseDetail(): React.JSX.Element {
     pageSize: messagePageSize,
     pageCount: messagePageCount,
   } = useListPage();
-  const { data: caseDetail, isLoading } = useQuery({
+  const {
+    data: caseDetail,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-support-case', id, { messagePage, messagePageSize }],
     queryFn: () =>
       api.get<CaseDetail>(
@@ -173,7 +178,14 @@ export function SupportCaseDetail(): React.JSX.Element {
   }
 
   if (caseDetail == null) {
-    return <FieldError>{t('supportCases.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        title={t('supportCases.title')}
+        onBack={backToList}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const ai = caseDetail.ai ?? null;
@@ -316,7 +328,7 @@ export function SupportCaseDetail(): React.JSX.Element {
         />
       </div>
 
-      {ai != null && <AiCaseStatus caseId={caseDetail.id} ai={ai} />}
+      {ai != null && <AiCaseStatus caseId={caseDetail.id} ai={ai} ended={isEnded} />}
 
       {isEnded && <InfoNote className="mb-2">{t('supportCases.reopenNote')}</InfoNote>}
 

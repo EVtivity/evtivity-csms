@@ -253,8 +253,10 @@ export class SimulatedTerminalProvider implements PaymentTerminalProvider {
   }
 
   void(providerTxnRef: string): Promise<TerminalTxnResult> {
-    const authorizedCents = authorizedOf(providerTxnRef);
-    return Promise.resolve(result(providerTxnRef, 'voided', { authorizedCents, capturedCents: 0 }));
+    authorizedOf(providerTxnRef);
+    // The reference carries the amount asked for, not whether a card approved it:
+    // no approved amount is claimed.
+    return Promise.resolve(result(providerTxnRef, 'voided', { capturedCents: 0 }));
   }
 
   refund(providerTxnRef: string, amountCents: number, key: string): Promise<TerminalRefundResult> {

@@ -71,6 +71,8 @@ export function cssSecurityCtrlrDefaults(vendorName: string): CssConfigDefault[]
     { key: 'SecurityCtrlr.OrganizationName', value: vendorName, readonly: false },
     { key: 'SecurityCtrlr.CertSigningWaitMinimum', value: '60', readonly: false },
     { key: 'SecurityCtrlr.CertSigningRepeatTimes', value: '3', readonly: false },
+    { key: 'SecurityCtrlr.AdditionalRootCertificateCheck', value: 'false', readonly: true },
+    { key: 'SecurityCtrlr.MaxCertificateChainSize', value: '10000', readonly: true },
   ];
 }
 

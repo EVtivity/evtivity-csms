@@ -6,6 +6,7 @@ import {
   LOCAL_CONTROLLER_VENDOR_ID,
   MEMBER_LIST_MESSAGE_ID,
   OTHER_CERTIFICATE_VENDOR_ID,
+  isCompatibleLocalControllerVersion,
   memberListData,
   memberListHash,
 } from '@evtivity/lib/local-controller';
@@ -48,7 +49,10 @@ export type MemberListDelivery = 'accepted' | 'rejected' | 'unreachable' | 'not_
  * decision LCD-12) as DataTransfer `com.evtivity.lc` / `MemberList`, and
  * records the list's hash once the controller accepted it. The members are
  * read from the database at send time, so a later send always carries the
- * latest list (P7: the same list sent twice changes nothing).
+ * latest list (P7: the same list sent twice changes nothing). A controller
+ * that refused the list, or was not connected, still has the one it accepted
+ * last. When only its answer is missing it may have either, so the CSMS forgets
+ * which: the list counts as current again after the next accepted send.
  */
 export async function sendMemberList(
   send: SendCommand,
@@ -71,6 +75,10 @@ export async function sendMemberList(
     `
   ).map((row) => row.station_id);
   const hash = memberListHash(members);
+  const forgetAcceptedList = () => client`
+    UPDATE local_controllers SET member_list_hash = NULL, updated_at = now()
+    WHERE station_id = ${localControllerDbId} AND member_list_hash <> ${hash}
+  `;
   let result: CommandResult;
   try {
     result = await send(controller.station_id, 'DataTransfer', {
@@ -80,9 +88,13 @@ export async function sendMemberList(
     });
   } catch (err) {
     logger.warn({ err, localControllerDbId }, 'Member list not sent to the Local Controller');
+    await forgetAcceptedList();
     return 'unreachable';
   }
-  if (result.error != null || result.response == null) return 'unreachable';
+  if (result.error != null || result.response == null) {
+    if (result.offline !== true && result.callError !== true) await forgetAcceptedList();
+    return 'unreachable';
+  }
   if (result.response['status'] !== 'Accepted') {
     logger.warn(
       { localControllerDbId, status: result.response['status'] },
@@ -181,6 +193,21 @@ export function joinSkipsMemberList(freshReport: LocalControllerReport | null): 
  */
 export function mayUpdateForExtension(extension: LocalControllerExtension | null): boolean {
   return extension !== 'standard';
+}
+
+/**
+ * A controller row with whether this CSMS supports its version, instead of its extension. The range
+ * counts versions of the EVtivity controller; another vendor counts its own.
+ */
+export function withVersionCompatible<
+  T extends { firmwareVersion: string | null; extension: string | null },
+>({ extension, ...row }: T): Omit<T, 'extension'> & { versionCompatible: boolean } {
+  return {
+    ...row,
+    versionCompatible:
+      storedExtension(extension) === 'standard' ||
+      isCompatibleLocalControllerVersion(row.firmwareVersion),
+  };
 }
 
 /** Whether the controller may hold a delegated panel: the extension only. */

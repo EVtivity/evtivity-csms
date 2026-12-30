@@ -20,6 +20,10 @@ export interface CsrRequestInput {
   certificateType: string;
   /** SignCertificateRequest.requestId (2.1), echoed in CertificateSigned (A02.FR.25). */
   requestId: number | null;
+  /** Why the charger certificate authority does not sign it (`CsrRefusal`); null when it may. */
+  refusal?: string | null;
+  /** Of the connection the request came over. */
+  securityProfile?: number;
 }
 
 /**
@@ -49,7 +53,9 @@ export async function recordCsrRequest(input: CsrRequestInput): Promise<number> 
   return client.begin(async (tx) => {
     if (input.stationDbId != null) {
       const [same] = await tx<Array<{ id: number }>>`
-        UPDATE pki_csr_requests SET request_id = ${input.requestId}, updated_at = now()
+        UPDATE pki_csr_requests
+        SET request_id = ${input.requestId}, refusal = ${input.refusal ?? null},
+            security_profile = ${input.securityProfile ?? null}, updated_at = now()
         WHERE id = (
           SELECT id FROM pki_csr_requests
           WHERE station_id = ${input.stationDbId} AND certificate_type = ${input.certificateType}
@@ -66,9 +72,10 @@ export async function recordCsrRequest(input: CsrRequestInput): Promise<number> 
       `;
     }
     const [row] = await tx<Array<{ id: number }>>`
-      INSERT INTO pki_csr_requests (csr, certificate_type, status, station_id, request_id)
+      INSERT INTO pki_csr_requests (csr, certificate_type, status, station_id, request_id, refusal,
+                                    security_profile)
       VALUES (${input.csr}, ${input.certificateType}, 'pending', ${input.stationDbId},
-              ${input.requestId})
+              ${input.requestId}, ${input.refusal ?? null}, ${input.securityProfile ?? null})
       RETURNING id
     `;
     if (row == null) throw new Error('CSR insert returned no row');

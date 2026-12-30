@@ -9,8 +9,12 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
-import { invalidateLedgerViews, REASON_MAX } from '@/components/payments/received-payment-types';
+import {
+  invalidateLedgerViews,
+  isLedgerConflict,
+  REASON_MAX,
+} from '@/components/payments/received-payment-types';
+import { ledgerErrorMessage } from '@/components/payments/use-ledger-try';
 import { FormField } from '@/components/ui/form-field';
 
 interface ReversePaymentDialogProps {
@@ -51,7 +55,12 @@ export function ReversePaymentDialog({
       onOpenChange(false);
     },
     onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      // Somebody else was first: the page then shows what they did.
+      if (isLedgerConflict(err)) {
+        invalidateLedgerViews(queryClient);
+        onOpenChange(false);
+      }
+      toast({ variant: 'destructive', title: ledgerErrorMessage(err, t) });
     },
   });
 

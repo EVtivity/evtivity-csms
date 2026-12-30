@@ -65,11 +65,18 @@ function findPushUpdate(): UpdateCall | undefined {
   return updateCalls.find((c) => c.table === 'config_template_pushes');
 }
 
+/** An answer that takes the variable of `variables`. */
+const TAKEN = {
+  attributeStatus: 'Accepted',
+  component: { name: 'AuthCtrlr' },
+  variable: { name: 'Enabled' },
+};
+
 describe('processConfigPush (OCPP 2.1)', () => {
   it('marks a station accepted on a successful bulk SetVariables and triggers GetBaseReport', async () => {
     sendOcppCommandAndWaitMock
       .mockResolvedValueOnce({
-        response: { setVariableResult: [{ attributeStatus: 'Accepted' }] },
+        response: { setVariableResult: [TAKEN] },
       })
       .mockResolvedValueOnce({ response: {} }); // GetBaseReport refresh
 
@@ -171,14 +178,25 @@ describe('processConfigPush (OCPP 2.1)', () => {
       ],
     });
     expect(findStationUpdate()?.set['errorInfo']).toBe(
-      'OCPPCommCtrlr.MessageTimeout[Default]: Rejected',
+      'OCPPCommCtrlr.MessageTimeout[Default]: Rejected; OCPPCommCtrlr.QueueAllMessages: Unknown',
     );
   });
 
-  it('marks accepted when the 2.1 response has no setVariableResult array', async () => {
-    sendOcppCommandAndWaitMock
-      .mockResolvedValueOnce({ response: {} }) // setVariableResult undefined -> defaults to []
-      .mockResolvedValueOnce({ response: {} }); // refresh
+  it.each([
+    ['without results', {}],
+    ['that is empty', null],
+    ['about another variable', { setVariableResult: [{ ...TAKEN, variable: { name: 'Other' } }] }],
+  ])('counts a variable as refused after an answer %s', async (_what, response) => {
+    sendOcppCommandAndWaitMock.mockResolvedValueOnce({ response });
+    await processConfigPush('ctp_1', [STATION], variables, '2.1');
+    expect(findStationUpdate()?.set['status']).toBe('rejected');
+    expect(findStationUpdate()?.set['errorInfo']).toBe('AuthCtrlr.Enabled: Unknown');
+  });
+
+  it('knows a variable again in another spelling', async () => {
+    sendOcppCommandAndWaitMock.mockResolvedValue({
+      response: { setVariableResult: [{ ...TAKEN, component: { name: 'authctrlr' } }] },
+    });
     await processConfigPush('ctp_1', [STATION], variables, '2.1');
     expect(findStationUpdate()?.set['status']).toBe('accepted');
   });
@@ -189,7 +207,7 @@ describe('processConfigPush (OCPP 2.1)', () => {
     });
     await processConfigPush('ctp_1', [STATION], variables, '2.1');
     expect(findStationUpdate()?.set['status']).toBe('rejected');
-    expect(findStationUpdate()?.set['errorInfo']).toBe('.: Rejected');
+    expect(findStationUpdate()?.set['errorInfo']).toBe('.: Rejected; AuthCtrlr.Enabled: Unknown');
   });
 
   it('falls back to Unknown when a rejected 2.1 item omits attributeStatus', async () => {
@@ -199,12 +217,12 @@ describe('processConfigPush (OCPP 2.1)', () => {
       },
     });
     await processConfigPush('ctp_1', [STATION], variables, '2.1');
-    expect(findStationUpdate()?.set['errorInfo']).toBe('C.V: Unknown');
+    expect(findStationUpdate()?.set['errorInfo']).toBe('C.V: Unknown; AuthCtrlr.Enabled: Unknown');
   });
 
   it('still marks accepted when the post-push GetBaseReport refresh throws', async () => {
     sendOcppCommandAndWaitMock
-      .mockResolvedValueOnce({ response: { setVariableResult: [{ attributeStatus: 'Accepted' }] } })
+      .mockResolvedValueOnce({ response: { setVariableResult: [TAKEN] } })
       .mockRejectedValueOnce(new Error('refresh failed'));
 
     await processConfigPush('ctp_1', [STATION], variables, '2.1');
@@ -270,7 +288,7 @@ describe('processConfigPush (OCPP 1.6)', () => {
 
   it('reads the 2.1-style setVariableResult status on a 1.6 push when present', async () => {
     sendOcppCommandAndWaitMock
-      .mockResolvedValueOnce({ response: { setVariableResult: [{ attributeStatus: 'Accepted' }] } })
+      .mockResolvedValueOnce({ response: { setVariableResult: [TAKEN] } })
       .mockResolvedValueOnce({ response: {} });
 
     await processConfigPush('ctp_1', [STATION], variables, '1.6');
@@ -288,24 +306,27 @@ describe('processConfigPush (OCPP 1.6)', () => {
     expect(findStationUpdate()?.set['status']).toBe('accepted');
   });
 
-  it('reports Unknown when a 1.6 response has neither a status nor a setVariableResult', async () => {
-    sendOcppCommandAndWaitMock.mockResolvedValueOnce({ response: {} });
+  it.each([{}, null])(
+    'reports Unknown when a 1.6 response names no status (%#)',
+    async (response) => {
+      sendOcppCommandAndWaitMock.mockResolvedValueOnce({ response });
 
-    await processConfigPush(
-      'ctp_1',
-      [STATION],
-      [{ component: 'C', variable: 'Enabled', value: 'x' }],
-      '1.6',
-    );
+      await processConfigPush(
+        'ctp_1',
+        [STATION],
+        [{ component: 'C', variable: 'Enabled', value: 'x' }],
+        '1.6',
+      );
 
-    expect(findStationUpdate()?.set['errorInfo']).toBe('Enabled: Unknown');
-  });
+      expect(findStationUpdate()?.set['errorInfo']).toBe('Enabled: Unknown');
+    },
+  );
 });
 
 describe('processConfigPush batching', () => {
   it('processes more than the concurrency limit across multiple batches', async () => {
     sendOcppCommandAndWaitMock.mockResolvedValue({
-      response: { setVariableResult: [{ attributeStatus: 'Accepted' }] },
+      response: { setVariableResult: [TAKEN] },
     });
     const stations = Array.from({ length: 12 }, (_, i) => ({
       rowId: i,
@@ -324,7 +345,7 @@ describe('processConfigPush batching', () => {
 
   it('retries the completed-mark via the outer catch when the first push update throws', async () => {
     sendOcppCommandAndWaitMock.mockResolvedValue({
-      response: { setVariableResult: [{ attributeStatus: 'Accepted' }] },
+      response: { setVariableResult: [TAKEN] },
     });
     h.failPushUpdateOnce = true;
 
@@ -370,7 +391,7 @@ describe('processConfigPush outcomes', () => {
   it('passes noQueue and the client to every command, and never the site', async () => {
     const pubsub = { publish: vi.fn(), subscribe: vi.fn(), close: vi.fn() };
     h.send.mockResolvedValue({
-      response: { setVariableResult: [{ attributeStatus: 'Accepted' }] },
+      response: { setVariableResult: [TAKEN] },
     });
     await processConfigPush('ctp_1', [STATION], variables, '2.1', {
       siteId: 'sit_1',
@@ -389,7 +410,7 @@ describe('processConfigPush: RebootRequired', () => {
     h.send.mockResolvedValue({
       response: {
         status: 'RebootRequired',
-        setVariableResult: [{ attributeStatus: 'RebootRequired' }],
+        setVariableResult: [{ ...TAKEN, attributeStatus: 'RebootRequired' }],
       },
     });
     await processConfigPush('ctp_1', [STATION], variables, version);
@@ -403,7 +424,7 @@ describe('processConfigPush: RebootRequired', () => {
 describe('processConfigPush: storing an answer fails', () => {
   it('goes on with the other stations, also of the later batches', async () => {
     h.send.mockResolvedValue({
-      response: { setVariableResult: [{ attributeStatus: 'Accepted' }] },
+      response: { setVariableResult: [TAKEN] },
     });
     let failures = 0;
     h.held.mockImplementation((set) => {
@@ -442,7 +463,7 @@ describe('processConfigPush: the row is the claim of its sender', () => {
   it('does not read the configuration again when the row was replaced meanwhile', async () => {
     h.held.mockImplementation((set) => set['status'] === undefined);
     h.send.mockResolvedValue({
-      response: { setVariableResult: [{ attributeStatus: 'Accepted' }] },
+      response: { setVariableResult: [TAKEN] },
     });
     await processConfigPush('ctp_1', [STATION], variables, '2.1');
     expect(h.send.mock.calls.map((c) => c[1])).toEqual(['SetVariables']);

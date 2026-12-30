@@ -15,6 +15,7 @@ import {
   paymentRecords,
   SESSION_END_FAILED_REASON,
   tokenAuditLog,
+  insertAudits,
   writeAudit,
 } from '@evtivity/database';
 import type {
@@ -281,18 +282,82 @@ interface PaymentChange {
   notes?: string | null;
 }
 
+/** One audit row of a payment that waits for the commit of its change. */
+interface PaymentNote {
+  recordId: number;
+  action: PaymentAuditAction;
+  change: PaymentChange;
+  /** When the change was made: the lock is free before the note is stored. */
+  at: Date;
+}
+
+/**
+ * What a payment write inside an open transaction needs from its caller. Only
+ * `inPaymentTransaction` makes one, so no such write is audited before its commit.
+ */
+export type PaymentTxAudit<C extends PaymentAuditContext = PaymentAuditContext> = C & {
+  readonly notes: PaymentNote[];
+};
+
+/** Where a payment write runs: on its own, or in a transaction of `inPaymentTransaction`. */
+type PaymentWriteScope = [audit: PaymentAuditContext] | [audit: PaymentTxAudit, tx: Tx];
+
+/**
+ * Runs payment writes in one transaction and writes their audit rows after the
+ * commit, in the order of the changes. A rollback drops them, so the history
+ * never names a capture or refund that did not happen; an audit row that
+ * cannot be stored never undoes a payment. An error is logged with the dropped
+ * rows: when the connection is lost while the commit is answered, the changes
+ * may be stored all the same. A process that stops between the commit and the
+ * rows leaves no trace of them.
+ */
+export async function inPaymentTransaction<T, C extends PaymentAuditContext>(
+  ctx: C,
+  run: (tx: Tx, ctx: PaymentTxAudit<C>) => Promise<T>,
+): Promise<T> {
+  const notes: PaymentNote[] = [];
+  let result: T;
+  try {
+    result = await db.transaction((tx) => run(tx, { ...ctx, notes }));
+  } catch (err) {
+    if (notes.length > 0) {
+      ctx.logger.warn(
+        { err, notes: notes.map(({ recordId, action, at }) => ({ recordId, action, at })) },
+        'Payment transaction failed, its audit notes are dropped',
+      );
+    }
+    throw err;
+  }
+  for (const { recordId, action, change, at } of notes) {
+    await storePaymentAudit(ctx, recordId, action, change, at);
+  }
+  return result;
+}
+
 /**
  * The audit row of one record transition (`payment_audit_log`, entity id the
  * record id), with the actor of the calling context (`system` `payments`
- * without one). Written on its own connection, never a caller's transaction,
- * so a failed audit insert cannot abort the payment write; writeAudit is
- * fail-open (P9) and logs the failure.
+ * without one). Inside `inPaymentTransaction` it waits for the commit. Written
+ * on its own connection, never a caller's transaction, so a failed audit
+ * insert cannot abort the payment write; writeAudit is fail-open (P9) and logs
+ * the failure.
  */
 async function auditPayment(
+  audit: PaymentAuditContext | PaymentTxAudit,
+  recordId: number,
+  action: PaymentAuditAction,
+  change: PaymentChange,
+): Promise<void> {
+  if ('notes' in audit) audit.notes.push({ recordId, action, change, at: new Date() });
+  else await storePaymentAudit(audit, recordId, action, change);
+}
+
+async function storePaymentAudit(
   audit: PaymentAuditContext,
   recordId: number,
   action: PaymentAuditAction,
   change: PaymentChange,
+  at?: Date,
 ): Promise<void> {
   const { actor, logger } = auditActorOf(audit);
   await writeAudit(
@@ -305,6 +370,7 @@ async function auditPayment(
       before: change.before,
       after: change.after,
       notes: change.notes ?? null,
+      ...(at != null && { at }),
     },
     db,
     logger,
@@ -381,10 +447,10 @@ export async function markCaptured(
     notes?: string;
     actorUserId?: string | null;
   },
-  audit: PaymentAuditContext,
   /** The transaction that holds the record lock; it counts earlier refunds after its commit (`countRefunds`). */
-  executor: Executor = db,
+  ...[audit, tx]: PaymentWriteScope
 ): Promise<boolean> {
+  const executor: Executor = tx ?? db;
   const { capturedCents } = input;
   const confirmedRef = input.confirmedRef ?? null;
   const [row] = await executor
@@ -418,7 +484,7 @@ export async function markCaptured(
     },
     notes: input.notes ?? null,
   });
-  if (row.refunds.length > 0 && executor === db) await countRefunds(id, audit);
+  if (row.refunds.length > 0 && tx == null) await countRefunds(id, audit);
   return true;
 }
 
@@ -659,7 +725,7 @@ export async function recordRefunds(
     actorUserId?: string | null;
     actionReason?: string | null;
   },
-  audit: PaymentAuditContext,
+  audit: PaymentTxAudit,
 ): Promise<RecordedRefunds> {
   const merged = mergeRefunds(locked, report);
   const { changes } = merged;
@@ -771,9 +837,8 @@ export async function creditPrepaidRefund(
     .where(eq(driverTokens.id, tokenId))
     .returning({ balanceCents: driverTokens.prepaidBalanceCents });
   if (token?.balanceCents == null) return { status: 'prepaid_balance_gone' };
-  const { actor, logger } = auditActorOf(audit);
-  await writeAudit(
-    { table: tokenAuditLog, idColumn: 'token_id' },
+  const { actor } = auditActorOf(audit);
+  await insertAudits(tx, { table: tokenAuditLog, idColumn: 'token_id' }, [
     {
       entityId: tokenId,
       entityIdSnapshot: tokenId,
@@ -783,9 +848,7 @@ export async function creditPrepaidRefund(
       after: { prepaidBalanceCents: token.balanceCents },
       notes: `Prepaid refund of ${centsToMajorInput(amountCents)} ${record.currency} for session ${record.sessionId ?? ''}`,
     },
-    tx,
-    logger,
-  );
+  ]);
   return { status: 'credited', tokenId, balanceCents: token.balanceCents };
 }
 
@@ -854,7 +917,7 @@ export async function failPendingCapture(
   reason: string,
   audit: PaymentAuditContext,
 ): Promise<PaymentRecord | null> {
-  return db.transaction(async (tx) => {
+  return inPaymentTransaction(audit, async (tx, audit) => {
     const record = await lockRecord(tx, id);
     const { pendingOperation: pending } = record ?? {};
     if (
@@ -895,7 +958,7 @@ async function removeCharge(
     /** An operator says so: the key of the request, for a charge the provider reports later. */
     by?: Pick<TakenAnswer, 'key' | 'kind'> & { notes: string; actorUserId: string };
   },
-  audit: PaymentAuditContext,
+  audit: PaymentTxAudit,
 ): Promise<PaymentRecord | null> {
   if (!isRefundablePayment(record.status)) return null;
   const { paymentId, by } = input;
@@ -1110,9 +1173,9 @@ export async function markTopUpCharged(
     /** The captured total before the top-up: the audit row's `before`. */
     previousCapturedCents: number | null;
   },
-  audit: PaymentAuditContext,
-  executor: Executor = db,
+  ...[audit, tx]: PaymentWriteScope
 ): Promise<PaymentRecord | null> {
+  const executor: Executor = tx ?? db;
   const [row] = await executor
     .update(paymentRecords)
     .set({
@@ -1207,7 +1270,7 @@ export async function recordLateTopUp(
 export async function noteNotTaken(
   record: PaymentRecord,
   input: { key: string; notes: string; actorUserId: string | null },
-  audit: PaymentAuditContext,
+  audit: PaymentTxAudit,
   executor: Executor,
 ): Promise<void> {
   await executor
@@ -1808,7 +1871,7 @@ export async function closeTaken(
   record: PaymentRecord,
   answer: TakenAnswer,
   by: { notes: string; actorUserId: string },
-  audit: PaymentAuditContext,
+  audit: PaymentTxAudit,
 ): Promise<void> {
   await changeTaken(tx, record, answer, { closed: true }, by);
   const { status } = record;
@@ -1828,7 +1891,7 @@ export async function removeTaken(
   record: PaymentRecord,
   answer: TakenAnswer,
   by: { notes: string; actorUserId: string },
-  audit: PaymentAuditContext,
+  audit: PaymentTxAudit,
 ): Promise<PaymentRecord | 'refunded' | null> {
   const paymentId = chargeOf(answer, record);
   if (isRefunded(record, paymentId)) return 'refunded';
@@ -1856,10 +1919,10 @@ export async function correctFailedPayment(
     notes?: string;
     actorUserId?: string | null;
   },
-  audit: PaymentAuditContext,
   /** The transaction that holds the record lock; it counts earlier refunds after its commit (`countRefunds`). */
-  executor: Executor = db,
+  ...[audit, tx]: PaymentWriteScope
 ): Promise<PaymentRecord | null> {
+  const executor: Executor = tx ?? db;
   const ref = input.operationRef ?? null;
   const notes =
     input.notes ?? 'The payment provider confirmed the payment after it was recorded as failed';
@@ -1893,7 +1956,7 @@ export async function correctFailedPayment(
     after: { status: 'captured', capturedAmountCents: input.capturedCents },
     notes,
   });
-  return row.providerRefunds.length > 0 && executor === db ? countRefunds(id, audit) : row;
+  return row.providerRefunds.length > 0 && tx == null ? countRefunds(id, audit) : row;
 }
 
 /** Counts refunds that were reported before the capture they refund was recorded. */
@@ -1901,7 +1964,7 @@ export async function countRefunds(
   id: number,
   audit: PaymentAuditContext,
 ): Promise<PaymentRecord | null> {
-  return db.transaction(async (tx) => {
+  return inPaymentTransaction(audit, async (tx, audit) => {
     const locked = await lockRecord(tx, id);
     if (locked == null) return null;
     return (await recordRefunds(tx, locked, { refunds: [] }, audit)).record;
@@ -1950,7 +2013,7 @@ export async function claimReturnedRefunds(
     WHERE provider_refunds @> '[{"cameBack": "to_tell"}]'::jsonb ORDER BY id LIMIT ${limit}`);
   const returned: ReturnedRefund[] = [];
   for (const { id } of rows) {
-    const marked = await db.transaction(async (tx) => {
+    const marked = await inPaymentTransaction(audit, async (tx, audit) => {
       const locked = await lockRecord(tx, id);
       if (locked == null) return [];
       await recordRefunds(tx, locked, { refunds: [], told: true }, audit);
@@ -2733,9 +2796,9 @@ export async function recordTerminalCapture(
     status: 'captured' | 'failed';
     failureReason?: string | null;
   },
-  audit: PaymentAuditContext,
-  executor: Executor = db,
+  ...[audit, tx]: PaymentWriteScope
 ): Promise<{ id: number; created: boolean }> {
+  const executor: Executor = tx ?? db;
   const failureReason = input.failureReason?.slice(0, 500) ?? null;
   const [row] = await executor
     .insert(paymentRecords)

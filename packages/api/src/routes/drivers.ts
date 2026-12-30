@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { RESERVATION_CANCEL_REASONS } from '@evtivity/lib/reservation-cancel-cause';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { VEHICLE_YEAR_PATTERN } from '@evtivity/lib/vehicle-year';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -20,6 +21,7 @@ import {
 import {
   ACCOUNT_INVOICE_RECIPIENTS,
   drivers,
+  fleets,
   driverTokens,
   vehicles,
   vehicleEfficiencyLookup,
@@ -34,6 +36,11 @@ import {
   pricingAssignmentAuditLog,
 } from '@evtivity/database';
 import { takeCurrentTimezone } from '../lib/saved-timezone.js';
+import {
+  sessionVehicleColumns,
+  sessionVehicleShape,
+  withVehicleCapture,
+} from '../lib/session-list-columns.js';
 import {
   sessionChargingPointColumns,
   sessionChargingPointShape,
@@ -139,6 +146,7 @@ import { tokenLabelSchema } from '../lib/token-label.js';
 import { refuseDriverBinding } from '../lib/token-driver-binding.js';
 import { containsPattern } from '../lib/like-pattern.js';
 import { fullNameMatches } from '../lib/person-search.js';
+import { cancellationFeeCurrencySql } from '../lib/reservation-columns.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
 // read or write (requireAllSiteAccess, features/site-access-control.md).
@@ -290,6 +298,14 @@ const driverTokenItem = z
   })
   .loose();
 
+const listedDriverTokenItem = driverTokenItem.extend({
+  fleetId: z
+    .string()
+    .nullable()
+    .describe('The fleet that owns the RFID card, null for a card of the driver'),
+  fleetName: z.string().nullable().describe('Name of that fleet'),
+});
+
 const driverPricingGroupItem = z
   .object({
     id: z.string().describe('Pricing group identifier'),
@@ -390,6 +406,14 @@ const driverReservationItem = z
       .int()
       .min(0)
       .describe('Fee actually charged (cents, tax included, 0 when waived)'),
+    cancellationFeeCurrency: z
+      .string()
+      .length(3)
+      .nullable()
+      .optional()
+      .describe(
+        'ISO 4217 currency the cancellation fee was charged in, from its payment record; null when there is none',
+      ),
   })
   .loose();
 
@@ -404,7 +428,7 @@ const driverDistanceUnit = z
 const createDriverBody = z.object({
   firstName: z.string().min(1).max(100),
   lastName: z.string().min(1).max(100),
-  email: z.email().max(255).optional(),
+  email: z.email().max(EMAIL_ADDRESS_MAX).optional(),
   phone: z.string().max(50).optional(),
   language: driverLanguage
     .optional()
@@ -424,7 +448,7 @@ const updateDriverBody = z.object({
   lastName: z.string().min(1).max(100).optional(),
   email: z
     .email()
-    .max(255)
+    .max(EMAIL_ADDRESS_MAX)
     .nullable()
     .optional()
     .describe(
@@ -500,6 +524,7 @@ const driverSessionItem = z
       .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
     ...sessionListStateShape,
+    ...sessionVehicleShape,
     driverId: z.string().nullable().describe('Driver identifier, null for guest sessions'),
     driverName: z.string().max(255).nullable().describe('Driver full name'),
     transactionId: z.string().nullable().describe('OCPP transaction identifier'),
@@ -1384,16 +1409,18 @@ export function driverRoutes(app: FastifyInstance): void {
         operationId: 'listDriverTokens',
         security: [{ bearerAuth: [] }],
         params: zodSchema(driverParams),
-        response: { 200: arrayResponse(driverTokenItem) },
+        response: { 200: arrayResponse(listedDriverTokenItem) },
       },
     },
     async (request) => {
       const { id } = request.params as z.infer<typeof driverParams>;
-      return db
-        .select()
+      const rows = await db
+        .select({ token: driverTokens, fleetName: fleets.name })
         .from(driverTokens)
+        .leftJoin(fleets, eq(driverTokens.fleetId, fleets.id))
         .where(eq(driverTokens.driverId, id))
         .orderBy(desc(driverTokens.createdAt), desc(driverTokens.id));
+      return rows.map(({ token, fleetName }) => ({ ...token, fleetName }));
     },
   );
 
@@ -1995,7 +2022,7 @@ export function driverRoutes(app: FastifyInstance): void {
         tags: ['Drivers'],
         summary: 'List charging sessions for a driver',
         description:
-          "The driver's charging sessions, newest first. A user restricted to some sites sees only the sessions at those sites.",
+          "The driver's charging sessions, newest first. A user restricted to some sites sees only the sessions at those sites. vehicleCapture is null without sessions:read.",
         operationId: 'listDriverSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(driverParams),
@@ -2023,7 +2050,7 @@ export function driverRoutes(app: FastifyInstance): void {
       // Run the existence check in parallel with the data + count queries.
       // The existence check selects only id (not the full row, which would
       // pull passwordHash and totpSecretEnc unnecessarily).
-      const [driverRows, data, countRows] = await Promise.all([
+      const [driverRows, rows, countRows] = await Promise.all([
         db.select({ id: drivers.id }).from(drivers).where(eq(drivers.id, id)),
         db
           .select({
@@ -2034,6 +2061,7 @@ export function driverRoutes(app: FastifyInstance): void {
             siteTimezone: sites.timezone,
             ...sessionChargingPointColumns,
             ...sessionListStateColumns,
+            ...sessionVehicleColumns,
             driverId: chargingSessions.driverId,
             driverName: sql<
               string | null
@@ -2051,6 +2079,7 @@ export function driverRoutes(app: FastifyInstance): void {
           .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
           .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+          .leftJoin(vehicles, eq(chargingSessions.vehicleId, vehicles.id))
           .leftJoin(sessionEvse, sessionEvseJoin)
           .leftJoin(sessionUnit, sessionUnitJoin)
           .leftJoin(sessionConnector, sessionConnectorJoin)
@@ -2069,6 +2098,11 @@ export function driverRoutes(app: FastifyInstance): void {
         return;
       }
 
+      // The captured id can be the VIN of a car: only for a reader of the sessions.
+      const readsSessions = await requestHasPermission(request, 'sessions:read');
+      const data = rows
+        .map(withVehicleCapture)
+        .map((row) => (readsSessions ? row : { ...row, vehicleCapture: null }));
       return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
         (typeof data)[number]
       >;
@@ -2129,6 +2163,7 @@ export function driverRoutes(app: FastifyInstance): void {
             cancelReason: reservations.cancelReason,
             cancelNote: reservations.cancelNote,
             cancellationFeeCents: reservations.cancellationFeeCents,
+            cancellationFeeCurrency: cancellationFeeCurrencySql,
           })
           .from(reservations)
           .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
@@ -2204,7 +2239,10 @@ export function driverRoutes(app: FastifyInstance): void {
         body: zodSchema(addDriverPricingGroupBody),
         response: {
           201: itemResponse(driverPricingGroupRecordItem),
-          404: errorWith('Pricing group not found', [ERROR_CODES.PRICING_GROUP_NOT_FOUND]),
+          404: errorWith('Driver or pricing group not found', [
+            ERROR_CODES.DRIVER_NOT_FOUND,
+            ERROR_CODES.PRICING_GROUP_NOT_FOUND,
+          ]),
         },
       },
     },
@@ -2241,7 +2279,12 @@ export function driverRoutes(app: FastifyInstance): void {
         // The pre-check is non-transactional, so the pricing group can be
         // deleted between the lookup and this INSERT. Map the FK violation
         // back to 404 — same pattern as sites/stations/fleets.
+        // The other parent of the row is the driver.
         if (pgErrorCode(err) === PG_FOREIGN_KEY_VIOLATION) {
+          if (await pricingGroupExists(body.pricingGroupId)) {
+            await reply.status(404).send(DRIVER_NOT_FOUND_BODY);
+            return;
+          }
           await reply
             .status(404)
             .send({ error: 'Pricing group not found', code: 'PRICING_GROUP_NOT_FOUND' });

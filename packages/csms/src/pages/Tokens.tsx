@@ -4,7 +4,9 @@
 import { useRef } from 'react';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useToast } from '@/components/ui/toast';
-import { csvTableProblem, readCsvTable } from '@/lib/csv-parse';
+import { matchCsvColumns } from '@/lib/csv-columns';
+import { readCsvTable } from '@evtivity/lib/csv-parse';
+import { csvTableProblem } from '@/lib/csv-table-problem';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,12 +22,14 @@ import { ExportButton } from '@/components/export-button';
 import { SearchInput } from '@/components/search-input';
 import { TokensTable, TOKENS_COLUMNS, TOKEN_SORT_KEYS, type Token } from '@/components/TokensTable';
 import { useListSort } from '@/hooks/use-list-sort';
+import { activeTexts } from '@/lib/sort-texts';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
+import { importErrorMessage, isAnswerLost } from '@/lib/answer-lost';
 import { api } from '@/lib/api';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
@@ -37,12 +41,32 @@ interface TokenImportRow {
   idToken: string;
   tokenType: string;
   driverEmail?: string;
-  isActive?: boolean;
+  isActive?: string;
   expiresAt?: string;
   label?: string;
 }
 
-const FILTER_KEYS = ['tokenType', 'status'] as const;
+/** The columns the import reads, by name, as the export writes them. */
+const REQUIRED_COLUMNS = ['idToken', 'tokenType'] as const;
+const OPTIONAL_COLUMNS = ['driverEmail', 'isActive', 'expiresAt', 'label'] as const;
+const IMPORT_COLUMNS = [...REQUIRED_COLUMNS, ...OPTIONAL_COLUMNS];
+type ImportColumn = (typeof IMPORT_COLUMNS)[number];
+
+const COLUMN_PROBLEM_TEXTS = {
+  missing: 'tokens.importNoColumn',
+  unknown: 'tokens.importUnknownColumn',
+  twice: 'tokens.importColumnTwice',
+} as const;
+
+interface TokenImportResult {
+  imported: number;
+  /** The refused rows in English, shown for a code this page does not know. */
+  errors: string[];
+  /** The same rows; `details` holds the values the text of the code names. */
+  rowErrors: { row: number; code: string; details: Record<string, string | number> | null }[];
+}
+
+const FILTERS = { tokenType: 'any', status: ['active', 'inactive'] } as const;
 
 export function Tokens(): React.JSX.Element {
   const { toast } = useToast();
@@ -51,10 +75,10 @@ export function Tokens(): React.JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const urlFilters = useUrlFilters(FILTER_KEYS);
+  const urlFilters = useUrlFilters(FILTERS);
   // The page needs tokens:read; import and new cards need tokens:write, as their routes.
   const canWrite = useHasPermission('tokens:write');
-  const listSort = useListSort(TOKEN_SORT_KEYS);
+  const listSort = useListSort(TOKEN_SORT_KEYS, { ...activeTexts(t), tokenType: null });
 
   const { data: filterOptions } = useQuery({
     queryKey: ['tokens-filter-options'],
@@ -63,7 +87,7 @@ export function Tokens(): React.JSX.Element {
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: tokens,
     isLoading,
     isError,
@@ -88,9 +112,13 @@ export function Tokens(): React.JSX.Element {
 
   const importMutation = useMutation({
     mutationFn: (rows: TokenImportRow[]) =>
-      api.post<{ imported: number; errors: string[] }>('/v1/tokens/import', { rows }),
+      api.post<TokenImportResult>('/v1/tokens/import', { rows }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['tokens'] });
+    },
+    onError: (error) => {
+      // The rows may be stored: the list shows them.
+      if (isAnswerLost(error)) void queryClient.invalidateQueries({ queryKey: ['tokens'] });
     },
   });
 
@@ -107,6 +135,21 @@ export function Tokens(): React.JSX.Element {
     });
   }
 
+  function importRowText(
+    { row, code, details }: TokenImportResult['rowErrors'][number],
+    english: string,
+  ): string {
+    const reason: string = t(`tokens.importRowErrors.${code}` as never, {
+      ...details,
+      defaultValue: '',
+    });
+    return reason === '' ? english : t('tokens.importRowError', { row, reason });
+  }
+
+  function refuseFile(title: string): void {
+    toast({ title, variant: 'destructive' });
+  }
+
   function handleImportFile(e: React.ChangeEvent<HTMLInputElement>): void {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -114,28 +157,28 @@ export function Tokens(): React.JSX.Element {
     const reader = new FileReader();
     reader.onload = (event) => {
       const table = readCsvTable(event.target?.result as string);
-      const problem = csvTableProblem(table);
+      const { places, problem } = matchCsvColumns(table, IMPORT_COLUMNS, REQUIRED_COLUMNS);
+      const missing = REQUIRED_COLUMNS.find(
+        (column) => !table.columns.some((name) => name.toLowerCase() === column.toLowerCase()),
+      );
+      const tableProblem = csvTableProblem(table, missing);
+      if (tableProblem != null && tableProblem !== 'sites.importNoColumn') {
+        refuseFile(t(tableProblem, { filename: file.name, row: table.joinedRow }));
+        return;
+      }
       if (problem != null) {
-        toast({ title: t(problem, { filename: file.name }), variant: 'destructive' });
+        refuseFile(
+          t(COLUMN_PROBLEM_TEXTS[problem.kind], { filename: file.name, column: problem.column }),
+        );
         return;
       }
 
-      // The export columns: idToken, tokenType, driverEmail, isActive, expiresAt,
-      // label. A file without the label column still imports.
-      const rows = table.cells.map((parts) => {
-        const row: TokenImportRow = {
-          idToken: parts[0] ?? '',
-          tokenType: parts[1] ?? '',
-          isActive: parts[3]?.trim().toLowerCase() !== 'false',
-        };
-        if (parts[2]) {
-          row.driverEmail = parts[2];
-        }
-        if (parts[4]) {
-          row.expiresAt = parts[4];
-        }
-        if (parts[5]) {
-          row.label = parts[5];
+      // The importer checks each value and names the row of a wrong one.
+      const rows = table.cells.map((cells) => {
+        const value = (column: ImportColumn): string => cells[places.get(column) ?? -1] ?? '';
+        const row: TokenImportRow = { idToken: value('idToken'), tokenType: value('tokenType') };
+        for (const column of OPTIONAL_COLUMNS) {
+          if (value(column) !== '') row[column] = value(column);
         }
         return row;
       });
@@ -194,19 +237,21 @@ export function Tokens(): React.JSX.Element {
         }
       />
 
-      {importMutation.isError && <SaveError error={importMutation.error} />}
+      {importMutation.isError && (
+        <SaveError>{importErrorMessage(importMutation.error, t)}</SaveError>
+      )}
 
       {importMutation.isSuccess && (
         <div className="rounded-md border p-3 text-sm">
           <p>{t('tokens.imported', { count: importMutation.data.imported })}</p>
-          {importMutation.data.errors.length > 0 && (
+          {importMutation.data.rowErrors.length > 0 && (
             <details className="mt-2">
               <summary className="cursor-pointer text-destructive">
-                {t('tokens.importErrors')} ({importMutation.data.errors.length})
+                {t('tokens.importErrors')} ({importMutation.data.rowErrors.length})
               </summary>
               <ul className="mt-1 list-disc pl-4 text-destructive">
-                {importMutation.data.errors.map((err, i) => (
-                  <li key={i}>{err}</li>
+                {importMutation.data.rowErrors.map((refusal, i) => (
+                  <li key={i}>{importRowText(refusal, importMutation.data.errors[i] ?? '')}</li>
                 ))}
               </ul>
             </details>
@@ -219,7 +264,7 @@ export function Tokens(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('tokens.searchPlaceholder')}
             className="w-full"
           />
@@ -279,7 +324,6 @@ export function Tokens(): React.JSX.Element {
                   urlFilters.clear();
                 }}
                 columns={columnsToggle}
-                gridClassName="md:grid-cols-3"
               />
             </CardContent>
           </Card>

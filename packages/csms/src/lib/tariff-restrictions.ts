@@ -53,12 +53,17 @@ export type RestrictionErrors = Partial<
     'startTime' | 'endTime' | 'days' | 'startDate' | 'endDate' | 'thresholdKwh',
     | 'validation.required'
     | 'validation.dayRequired'
-    | 'validation.invalidValue'
+    | 'validation.timeFormat'
+    | 'validation.aboveZero'
     | 'validation.timesDiffer'
+    | 'validation.monthDayFormat'
+    | 'validation.dayMissing'
   >
 >;
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** MM-DD with a month that exists. */
+const MONTH_AND_NUMBER = /^(0[1-9]|1[0-2])-\d{2}$/;
 
 /** The fields a tariff type still needs before the tariff can be saved. */
 export function restrictionErrors(
@@ -66,14 +71,24 @@ export function restrictionErrors(
   fields: RestrictionFields,
 ): RestrictionErrors {
   const errors: RestrictionErrors = {};
-  const check = (key: 'startTime' | 'endTime' | 'startDate' | 'endDate', pattern: RegExp): void => {
+  const checkTime = (key: 'startTime' | 'endTime'): void => {
     const value = fields[key].trim();
     if (value === '') errors[key] = 'validation.required';
-    else if (!pattern.test(value)) errors[key] = 'validation.invalidValue';
+    else if (!TIME.test(value)) errors[key] = 'validation.timeFormat';
+  };
+  const checkDay = (key: 'startDate' | 'endDate'): void => {
+    const value = fields[key].trim();
+    if (value === '') errors[key] = 'validation.required';
+    else if (!MONTH_DAY_PATTERN.test(value)) {
+      // 02-30 names a month and a day it does not have, 31-05 is the wrong way round.
+      errors[key] = MONTH_AND_NUMBER.test(value)
+        ? 'validation.dayMissing'
+        : 'validation.monthDayFormat';
+    }
   };
   if (type === 'time' || (type === 'dayTime' && !fields.allDay)) {
-    check('startTime', TIME);
-    check('endTime', TIME);
+    checkTime('startTime');
+    checkTime('endTime');
     // The API takes no window that ends when it starts.
     if (errors.startTime == null && errors.endTime == null && fields.startTime === fields.endTime) {
       errors.endTime = 'validation.timesDiffer';
@@ -81,13 +96,13 @@ export function restrictionErrors(
   }
   if (type === 'dayTime' && fields.days.length === 0) errors.days = 'validation.dayRequired';
   if (type === 'seasonal') {
-    check('startDate', MONTH_DAY_PATTERN);
-    check('endDate', MONTH_DAY_PATTERN);
+    checkDay('startDate');
+    checkDay('endDate');
   }
   if (type === 'energy') {
     const value = fields.thresholdKwh.trim();
     if (value === '') errors.thresholdKwh = 'validation.required';
-    else if (!(Number(value) > 0)) errors.thresholdKwh = 'validation.invalidValue';
+    else if (!(Number(value) > 0)) errors.thresholdKwh = 'validation.aboveZero';
   }
   return errors;
 }

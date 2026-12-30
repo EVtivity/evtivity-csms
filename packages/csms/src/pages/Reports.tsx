@@ -16,22 +16,30 @@ import { useReportTypes } from '@/hooks/use-report-types';
 
 export function Reports(): React.JSX.Element {
   const { t } = useTranslation();
-  const [tab, setTab] = useTab('generate');
+  // Without the right to make reports there is no form to fill in: the page opens at the reports.
+  const canWrite = useHasPermission('reports:write');
+  const [chosen, setTab] = useTab(canWrite ? 'generate' : 'generated');
+  const tab = !canWrite && chosen === 'generate' ? 'generated' : chosen;
   const canReadAudit = useHasPermission('audit:read');
   // The station report tabs show only when the caller may run their report type
   // (the server's rule: a Finance Manager without station access gets neither).
   const { all: reportTypes } = useReportTypes();
   const hasType = (type: string): boolean => reportTypes.some((info) => info.type === type);
-  const showSustainability = hasType('sustainability');
+  // Its figures are counts of sessions: GET /v1/carbon/report asks for sessions:read.
+  const canReadSessions = useHasPermission('sessions:read');
+  const showSustainability = canReadSessions && hasType('sustainability');
   const showNevi = hasType('nevi');
 
   return (
     <div className="space-y-6">
-      <ListPageHeader title={t('reports.title')} subtitle={t('reports.subtitle')} />
+      <ListPageHeader
+        title={t('reports.title')}
+        subtitle={t(canWrite ? 'reports.subtitle' : 'reports.subtitleReadOnly')}
+      />
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="generate">{t('reports.generateTab')}</TabsTrigger>
+          {canWrite && <TabsTrigger value="generate">{t('reports.generateTab')}</TabsTrigger>}
           <TabsTrigger value="schedules">{t('reports.schedulesTab')}</TabsTrigger>
           {showSustainability && (
             <TabsTrigger value="sustainability">{t('nav.sustainability')}</TabsTrigger>
@@ -41,13 +49,15 @@ export function Reports(): React.JSX.Element {
           {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
         </TabsList>
 
-        <TabsContent value="generate">
-          <GenerateTab
-            onGenerated={() => {
-              setTab('generated');
-            }}
-          />
-        </TabsContent>
+        {canWrite && (
+          <TabsContent value="generate">
+            <GenerateTab
+              onGenerated={() => {
+                setTab('generated');
+              }}
+            />
+          </TabsContent>
+        )}
 
         <TabsContent value="generated">
           <GeneratedReportsTab />

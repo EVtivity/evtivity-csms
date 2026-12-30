@@ -10,7 +10,7 @@ import {
   getCompanyCurrency,
   getOcppFleetHealth,
   operatorStationIdSql,
-  operatorStationSql,
+  countedStationSql,
 } from '@evtivity/database';
 import { portOutageCtes, roundedUptime } from '@evtivity/services/port-outages';
 import {
@@ -124,7 +124,7 @@ export async function snapshotSite(
 
   // Conformance test stations and their sessions never count (revenue leaves
   // them out in session-revenue.ts).
-  const operatorStation = sql.raw(operatorStationSql('cs'));
+  const countedStation = sql.raw(countedStationSql('cs'));
   const operatorSession = sql.raw(operatorStationIdSql('cs2.station_id'));
 
   // A station that moved here counts from its arrival on.
@@ -136,22 +136,22 @@ export async function snapshotSite(
   // RTTs into one. Ping data is fetched once at the run level (singleton
   // row) and passed in, so it is not part of this fan-out.
   const [stationRows, uptimeRows, sessionRows, revenueRows] = await Promise.all([
-    // 1. Station counts: accepted stations, as the live dashboard counts them.
+    // 1. Station counts: the stations that count, as the live dashboard counts them.
     db.execute(sql`
       SELECT
         COUNT(*) AS total,
         COUNT(*) FILTER (WHERE cs.is_online = true) AS online
       FROM charging_stations cs
-      WHERE cs.site_id = ${siteId} AND cs.onboarding_status = 'accepted' AND ${operatorStation}
+      WHERE cs.site_id = ${siteId} AND ${countedStation}
     `),
 
     // 2. Uptime CTE (midnight to midnight in site timezone)
     db.execute(sql`
     WITH ports AS (
-      SELECT DISTINCT e.station_id, e.evse_id
+      SELECT e.id, e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
-      WHERE cs.site_id = ${siteId} AND e.retired_at IS NULL AND ${operatorStation}
+      WHERE cs.site_id = ${siteId} AND e.retired_at IS NULL AND ${countedStation}
     ),
     ${portOutageCtes({
       from: (station) => sql`GREATEST(${dayStartIso}::timestamptz, ${windows.since(station)})`,

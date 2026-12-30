@@ -68,7 +68,10 @@ vi.mock('drizzle-orm', () => {
 vi.mock('@evtivity/payments', () => ({
   isVoidable: vi.fn(),
   voidTerminalTransaction: vi.fn(),
+  terminalRelease: vi.fn(),
+  VOIDABLE_TERMINAL_STATES: ['requested', 'presenting', 'authorized'],
 }));
+vi.mock('@evtivity/services/sim-inventory.service', () => ({ endsConfirmedSim: vi.fn() }));
 vi.mock('@evtivity/services/payment-terminal.service', () => ({
   attachPaymentTerminalSim: vi.fn(),
   auditPaymentTerminalAction: vi.fn(),

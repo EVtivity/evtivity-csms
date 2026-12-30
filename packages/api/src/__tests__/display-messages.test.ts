@@ -71,10 +71,12 @@ vi.mock('@evtivity/database', () => ({
     execute: vi.fn(() => Promise.resolve([])),
   },
   displayMessages: {},
+  chargingSessions: {},
   chargingStations: {},
 }));
 
 vi.mock('drizzle-orm', () => ({
+  notBetween: vi.fn(),
   eq: vi.fn(),
   and: vi.fn(),
   or: vi.fn(),
@@ -831,6 +833,8 @@ describe('Display message routes', () => {
             ocppProtocol: 'ocpp2.1',
           },
         ],
+        // The running session with the transaction ID.
+        [{ id: 'ses_1' }],
         [{ maxId: 5 }],
         [insertedMessage],
         [updatedMessage],
@@ -850,7 +854,7 @@ describe('Display message routes', () => {
           endDateTime: '2024-12-31T23:59:59Z',
           transactionId: 'txn-001',
           evseId: 1,
-          messageExtra: [{ key: 'value' }],
+          messageExtra: [{ format: 'UTF8', content: 'Achtung', language: 'de' }],
         },
       });
 
@@ -868,7 +872,13 @@ describe('Display message routes', () => {
       expect(notification.payload.message.startDateTime).toBe('2024-01-01T00:00:00Z');
       expect(notification.payload.message.endDateTime).toBe('2024-12-31T23:59:59Z');
       expect(notification.payload.message.transactionId).toBe('txn-001');
-      expect(notification.payload.message.display).toEqual({ evse: { id: 1 } });
+      expect(notification.payload.message.messageExtra).toEqual([
+        { format: 'UTF8', content: 'Achtung', language: 'de' },
+      ]);
+      expect(notification.payload.message.display).toEqual({
+        name: 'Display',
+        evse: { id: 1 },
+      });
 
       mockSubscribeCallback!(
         JSON.stringify({

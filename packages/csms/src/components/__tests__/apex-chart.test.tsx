@@ -73,6 +73,8 @@ describe('ApexChart', () => {
     expect(chart.created).toHaveBeenCalledExactlyOnceWith(getByRole('application'), {
       chart: { id: 'c', type: 'bar', height: 300, width: '100%' },
       colors: ['red'],
+      // A clicked bar keeps its color.
+      states: { active: { filter: { type: 'none' } } },
       series: series(1),
     });
     expect(chart.render).toHaveBeenCalledOnce();
@@ -100,6 +102,46 @@ describe('ApexChart', () => {
     expect(chart.destroy).toHaveBeenCalledOnce();
     expect(chart.created).toHaveBeenCalledOnce();
   });
+
+  it('a tap shows the tooltip of what it hits, a click on the legend none', () => {
+    const { container } = render(
+      <ApexChart label="Energy" type="donut" series={series(1)} options={options()} />,
+    );
+    const tooltip = container.querySelector('.apexcharts-tooltip') as HTMLElement;
+    fireEvent.click(tooltip);
+    expect(tooltip.classList.contains('apexcharts-active')).toBe(false);
+    fireEvent.click(container.querySelector('path[data-v="2"]') as Element);
+    expect(tooltip.classList.contains('apexcharts-active')).toBe(true);
+    expect(tooltip.textContent).toContain('Energy: 2');
+  });
+
+  it.each([
+    ['left', -14, 40, '22px'],
+    ['right', 300, 40, '-118px'],
+    ['top', 100, -30, '0px 38px'],
+    ['no', 100, 40, '0px'],
+  ])(
+    'moves a tooltip that ran past the %s edge back onto the screen',
+    async (_, left, top, moved) => {
+      const spies = [
+        vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(390),
+        vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200),
+        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(60),
+      ];
+      const { container } = render(
+        <ApexChart label="Energy" type="bar" series={series(1)} options={options()} />,
+      );
+      const tooltip = container.querySelector('.apexcharts-tooltip') as HTMLElement;
+      tooltip.classList.add('apexcharts-active');
+      tooltip.style.left = `${String(left)}px`;
+      tooltip.style.top = `${String(top)}px`;
+      await vi.waitFor(() => {
+        expect(tooltip.style.translate).toBe(moved);
+      });
+      expect(tooltip.style.maxWidth).toBe('374px');
+      for (const spy of spies) spy.mockRestore();
+    },
+  );
 
   it('draws again after React mounts it twice (strict mode)', () => {
     render(
@@ -183,7 +225,9 @@ describe('ApexChart', () => {
       </I18nextProvider>,
     );
     expect(
-      screen.getByRole('application', { name: `Energie. ${texts.charts.keysHint}` }),
+      screen.getByRole('application', {
+        name: `Energie${language.startsWith('zh') ? '。' : '. '}${texts.charts.keysHint}`,
+      }),
     ).toBeDefined();
     const table = screen.getByRole('table', { name: 'Energie' });
     expect(table.querySelectorAll('tbody tr')).toHaveLength(50);

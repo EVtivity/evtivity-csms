@@ -6,10 +6,10 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { DetailLoadError } from '@/components/DetailLoadError';
 import { Badge } from '@/components/ui/badge';
 import { DownloadButton } from '@/components/download-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ErrorCard } from '@/components/ui/error-card';
 import { useToast } from '@/components/ui/toast';
 import { PageHeader } from '@/components/PageHeader';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -36,7 +36,7 @@ export function InvoiceDetail(): React.JSX.Element {
   const { toast } = useToast();
   const [downloading, setDownloading] = useState(false);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['portal-invoice', id],
     queryFn: () => api.get<PortalInvoiceDetail>(`/v1/portal/invoices/${id}`),
     staleTime: 60_000,
@@ -71,15 +71,13 @@ export function InvoiceDetail(): React.JSX.Element {
   if (isLoading) return <LoadingLogo />;
 
   if (data == null) {
-    const notFound = error instanceof ApiError && error.status === 404;
     return (
-      <div className="space-y-4">
-        <PageHeader title={t('invoices.title')} backTo="/account/invoices" />
-        <ErrorCard
-          className="mx-auto"
-          message={notFound ? t('invoices.notFound') : t('invoices.loadFailed')}
-        />
-      </div>
+      <DetailLoadError
+        title={t('invoices.title')}
+        backTo="/account/invoices"
+        error={error}
+        onRetry={refetch}
+      />
     );
   }
 

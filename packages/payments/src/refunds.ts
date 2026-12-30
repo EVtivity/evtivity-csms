@@ -3,7 +3,7 @@
 
 import { isRefundablePayment } from '@evtivity/lib/record-status';
 import { db } from '@evtivity/database';
-import type { OpenRefundCall } from '@evtivity/database';
+import type { OpenRefundCall, RefundPart } from '@evtivity/database';
 import type { PaymentContext } from './context.js';
 import {
   PaymentDeclinedError,
@@ -30,14 +30,18 @@ import {
   creditPrepaidRefund,
   findRecord,
   findSessionRecord,
+  inPaymentTransaction,
   lockRecord,
   lockSessionRecord,
   recordRefunds,
 } from './payment-records.js';
-import type { PaymentRecord, RecordedRefunds } from './payment-records.js';
+import type { PaymentRecord, PaymentTxAudit, RecordedRefunds } from './payment-records.js';
 import { refundableCents } from '@evtivity/lib/payment-refundable';
+import { answered, withEarlierParts } from './refund-answers.js';
+import type { RefundResult } from './refund-answers.js';
 import { refundRefusals } from './refund-list.js';
 import type { ReportedRefund } from './refund-list.js';
+import { claimRefundRequest, refundOfRequest, RefundRequestIdReused } from './refund-requests.js';
 import { showTerminalRefunds, terminalRefundSource } from './terminal-payments.js';
 import { allocateRefund, paymentCharges, unlistedTopUpCents } from './top-ups.js';
 import type { PaymentCharge } from './top-ups.js';
@@ -61,6 +65,13 @@ export type RefundRequest = RefundTarget & {
   actorUserId?: string | null;
   /** Stored as `last_action_reason` when given. */
   actionReason?: (full: boolean) => string | null;
+  /**
+   * The caller's id of this request. Sent again with the same amount and `reason` it answers with
+   * the refund it made; without one, a repeat of a recorded refund is a new refund.
+   */
+  requestId?: string;
+  /** The reason as the caller sent it, bound to `requestId`. */
+  reason?: string | null;
 };
 
 /** One provider refund of a refund request. */
@@ -85,6 +96,8 @@ export type RefundOutcome =
       /** `pending` when the provider confirms the refund later (the total is not raised yet). */
       refundStatus: 'succeeded' | 'pending';
       full: boolean;
+      /** Set when an earlier request made this refund: whoever that told is not told again. */
+      repeated?: true;
       /** The provider refunds made, the hold charge first, then each top-up. */
       refunds: ChargeRefund[];
     }
@@ -96,6 +109,8 @@ export type RefundOutcome =
       status: 'operation_pending';
       operation: 'capture' | 'cancel' | 'adjust' | 'top_up' | 'refund' | 'check';
     }
+  /** The request id made a refund of another payment, amount or reason. Nothing changed. */
+  | { status: 'request_id_reused' }
   /** A fee target that does not exist or is not a reservation fee record. */
   | { status: 'not_found' }
   | { status: 'no_captured_payment' }
@@ -141,17 +156,9 @@ interface StoredRefund {
   recordId: number;
   plan: RefundPlan;
   again: boolean;
+  /** Parts an earlier try of the same request made. */
+  earlier?: RefundPart[];
 }
-
-type TxResult =
-  | RefundOutcome
-  | {
-      status: 'partially_failed';
-      failure: unknown;
-      refunds: ChargeRefund[];
-      recordId: number;
-      currency: string;
-    };
 
 /**
  * Refunds a captured payment through the provider it is pinned to: a
@@ -189,183 +196,240 @@ export async function refundPaymentRecord(
   request: RefundRequest,
   ctx: PaymentContext,
 ): Promise<RefundOutcome> {
+  try {
+    return await refundOnce(request, ctx);
+  } catch (err) {
+    if (err instanceof RefundRequestIdReused) return { status: 'request_id_reused' };
+    if (err instanceof PaymentProviderNotConfiguredError) {
+      return { status: 'not_configured', providerId: err.providerId };
+    }
+    throw err;
+  }
+}
+
+async function refundOnce(request: RefundRequest, ctx: PaymentContext): Promise<RefundOutcome> {
   await lookUpTarget(request, ctx);
   // The refund is stored and committed before the provider is asked (P4): a
   // process that dies after the answer leaves it for the settlement job.
-  const planned = await db.transaction(async (tx): Promise<TxResult | StoredRefund> => {
-    let locked: PaymentRecord | null;
-    if ('feeRecordId' in request) {
-      locked = await lockRecord(tx, request.feeRecordId);
-      if (locked == null || locked.chargeType === 'session') return { status: 'not_found' };
-    } else {
-      locked = await lockSessionRecord(tx, request.sessionId);
-    }
-    if (locked == null || !isRefundablePayment(locked.status)) {
-      return { status: 'no_captured_payment' };
-    }
-    const paymentId = locked.providerPaymentId;
-    // A prepaid session has no payment at a provider: it goes back to the balance.
-    const prepaid = locked.paymentSource === 'prepaid';
-    if (paymentId == null && !prepaid) return { status: 'missing_payment_id' };
-    // A refund of a capture the provider may still fail would refund money
-    // never taken (O3).
-    if (locked.pendingOperation != null) {
-      return { status: 'operation_pending', operation: locked.pendingOperation };
-    }
-    // A stopped refund may have been made. A provider that lists its refunds says
-    // so: what was made is recorded, and the rest is closed. Then the request
-    // counts as if nothing was open. The same amount again is the same refund.
-    let stopped = false;
-    if (locked.openCall?.operation === 'refund' && locked.openCall.stoppedAt != null) {
-      const { request: plan } = locked.openCall;
-      const source = await refundSource(tx, locked, ctx);
-      const same = (request.amountCents ?? refundableCents(locked)) === plan.amountCents;
-      stopped = source.listRefunds != null && same;
-      if (source.listRefunds != null && !same) {
-        const refunds: ReportedRefund[] = [];
-        const allOf = [...new Set(plan.pieces.map((p) => p.paymentId))];
-        try {
-          for (const id of allOf) refunds.push(...((await readCharge(source, id)) ?? []));
-        } catch (err) {
-          return { ...callFailure(err), refundedCents: 0, currency: locked.currency };
+  const planned = await inPaymentTransaction(
+    ctx,
+    async (tx, ctx): Promise<RefundResult | StoredRefund> => {
+      let locked: PaymentRecord | null;
+      if ('feeRecordId' in request) {
+        locked = await lockRecord(tx, request.feeRecordId);
+        if (locked == null || locked.chargeType === 'session') return { status: 'not_found' };
+      } else {
+        locked = await lockSessionRecord(tx, request.sessionId);
+      }
+      if (locked == null) return { status: 'no_captured_payment' };
+      // Before every other check: the refund it made may be why one of them fails now.
+      const made = await refundOfRequest(tx, locked.id, request);
+      if (made != null) return repeatedRefund(tx, locked, made, ctx);
+      if (!isRefundablePayment(locked.status)) return { status: 'no_captured_payment' };
+      const paymentId = locked.providerPaymentId;
+      // A prepaid session has no payment at a provider: it goes back to the balance.
+      const prepaid = locked.paymentSource === 'prepaid';
+      if (paymentId == null && !prepaid) return { status: 'missing_payment_id' };
+      // A refund of a capture the provider may still fail would refund money
+      // never taken (O3).
+      if (locked.pendingOperation != null) {
+        return { status: 'operation_pending', operation: locked.pendingOperation };
+      }
+      // A stopped refund may have been made. A provider that lists its refunds says
+      // so: what was made is recorded, and the rest is closed. Then the request
+      // counts as if nothing was open. The same amount again is the same refund.
+      let stopped = false;
+      if (locked.openCall?.operation === 'refund' && locked.openCall.stoppedAt != null) {
+        const { request: plan } = locked.openCall;
+        const source = await refundSource(tx, locked, ctx);
+        const same = (request.amountCents ?? refundableCents(locked)) === plan.amountCents;
+        stopped = source.listRefunds != null && same;
+        if (source.listRefunds != null && !same) {
+          const refunds: ReportedRefund[] = [];
+          const allOf = [...new Set(plan.pieces.map((p) => p.paymentId))];
+          try {
+            for (const id of allOf) refunds.push(...((await readCharge(source, id)) ?? []));
+          } catch (err) {
+            return { ...callFailure(err), refundedCents: 0, currency: locked.currency };
+          }
+          const read = await recordRefunds(tx, locked, { refunds, allOf, openCall: null }, ctx);
+          locked = read.record;
         }
-        const read = await recordRefunds(tx, locked, { refunds, allOf, openCall: null }, ctx);
-        locked = read.record;
       }
-    }
-    const open = locked.openCall;
-    const captured = locked.capturedAmountCents ?? 0;
-    const remaining = refundableCents(locked);
-    if (open != null && (open.stoppedAt == null || stopped)) {
-      if (open.operation !== 'refund') {
-        return { status: 'operation_pending', operation: open.operation };
+      const open = locked.openCall;
+      const captured = locked.capturedAmountCents ?? 0;
+      const remaining = refundableCents(locked);
+      if (open != null && (open.stoppedAt == null || stopped)) {
+        if (open.operation !== 'refund') {
+          return { status: 'operation_pending', operation: open.operation };
+        }
+        const asked = open.request.amountCents;
+        if (!stopped && (request.amountCents ?? remaining + asked) !== asked) {
+          return { status: 'operation_pending', operation: open.operation };
+        }
+        // The same refund again: its first answer was lost, so the same keys.
+        if (stopped) await reopenRefund(tx, locked, open, ctx);
+        await claimRefundRequest(tx, locked.id, request, open.request.pieces);
+        return { status: 'stored', recordId: locked.id, plan: open.request, again: true };
       }
-      const asked = open.request.amountCents;
-      if (!stopped && (request.amountCents ?? remaining + asked) !== asked) {
-        return { status: 'operation_pending', operation: open.operation };
+      const requested = request.amountCents ?? remaining;
+      if (remaining <= 0) return { status: 'nothing_refundable', remainingCents: remaining };
+      if (requested <= 0 || requested > remaining) {
+        return {
+          status: 'exceeds_remaining',
+          remainingCents: remaining,
+          requestedCents: requested,
+          currency: locked.currency,
+        };
       }
-      // The same refund again: its first answer was lost, so the same keys.
-      if (stopped) {
-        const openCall = { ...open };
-        delete openCall.stoppedAt;
-        delete openCall.missing;
-        await recordRefunds(tx, locked, { refunds: [], openCall }, ctx);
-      }
-      return { status: 'stored', recordId: locked.id, plan: open.request, again: true };
-    }
-    const requested = request.amountCents ?? remaining;
-    if (remaining <= 0) return { status: 'nothing_refundable', remainingCents: remaining };
-    if (requested <= 0 || requested > remaining) {
-      return {
-        status: 'exceeds_remaining',
-        remainingCents: remaining,
-        requestedCents: requested,
-        currency: locked.currency,
-      };
-    }
 
-    if (paymentId == null) {
-      const refundId = `prepaid_${String(locked.id)}_${String(locked.providerRefunds.length + 1)}`;
-      const credited = await creditPrepaidRefund(
-        tx,
-        locked,
-        { amountCents: requested, acceptUnusableCard: request.acceptUnusableCard === true },
-        ctx,
-      );
-      if (credited.status !== 'credited') return credited;
-      const { record } = await recordRefunds(
-        tx,
-        locked,
-        {
-          refunds: [{ refundId, paymentId: 'prepaid', amountCents: requested, state: 'succeeded' }],
-          actorUserId: request.actorUserId ?? null,
-          actionReason: request.actionReason?.(requested === remaining) ?? null,
-        },
-        ctx,
-      );
-      return {
-        status: 'refunded',
-        record,
-        refundedNowCents: requested,
-        pendingCents: 0,
-        refundStatus: 'succeeded',
-        full: record.status === 'refunded',
-        refunds: [
+      if (paymentId == null) {
+        const refundId = `prepaid_${String(locked.id)}_${String(locked.providerRefunds.length + 1)}`;
+        const credited = await creditPrepaidRefund(
+          tx,
+          locked,
+          { amountCents: requested, acceptUnusableCard: request.acceptUnusableCard === true },
+          ctx,
+        );
+        if (credited.status !== 'credited') return credited;
+        await claimRefundRequest(tx, locked.id, request, [
+          { paymentId: 'prepaid', kind: 'hold', amountCents: requested, key: refundId },
+        ]);
+        const { record } = await recordRefunds(
+          tx,
+          locked,
           {
-            paymentId: 'prepaid',
-            kind: 'hold',
-            amountCents: requested,
-            refundId,
-            state: 'succeeded',
+            refunds: [
+              { refundId, paymentId: 'prepaid', amountCents: requested, state: 'succeeded' },
+            ],
+            actorUserId: request.actorUserId ?? null,
+            actionReason: request.actionReason?.(requested === remaining) ?? null,
           },
-        ],
-      };
-    }
+          ctx,
+        );
+        return {
+          status: 'refunded',
+          record,
+          refundedNowCents: requested,
+          pendingCents: 0,
+          refundStatus: 'succeeded',
+          full: record.status === 'refunded',
+          refunds: [
+            {
+              paymentId: 'prepaid',
+              kind: 'hold',
+              amountCents: requested,
+              refundId,
+              state: 'succeeded',
+            },
+          ],
+        };
+      }
 
-    const unlistedCents = unlistedTopUpCents(locked);
-    if (unlistedCents > 0 && requested > remaining - unlistedCents) {
-      return {
-        status: 'top_up_unknown',
-        refundableCents: Math.max(0, remaining - unlistedCents),
-        unlistedCents,
-        currency: locked.currency,
-      };
-    }
+      const unlistedCents = unlistedTopUpCents(locked);
+      if (unlistedCents > 0 && requested > remaining - unlistedCents) {
+        return {
+          status: 'top_up_unknown',
+          refundableCents: Math.max(0, remaining - unlistedCents),
+          unlistedCents,
+          currency: locked.currency,
+        };
+      }
 
-    // Refunds a provider accepted but has not finished count as refunded here.
-    const pendingOn = (id: string) =>
-      locked.providerRefunds
-        .filter((r) => r.state === 'pending' && r.paymentId === id)
-        .reduce((sum, r) => sum + r.amountCents, 0);
-    const keyParts = {
-      refundedSoFarCents: captured - remaining,
-      amountCents: requested,
-      ledgerEntries: locked.providerRefunds.length,
-      refusals: refundRefusals(locked),
-    };
-    const keyOf = (charge: PaymentCharge): string => {
-      if (locked.paymentSource === 'terminal') return terminalRefundKey(paymentId, keyParts);
-      return charge.kind === 'hold'
-        ? refundKey(paymentId, keyParts)
-        : refundKey(paymentId, keyParts, charge.number);
-    };
-    const charges = paymentCharges(locked).map((c) => ({
-      ...c,
-      refundedCents: c.refundedCents + pendingOn(c.paymentId),
-    }));
-    const plan: RefundPlan = {
-      amountCents: requested,
-      merchantReference: refundMerchantReference(request, locked),
-      pieces: allocateRefund(charges, requested).map(({ charge, amountCents }) => ({
-        paymentId: charge.paymentId,
-        kind: charge.kind,
-        amountCents,
-        key: keyOf(charge),
-      })),
-      actorUserId: request.actorUserId ?? null,
-      actionReason: request.actionReason?.(requested === remaining) ?? null,
-    };
-    try {
+      // Refunds a provider accepted but has not finished count as refunded here.
+      const pendingOn = (id: string) =>
+        locked.providerRefunds
+          .filter((r) => r.state === 'pending' && r.paymentId === id)
+          .reduce((sum, r) => sum + r.amountCents, 0);
+      const keyParts = {
+        refundedSoFarCents: captured - remaining,
+        amountCents: requested,
+        ledgerEntries: locked.providerRefunds.length,
+        refusals: refundRefusals(locked),
+      };
+      const keyOf = (charge: PaymentCharge): string => {
+        if (locked.paymentSource === 'terminal') return terminalRefundKey(paymentId, keyParts);
+        return charge.kind === 'hold'
+          ? refundKey(paymentId, keyParts)
+          : refundKey(paymentId, keyParts, charge.number);
+      };
+      const charges = paymentCharges(locked).map((c) => ({
+        ...c,
+        refundedCents: c.refundedCents + pendingOn(c.paymentId),
+      }));
+      const plan: RefundPlan = {
+        amountCents: requested,
+        merchantReference: refundMerchantReference(request, locked),
+        pieces: allocateRefund(charges, requested).map(({ charge, amountCents }) => ({
+          paymentId: charge.paymentId,
+          kind: charge.kind,
+          amountCents,
+          key: keyOf(charge),
+        })),
+        actorUserId: request.actorUserId ?? null,
+        actionReason: request.actionReason?.(requested === remaining) ?? null,
+      };
+      // Nothing is stored for a provider that cannot be used now.
       await refundSource(tx, locked, ctx);
-    } catch (err) {
-      if (!(err instanceof PaymentProviderNotConfiguredError)) throw err;
-      return { status: 'not_configured', providerId: err.providerId };
-    }
-    const now = new Date().toISOString();
-    const openCall: OpenRefundCall = {
-      operation: 'refund',
-      key: plan.pieces[0]?.key ?? '',
-      requestedAt: now,
-      triedAt: now,
-      request: plan,
-    };
-    await recordRefunds(tx, locked, { refunds: [], openCall }, ctx);
-    return { status: 'stored', recordId: locked.id, plan, again: false };
-  });
+      const now = new Date().toISOString();
+      const openCall: OpenRefundCall = {
+        operation: 'refund',
+        key: plan.pieces[0]?.key ?? '',
+        requestedAt: now,
+        triedAt: now,
+        request: plan,
+      };
+      await recordRefunds(tx, locked, { refunds: [], openCall }, ctx);
+      await claimRefundRequest(tx, locked.id, request, plan.pieces);
+      return { status: 'stored', recordId: locked.id, plan, again: false };
+    },
+  );
   if (planned.status !== 'stored') return refundOutcome(planned, ctx);
-  const { recordId, plan, again } = planned;
-  const asked = await askStoredRefund(recordId, { plan, again }, ctx);
+  const asked = await askStoredRefund(planned.recordId, planned, ctx);
   return refundOutcome(asked.result, ctx);
+}
+
+/** Takes a stopped refund up again: it is asked with the same keys. */
+async function reopenRefund(
+  tx: Tx,
+  locked: PaymentRecord,
+  open: OpenRefundCall,
+  ctx: PaymentTxAudit<PaymentContext>,
+): Promise<void> {
+  const openCall = { ...open };
+  delete openCall.stoppedAt;
+  delete openCall.missing;
+  await recordRefunds(tx, locked, { refunds: [], openCall }, ctx);
+}
+
+/**
+ * A request that was sent again. It never begins a refund: while its refund is open the same parts
+ * are asked with their keys, afterwards the list says what became of them. A stopped one is asked
+ * only at a provider that can say whether it was made.
+ */
+async function repeatedRefund(
+  tx: Tx,
+  locked: PaymentRecord,
+  parts: RefundPart[],
+  ctx: PaymentTxAudit<PaymentContext>,
+): Promise<RefundResult | StoredRefund> {
+  const open = locked.openCall;
+  const keys = new Set(parts.map((p) => p.key));
+  if (open?.operation !== 'refund' || !open.request.pieces.some((p) => keys.has(p.key))) {
+    return answered(locked, parts);
+  }
+  const openKeys = new Set(open.request.pieces.map((p) => p.key));
+  const earlier = parts.filter((p) => !openKeys.has(p.key));
+  if (open.stoppedAt != null) {
+    const source = await refundSource(tx, locked, ctx);
+    if (source.listRefunds == null) {
+      const lost = callFailure(new RefundLostError());
+      const { currency } = locked;
+      return withEarlierParts({ ...lost, refundedCents: 0, currency }, locked, earlier);
+    }
+    await reopenRefund(tx, locked, open, ctx);
+  }
+  return { status: 'stored', recordId: locked.id, plan: open.request, again: true, earlier };
 }
 
 /** Looks a payment of an earlier release up before it is refunded, instead of waiting for the job. */
@@ -384,56 +448,31 @@ async function lookUpTarget(target: RefundTarget, ctx: PaymentContext): Promise<
  */
 async function askStoredRefund(
   recordId: number,
-  asked: { plan: RefundPlan; again: boolean } | null,
+  asked: Pick<StoredRefund, 'plan' | 'again' | 'earlier'> | null,
   ctx: PaymentContext,
 ): Promise<PiecesResult> {
-  return db.transaction(async (tx) => {
+  return inPaymentTransaction(ctx, async (tx, ctx) => {
     const locked = await lockRecord(tx, recordId);
     const open = locked?.openCall;
     const asks = open?.stoppedAt == null || open.missing === true;
     if (locked != null && open?.operation === 'refund' && asks) {
-      return refundPieces(tx, locked, open, asked?.again ?? true, ctx);
+      const pieces = await refundPieces(tx, locked, open, asked?.again ?? true, ctx);
+      const record = pieces.recorded?.record ?? locked;
+      return { ...pieces, result: withEarlierParts(pieces.result, record, asked?.earlier ?? []) };
     }
     return {
       result:
         locked == null || asked == null
           ? { status: 'no_captured_payment' }
-          : answered(locked, asked.plan),
+          : answered(locked, [...(asked.earlier ?? []), ...asked.plan.pieces]),
       recorded: null,
       noAnswer: false,
     };
   });
 }
 
-/** The outcome of a refund whose pieces the list holds already. */
-function answered(record: PaymentRecord, plan: RefundPlan): TxResult {
-  const refunds: ChargeRefund[] = [];
-  for (const { paymentId, kind, amountCents, key } of plan.pieces) {
-    const entry = record.providerRefunds.find((r) => r.key === key);
-    if (entry == null || entry.state === 'failed') continue;
-    refunds.push({ paymentId, kind, amountCents, refundId: entry.refundId, state: entry.state });
-  }
-  if (refunds.length < plan.pieces.length) {
-    const failure = new PaymentDeclinedError('The provider could not carry out the refund');
-    const { currency } = record;
-    return { status: 'partially_failed', failure, refunds, recordId: record.id, currency };
-  }
-  const pendingCents = refunds
-    .filter((r) => r.state === 'pending')
-    .reduce((sum, r) => sum + r.amountCents, 0);
-  return {
-    status: 'refunded',
-    record,
-    refundedNowCents: 0,
-    pendingCents,
-    refundStatus: pendingCents > 0 ? 'pending' : 'succeeded',
-    full: record.status === 'refunded',
-    refunds,
-  };
-}
-
 /** The caller's outcome of a refund that failed after some of its charges were refunded. */
-function refundOutcome(result: TxResult, ctx: PaymentContext): RefundOutcome {
+function refundOutcome(result: RefundResult, ctx: PaymentContext): RefundOutcome {
   if (result.status !== 'partially_failed') return result;
   ctx.logger.error(
     { err: result.failure, paymentRecordId: result.recordId, refunds: result.refunds },
@@ -450,7 +489,7 @@ type RefundPlan = OpenRefundCall['request'];
 
 /** The outcome of a refund, and what it changed on the record. */
 interface PiecesResult {
-  result: TxResult;
+  result: RefundResult;
   recorded: RecordedRefunds | null;
   /** The provider did not answer at all (`isNoAnswer`). */
   noAnswer: boolean;
@@ -498,7 +537,7 @@ async function refundPieces(
   locked: PaymentRecord,
   open: OpenRefundCall,
   again: boolean,
-  ctx: PaymentContext,
+  ctx: PaymentTxAudit<PaymentContext>,
 ): Promise<PiecesResult> {
   const plan = open.request;
   let source: RefundSource;
@@ -506,14 +545,14 @@ async function refundPieces(
     source = await refundSource(tx, locked, ctx);
   } catch (err) {
     if (err instanceof PaymentProviderNotConfiguredError) {
-      const result: TxResult = { status: 'not_configured', providerId: err.providerId };
+      const result: RefundResult = { status: 'not_configured', providerId: err.providerId };
       return { result, recorded: null, noAnswer: false };
     }
     throw err;
   }
   const reported: ReportedRefund[] = [];
   const allOf: string[] = [];
-  // A provider repeats a refusal for its key, so the next request needs a new one.
+  // This key is over: a provider repeats a refusal for it, so the next refund needs a new one.
   let refused = false;
 
   async function ask(piece: RefundPlan['pieces'][number]): Promise<ReportedRefund> {
@@ -529,6 +568,8 @@ async function refundPieces(
       const askedAt = new Date(open.requestedAt).getTime();
       if (Date.now() - askedAt >= keyKeptHours(locked.provider) * 3_600_000) {
         if (read == null) throw new RefundLostError();
+        // The key was never used at the provider: the next refund must not get it again.
+        refused = true;
         throw new PaymentDeclinedError('The payment provider did not make the refund');
       }
     }
@@ -608,7 +649,7 @@ async function refundPieces(
     if (state === 'succeeded' && isNew.has(refundId)) newCents += amountCents;
   }
   const noAnswer = failure != null && isNoAnswer(failure.error);
-  const of = (result: TxResult): PiecesResult => ({ result, recorded, noAnswer });
+  const of = (result: RefundResult): PiecesResult => ({ result, recorded, noAnswer });
   const { currency } = locked;
   if (failure != null) {
     const { error } = failure;
@@ -636,6 +677,8 @@ async function refundPieces(
     refundedNowCents: newCents,
     pendingCents,
     refundStatus: pendingCents > 0 ? 'pending' : 'succeeded',
+    // A webhook recorded the refund before this answer, and told of it.
+    ...(newCents === 0 && pendingCents === 0 ? { repeated: true as const } : {}),
     full: record.status === 'refunded',
     refunds,
   });
@@ -707,7 +750,7 @@ export async function recordReportedRefund(
   refund: ReportedRefund,
   ctx: PaymentContext,
 ): Promise<RecordedRefunds | null> {
-  return db.transaction(async (tx) => {
+  return inPaymentTransaction(ctx, async (tx, ctx) => {
     const locked = await lockRecord(tx, recordId);
     if (locked == null) return null;
     const recorded = await recordRefunds(tx, locked, { refunds: [refund] }, ctx);
@@ -727,7 +770,7 @@ export async function readRefunds(
   provider: PaymentProvider,
   ctx: PaymentContext,
 ): Promise<RecordedRefunds | null> {
-  return db.transaction(async (tx) => {
+  return inPaymentTransaction(ctx, async (tx, ctx) => {
     const locked = await lockRecord(tx, recordId);
     if (locked == null) return null;
     const refunds: ReportedRefund[] = [];

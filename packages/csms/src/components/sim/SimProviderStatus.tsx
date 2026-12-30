@@ -9,7 +9,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { formatDateTime } from '@/lib/timezone';
 import { SIM_KIND_KEYS } from './SimTimelineCard';
 import {
-  formatDataBytes,
+  formatSimData,
   providerName,
   stateBadgeVariant,
   usageNearLimit,
@@ -78,12 +78,19 @@ export function SimProviderStatus({
 }: SimProviderStatusProps): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const provider = providerName(providerId);
+  // 1NCE counts against the data plan of the whole SIM, not against a billing period.
+  const planQuota = providerId === '1nce';
   const missing = (Object.keys(CAPABILITY_KEYS) as Array<keyof typeof CAPABILITY_KEYS>).filter(
     (c) => capabilities != null && !capabilities[c],
   );
   const na = t('common.na');
   const time = (iso: string | null | undefined): string =>
     iso == null ? na : formatDateTime(iso, timezone);
+  const used = {
+    amount: formatSimData(status?.usage?.bytes ?? 0, providerId),
+    limit: formatSimData(status?.usage?.limitBytes ?? 0, providerId),
+    date: time(status?.usage?.periodEnd),
+  };
 
   return (
     <div className="space-y-4" data-testid="sim-provider-status">
@@ -92,10 +99,9 @@ export function SimProviderStatus({
         <Alert variant="warning">
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
-            {t('stations.sim.usageWarning', {
-              amount: formatDataBytes(status.usage.bytes),
-              limit: formatDataBytes(status.usage.limitBytes ?? 0),
-            })}
+            {planQuota
+              ? t('stations.sim.planUsageWarning', used)
+              : t('stations.sim.usageWarning', used)}
           </AlertDescription>
         </Alert>
       )}
@@ -150,15 +156,16 @@ export function SimProviderStatus({
           </>
         )}
         {capabilities?.usage === true && status != null && (
-          <DescriptionItem label={t('stations.sim.usage')}>
+          <DescriptionItem
+            label={planQuota ? t('stations.sim.planUsage') : t('stations.sim.usage')}
+          >
             {status.usage == null
               ? na
               : status.usage.periodEnd == null
-                ? formatDataBytes(status.usage.bytes)
-                : t('stations.sim.usageUntil', {
-                    amount: formatDataBytes(status.usage.bytes),
-                    date: formatDateTime(status.usage.periodEnd, timezone),
-                  })}
+                ? formatSimData(status.usage.bytes, providerId)
+                : planQuota
+                  ? t('stations.sim.planUsageUntil', used)
+                  : t('stations.sim.usageUntil', used)}
           </DescriptionItem>
         )}
       </DescriptionList>

@@ -48,9 +48,9 @@ function makeChain(entry: DbOp): Record<string, unknown> {
   return chain;
 }
 
-const { clientGet, clientPost, clientOptions, mockWriteAudit, mockTransaction } = vi.hoisted(
+const { clientGet, clientPost, clientOptions, mockInsertAudits, mockTransaction } = vi.hoisted(
   () => ({
-    mockWriteAudit: vi.fn(),
+    mockInsertAudits: vi.fn(),
     mockTransaction: vi.fn(),
     clientGet: vi.fn(),
     clientPost: vi.fn(),
@@ -70,7 +70,7 @@ vi.mock('@evtivity/database', async (importOriginal) => {
   mockTransaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(fakeDb));
   return {
     ...(await importOriginal<typeof import('@evtivity/database')>()),
-    writeAudit: mockWriteAudit,
+    insertAudits: mockInsertAudits,
     db: fakeDb,
   };
 });
@@ -132,7 +132,7 @@ const BOTH = [
 ];
 
 beforeEach(() => {
-  mockWriteAudit.mockReset().mockResolvedValue(undefined);
+  mockInsertAudits.mockReset().mockResolvedValue(undefined);
   mockTransaction.mockClear();
   dbResults = [];
   ops = [];
@@ -248,7 +248,7 @@ describe('handleRegistration', () => {
     expect(err).toMatchObject({ httpStatus: 401, message: 'Invalid token' });
     expect(opsOn(ocpiPartners, 'update')).toHaveLength(0);
     expect(opsOn(ocpiCredentialsTokens, 'insert')).toHaveLength(0);
-    expect(mockWriteAudit).not.toHaveBeenCalled();
+    expect(mockInsertAudits).not.toHaveBeenCalled();
   });
 
   it('maps a failing partner API to 3001 without its message, keeping the token', async () => {
@@ -304,13 +304,17 @@ describe('handleRegistration', () => {
     await expect(argon2.verify(issued?.['tokenHash'] as string, result.token)).resolves.toBe(true);
 
     // The handshake, then the declared roles held for the operator (deny by default).
-    expect(mockWriteAudit).toHaveBeenCalledTimes(2);
-    expect(mockWriteAudit.mock.calls[1]?.[1]).toMatchObject({
+    expect(mockInsertAudits).toHaveBeenCalledTimes(2);
+    expect(mockInsertAudits.mock.calls[1]?.[2][0]).toMatchObject({
       action: 'updated',
       after: { approvedRoles: [] },
       facts: { heldRoles: ['EMSP'] },
     });
-    const [config, args] = mockWriteAudit.mock.calls[0] as [unknown, Record<string, unknown>];
+    const [, config, [args]] = mockInsertAudits.mock.calls[0] as [
+      unknown,
+      unknown,
+      [Record<string, unknown>],
+    ];
     expect(config).toEqual({ table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' });
     expect(args).toMatchObject({
       entityId: 'opr_000000000042',
@@ -407,7 +411,7 @@ describe('handleCredentialUpdate', () => {
       tokenId: 5,
       partnerId: 'opr_000000000042',
     });
-    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+    expect(mockInsertAudits.mock.calls[0]?.[2][0]).toMatchObject({
       entityId: 'opr_000000000042',
       action: 'updated',
       actor: 'system',
@@ -436,7 +440,7 @@ describe('handleCredentialUpdate', () => {
       status: 'connected',
       partnerRegistrationTokenEnc: null,
     });
-    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({ action: 'registered' });
+    expect(mockInsertAudits.mock.calls[0]?.[2][0]).toMatchObject({ action: 'registered' });
   });
 
   it('keeps a suspended partner suspended', async () => {
@@ -459,7 +463,7 @@ describe('handleCredentialUpdate', () => {
     });
     const [partnerUpdate] = opsOn(ocpiPartners, 'update');
     expect(partnerUpdate?.set?.['status']).toBeUndefined();
-    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+    expect(mockInsertAudits.mock.calls[0]?.[2][0]).toMatchObject({
       action: 'updated',
       after: { status: 'suspended' },
     });
@@ -489,7 +493,7 @@ describe('handleUnregister', () => {
       table: ocpiCredentialsTokens,
       set: { isActive: false },
     });
-    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+    expect(mockInsertAudits.mock.calls[0]?.[2][0]).toMatchObject({
       entityId: 'opr_000000000001',
       action: 'disconnected',
       actor: 'system',
@@ -540,6 +544,24 @@ describe('initiateRegistration', () => {
     expect(clientPost).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [2004, 'PARTNER_REFUSED_TOKEN'],
+    [3000, 'PARTNER_ANSWERED_WITH_ERROR'],
+  ])('names the reason when the partner answers its versions with %i', async (status, code) => {
+    clientGet.mockResolvedValue({ status_code: status });
+    dbResults = [[PARTNER_ROW], [{ id: 77 }]];
+    await expect(svc.initiateRegistration('opr_000000000001')).rejects.toMatchObject({ code });
+  });
+
+  it('names the reason when the partner refuses our credentials', async () => {
+    partnerOffers(BOTH);
+    clientPost.mockResolvedValue({ status_code: 2001 });
+    dbResults = [[PARTNER_ROW], [{ id: 77 }]];
+    await expect(svc.initiateRegistration('opr_000000000001')).rejects.toMatchObject({
+      code: 'PARTNER_ANSWERED_WITH_ERROR',
+    });
+  });
+
   it('fails for a connected partner', async () => {
     dbResults = [[{ ...PARTNER_ROW, status: 'connected' }]];
     await expect(svc.initiateRegistration('opr_000000000001')).rejects.toThrow(
@@ -560,7 +582,7 @@ describe('initiateRegistration', () => {
     expect(updates[0]?.set).toEqual({ isActive: false });
     // The transactions that stored and withdrew token A.
     expect(mockTransaction).toHaveBeenCalledTimes(2);
-    expect(mockWriteAudit).not.toHaveBeenCalled();
+    expect(mockInsertAudits).not.toHaveBeenCalled();
   });
 
   it('posts token A with token C, stores token B and clears token C', async () => {
@@ -609,13 +631,13 @@ describe('initiateRegistration', () => {
     });
     // The start and the end of the handshake.
     expect(mockTransaction).toHaveBeenCalledTimes(2);
-    expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
+    expect(mockInsertAudits.mock.calls[0]?.[2][0]).toMatchObject({
       entityId: 'opr_000000000001',
       action: 'registered',
       actor: 'system',
       after: { status: 'connected', version: '2.3.0', versionUrl: VERSIONS_URL, endpointCount: 2 },
     });
-    const stored = JSON.stringify(mockWriteAudit.mock.calls[0]?.[1]);
+    const stored = JSON.stringify(mockInsertAudits.mock.calls[0]?.[2][0]);
     expect(stored).not.toContain('token-B-from-partner');
     expect(stored).not.toContain('token-C-registration');
   });

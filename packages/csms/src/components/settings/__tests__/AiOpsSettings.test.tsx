@@ -304,6 +304,16 @@ describe('Settings > AI roadmap panels', () => {
     fireEvent.click(within(panel).getByRole('button', { name: /save/i }));
     // Under the field, and in the disclosure summary so a closed disclosure still shows it.
     expect(within(panel).getAllByText('settings.aiMcp.allowedOriginsInvalid')).toHaveLength(2);
+    // Too many origins have a text of their own: each one is right.
+    fireEvent.change(origins, {
+      target: {
+        value: Array.from({ length: 51 }, (_, i) => `https://app${String(i)}.example.com`).join(
+          '\n',
+        ),
+      },
+    });
+    expect(within(panel).queryByText('settings.aiMcp.allowedOriginsInvalid')).toBeNull();
+    expect(within(panel).getAllByText('settings.aiMcp.allowedOriginsTooMany')).toHaveLength(2);
     expect(apiMock.put).not.toHaveBeenCalled();
     fireEvent.change(origins, {
       target: { value: 'https://app.example.com/\n\nhttp://localhost:3000' },

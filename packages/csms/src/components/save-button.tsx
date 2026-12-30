@@ -56,7 +56,8 @@ export function SaveButton({
       type={type}
       variant={variant}
       onClick={onClick}
-      disabled={disabled ?? spinning}
+      // Beside the caller's own reason, never instead of it: a second press would save twice.
+      disabled={disabled === true || spinning}
       className="relative gap-1.5"
     >
       <ButtonPendingLabel pending={spinning}>

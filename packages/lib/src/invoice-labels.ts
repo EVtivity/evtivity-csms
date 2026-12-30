@@ -437,6 +437,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     paymentPaidByCard: 'Pagada con tarjeta el {date}. No hay ningún pago pendiente.',
     paymentCreditNote:
       'No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.',
+    // Spelled as in the invoice templates that migration 0492 stored; both spellings are right.
     servicePeriod: 'Período del servicio',
     discountRow: 'Descuento: {label}',
     discountsTotal: 'Descuentos',
@@ -728,11 +729,20 @@ export function lineItemPlace(metadata: unknown): string {
   return typeof meta['stationName'] === 'string' ? meta['stationName'] : '';
 }
 
-/** What the line bills, without the place: the session with date and kWh, or the fee. */
+/**
+ * What the line bills, without the place: the session with date and kWh, or
+ * the fee. `formatNumber` prints the kWh and the minutes in the number format
+ * of the template, else they follow the invoice language.
+ */
 export function describeLineSummary(
   labels: InvoiceLabels,
   description: string,
   metadata: unknown,
+  formatNumber: (value: number, fractionDigits: number) => string = (value, fractionDigits) =>
+    new Intl.NumberFormat(labels.locale, {
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
+    }).format(value),
 ): string {
   if (metadata == null || typeof metadata !== 'object') return description;
   const meta = metadata as Record<string, unknown>;
@@ -740,10 +750,7 @@ export function describeLineSummary(
 
   if (kind === 'session') {
     const energyWh = typeof meta['energyWh'] === 'number' ? meta['energyWh'] : 0;
-    const kwh = new Intl.NumberFormat(labels.locale, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(energyWh / 1000);
+    const kwh = formatNumber(energyWh / 1000, 2);
     const rawDate = typeof meta['sessionDate'] === 'string' ? meta['sessionDate'] : '';
     const parsed = new Date(`${rawDate}T00:00:00Z`);
     const date = Number.isNaN(parsed.getTime())
@@ -759,9 +766,7 @@ export function describeLineSummary(
   // A fleet invoice shows a session's idle fee as its own line with the
   // billable idle minutes.
   if (kind === 'idleFee' && typeof meta['idleMinutes'] === 'number') {
-    const minutes = new Intl.NumberFormat(labels.locale, { maximumFractionDigits: 0 }).format(
-      meta['idleMinutes'],
-    );
+    const minutes = formatNumber(meta['idleMinutes'], 0);
     return labels.idleFeeMinutes.replace('{label}', label).replace('{minutes}', minutes);
   }
   const segment = meta['segment'];

@@ -179,3 +179,24 @@ describe('Activity', () => {
     expect(await showSession({ accountBilling })).not.toContain('fleetBilling');
   });
 });
+
+describe('the month Activity opens with', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('is the month in the zone of the driver, not of the browser', async () => {
+    // Still December 31 in New York, the zone of the driver, and January 1 in Berlin.
+    vi.stubEnv('TZ', 'Europe/Berlin');
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T02:00:00Z') });
+    expect(new Date().getFullYear()).toBe(2027);
+    mockApi(1);
+    renderPage();
+    await waitFor(() => {
+      expect(listCalls()[0]).toContain('month=2026-12');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'activity.nextMonth' }));
+    expect(listCalls().some((path) => path.includes('month=2027'))).toBe(false);
+  });
+});

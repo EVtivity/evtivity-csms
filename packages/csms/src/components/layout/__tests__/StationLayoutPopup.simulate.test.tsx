@@ -88,13 +88,20 @@ function station(overrides: Partial<LayoutStation> = {}): LayoutStation {
 }
 
 function renderPopup(s: LayoutStation) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient();
+  const popup = (replaying: boolean) => (
+    <QueryClientProvider client={client}>
       <MemoryRouter>
-        <StationLayoutPopup station={s} onClose={vi.fn()} />
+        <StationLayoutPopup station={s} replaying={replaying} onClose={vi.fn()} />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(popup(false));
+  return {
+    replay: () => {
+      rerender(popup(true));
+    },
+  };
 }
 
 beforeEach(() => {
@@ -121,6 +128,16 @@ describe('layout popup simulator screen', () => {
       'sites.layoutView.simulate',
     );
     expect(screen.getByText('sites.layoutView.openStation')).toBeDefined();
+  });
+
+  it('leaves the simulator while a day is replayed: its actions would act on the station of now', () => {
+    permissions.add('stations:write');
+    const { replay } = renderPopup(station());
+    fireEvent.click(screen.getByTestId('layout-simulate-open'));
+    expect(screen.queryByTestId('layout-popup-title')).toBeNull();
+    replay();
+    expect(screen.getByTestId('layout-popup-title')).toBeTruthy();
+    expect(screen.queryByTestId('layout-simulate-open')).toBeNull();
   });
 
   it('slides to the simulator actions of the selected EVSE and back', () => {

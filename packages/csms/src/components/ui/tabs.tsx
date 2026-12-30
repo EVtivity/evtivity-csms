@@ -7,13 +7,23 @@ import { cn } from '@/lib/utils';
 import { ScrollFade } from './scroll-fade';
 
 interface TabsContextValue {
+  /** The start of the ids that name each panel by its tab. */
+  baseId: string;
   value: string;
   onValueChange: (value: string) => void;
+  /** How many tabs the row holds: one that appears later pushes the open tab aside. */
+  tabCount: number;
   /** Registers a trigger's value while it is rendered; returns the unregister call. */
   register: (value: string) => () => void;
+  /** The values whose panel is on the page: a tab points at nothing else. */
+  panels: readonly string[];
+  registerPanel: (value: string) => () => void;
 }
 
 const TabsContext = React.createContext<TabsContextValue | null>(null);
+
+const tabId = (baseId: string, value: string): string => `${baseId}-tab-${value}`;
+const panelId = (baseId: string, value: string): string => `${baseId}-panel-${value}`;
 
 function useTabsContext(): TabsContextValue {
   const ctx = React.useContext(TabsContext);
@@ -54,7 +64,15 @@ function offeredValues(children: React.ReactNode): string[] {
 
 const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(
   ({ value, onValueChange, className, ...props }, ref) => {
+    const baseId = React.useId();
     const [triggers, setTriggers] = useState<string[]>([]);
+    const [panels, setPanels] = useState<string[]>([]);
+    const registerPanel = useCallback((panel: string) => {
+      setPanels((prev) => (prev.includes(panel) ? prev : [...prev, panel]));
+      return () => {
+        setPanels((prev) => prev.filter((v) => v !== panel));
+      };
+    }, []);
     const register = useCallback((trigger: string) => {
       setTriggers((prev) => (prev.includes(trigger) ? prev : [...prev, trigger]));
       return () => {
@@ -63,8 +81,16 @@ const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(
     }, []);
     const shown = shownTab(value, triggers.length > 0 ? triggers : offeredValues(props.children));
     const ctx = React.useMemo(
-      () => ({ value: shown, onValueChange, register }),
-      [shown, onValueChange, register],
+      () => ({
+        baseId,
+        value: shown,
+        onValueChange,
+        tabCount: triggers.length,
+        register,
+        panels,
+        registerPanel,
+      }),
+      [baseId, shown, onValueChange, triggers.length, register, panels, registerPanel],
     );
     return (
       <TabsContext.Provider value={ctx}>
@@ -91,20 +117,25 @@ const TabsList = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivEl
 );
 TabsList.displayName = 'TabsList';
 
-/** Clears the fade and the scroll button at the edge of a strip. */
-const REVEAL_MARGIN = 40;
+/** The width of the scroll button (`ScrollFade`, `w-12`) that lies over an edge of the strip. */
+const SCROLL_BUTTON_WIDTH = 48;
 
-/** Scrolls the strip a button sits in, and only the strip, so the button is fully visible. */
+/**
+ * Scrolls the strip a tab sits in, and only the strip, so no part of the tab is past an edge or
+ * under a scroll button. At the start and the end of the strip there is no button to clear.
+ */
 function revealIn(tab: HTMLElement | null, stripSelector: string): void {
   const strip = tab?.closest(stripSelector);
   if (tab == null || !(strip instanceof HTMLElement)) return;
+  const end = strip.scrollWidth - strip.clientWidth;
+  if (end <= 0) return;
   const stripBox = strip.getBoundingClientRect();
   const tabBox = tab.getBoundingClientRect();
-  if (tabBox.left < stripBox.left) {
-    strip.scrollLeft -= stripBox.left - tabBox.left + REVEAL_MARGIN;
-  } else if (tabBox.right > stripBox.right) {
-    strip.scrollLeft += tabBox.right - stripBox.right + REVEAL_MARGIN;
-  }
+  const overLeft = stripBox.left + SCROLL_BUTTON_WIDTH - tabBox.left;
+  const overRight = tabBox.right - (stripBox.right - SCROLL_BUTTON_WIDTH);
+  // A tab wider than the free part of the strip shows its start.
+  const move = overLeft > 0 ? -overLeft : overRight > 0 ? Math.min(overRight, -overLeft) : 0;
+  if (move !== 0) strip.scrollLeft = Math.min(end, Math.max(0, strip.scrollLeft + move));
 }
 
 interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -114,7 +145,7 @@ interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement>
 const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
   ({ value, className, ...props }, ref) => {
     const ctx = useTabsContext();
-    const { register } = ctx;
+    const { register, tabCount } = ctx;
     useEffect(() => register(value), [register, value]);
     const isActive = ctx.value === value;
     const ownRef = React.useRef<HTMLButtonElement | null>(null);
@@ -129,15 +160,31 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
     // On a phone the tab strip scrolls sideways: bring the active tab into view (a tab
     // opened from a link, such as ?tab=conformance, sits past the right edge otherwise).
     useEffect(() => {
-      if (!isActive) return;
-      revealIn(ownRef.current, '[role="tablist"]');
-    }, [isActive]);
+      const tab = ownRef.current;
+      if (!isActive || tab == null) return undefined;
+      const reveal = (): void => {
+        revealIn(tab, '[role="tablist"]');
+      };
+      reveal();
+      // The labels change width when the font arrives after a reload, the strip with the window.
+      const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal);
+      observer?.observe(tab);
+      const strip = tab.closest('[role="tablist"]');
+      if (strip != null) observer?.observe(strip);
+      return () => {
+        observer?.disconnect();
+      };
+    }, [isActive, tabCount]);
     return (
       <button
         ref={setRefs}
         type="button"
         role="tab"
+        id={tabId(ctx.baseId, value)}
         aria-selected={isActive}
+        aria-controls={
+          isActive && ctx.panels.includes(value) ? panelId(ctx.baseId, value) : undefined
+        }
         className={cn(
           'inline-flex items-center justify-center whitespace-nowrap rounded-sm px-3 py-1.5 text-sm font-medium ring-offset-background transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
           isActive
@@ -169,11 +216,19 @@ const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(
   ({ value, className, keepMounted = false, ...props }, ref) => {
     const ctx = useTabsContext();
     const isActive = ctx.value === value;
-    if (!isActive && !keepMounted) return null;
+    const { registerPanel } = ctx;
+    const rendered = isActive || keepMounted;
+    useEffect(
+      () => (rendered ? registerPanel(value) : undefined),
+      [registerPanel, rendered, value],
+    );
+    if (!rendered) return null;
     return (
       <div
         ref={ref}
         role="tabpanel"
+        id={panelId(ctx.baseId, value)}
+        aria-labelledby={tabId(ctx.baseId, value)}
         hidden={!isActive}
         // Its forms keep their edits when another inner tab opens (unsaved-changes.ts).
         {...(keepMounted ? { 'data-keep-mounted': '' } : {})}

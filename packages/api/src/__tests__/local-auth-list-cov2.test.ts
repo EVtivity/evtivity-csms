@@ -27,6 +27,7 @@ const { results, ops, sendOcppCommandAndWait, getUserSiteIds, drizzle, outsideSc
       not: vi.fn((c: unknown) => ({ not: c })),
       sql: vi.fn(() => 'sql'),
       desc: vi.fn(),
+      asc: vi.fn(),
       count: vi.fn(() => 'count'),
     },
   }),
@@ -518,6 +519,24 @@ describe('local auth list routes - uncovered paths', () => {
       expect(res.json()).toEqual({ error: 'Station not connected', code: 'COMMAND_FAILED' });
     });
 
+    it('says that the station refused the list, with its reason, when it answers with an error', async () => {
+      queuePush([]);
+      sendOcppCommandAndWait.mockResolvedValue({
+        error: 'CALLERROR NotSupported: no local list',
+        callError: true,
+      });
+      const res = await app.inject({
+        method: 'POST',
+        url: `/stations/${STATION_ID}/local-auth-list/push`,
+        headers,
+      });
+      expect(res.statusCode).toBe(502);
+      expect(res.json()).toMatchObject({
+        code: 'PUSH_REJECTED',
+        details: { stationAnswer: 'CALLERROR NotSupported: no local list' },
+      });
+    });
+
     it('returns 400 OCPP_VERSION_MISMATCH when the OCPP server refused the list for 2.0.1', async () => {
       queuePush([]);
       const error =
@@ -544,6 +563,7 @@ describe('local auth list routes - uncovered paths', () => {
       expect(res.json()).toEqual({
         error: 'Station rejected push: VersionMismatch',
         code: 'PUSH_REJECTED',
+        details: { stationAnswer: 'VersionMismatch' },
       });
       expect(
         ops.some(

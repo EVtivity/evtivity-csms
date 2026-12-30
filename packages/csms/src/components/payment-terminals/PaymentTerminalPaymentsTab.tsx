@@ -5,7 +5,7 @@ import { formatCardBrand } from '@evtivity/lib/card-brand';
 import { useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -26,12 +26,11 @@ import { useToast } from '@/components/ui/toast';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isStateConflict } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
 import {
   PAYMENT_TERMINALS_KEY,
-  VOIDABLE_TXN_STATES,
   paymentTerminalKey,
   txnReasonLabel,
   txnStateLabel,
@@ -44,8 +43,8 @@ const COLUMN_COUNT = 7;
 
 /**
  * The Payments tab: the terminal's card payments, newest first, each linked to
- * its session and the session's payment. A payment still holding the card can
- * be released (voided) from the notice above the list.
+ * its session and the session's payment. Every payment that is still open, on
+ * whatever page of the list, can be voided from its notice above the list.
  */
 export function PaymentTerminalPaymentsTab({
   terminal,
@@ -61,27 +60,51 @@ export function PaymentTerminalPaymentsTab({
   const hasTerminalWrite = useHasPermission('paymentTerminals:write');
   const hasPaymentsWrite = useHasPermission('payments:write');
   const canVoid = hasTerminalWrite && hasPaymentsWrite;
-  const [voidOpen, setVoidOpen] = useState(false);
+  const [voidId, setVoidId] = useState<string | null>(null);
   const { data, isLoading, isError, refetch, page, totalPages, setPage } =
     usePaginatedQuery<TerminalTransaction>(
       [...paymentTerminalKey(terminal.id), 'transactions'],
       `/v1/payment-terminals/${terminal.id}/transactions`,
     );
-  const open = data?.find((txn) => VOIDABLE_TXN_STATES.has(txn.state)) ?? null;
+  // A terminal for several connectors can have several open payments, of any age.
+  const { data: open } = useQuery({
+    queryKey: [...paymentTerminalKey(terminal.id), 'transactions', 'open'],
+    queryFn: () =>
+      api.get<{ data: TerminalTransaction[] }>(
+        `/v1/payment-terminals/${terminal.id}/transactions?open=true&limit=100`,
+      ),
+  });
 
   const voidTxn = useMutation({
-    mutationFn: (id: string) => api.post(`/v1/payment-terminal-transactions/${id}/void`, {}),
-    onSuccess: () => {
-      setVoidOpen(false);
-      toast({ variant: 'success', title: t('paymentTerminals.payments.voidSuccess') });
-      void queryClient.invalidateQueries({ queryKey: PAYMENT_TERMINALS_KEY });
+    mutationFn: (id: string) =>
+      api.post<TerminalTransaction>(`/v1/payment-terminal-transactions/${id}/void`, {}),
+    onSuccess: ({ release }) => {
+      setVoidId(null);
+      const outcome = release ?? 'not_confirmed';
+      toast({
+        variant: outcome === 'not_confirmed' ? 'warning' : 'success',
+        title: t(`paymentTerminals.payments.release.${outcome}`),
+      });
     },
     onError: (err) => {
+      if (isStateConflict(err)) setVoidId(null);
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PAYMENT_TERMINALS_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['audit', 'payment_terminal'] });
     },
   });
 
   const na = t('common.na');
+  const voided = open?.data.find((txn) => txn.id === voidId);
+  // Before the credit card is approved there is no hold to release.
+  const voidText =
+    voided?.sessionId != null
+      ? 'paymentTerminals.payments.voidSessionDescription'
+      : voided != null && voided.authorizedCents == null && voided.authorizedAt == null
+        ? 'paymentTerminals.payments.voidNoHoldDescription'
+        : 'paymentTerminals.payments.voidDescription';
 
   return (
     <TabPanel
@@ -90,24 +113,31 @@ export function PaymentTerminalPaymentsTab({
       body="flush"
       bodyClassName="space-y-4"
     >
-      {open != null && (
-        <div className="px-6">
+      {open?.data.map((txn) => (
+        <div className="px-6" key={txn.id}>
           <Alert variant="info" data-testid="terminal-open-payment">
             <Info className="h-4 w-4" />
             <AlertDescription>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <span>
-                  {t('paymentTerminals.payments.openNotice', {
-                    amount: formatCents(open.authorizedCents ?? open.requestedCents, open.currency),
-                    state: txnStateLabel(t, open.state),
-                  })}
+                  {t(
+                    txn.evseNumber != null && txn.evseNumber > 0
+                      ? 'paymentTerminals.payments.openNoticeConnector'
+                      : 'paymentTerminals.payments.openNotice',
+                    {
+                      amount: formatCents(txn.authorizedCents ?? txn.requestedCents, txn.currency),
+                      state: txnStateLabel(t, txn.state),
+                      number: txn.evseNumber,
+                    },
+                  )}
+                  {txn.sessionId != null && ` ${t('paymentTerminals.payments.paysSession')}`}
                 </span>
                 {canVoid && (
                   <VoidButton
                     access={canVoid}
                     label={t('paymentTerminals.payments.void')}
                     onClick={() => {
-                      setVoidOpen(true);
+                      setVoidId(txn.id);
                     }}
                   />
                 )}
@@ -115,7 +145,7 @@ export function PaymentTerminalPaymentsTab({
             </AlertDescription>
           </Alert>
         </div>
-      )}
+      ))}
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
@@ -162,6 +192,11 @@ export function PaymentTerminalPaymentsTab({
                     {txn.failureReason != null && (
                       <span className="text-xs text-muted-foreground wrap-anywhere">
                         {txnReasonLabel(t, txn.failureReason)}
+                      </span>
+                    )}
+                    {txn.release === 'not_confirmed' && (
+                      <span className="text-xs text-muted-foreground wrap-anywhere">
+                        {t('paymentTerminals.payments.release.not_confirmed')}
                       </span>
                     )}
                   </span>
@@ -222,14 +257,16 @@ export function PaymentTerminalPaymentsTab({
         <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </div>
       <ConfirmDialog
-        open={voidOpen}
-        onOpenChange={setVoidOpen}
+        open={voidId != null}
+        onOpenChange={(next) => {
+          if (!next) setVoidId(null);
+        }}
         title={t('paymentTerminals.payments.void')}
-        description={t('paymentTerminals.payments.voidDescription')}
+        description={t(voidText)}
         confirmLabel={t('paymentTerminals.payments.void')}
         isPending={voidTxn.isPending}
         onConfirm={() => {
-          if (open != null) voidTxn.mutate(open.id);
+          if (voidId != null) voidTxn.mutate(voidId);
           return false;
         }}
       />

@@ -472,13 +472,16 @@ export function webauthnRoutes(app: FastifyInstance): void {
   app.get(
     '/users/me/webauthn',
     {
-      onRequest: [selfService({ allowApiKey: true })],
+      onRequest: [selfService()],
       schema: {
         tags: ['Users'],
         summary: 'List my passkeys and security keys',
         operationId: 'listWebauthnCredentials',
         security: [{ bearerAuth: [] }],
-        response: { 200: arrayResponse(credentialItem) },
+        response: {
+          200: arrayResponse(credentialItem),
+          403: errorWith('API key', [ERROR_CODES.SESSION_REQUIRED]),
+        },
       },
     },
     async (request) => {

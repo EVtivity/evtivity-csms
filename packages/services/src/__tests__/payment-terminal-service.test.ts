@@ -71,6 +71,7 @@ function terminal(over: Record<string, unknown> = {}): Terminal {
 const warn = vi.fn();
 const ctx = {
   actor: { audit: { actor: 'operator' as const, actorUserId: 'usr_1' }, userId: 'usr_1' },
+  canChangeSims: true,
   log: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
 };
 
@@ -199,6 +200,22 @@ describe('updatePaymentTerminal', () => {
 });
 
 describe('pairing, status and delete', () => {
+  it.each([true, false])(
+    'hands the right to SIMs to every writer that can end the SIM (%s)',
+    async (canChangeSims) => {
+      for (const writer of [h.updateTerminal, h.pairTerminal, h.deleteTerminal]) {
+        writer.mockReset().mockResolvedValue({ kind: 'not_found' });
+      }
+      const pairing = { stationId: 'sta_1', evseId: null };
+      await svc.updatePaymentTerminal('ptm_1', { siteId: 'sit_b' }, { ...ctx, canChangeSims });
+      await svc.pairPaymentTerminal('ptm_1', pairing, { ...ctx, canChangeSims });
+      await svc.deletePaymentTerminal('ptm_1', { ...ctx, canChangeSims });
+      expect(h.updateTerminal).toHaveBeenCalledWith('ptm_1', { siteId: 'sit_b' }, canChangeSims);
+      expect(h.pairTerminal).toHaveBeenCalledWith('ptm_1', pairing, canChangeSims);
+      expect(h.deleteTerminal).toHaveBeenCalledWith('ptm_1', canChangeSims);
+    },
+  );
+
   it('audits a pairing and its SIM close', async () => {
     h.pairTerminal.mockResolvedValue({
       kind: 'paired',
@@ -409,5 +426,25 @@ describe('auditPaymentTerminalAction', () => {
         auditSiteIds: ['sit_old'],
       },
     });
+    expect(h.audits[0]).not.toHaveProperty('after.holdRelease');
+  });
+
+  it('records what the provider did with a voided hold', async () => {
+    const transaction = {
+      id: 'ptx_1',
+      siteId: 'sit_old',
+      state: 'void_requested',
+      requestedCents: 5000,
+      authorizedCents: 5000,
+      currency: 'USD',
+    };
+    await svc.auditPaymentTerminalAction(
+      'ptm_1',
+      'payment_voided',
+      transaction,
+      ctx,
+      'not_confirmed',
+    );
+    expect(h.audits[0]).toMatchObject({ after: { holdRelease: 'not_confirmed' } });
   });
 });

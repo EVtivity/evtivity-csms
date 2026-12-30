@@ -29,11 +29,12 @@ const templates = [
   { id: 'ivt_blue', name: 'Blue', isDefault: false, isSystem: false, archivedAt: null },
 ];
 
-function renderCard(invoiceTemplateId: string | null): void {
+function renderCard(
+  invoiceTemplateId: string | null,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+): void {
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <DriverInvoiceTemplateCard driver={{ id: 'drv_1', invoiceTemplateId }} />
     </QueryClientProvider>,
   );
@@ -71,6 +72,32 @@ describe('DriverInvoiceTemplateCard', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenLastCalledWith('/v1/drivers/drv_1', { invoiceTemplateId: null });
     });
+  });
+
+  it('keeps the name of a template archived meanwhile and asks for another choice', async () => {
+    getMock.mockResolvedValue(templates);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderCard(null, client);
+    await screen.findByText('Blue');
+    const select = screen.getByLabelText<HTMLSelectElement>('invoiceTemplates.assignment.label');
+    fireEvent.change(select, { target: { value: 'ivt_blue' } });
+    expect(screen.queryByText('common.choiceGone')).toBeNull();
+    getMock.mockResolvedValue(templates.slice(0, 1));
+    await client.invalidateQueries();
+    expect(await screen.findByText('common.choiceGone')).toBeTruthy();
+    expect(select.selectedOptions[0]?.textContent).toBe('Blue');
+    expect(select.getAttribute('aria-describedby')).toContain(
+      'driver-invoice-template-select-error',
+    );
+    fireEvent.change(select, { target: { value: '' } });
+    expect(screen.queryByText('common.choiceGone')).toBeNull();
+    expect(screen.queryByText('Blue')).toBeNull();
+  });
+
+  it('shows no error while the templates load', () => {
+    getMock.mockReturnValue(new Promise(() => undefined));
+    renderCard('ivt_blue');
+    expect(screen.queryByText('common.choiceGone')).toBeNull();
   });
 
   it('shows the template name read-only without payments:write', async () => {

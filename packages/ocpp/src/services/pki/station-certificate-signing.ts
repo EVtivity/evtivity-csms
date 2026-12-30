@@ -7,13 +7,18 @@
 // or not its answer arrived. `confirmed_at` is what the station said or
 // showed. The certificate before it stays active (A02.FR.28).
 
+import { renewalStart } from '@evtivity/lib/certificate-renewal';
 import 'reflect-metadata';
-import crypto, { webcrypto } from 'node:crypto';
+import { webcrypto } from 'node:crypto';
 import * as x509 from '@peculiar/x509';
 import type postgres from 'postgres';
 import { certificateAuditLog, writeAudit } from '@evtivity/database';
 import { createLogger, publishOcppCommand } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
+import {
+  describeCertificate,
+  insertStationCertificate,
+} from '@evtivity/services/station-certificate-row';
 
 x509.cryptoProvider.set(webcrypto as unknown as Crypto);
 
@@ -23,32 +28,8 @@ const logger = createLogger('station-certificate-signing');
 export type CsrStationStatus = 'sent' | 'installed' | 'refused';
 
 /** The first certificate of a PEM chain, or null. */
-function leafPem(chain: string): string | null {
+export function leafPem(chain: string): string | null {
   return chain.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/)?.[0] ?? null;
-}
-
-/** The fields of a PEM certificate the station_certificates mirror keeps. */
-function describeCertificate(pem: string | null): {
-  serialNumber: string;
-  issuer: string;
-  subject: string;
-  validFrom: Date;
-  validTo: Date;
-} | null {
-  if (pem == null) return null;
-  try {
-    const cert = new crypto.X509Certificate(pem);
-    return {
-      serialNumber: cert.serialNumber,
-      issuer: cert.issuer.replace(/\n/g, ', ').slice(0, 500),
-      subject: cert.subject.replace(/\n/g, ', ').slice(0, 500),
-      validFrom: new Date(cert.validFrom),
-      validTo: new Date(cert.validTo),
-    };
-  } catch {
-    // fail-open: an unparseable certificate is reported to the caller as null
-    return null;
-  }
 }
 
 export type SignedChainProblem =
@@ -62,6 +43,17 @@ export type SignedChainProblem =
 const CLOCK_TOLERANCE_MS = 5 * 60_000;
 
 const CERTIFICATE_BLOCKS = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+
+/** The certificate was made for the key of the request. */
+function hasKeyOf(csrPem: string, certificate: string): boolean {
+  try {
+    const key = Buffer.from(new x509.X509Certificate(certificate).publicKey.rawData);
+    return key.equals(Buffer.from(new x509.Pkcs10CertificateRequest(csrPem).publicKey.rawData));
+  } catch {
+    // fail-open: a key that cannot be read is not the key of the request, so the answer is no
+    return false;
+  }
+}
 
 /**
  * Why a signed chain cannot answer a certificate request, or null. The first
@@ -77,17 +69,10 @@ export function signedChainProblem(
   const pem = leafPem(chain);
   const fields = describeCertificate(pem);
   if (pem == null || fields == null) return 'not_a_certificate';
-  const hasRequestKey = (certificate: string): boolean => {
-    try {
-      const key = Buffer.from(new x509.X509Certificate(certificate).publicKey.rawData);
-      return key.equals(Buffer.from(new x509.Pkcs10CertificateRequest(csrPem).publicKey.rawData));
-    } catch {
-      // fail-open: a key that cannot be read is not the key of the request, the chain is refused
-      return false;
-    }
-  };
-  if (!hasRequestKey(pem)) {
-    const inChain = (chain.match(CERTIFICATE_BLOCKS) ?? []).some(hasRequestKey);
+  if (!hasKeyOf(csrPem, pem)) {
+    const inChain = (chain.match(CERTIFICATE_BLOCKS) ?? []).some((other) =>
+      hasKeyOf(csrPem, other),
+    );
     return inChain ? 'wrong_order' : 'other_key';
   }
   if (fields.validTo <= now) return 'expired';
@@ -126,86 +111,137 @@ export async function sendSignedCertificate(
     repeat: boolean;
   },
 ): Promise<SendSignedCertificateResult> {
+  const stored = await sql.begin((tx) => storeSignedCertificate(tx, input));
+  if (typeof stored === 'string') return stored;
+  await publishSignedCertificate(pubsub, stored);
+  return 'sent';
+}
+
+/** A signed certificate that is stored and may go out. */
+export interface StoredCertificate {
+  /** Its station_certificates row; null when the station is gone. */
+  certificateId: number | null;
+  stationDbId: string | null;
+  /** The OCPP identity. */
+  stationId: string | null;
+  requestId: number | null;
+  certificateType: string;
+  certificateChain: string;
+}
+
+/** The storing half of `sendSignedCertificate`, in the caller's transaction. */
+export async function storeSignedCertificate(
+  tx: postgres.TransactionSql,
+  input: {
+    csrId: number | null;
+    certificateChain: string;
+    providerReference?: string;
+    repeat: boolean;
+    /** The authority of the CSMS that signed it. */
+    authorityId?: string;
+    /** The open run of the station sends it later (`sent_count` 0 until then). */
+    runSends?: boolean;
+  },
+): Promise<StoredCertificate | Exclude<SendSignedCertificateResult, 'sent'>> {
+  const sends = input.runSends === true ? 0 : 1;
   const leaf = leafPem(input.certificateChain);
   const fields = describeCertificate(leaf);
   if (leaf == null || fields == null) return 'not_a_certificate';
-  const stored = await sql.begin(async (tx) => {
-    const [csr] = await tx<
-      Array<{
-        csr: string;
-        certificate_type: string;
-        request_id: number | null;
-        station_id: string | null;
-        ocpp_station_id: string | null;
-      }>
-    >`
-      SELECT r.csr, r.certificate_type, r.request_id, r.station_id,
-             st.station_id AS ocpp_station_id
-      FROM pki_csr_requests r LEFT JOIN charging_stations st ON st.id = r.station_id
-      WHERE r.id = ${input.csrId}
-        AND (r.status IN ('pending', 'submitted')
-          OR (${input.repeat} AND r.status = 'signed'
-            AND r.station_status IS DISTINCT FROM 'installed'))
-      FOR UPDATE OF r
-    `;
-    if (csr == null) return 'not_open' as const;
-    const problem = signedChainProblem(input.certificateChain, csr.csr);
-    if (problem != null) return problem;
-    const [existing] =
-      csr.station_id == null
-        ? []
-        : await tx<Array<{ id: number; revoked: boolean }>>`
-            SELECT id, status = 'revoked' AND NOT refused_by_station AS revoked
-            FROM station_certificates
-            WHERE station_id = ${csr.station_id} AND certificate_type = ${csr.certificate_type}
-              AND serial_number = ${fields.serialNumber} AND issuer = ${fields.issuer}
-            LIMIT 1 FOR UPDATE
-          `;
-    if (existing?.revoked === true) return 'revoked' as const;
+  const [csr] = await tx<
+    Array<{
+      csr: string;
+      certificate_type: string;
+      request_id: number | null;
+      station_id: string | null;
+      ocpp_station_id: string | null;
+    }>
+  >`
+    SELECT r.csr, r.certificate_type, r.request_id, r.station_id,
+           st.station_id AS ocpp_station_id
+    FROM pki_csr_requests r LEFT JOIN charging_stations st ON st.id = r.station_id
+    WHERE r.id = ${input.csrId}
+      AND (r.status IN ('pending', 'submitted')
+        OR (${input.repeat} AND r.status = 'signed'
+          AND r.station_status IS DISTINCT FROM 'installed'))
+    FOR UPDATE OF r
+  `;
+  if (csr == null) return 'not_open';
+  const problem = signedChainProblem(input.certificateChain, csr.csr);
+  if (problem != null) return problem;
+  const [existing] =
+    csr.station_id == null
+      ? []
+      : await tx<Array<{ id: number; revoked: boolean }>>`
+          SELECT id, status = 'revoked' AND NOT refused_by_station AS revoked
+          FROM station_certificates
+          WHERE station_id = ${csr.station_id} AND certificate_type = ${csr.certificate_type}
+            AND serial_number = ${fields.serialNumber} AND issuer = ${fields.issuer}
+          LIMIT 1 FOR UPDATE
+        `;
+  if (existing?.revoked === true) return 'revoked';
+  await tx`
+    UPDATE pki_csr_requests
+    SET status = 'signed',
+        signed_certificate_chain = ${input.certificateChain},
+        provider_reference = COALESCE(${input.providerReference ?? null}, provider_reference),
+        station_status = ${sends === 0 ? null : 'sent'},
+        station_status_reason = NULL,
+        completed_at = now(),
+        updated_at = now()
+    WHERE id = ${input.csrId}
+  `;
+  let certificateId = existing?.id ?? null;
+  if (existing != null) {
     await tx`
-      UPDATE pki_csr_requests
-      SET status = 'signed',
-          signed_certificate_chain = ${input.certificateChain},
-          provider_reference = COALESCE(${input.providerReference ?? null}, provider_reference),
-          station_status = 'sent',
-          station_status_reason = NULL,
-          completed_at = now(),
-          updated_at = now()
-      WHERE id = ${input.csrId}
+      UPDATE station_certificates
+      SET status = CASE WHEN refused_by_station THEN 'active' ELSE status END,
+          revoked_at = CASE WHEN refused_by_station THEN NULL ELSE revoked_at END,
+          revoked_reason = CASE WHEN refused_by_station THEN NULL ELSE revoked_reason END,
+          sent_count = CASE WHEN refused_by_station THEN 0 ELSE sent_count END + ${sends}::int,
+          refused_by_station = false, updated_at = now()
+      WHERE id = ${existing.id}
     `;
-    if (existing != null) {
-      await tx`
-        UPDATE station_certificates
-        SET status = CASE WHEN refused_by_station THEN 'active' ELSE status END,
-            sent_count = CASE WHEN refused_by_station THEN 1 ELSE sent_count + 1 END,
-            refused_by_station = false, updated_at = now()
-        WHERE id = ${existing.id}
-      `;
-    } else if (csr.station_id != null) {
-      await tx`
-        INSERT INTO station_certificates
-          (station_id, certificate_type, certificate, serial_number, issuer, subject,
-           valid_from, valid_to, source, status, sent_count)
-        VALUES (${csr.station_id}, ${csr.certificate_type}, ${leaf}, ${fields.serialNumber},
-                ${fields.issuer}, ${fields.subject}, ${fields.validFrom}, ${fields.validTo},
-                'pki_provider', 'active', 1)
-      `;
-    }
-    return csr;
-  });
-  if (typeof stored === 'string') return stored;
-  if (stored.ocpp_station_id != null) {
-    await publishOcppCommand(pubsub, {
-      stationId: stored.ocpp_station_id,
-      action: 'CertificateSigned',
-      payload: {
-        certificateChain: input.certificateChain,
-        certificateType: stored.certificate_type,
-        ...(stored.request_id != null ? { requestId: stored.request_id } : {}),
-      },
+  } else if (csr.station_id != null) {
+    certificateId = await insertStationCertificate(tx, {
+      stationId: csr.station_id,
+      certificateType: csr.certificate_type,
+      certificate: leaf,
+      source: input.authorityId == null ? 'pki_provider' : 'charger_authority',
+      authorityId: input.authorityId ?? null,
+      sentCount: sends,
+      // Only the CSMS renews by itself what it signed itself (certificate-renewal.ts).
+      renewAfter:
+        input.authorityId == null
+          ? null
+          : renewalStart(csr.station_id, fields.validFrom, fields.validTo),
+      confirmed: false,
     });
   }
-  return 'sent';
+  return {
+    certificateId,
+    stationDbId: csr.station_id,
+    stationId: csr.ocpp_station_id,
+    requestId: csr.request_id,
+    certificateType: csr.certificate_type,
+    certificateChain: input.certificateChain,
+  };
+}
+
+/** Sends a stored certificate to its station. */
+export async function publishSignedCertificate(
+  pubsub: PubSubClient,
+  stored: StoredCertificate,
+): Promise<void> {
+  if (stored.stationId == null) return;
+  await publishOcppCommand(pubsub, {
+    stationId: stored.stationId,
+    action: 'CertificateSigned',
+    payload: {
+      certificateChain: stored.certificateChain,
+      certificateType: stored.certificateType,
+      ...(stored.requestId != null ? { requestId: stored.requestId } : {}),
+    },
+  });
 }
 
 async function auditCertificate(
@@ -231,7 +267,9 @@ async function auditCertificate(
 /**
  * The station answered CertificateSigned. Accepted confirms the certificate
  * (stored here when it was not sent through `sendSignedCertificate`: a Local
- * Controller certificate, a command sent by hand). Refused withdraws it, but
+ * Controller certificate, a command sent by hand). A station signs in with its
+ * `ChargingStationCertificate`, so a new one is stored only when it was made for
+ * a request of this station. Refused withdraws it, but
  * only while the station never confirmed it and this certificate was sent once
  * (since a refusal, if any): a station may refuse a repeat of a certificate it
  * already uses. Installed is final (P5).
@@ -277,7 +315,8 @@ export async function recordCertificateSignedAnswer(
     );
     const [withdrawn] = await sql<Array<{ id: number }>>`
       UPDATE station_certificates
-      SET status = 'revoked', refused_by_station = true, updated_at = now()
+      SET status = 'revoked', refused_by_station = true, revoked_at = now(),
+          revoked_reason = 'refused_by_station', updated_at = now()
       WHERE station_id = ${stationUuid} AND certificate_type = ${certificateType}
         AND serial_number = ${fields.serialNumber} AND issuer = ${fields.issuer}
         AND status = 'active' AND confirmed_at IS NULL AND sent_count <= 1
@@ -304,21 +343,33 @@ export async function recordCertificateSignedAnswer(
         UPDATE station_certificates
         SET confirmed_at = now(),
             status = CASE WHEN refused_by_station THEN 'active' ELSE status END,
+            revoked_at = CASE WHEN refused_by_station THEN NULL ELSE revoked_at END,
+            revoked_reason = CASE WHEN refused_by_station THEN NULL ELSE revoked_reason END,
             refused_by_station = false, updated_at = now()
         WHERE id = ${existing.id}
       `;
       return existing.id;
     }
-    const [row] = await tx<Array<{ id: number }>>`
-      INSERT INTO station_certificates
-        (station_id, certificate_type, certificate, serial_number, issuer, subject,
-         valid_from, valid_to, source, status, confirmed_at)
-      VALUES (${stationUuid}, ${certificateType}, ${leaf}, ${fields.serialNumber},
-              ${fields.issuer}, ${fields.subject}, ${fields.validFrom}, ${fields.validTo},
-              'pki_provider', 'active', now())
-      RETURNING id
-    `;
-    return row?.id ?? null;
+    if (certificateType === 'ChargingStationCertificate') {
+      const requests = await tx<Array<{ csr: string }>>`
+        SELECT csr FROM pki_csr_requests
+        WHERE station_id = ${stationUuid} AND certificate_type = ${certificateType}
+      `;
+      if (!requests.some(({ csr }) => hasKeyOf(csr, leaf))) {
+        logger.warn(
+          { stationUuid, serialNumber: fields.serialNumber },
+          'Accepted certificate was made for no request of the station; not stored',
+        );
+        return null;
+      }
+    }
+    return insertStationCertificate(tx, {
+      stationId: stationUuid,
+      certificateType,
+      certificate: leaf,
+      source: 'pki_provider',
+      confirmed: true,
+    });
   });
   if (confirmed == null) return;
   await auditCertificate(confirmed, 'certificate_installed', after);

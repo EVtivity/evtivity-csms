@@ -27,6 +27,7 @@ import { ApiError, api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import {
   INVOICE_TEMPLATES_KEY,
+  LETTERHEAD_MARGIN_INVALID,
   describeTemplateCode,
   templateProblems,
 } from '@/lib/invoice-templates';
@@ -64,6 +65,11 @@ interface Draft {
   name: string;
   document: InvoiceTemplateDocument;
   letterheadSha256: string | null;
+  /**
+   * What is typed in a field and the document cannot hold, by its problem code. The document
+   * keeps the older value, so an entry stops Save and the field shows the typed text.
+   */
+  refused: Record<string, string>;
 }
 
 function draftOf(template: InvoiceTemplateDetail): Draft {
@@ -71,6 +77,7 @@ function draftOf(template: InvoiceTemplateDetail): Draft {
     name: template.name,
     document: template.currentRevision.document,
     letterheadSha256: template.currentRevision.letterheadSha256,
+    refused: {},
   };
 }
 
@@ -192,6 +199,17 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
     update({ document });
   };
 
+  const setRefused = (code: string, text: string | null): void => {
+    setDraft((prev) => {
+      const others = Object.entries(prev.refused).filter(([key]) => key !== code);
+      return {
+        ...prev,
+        refused: Object.fromEntries(text == null ? others : [...others, [code, text]]),
+      };
+    });
+    save.reset();
+  };
+
   const nameError = template.isSystem
     ? null
     : draft.name.trim() === ''
@@ -203,12 +221,21 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
     zeroRateTariffActive: template.zeroRateInUse,
     currency: template.companyCurrency,
   };
-  const problems = templateSaveProblems(
-    draft.document,
-    draft.letterheadSha256 != null,
-    template.companyCountry,
-    facts,
+  // The margin fields show with a letterhead only; another user may have removed it.
+  const refusedCodes = Object.keys(draft.refused).filter(
+    (code) => draft.letterheadSha256 != null || !code.startsWith(`${LETTERHEAD_MARGIN_INVALID}:`),
   );
+  const problems = [
+    ...new Set([
+      ...refusedCodes,
+      ...templateSaveProblems(
+        draft.document,
+        draft.letterheadSha256 != null,
+        template.companyCountry,
+        facts,
+      ),
+    ]),
+  ];
   const warnings = templateSaveWarnings(draft.document, template.companyCountry, facts);
   const serverProblems = save.error instanceof ApiError ? templateProblems(save.error.body) : null;
   const disabled = !canWrite || template.archivedAt != null;
@@ -287,7 +314,7 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
 
   const form = (
     <form onSubmit={handleSubmit} noValidate className="min-w-0 space-y-6">
-      <Card>
+      <Card data-keeps-values="">
         <CardHeader>
           <CardTitle>{t('invoiceTemplates.languagePicker.title')}</CardTitle>
           <CardDescription id="invoice-template-language-help">
@@ -336,6 +363,8 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
             }}
             language={language}
             currency={currency ?? 'EUR'}
+            refused={draft.refused}
+            onRefused={setRefused}
             disabled={disabled}
           />
         </EditorSectionCard>
@@ -367,11 +396,14 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
           {...sectionProps('columns')}
           title={t('invoiceTemplates.sections.columns')}
           description={t('invoiceTemplates.sections.columnsHelp')}
+          // Each field of the list is turned off on its own: a reader opens the format of a column.
+          disabled={false}
         >
           <ColumnList
             document={draft.document}
             onChange={setDocument}
             language={language}
+            problems={problems}
             disabled={disabled}
           />
         </EditorSectionCard>
@@ -383,6 +415,7 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
           <DescriptionPartsField
             document={draft.document}
             onChange={setDocument}
+            problems={problems}
             disabled={disabled}
           />
         </EditorSectionCard>
@@ -427,6 +460,9 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
             document={draft.document}
             onChange={setDocument}
             language={language}
+            refused={draft.refused}
+            onRefused={setRefused}
+            problems={problems}
             disabled={disabled}
           />
           <div className="space-y-2">
@@ -438,6 +474,7 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
               document={draft.document}
               onChange={setDocument}
               language={language}
+              problems={problems}
               disabled={disabled}
             />
           </div>

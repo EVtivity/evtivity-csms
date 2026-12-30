@@ -225,7 +225,8 @@ export async function startTerminalPaymentFlow(
   if (txn.state === 'authorized') {
     return startChargingForTerminal(txn, deps);
   }
-  if (txn.state === 'declined' || txn.state === 'failed') {
+  // Approved but given back at once counts as not approved for the driver.
+  if (['declined', 'failed', 'void_requested', 'voided'].includes(txn.state)) {
     await showTerminalPrompt(place, 'terminal_result', { paymentApproved: false }, deps);
   }
   return outcome;
@@ -235,9 +236,8 @@ export async function startTerminalPaymentFlow(
  * Starts charging for an authorized hold (C24.FR.01): claims the start once,
  * then the ad hoc payment path stores the guest session (CSMS token) and
  * sends RequestStartTransaction with the authorized amount as the limit. The
- * EVSE is the paired one, the one the driver picked on the terminal screen,
- * the station's only one, else 0 (the station starts on the connector the
- * driver plugs in). A start that fails releases the hold at once.
+ * EVSE is the connector of the payment, the paired one, the station's only
+ * one, else 0 (`terminalStartEvse`). A start that fails releases the hold at once.
  */
 export async function startChargingForTerminal(
   authorized: TerminalTransaction,
@@ -249,10 +249,23 @@ export async function startChargingForTerminal(
   }
   const place = await placeOf(txn.paymentTerminalId);
   if (place == null || place.terminal.stationId !== txn.stationId) {
-    await voidTerminalTransaction(txn.id, 'terminal_unpaired', deps.payments);
-    return { kind: 'charging_not_started', transaction: txn, code: 'PAYMENT_TERMINAL_NOT_PAIRED' };
+    const voided = await voidTerminalTransaction(txn.id, 'terminal_unpaired', deps.payments);
+    return {
+      kind: 'charging_not_started',
+      transaction: voided.transaction ?? txn,
+      code: 'PAYMENT_TERMINAL_NOT_PAIRED',
+    };
   }
   const evseId = terminalStartEvse(place.pairedEvse, txn.evseNumber, place.stationEvses);
+  if (evseId == null) {
+    const voided = await voidTerminalTransaction(txn.id, 'connector_not_available', deps.payments);
+    await showTerminalPrompt(place, 'terminal_result', { paymentApproved: false }, deps);
+    return {
+      kind: 'charging_not_started',
+      transaction: voided.transaction ?? txn,
+      code: 'CONNECTOR_NOT_AVAILABLE',
+    };
+  }
   const result = await startAdHocPayment(
     {
       stationId: place.stationOcppId,
@@ -277,9 +290,17 @@ export async function startChargingForTerminal(
       { terminalTransactionId: txn.id, code: result.code },
       'Charging did not start for a terminal payment; releasing the hold',
     );
-    await voidTerminalTransaction(txn.id, `start_${result.code.toLowerCase()}`, deps.payments);
+    const voided = await voidTerminalTransaction(
+      txn.id,
+      `start_${result.code.toLowerCase()}`,
+      deps.payments,
+    );
     await showTerminalPrompt(place, 'terminal_result', { paymentApproved: false }, deps);
-    return { kind: 'charging_not_started', transaction: txn, code: result.code };
+    return {
+      kind: 'charging_not_started',
+      transaction: voided.transaction ?? txn,
+      code: result.code,
+    };
   }
   await linkTerminalGuestSession(txn.id, result.guestSessionId, evseId);
   await showTerminalPrompt(
@@ -358,7 +379,7 @@ export async function handleTerminalResult(
     });
     return;
   }
-  if (applied.transition === 'declined' || applied.transition === 'expired') {
+  if (['declined', 'expired', 'not_usable'].includes(applied.transition)) {
     const place = await placeOf(txn.paymentTerminalId);
     if (place != null)
       await showTerminalPrompt(place, 'terminal_result', { paymentApproved: false }, deps);

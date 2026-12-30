@@ -12,7 +12,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, users } from '@evtivity/database';
-import { zodSchema } from '../lib/zod-schema.js';
+import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { itemResponse } from '../lib/response-schemas.js';
 import type { JwtPayload } from '../plugins/auth.js';
 import { DOCS_LANGUAGES } from '../services/ai/docs/passages.js';
@@ -96,7 +96,7 @@ export function docsSearchRoutes(app: FastifyInstance): void {
       },
     },
     async (request) => {
-      const { query, language, limit } = request.query as z.infer<typeof searchQuery>;
+      const { query, language, limit } = parseZodRequest(searchQuery, request.query);
       const { userId } = request.user as Partial<JwtPayload>;
       const lang = language ?? (await userLanguage(userId));
       return searchDocs(query, lang, limit ?? DOCS_SEARCH_DEFAULT_LIMIT);

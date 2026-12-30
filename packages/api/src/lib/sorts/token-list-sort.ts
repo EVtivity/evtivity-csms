@@ -19,5 +19,6 @@ export const tokenListSort = defineListSort(
   {
     tieBreaker: driverTokens.id,
     defaultOrder: [desc(driverTokens.createdAt), desc(driverTokens.id)],
+    worded: ['status'],
   },
 );

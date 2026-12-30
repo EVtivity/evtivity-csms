@@ -121,7 +121,7 @@ export class HologramClient {
       raw = await readLimited(response, HOLOGRAM_MAX_REPLY_BYTES);
     } catch (err: unknown) {
       if (err instanceof ReplyTooLargeError) {
-        throw new SimProviderError('unavailable', `${label} answered a reply too large to read`);
+        throw new SimProviderError('bad_reply', `${label} answered a reply too large to read`);
       }
       throw new SimProviderError('unavailable', `${label} failed: reply not read`, { cause: err });
     }
@@ -130,12 +130,12 @@ export class HologramClient {
     if (status >= 200 && status < 300) {
       if (raw !== '' && body === undefined) {
         throw new SimProviderError(
-          'unavailable',
+          'bad_reply',
           `${label} answered ${String(status)} without valid JSON`,
         );
       }
       if (body != null && typeof body === 'object' && 'success' in body && body.success === false) {
-        throw new SimProviderError('unavailable', `${label} answered success false`);
+        throw new SimProviderError('bad_reply', `${label} answered success false`);
       }
       return body;
     }
@@ -155,12 +155,8 @@ export class HologramClient {
       throw new HologramRequestError('not_found', `${label} answered 404`, reply);
     }
     if (status === 400) {
-      throw new HologramRequestError(
-        req.badRequest ?? 'unavailable',
-        `${label} answered 400`,
-        reply,
-      );
+      throw new HologramRequestError(req.badRequest ?? 'bad_reply', `${label} answered 400`, reply);
     }
-    throw new HologramRequestError('unavailable', `${label} answered ${String(status)}`, reply);
+    throw new HologramRequestError('bad_reply', `${label} answered ${String(status)}`, reply);
   }
 }

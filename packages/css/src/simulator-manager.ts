@@ -11,6 +11,7 @@ import {
   type PubSubClient,
 } from '@evtivity/lib';
 import { isOcpp2x, type OcppProtocol } from '@evtivity/lib/ocpp-version';
+import { bootSerialNumber, defaultSerialNumber } from '@evtivity/lib/station-serial-number';
 import {
   StationSimulator,
   type PluggedInEv,
@@ -20,6 +21,10 @@ import {
 import { ClockAlignedScheduler } from './clock-aligned-scheduler.js';
 import { isTlsReachable } from './tls-probe.js';
 import { config as cssConfig, simulatorServerUrls } from './lib/config.js';
+import {
+  isCertificateBehavior,
+  isRootBehavior,
+} from '@evtivity/lib/simulator-certificate-behavior';
 import { readMemberControllerUrl } from './member-controller-url.js';
 import { readStationSim } from './station-sim-read.js';
 import { logger } from './lib/logger.js';
@@ -120,7 +125,7 @@ export class SimulatorManager {
   // BootNotification, read when it started.
   private readonly startedIdentity = new Map<string, string>();
   // The device profile each running simulator was built with (null: the OCPP specification).
-  private readonly startedDeviceProfile = new Map<string, string | null>();
+  private readonly startedDeviceProfile = new Map<string, string>();
   // Optional: when set, dispatchAction publishes a {commandId, success,
   // error?} message to css_command_results so the API can surface
   // simulator-side rejects (e.g. "Cable not plugged in") to the operator.
@@ -342,6 +347,8 @@ export class SimulatorManager {
           s.target_url,
           s.password,
           s.device_profile,
+          s.certificate_behavior,
+          s.root_behaviors,
           cs.model,
           cs.serial_number,
           cs.firmware_version,
@@ -431,7 +438,7 @@ export class SimulatorManager {
           );
         } else if (
           this.startedDeviceProfile.has(stationId) &&
-          this.startedDeviceProfile.get(stationId) !== deviceProfileOf(row)
+          this.startedDeviceProfile.get(stationId) !== variantOf(row)
         ) {
           console.log(`[simulator-manager] Device profile changed for ${stationId}, restarting`);
         } else if (existing.cssStationId === (row.id as string)) {
@@ -600,6 +607,12 @@ export class SimulatorManager {
       firmwareVersion: (current['firmware_version'] as string | null) ?? '1.0.0',
       evses: evsesByStation.get(stationPk) ?? [],
       ...(deviceProfileOf(row) != null ? { deviceProfile: deviceProfileOf(row) as string } : {}),
+      ...(isCertificateBehavior(row['certificate_behavior'])
+        ? { certificateBehavior: row['certificate_behavior'] }
+        : {}),
+      ...(Array.isArray(row['root_behaviors'])
+        ? { rootBehaviors: row['root_behaviors'].filter(isRootBehavior) }
+        : {}),
       ...(passwordVal != null ? { password: passwordVal } : {}),
       ...(clientCertVal != null ? { clientCert: clientCertVal } : {}),
       ...(clientKeyVal != null ? { clientKey: clientKeyVal } : {}),
@@ -613,7 +626,7 @@ export class SimulatorManager {
       // Add to map BEFORE start() to prevent duplicate creation during async boot
       this.simulators.set(stationId, sim);
       this.startedIdentity.set(stationId, identity.key);
-      this.startedDeviceProfile.set(stationId, deviceProfileOf(row));
+      this.startedDeviceProfile.set(stationId, variantOf(row));
       await sim.start();
       this.clockAlignedScheduler.register(sim);
       console.log(`[simulator-manager] Started simulator: ${stationId}`);
@@ -984,12 +997,22 @@ function deviceProfileOf(row: Record<string, unknown>): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** The device profile and the certificate and root behaviors a simulator runs with: a change restarts it. */
+function variantOf(row: Record<string, unknown>): string {
+  return JSON.stringify([
+    deviceProfileOf(row),
+    row['certificate_behavior'] ?? null,
+    row['root_behaviors'] ?? null,
+  ]);
+}
+
 /** The model and serial number a simulator reports for a station row. */
 function stationIdentity(
   row: Record<string, unknown>,
   stationId: string,
 ): { model: string; serialNumber: string; key: string } {
   const model = (row['model'] as string | null) ?? 'CSS-1000';
-  const serialNumber = (row['serial_number'] as string | null) ?? `SN-${stationId}`;
+  const stored = row['serial_number'] as string | null;
+  const serialNumber = stored == null ? defaultSerialNumber(stationId) : bootSerialNumber(stored);
   return { model, serialNumber, key: JSON.stringify([model, serialNumber]) };
 }

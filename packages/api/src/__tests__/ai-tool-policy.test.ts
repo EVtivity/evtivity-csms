@@ -12,6 +12,7 @@ import {
   isMoneyShapedKey,
   MONEY_FIELDS_REVIEWED,
   policyCoverageProblems,
+  redactedFieldProblems,
   strictNullProblems,
 } from '../services/ai/tools/catalog-checks.js';
 import {
@@ -141,6 +142,24 @@ describe('AI tool policy and catalog', () => {
           expect(policy.redactedFields, `${tool.name}.${field}`).toContain(field);
       }
     }
+  });
+
+  it('TC-AI-R-01 every redacted field exists in its response, and no tool needs one', () => {
+    expect(redactedFieldProblems(AI_TOOL_CATALOG, AI_TOOL_POLICY)).toEqual([]);
+    const rules = AI_TOOL_CATALOG.find(
+      (t) => t.operationId === 'listEventAlertRules',
+    ) as AiCatalogTool;
+    const noField: AiCatalogTool = { ...rules, responseFields: [] };
+    expect(redactedFieldProblems([noField], AI_TOOL_POLICY)).toHaveLength(1);
+    const needsIt: AiCatalogTool = {
+      ...rules,
+      name: 'needs_it',
+      operationId: 'getStation',
+      pathParams: ['notifyRecipient'],
+    };
+    expect(redactedFieldProblems([rules, needsIt], AI_TOOL_POLICY)).toEqual([
+      "needs_it: needs 'notifyRecipient', which no tool result shows",
+    ]);
   });
 
   it('TC-AI-R-01 the gate fails on a new secret-shaped field', () => {
@@ -377,6 +396,15 @@ describe('AI tool policy and catalog', () => {
       portalListed: false,
     });
     expect(call.ok).toBe(false);
+  });
+
+  it('no write tool takes a confirmation that a person has to give', () => {
+    const taken = AI_TOOL_CATALOG.flatMap((tool) =>
+      tool.bodyParams
+        .filter((name) => /^confirm[A-Z]/.test(name))
+        .map((name) => `${tool.operationId}.${name}`),
+    );
+    expect(taken).toEqual([]);
   });
 
   it('the assistant never turns the Uses Station Units switch on or off', () => {

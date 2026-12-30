@@ -30,7 +30,16 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, patch: vi.fn(), delete: vi.fn(), put: vi.fn() },
-  ApiError: class ApiError extends Error {},
+  ApiError: class ApiError extends Error {
+    constructor(
+      public status: number,
+      public body: unknown,
+    ) {
+      super();
+    }
+  },
+  getApiErrorCode: (err: unknown): string | null =>
+    (err as { body?: { code?: string } } | null)?.body?.code ?? null,
 }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -40,7 +49,7 @@ vi.mock('@/lib/auth', async () => {
 
 import { Tabs } from '@/components/ui/tabs';
 import { FreeVendPushResult } from '../site/FreeVendPushResult';
-import { CsrRequestsTab } from '../certificates/CsrRequestsTab';
+import { CsrRequests, CsrRequestsTab } from '../certificates/CsrRequestsTab';
 import { StationCertificatesTab } from '../certificates/StationCertificatesTab';
 import { ApiError } from '@/lib/api';
 import { UnusableCardConfirm, unusableCardOf } from '../payments/UnusableCardConfirm';
@@ -113,11 +122,12 @@ describe('FreeVendPushResult', () => {
       />,
     );
     const result = await screen.findByTestId('free-vend-push-result');
-    expect(result.textContent).toContain('sites.freeVendRefusedOn {"refused":4,"total":5}');
+    expect(result.textContent).toContain('sites.freeVendRefusedOn {"refused":4,"count":5}');
     expect(within(result).getByText('DP-21').closest('a')?.getAttribute('href')).toBe(
       '/stations/sta_1',
     );
-    expect(result.textContent).toContain('UnknownVariable');
+    // The answer of the station in words.
+    expect(result.textContent).toContain('states.unknown_variable');
     expect(result.textContent).not.toContain('DP-16');
     // One link per OCPP version, each says which stations it opens.
     expect(
@@ -198,6 +208,30 @@ describe('CsrRequestsTab', () => {
     expect(screen.getByDisplayValue('REQUEST-1')).toBeTruthy();
     expect(screen.getByText('pnc.downloadRequest')).toBeTruthy();
   });
+
+  it('says in the dialog what is wrong with a certificate signed by hand', async () => {
+    getMock.mockResolvedValue({ data: [csr(1, { status: 'pending' })], total: 1 });
+    wrap(<CsrRequests chargersOnly />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pnc.sign' }));
+    expect(getMock.mock.calls[0]?.[0]).toMatch(
+      /status=pending&certificateType=ChargingStationCertificate/,
+    );
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'SIGNED' } });
+    postMock.mockRejectedValueOnce(
+      new ApiError(400, { code: 'CERTIFICATE_NOT_ALLOWED', problem: 'other_name' }),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'pnc.sign' }));
+    await within(dialog).findByText('chargerCertificates.handSign.other_name');
+    postMock.mockResolvedValue({ success: true });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'pnc.sign' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(postMock).toHaveBeenLastCalledWith('/v1/pnc/csr-requests/1/sign', {
+      signedCertificateChain: 'SIGNED',
+    });
+  });
 });
 
 describe('StationCertificatesTab', () => {
@@ -224,8 +258,9 @@ describe('StationCertificatesTab', () => {
         cert(1, { status: 'revoked', refusedByStation: true, confirmedAt: null }),
         cert(2, { status: 'revoked' }),
         cert(3, { confirmedAt: null }),
+        cert(4, { status: 'revoked', revokedReason: 'not_listed' }),
       ],
-      total: 3,
+      total: 4,
     });
     wrap(
       <Tabs value="station" onValueChange={() => undefined}>
@@ -237,6 +272,7 @@ describe('StationCertificatesTab', () => {
       expect.stringMatching(/^pnc\.refused /),
       expect.stringMatching(/^pnc\.revoked /),
       expect.stringMatching(/^pnc\.active .*pnc\.waitingForAnswer$/),
+      expect.stringMatching(/^pnc\.lost /),
     ]);
     expect(screen.queryByText('pnc.source')).toBeNull();
     expect(screen.queryByText('pnc.validFrom')).toBeNull();
@@ -245,6 +281,52 @@ describe('StationCertificatesTab', () => {
 });
 
 describe('AddPrepaidMoneyDialog', () => {
+  it('names the largest amount at the field and sends nothing above it', () => {
+    wrap(
+      <AddPrepaidMoneyDialog
+        tokenId="tok_1"
+        balanceCents={500}
+        currency="USD"
+        onOpenChange={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '1000000.01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'tokens.addMoney' }));
+    expect(screen.getByText(/^validation\.max .*1,000,000\.00/)).toBeTruthy();
+    expect(screen.getByRole('textbox').getAttribute('aria-invalid')).toBe('true');
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('says that nothing was added when the RFID card stopped being prepaid', async () => {
+    postMock.mockRejectedValue(
+      new ApiError(409, { error: 'Not prepaid', code: 'TOKEN_NOT_PREPAID' }),
+    );
+    const onOpenChange = vi.fn();
+    const dialog = (balanceCents: number | null): React.JSX.Element => (
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <AddPrepaidMoneyDialog
+            tokenId="tok_1"
+            balanceCents={balanceCents}
+            currency="USD"
+            onOpenChange={onOpenChange}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(500));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'tokens.addMoney' }));
+    expect(await screen.findByText('tokens.addMoneyNotPrepaid')).toBeTruthy();
+    // The page reads the RFID card again: the dialog keeps the message and offers no second try.
+    rerender(dialog(null));
+    expect(screen.getByRole('button', { name: 'tokens.addMoney' }).hasAttribute('disabled')).toBe(
+      true,
+    );
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(postMock).toHaveBeenCalledTimes(1);
+  });
+
   it('sends the amount with one request id, also when it is tried again', async () => {
     postMock
       .mockRejectedValueOnce(new Error('lost'))
@@ -310,6 +392,88 @@ describe('AddPrepaidMoneyDialog', () => {
     );
     expect([first?.amountCents, second?.amountCents]).toEqual([1000, 2000]);
     expect(second?.requestId).not.toBe(first?.requestId);
+  });
+});
+
+describe('AddPrepaidMoneyDialog after a lost answer', () => {
+  const dialog = (balanceCents: number | null): React.JSX.Element => (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <AddPrepaidMoneyDialog
+          tokenId="tok_1"
+          balanceCents={balanceCents}
+          currency="USD"
+          onOpenChange={vi.fn()}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const limit = (): Error =>
+    new ApiError(409, {
+      error: 'Too much',
+      code: 'PREPAID_BALANCE_LIMIT',
+      details: { field: 'amountCents', maxCents: 100_000_000 },
+    });
+  async function send(value: string, calls: number): Promise<void> {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'tokens.addMoney' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(calls);
+      expect(screen.getByRole('button', { name: 'tokens.addMoney' }).hasAttribute('disabled')).toBe(
+        false,
+      );
+    });
+  }
+  const ids = (): string[] =>
+    postMock.mock.calls.map((call) => (call[1] as { requestId: string }).requestId);
+
+  it('repeats its request when the amount is typed again, also after another one', async () => {
+    postMock
+      .mockRejectedValueOnce(new Error('lost'))
+      .mockRejectedValueOnce(limit())
+      .mockRejectedValueOnce(new Error('lost'))
+      .mockResolvedValue({ prepaidBalanceCents: 1500 });
+    render(dialog(500));
+    await send('10', 1);
+    await send('20', 2);
+    await send('10.00', 3);
+    await send('10', 4);
+    const [first, other, again, last] = ids();
+    expect(other).not.toBe(first);
+    expect([again, last]).toEqual([first, first]);
+  });
+
+  it('is a new request after a refusal', async () => {
+    postMock.mockRejectedValue(limit());
+    render(dialog(500));
+    await send('10', 1);
+    await send('10', 2);
+    expect(new Set(ids()).size).toBe(2);
+  });
+
+  it('names the largest balance at the field, until the amount changes', async () => {
+    postMock.mockRejectedValue(limit());
+    render(dialog(500));
+    await send('10', 1);
+    expect(screen.getByText(/^tokens\.addMoneyAboveLimit .*1,000,000\.00/)).toBeTruthy();
+    expect(screen.getByRole('textbox').getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '5' } });
+    expect(screen.queryByText(/addMoneyAboveLimit/)).toBeNull();
+  });
+
+  it('can be repeated when the RFID card is not prepaid any more', async () => {
+    postMock.mockRejectedValueOnce(new Error('lost')).mockResolvedValue({
+      prepaidBalanceCents: null,
+    });
+    const { rerender } = render(dialog(500));
+    await send('10', 1);
+    rerender(dialog(null));
+    fireEvent.click(screen.getByRole('button', { name: 'tokens.addMoney' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(2);
+    });
+    expect(ids()[1]).toBe(ids()[0]);
   });
 });
 

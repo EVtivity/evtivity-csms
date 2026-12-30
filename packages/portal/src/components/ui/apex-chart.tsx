@@ -8,6 +8,7 @@ import { chartTable } from '@evtivity/lib/chart-table';
 import {
   chartStops,
   hideTooltip,
+  keepTooltipsOnScreen,
   showTooltipAt,
   tooltipText,
   type ChartWithState,
@@ -83,7 +84,13 @@ export function ApexChart({
   useEffect(() => {
     const before = drawn.current;
     drawn.current = { type, series, options, height, width };
-    const all = { ...options, chart: { ...options.chart, type, height, width }, series };
+    const all = {
+      // A clicked bar or slice keeps the color of its legend; the library would leave it darker.
+      states: { active: { filter: { type: 'none' } } },
+      ...options,
+      chart: { ...options.chart, type, height, width },
+      series,
+    };
     if (chart.current === null || before === null) {
       chart.current = new ApexCharts(host.current, all);
       void chart.current.render();
@@ -98,11 +105,23 @@ export function ApexChart({
     else if (!sameValue(series, before.series)) void chart.current.updateSeries(series);
   }, [type, series, options, height, width]);
 
+  useEffect(() => (host.current === null ? undefined : keepTooltipsOnScreen(host.current)), []);
+
   function leave(): void {
     stop.current = -1;
     window.clearTimeout(speak.current);
     setSpoken('');
     if (host.current !== null) hideTooltip(host.current);
+  }
+
+  /**
+   * The library drops all but the last of the events a tap sends at once, and a ring or pie shows
+   * nothing for that last one. The click comes after them.
+   */
+  function handleClick(event: React.MouseEvent): void {
+    if (!(event.target instanceof SVGElement)) return;
+    const { target: element, clientX, clientY } = event;
+    showTooltipAt({ element, clientX, clientY });
   }
 
   function handleKeyDown(event: React.KeyboardEvent): void {
@@ -145,11 +164,13 @@ export function ApexChart({
       <div
         ref={host}
         role="application"
-        aria-label={`${label}. ${t('charts.keysHint')}`}
+        aria-label={t('common.twoSentences', { first: label, second: t('charts.keysHint') })}
         tabIndex={0}
+        onClick={handleClick}
         onKeyDown={handleKeyDown}
         onBlur={leave}
-        className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        // A tooltip wider than the screen wraps.
+        className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_.apexcharts-tooltip]:w-max! [&_.apexcharts-tooltip]:whitespace-normal! [&_.apexcharts-tooltip]:wrap-break-word"
       />
       <p aria-live="polite" className="sr-only">
         {spoken}

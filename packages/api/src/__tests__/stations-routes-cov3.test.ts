@@ -181,6 +181,8 @@ vi.mock('@evtivity/database', async () => {
   };
   dbMock['transaction'] = vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(dbMock));
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
+    vehicles: {},
     evses: {},
     connectors: {},
     stationUnits: {},
@@ -639,7 +641,7 @@ describe('Station routes - cov3', () => {
       expect(res.json()).toMatchObject({ code: 'OCPP_COMMAND_FAILED', error: 'socket closed' });
     });
 
-    it('answers 502 STATION_REJECTED with the station reason', async () => {
+    it('answers 502 MONITOR_REJECTED with the station reason', async () => {
       mocks.sendOcpp.mockResolvedValueOnce({
         commandId: 'c',
         response: { setMonitoringResult: [{ status: 'UnknownVariable' }] },
@@ -648,7 +650,8 @@ describe('Station routes - cov3', () => {
       const res = await inject('POST', `/stations/${STATION}/monitoring-rules`, body);
       expect(res.statusCode).toBe(502);
       expect(res.json()).toMatchObject({
-        code: 'STATION_REJECTED',
+        code: 'MONITOR_REJECTED',
+        details: { stationAnswer: 'UnknownVariable' },
         error: 'Station did not accept the monitor: UnknownVariable',
       });
     });
@@ -704,7 +707,7 @@ describe('Station routes - cov3', () => {
       [
         { response: { clearMonitoringResult: [{ id: 12, status: 'Rejected' }] } },
         502,
-        'STATION_REJECTED',
+        'MONITOR_CLEAR_REJECTED',
       ],
       [{ timedOut: true }, 504, 'STATION_TIMEOUT'],
       [{ error: 'socket closed' }, 502, 'OCPP_COMMAND_FAILED'],

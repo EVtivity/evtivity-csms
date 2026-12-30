@@ -1,9 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useParams, useNavigate } from 'react-router';
-import type { TFunction } from 'i18next';
+import type { ParseKeys, TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { CopyableId } from '@/components/copyable-id';
@@ -29,16 +30,18 @@ import { useHasPermission } from '@/lib/auth';
 import { useToast } from '@/components/ui/toast';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { getErrorMessage } from '@/lib/error-message';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { Pagination } from '@/components/ui/pagination';
 import { useState } from 'react';
 import { roamingPartnerStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { InfoNote } from '@/components/ui/info-note';
+import { PartnerDetailsCard } from '@/components/roaming/PartnerDetailsCard';
 import { PartnerRolesCard } from '@/components/roaming/PartnerRolesCard';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
@@ -67,6 +70,7 @@ interface PartnerDetail {
   allowPrivateNetwork: boolean;
   allowRawToken: boolean;
   hasPartnerRegistrationToken?: boolean;
+  hasRegistered: boolean;
   roles: unknown[];
   ourRoles: unknown[];
   approvedRoles: string[];
@@ -114,20 +118,56 @@ async function latestRegistration(partnerId: string): Promise<SyncLogEntry | nul
   return log.data.find((e) => e.module === 'credentials' && e.action === 'register') ?? null;
 }
 
-/** A failed sync's reason: the OCPI server sends the ones an operator caused as a code. */
-function syncFailureReason(t: TFunction, message: string): string {
-  if (message === 'PARTNER_CHANGED_DURING_REGISTRATION') {
-    return t('roaming.partners.registerStopped');
-  }
-  if (message === 'PARTNER_REGISTRATION_NOT_STORED') {
-    return t('roaming.partners.registerNotStored');
-  }
-  if (message === 'PARTNER_REFUSED_BLOCKED_TOKENS') {
-    return t('roaming.partners.refusedTokensReason');
-  }
-  if (message === 'PARTNER_REGISTRATION_RUNNING') return t('roaming.partners.registerRunning');
-  if (message === 'PARTNER_WITHOUT_APPROVED_ROLE') return t('roaming.partners.noApprovedRole');
-  return message === 'PARTNER_SUSPENDED' ? t('errors.PARTNER_SUSPENDED') : message;
+/** The text of each reason the OCPI server gives as a code (`registration-failure.ts`). */
+const SYNC_REASONS: Record<string, ParseKeys> = {
+  PARTNER_NOT_REACHED: 'roaming.partners.notReached',
+  PARTNER_ADDRESS_NOT_ALLOWED: 'roaming.partners.addressNotAllowed',
+  PARTNER_REFUSED_TOKEN: 'roaming.partners.refusedToken',
+  PARTNER_ANSWERED_WITH_ERROR: 'roaming.partners.answeredWithError',
+  PARTNER_ANSWER_UNUSABLE: 'roaming.partners.answerUnusable',
+  PARTNER_NO_COMMON_VERSION: 'roaming.partners.noCommonVersion',
+  PARTNER_REGISTRATION_FAILED: 'roaming.partners.registerUnknown',
+  PARTNER_CHANGED_DURING_REGISTRATION: 'roaming.partners.registerStopped',
+  PARTNER_REGISTRATION_NOT_STORED: 'roaming.partners.registerNotStored',
+  PARTNER_REGISTRATION_RUNNING: 'roaming.partners.registerRunning',
+  PARTNER_REFUSED_BLOCKED_TOKENS: 'roaming.partners.refusedTokensReason',
+  PARTNER_WITHOUT_APPROVED_ROLE: 'roaming.partners.noApprovedRole',
+  PARTNER_SUSPENDED: 'errors.PARTNER_SUSPENDED',
+  PARTNER_ALREADY_CONNECTED: 'errors.PARTNER_ALREADY_CONNECTED',
+  PARTNER_REGISTRATION_TOKEN_REQUIRED: 'errors.PARTNER_REGISTRATION_TOKEN_REQUIRED',
+};
+
+/** The failures another registration token may solve; after the others the stored one is still good. */
+const TOKEN_MAY_BE_WRONG = new Set([
+  'PARTNER_REFUSED_TOKEN',
+  'PARTNER_ANSWERED_WITH_ERROR',
+  'PARTNER_ANSWER_UNUSABLE',
+  'PARTNER_REGISTRATION_FAILED',
+  'PARTNER_REGISTRATION_TOKEN_REQUIRED',
+]);
+
+const SYNC_ACTIONS: Record<string, ParseKeys> = {
+  register: 'roaming.syncActions.register',
+  pull_full: 'roaming.syncActions.pull_full',
+  push_update: 'roaming.syncActions.push_update',
+  push_cdr: 'roaming.syncActions.push_cdr',
+  push_delete: 'roaming.syncActions.push_delete',
+  push_removed: 'roaming.syncActions.push_removed',
+  push_removed_legacy: 'roaming.syncActions.push_removed_legacy',
+  push_skipped: 'roaming.syncActions.push_skipped',
+};
+
+/** The status shown for a sync. A push that was left out on purpose did not fail. */
+function shownSyncStatus(entry: SyncLogEntry): SyncLogEntry['status'] | 'skipped' {
+  return entry.action === 'push_skipped' ? 'skipped' : entry.status;
+}
+
+/** Why a sync failed. An answer of the partner to a push or pull is shown as it came. */
+function syncFailureReason(t: TFunction, entry: SyncLogEntry): string {
+  const message = entry.errorMessage ?? '';
+  const key = SYNC_REASONS[message];
+  if (key != null) return t(key);
+  return entry.action === 'register' ? t('roaming.partners.registerUnknown') : message;
 }
 
 export function RoamingPartnerDetail(): React.JSX.Element {
@@ -145,7 +185,11 @@ export function RoamingPartnerDetail(): React.JSX.Element {
   const [partnerTokenMissing, setPartnerTokenMissing] = useState(false);
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const canWrite = useHasPermission('roaming:write');
-  const syncSort = useListSort(ROAMING_SYNC_LOG_SORT_KEYS);
+  const syncSort = useListSort(ROAMING_SYNC_LOG_SORT_KEYS, {
+    direction: null,
+    action: null,
+    status: textsAt(t, 'roaming.syncStatuses'),
+  });
 
   const {
     data: partner,
@@ -194,6 +238,12 @@ export function RoamingPartnerDetail(): React.JSX.Element {
       setPartnerToken('');
       if (result?.status === 'completed') {
         toast({ variant: 'success', title: t('roaming.partners.registerDone') });
+      }
+    },
+    onError: (error) => {
+      // The stored token was used up since the page loaded: ask for another at once.
+      if (getApiErrorCode(error) === 'PARTNER_REGISTRATION_TOKEN_REQUIRED') {
+        setPartnerTokenOpen(true);
       }
     },
     onSettled: () => {
@@ -248,6 +298,7 @@ export function RoamingPartnerDetail(): React.JSX.Element {
   const disconnectMutation = useMutation({
     mutationFn: () => api.delete(`/v1/ocpi/partners/${id ?? ''}`),
     onSuccess: () => {
+      toast({ variant: 'success', title: t('roaming.partners.disconnected') });
       void queryClient.invalidateQueries({ queryKey: ['ocpi-partners'] });
       void navigate('/roaming/partners');
     },
@@ -278,14 +329,12 @@ export function RoamingPartnerDetail(): React.JSX.Element {
   if (isLoading) return <LoadingLogo />;
   if (partner == null) {
     return (
-      <DetailPage backTo="/roaming/partners" title={t('nav.roaming')}>
-        <ErrorState
-          error={partnerError}
-          onRetry={() => {
-            void refetchPartner();
-          }}
-        />
-      </DetailPage>
+      <DetailLoadError
+        backTo="/roaming/partners"
+        title={t('nav.roaming')}
+        error={partnerError}
+        onRetry={refetchPartner}
+      />
     );
   }
 
@@ -391,24 +440,26 @@ export function RoamingPartnerDetail(): React.JSX.Element {
               {registerMutation.data == null
                 ? t('roaming.partners.registerNoResult')
                 : t('roaming.partners.registerFailed', {
-                    reason: syncFailureReason(t, registerMutation.data.errorMessage ?? ''),
+                    reason: syncFailureReason(t, registerMutation.data),
                   })}
             </p>
-            <Button
-              variant="link"
-              size="inline"
-              onClick={() => {
-                registerMutation.reset();
-                setPartnerTokenOpen(true);
-              }}
-            >
-              {t('roaming.partners.enterPartnerToken')}
-            </Button>
+            {TOKEN_MAY_BE_WRONG.has(registerMutation.data?.errorMessage ?? '') && (
+              <Button
+                variant="link"
+                size="inline"
+                onClick={() => {
+                  registerMutation.reset();
+                  setPartnerTokenOpen(true);
+                }}
+              >
+                {t('roaming.partners.enterPartnerToken')}
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card>
           <CardHeader>
             <CardTitle className="text-sm font-medium">{t('common.status')}</CardTitle>
@@ -432,17 +483,9 @@ export function RoamingPartnerDetail(): React.JSX.Element {
             <span className="text-lg font-semibold">{partner.version ?? '-'}</span>
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-medium">
-              {t('roaming.partners.versionsUrl')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <span className="text-sm break-all">{partner.versionUrl ?? '-'}</span>
-          </CardContent>
-        </Card>
       </div>
+
+      <PartnerDetailsCard key={partner.id} partner={partner} />
 
       <Card>
         <CardContent className="space-y-1 pt-6">
@@ -579,22 +622,26 @@ export function RoamingPartnerDetail(): React.JSX.Element {
                     <TableRow key={entry.id}>
                       <TableCell>{entry.module}</TableCell>
                       <TableCell>{entry.direction}</TableCell>
-                      <TableCell>{entry.action}</TableCell>
+                      <TableCell>
+                        {SYNC_ACTIONS[entry.action] != null
+                          ? t(SYNC_ACTIONS[entry.action] as ParseKeys)
+                          : entry.action}
+                      </TableCell>
                       <TableCell>
                         <Badge
                           variant={
-                            entry.status === 'completed'
+                            shownSyncStatus(entry) === 'completed'
                               ? 'success'
-                              : entry.status === 'failed'
+                              : shownSyncStatus(entry) === 'failed'
                                 ? 'destructive'
                                 : 'warning'
                           }
                         >
-                          {t(`roaming.syncStatuses.${entry.status}`)}
+                          {t(`roaming.syncStatuses.${shownSyncStatus(entry)}`)}
                         </Badge>
                         {entry.errorMessage != null && (
                           <p className="mt-1 max-w-80 text-xs whitespace-normal text-muted-foreground">
-                            {syncFailureReason(t, entry.errorMessage)}
+                            {syncFailureReason(t, entry)}
                           </p>
                         )}
                       </TableCell>
@@ -621,6 +668,8 @@ export function RoamingPartnerDetail(): React.JSX.Element {
         onOpenChange={(open) => {
           setPartnerTokenOpen(open);
           setPartnerTokenMissing(false);
+          // The next time the window opens empty, as a token works once.
+          if (!open) setPartnerToken('');
         }}
         variant="default"
         asForm
@@ -643,6 +692,7 @@ export function RoamingPartnerDetail(): React.JSX.Element {
           <Input
             id="partner-registration-token"
             value={partnerToken}
+            maxLength={255}
             autoComplete="off"
             onChange={(e) => {
               setPartnerToken(e.target.value);

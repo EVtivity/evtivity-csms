@@ -7,55 +7,57 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import type { SceneCallbacks } from '../site-layout-scene-types';
 
-const { getMock, permissions, scene, createScene, setThemeMock, mockLanguage } = vi.hoisted(() => {
-  const sceneState = {
-    callbacks: null as SceneCallbacks | null,
-    stations: [] as Array<{
-      id: string;
-      bay: { col: number; row: number };
-      lightColor: string;
-      prop: string | null;
-      virtualSign?: string | null;
-      glow: boolean;
-      blinking: boolean;
-      wall: boolean;
-      terminals: Array<{ id: string; side: number; hasDisplay: boolean; online: boolean | null }>;
-    }>,
-    lot: { cols: 0, rows: 0 },
-    transformers: [] as Array<{ id: string; x: number; z: number }>,
-    batteries: [] as Array<{ id: string; x: number; z: number }>,
-    solar: [] as Array<{ id: string; row: number }>,
-    panels: [] as Array<{ id: string; x: number; z: number; mount: string }>,
-    links: { segments: [] as unknown[], labels: [] as Array<{ id: string }> },
-    california: false as boolean | undefined,
-    logo: undefined as string | null | undefined,
-    fits: 0,
-    active: true,
-    throwOnCreate: false,
-    flow: new Map<string, number>() as ReadonlyMap<string, number>,
-    focused: [] as string[],
-    nudges: [] as Array<{
-      forward: number;
-      right: number;
-      yaw: number;
-      pitch: number;
-      zoom: number;
-    }>,
-    pointDistance: 20,
-    // Up close: every badge at its full size.
-    pxPerMeter: 1000,
-    // Each station's marker point, apart from the others (assigned on first use).
-    markerXs: new Map<string, number>(),
-  };
-  return {
-    getMock: vi.fn(),
-    permissions: new Set<string>(),
-    scene: sceneState,
-    createScene: vi.fn(),
-    setThemeMock: vi.fn(),
-    mockLanguage: { current: 'en' },
-  };
-});
+const { getMock, permissions, scene, createScene, setThemeMock, setPageScrollMock, mockLanguage } =
+  vi.hoisted(() => {
+    const sceneState = {
+      callbacks: null as SceneCallbacks | null,
+      stations: [] as Array<{
+        id: string;
+        bay: { col: number; row: number };
+        lightColor: string;
+        prop: string | null;
+        virtualSign?: string | null;
+        glow: boolean;
+        blinking: boolean;
+        wall: boolean;
+        terminals: Array<{ id: string; side: number; hasDisplay: boolean; online: boolean | null }>;
+      }>,
+      lot: { cols: 0, rows: 0 },
+      transformers: [] as Array<{ id: string; x: number; z: number }>,
+      batteries: [] as Array<{ id: string; x: number; z: number }>,
+      solar: [] as Array<{ id: string; row: number }>,
+      panels: [] as Array<{ id: string; x: number; z: number; mount: string }>,
+      links: { segments: [] as unknown[], labels: [] as Array<{ id: string }> },
+      california: false as boolean | undefined,
+      logo: undefined as string | null | undefined,
+      fits: 0,
+      active: true,
+      throwOnCreate: false,
+      flow: new Map<string, number>() as ReadonlyMap<string, number>,
+      focused: [] as string[],
+      nudges: [] as Array<{
+        forward: number;
+        right: number;
+        yaw: number;
+        pitch: number;
+        zoom: number;
+      }>,
+      pointDistance: 20,
+      // Up close: every badge at its full size.
+      pxPerMeter: 1000,
+      // Each station's marker point, apart from the others (assigned on first use).
+      markerXs: new Map<string, number>(),
+    };
+    return {
+      getMock: vi.fn(),
+      permissions: new Set<string>(),
+      scene: sceneState,
+      createScene: vi.fn(),
+      setThemeMock: vi.fn(),
+      setPageScrollMock: vi.fn(),
+      mockLanguage: { current: 'en' },
+    };
+  });
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -183,6 +185,8 @@ function renderView(
     drawKw: (id: string) => number | undefined;
     fullScreenFooter: React.ReactNode;
     onFullScreenChange: (on: boolean) => void;
+    viewOnly: boolean;
+    pageScroll: boolean;
     california: boolean;
     region: 'us' | 'de' | 'eu';
     liveOcppSiteId: string;
@@ -201,6 +205,8 @@ function renderView(
           hierarchy={props.hierarchy ?? null}
           loadManaged={props.loadManaged ?? true}
           logoUrl={props.logoUrl ?? null}
+          {...(props.viewOnly != null ? { viewOnly: props.viewOnly } : {})}
+          {...(props.pageScroll != null ? { pageScroll: props.pageScroll } : {})}
           {...(props.california != null ? { california: props.california } : {})}
           {...(props.region != null ? { region: props.region } : {})}
           fitKey={0}
@@ -297,6 +303,7 @@ beforeEach(() => {
         visible: true,
       }),
       setTheme: setThemeMock,
+      setPageScroll: setPageScrollMock,
       setSelected: vi.fn(),
       fit: () => {
         scene.fits += 1;
@@ -1162,6 +1169,19 @@ describe('SiteLayout3D', () => {
     expect(screen.getByTestId('panel-load-bar').getAttribute('data-level')).toBe('at');
   });
 
+  it('offers the simulator in the details of a station, never while replaying', () => {
+    permissions.add('stations:write');
+    const simulated = [station({ isSimulator: true })];
+    const { unmount } = renderView(simulated);
+    fireEvent.click(screen.getByTestId('site-layout-3d-marker-sta_1'));
+    expect(screen.getByTestId('layout-simulate-open')).toBeTruthy();
+    unmount();
+    renderView(simulated, { replaying: true });
+    fireEvent.click(screen.getByTestId('site-layout-3d-marker-sta_1'));
+    expect(screen.getByTestId('station-layout-popup')).toBeTruthy();
+    expect(screen.queryByTestId('layout-simulate-open')).toBeNull();
+  });
+
   it('marks a station with an open AI insight with a link to it, never while replaying', () => {
     permissions.add('aiInsights:read');
     const insights = new Map([
@@ -1190,8 +1210,8 @@ describe('SiteLayout3D', () => {
       }),
     ]);
     const summary = screen.getByTestId('site-layout-summary');
-    expect(summary.textContent).toContain('2 sites.layoutState.faulted');
-    expect(summary.textContent).toContain('1 sites.layoutState.offline');
+    expect(summary.textContent).toContain('sites.layoutCount.faulted');
+    expect(summary.textContent).toContain('sites.layoutCount.offline');
     fireEvent.click(screen.getByTestId('site-layout-summary-faulted'));
     expect(scene.focused).toEqual(['sta_2']);
     expect(screen.getByTestId('station-layout-popup')).toBeTruthy();
@@ -1707,6 +1727,20 @@ describe('SiteLayout3D', () => {
     expect(stage.getAttribute('data-full-screen')).toBe('off');
     expect(onFullScreenChange).toHaveBeenLastCalledWith(false);
     expect(screen.queryByTestId('site-layout-full-screen-fit')).toBeNull();
+  });
+
+  it('gives one finger to the page in a card, and to the view in full screen', () => {
+    renderView([station()], { viewOnly: true, pageScroll: true });
+    expect(setPageScrollMock).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'sites.layoutView.fullScreen' }));
+    expect(setPageScrollMock).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: 'sites.layoutView.exitFullScreen' }));
+    expect(setPageScrollMock).toHaveBeenLastCalledWith(true);
+  });
+
+  it('leaves one finger to the view without the prop', () => {
+    renderView([station()]);
+    expect(setPageScrollMock).not.toHaveBeenCalledWith(true);
   });
 
   it('puts the stage itself in full screen where the browser can, and follows the browser leaving it', async () => {

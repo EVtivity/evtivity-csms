@@ -9,11 +9,16 @@ import {
   MIN_COLUMN_WIDTH,
   MIN_TEXT_COLUMN_WIDTH,
   defaultColumnAlign,
-  invoiceColumnWidthProblems,
+  invoiceColumnWidthProblems as widthProblems,
   isCustomColumnKey,
-  layoutInvoiceColumns,
+  invoiceTableLayout,
+  layoutInvoiceColumns as layoutColumns,
 } from '../invoice-table-layout.js';
-import type { InvoiceTableColumnKey, InvoiceColumnWidth } from '../invoice-table-layout.js';
+import type {
+  InvoiceColumnMeasure,
+  InvoiceColumnWidth,
+  InvoiceTableColumnKey,
+} from '../invoice-table-layout.js';
 
 function cols(
   keys: InvoiceTableColumnKey[],
@@ -22,12 +27,33 @@ function cols(
   return keys.map((key) => ({ key, width: width(key), align: defaultColumnAlign(key) }));
 }
 
+/** Columns whose texts are one word, as wide as given. */
+const oneWord = (natural: number[]): InvoiceColumnMeasure[] =>
+  natural.map((width) => ({ natural: width, value: width, valueWord: width, word: width }));
+
+type Columns = ReturnType<typeof cols>;
+/** The layout of the invoices issued before v0.1.57. */
+const layoutInvoiceColumns = (columns: Columns, natural: number[]) =>
+  layoutColumns(columns, oneWord(natural), INVOICE_TABLE_WIDTH, 1);
+/** The values are no wider than the narrowest column; the caption is what is given. */
+const invoiceColumnWidthProblems = (columns: Columns, natural: number[]) =>
+  widthProblems(
+    columns,
+    natural.map((width) => ({
+      natural: width,
+      value: Math.min(width, 20),
+      valueWord: Math.min(width, 20),
+      word: width,
+    })),
+    INVOICE_TABLE_WIDTH,
+  );
+
 const round = (n: number): number => Math.round(n * 100) / 100;
 
 const total = (laid: { width: number }[]): number =>
   round(laid.reduce((sum, c) => sum + c.width, 0) + INVOICE_COLUMN_GAP * (laid.length - 1));
 
-describe('layoutInvoiceColumns', () => {
+describe('layoutInvoiceColumns, layout 1 (invoices issued before v0.1.57)', () => {
   it('gives each auto column its natural width and the room to the description', () => {
     const keys: InvoiceTableColumnKey[] = [
       'description',
@@ -248,5 +274,115 @@ describe('invoiceColumnWidthProblems', () => {
     expect(INVOICE_CUSTOM_COLUMNS).toEqual(['custom', 'custom2', 'custom3', 'custom4', 'custom5']);
     expect(INVOICE_CUSTOM_COLUMNS.every(isCustomColumnKey)).toBe(true);
     expect(['custom6', 'description', 'Custom', 'custom1'].some(isCustomColumnKey)).toBe(false);
+  });
+});
+
+describe('layoutInvoiceColumns, layout 2', () => {
+  const lay = (columns: Columns, measures: InvoiceColumnMeasure[]) =>
+    layoutColumns(columns, measures, INVOICE_TABLE_WIDTH, 2).map((c) => round(c.width));
+  const m = (natural: number, value: number, word: number, valueWord = word) => ({
+    natural,
+    value,
+    valueWord,
+    word,
+  });
+  const page = round(INVOICE_TABLE_WIDTH);
+  const width = (widths: number[]) =>
+    round(widths.reduce((a, b) => a + b, 0) + INVOICE_COLUMN_GAP * (widths.length - 1));
+
+  it('is the layout of a snapshot that names it, and no other', () => {
+    expect([null, 1, 2, 3].map(invoiceTableLayout)).toEqual([1, 1, 2, 1]);
+  });
+
+  it('is layout 1 while everything fits beside a description', () => {
+    const columns = cols(['description', 'quantity', 'net']);
+    const measures = oneWord([120, 30, 60]);
+    expect(lay(columns, measures)).toEqual(
+      layoutInvoiceColumns(columns, [120, 30, 60]).map((c) => round(c.width)),
+    );
+  });
+
+  it('shares the room among all columns when there is no description', () => {
+    const widths = lay(cols(['quantity', 'net', 'custom']), oneWord([30, 60, 30]));
+    expect(round((widths[1] ?? 0) / (widths[0] ?? 1))).toBe(2);
+    expect(widths[2]).toBe(widths[0]);
+    expect(width(widths)).toBeCloseTo(page, 1);
+  });
+
+  const TEN: InvoiceTableColumnKey[] = [
+    'description',
+    'quantity',
+    'unitPrice',
+    'taxRate',
+    'net',
+    'site',
+    'station',
+    'driver',
+    'energyKwh',
+    'transactionId',
+  ];
+
+  it('wraps texts at their words and never a number, with ten columns', () => {
+    const measures = [
+      m(300, 300, 50),
+      m(25, 8, 25),
+      m(60, 36, 34),
+      m(50, 30, 28),
+      m(48, 36, 48),
+      m(70, 70, 42),
+      m(50, 50, 50),
+      m(70, 70, 34),
+      m(70, 30, 36),
+      m(67, 46, 58),
+    ];
+    const widths = lay(cols(TEN), measures);
+    measures.slice(1).forEach((measure, i) => {
+      expect(widths[i + 1], TEN[i + 1]).toBeGreaterThanOrEqual(measure.word);
+      expect(widths[i + 1], TEN[i + 1]).toBeGreaterThanOrEqual(
+        defaultColumnAlign(TEN[i + 1] ?? 'net') === 'right' ? measure.value : 0,
+      );
+    });
+    expect(widths[0]).toBeGreaterThanOrEqual(MIN_TEXT_COLUMN_WIDTH - 0.01);
+    expect(width(widths)).toBeCloseTo(page, 1);
+  });
+
+  it('wraps inside a caption before it wraps inside a name', () => {
+    // The captions do not fit; the names and the numbers do.
+    const measures = TEN.map((key) =>
+      defaultColumnAlign(key) === 'right' ? m(80, 34, 70) : m(80, 80, 70, 44),
+    );
+    const widths = lay(cols(TEN), measures);
+    TEN.forEach((key, i) => {
+      expect(widths[i], key).toBeGreaterThanOrEqual(
+        defaultColumnAlign(key) === 'right' ? 34 : 43.99,
+      );
+      expect(widths[i], key).toBeLessThan(key === 'description' ? 91 : 60);
+    });
+  });
+
+  it('gives up long words, then captions, then the description, before a number', () => {
+    const numbers = (value: number) =>
+      TEN.map((key) =>
+        defaultColumnAlign(key) === 'right' ? m(value + 40, value, value + 30) : m(200, 200, 200),
+      );
+    for (const value of [40, 60, 66]) {
+      const widths = lay(cols(TEN), numbers(value));
+      TEN.forEach((key, i) => {
+        if (defaultColumnAlign(key) === 'right') {
+          expect(widths[i], `${key} ${String(value)}`).toBeGreaterThanOrEqual(value);
+        } else expect(widths[i]).toBeGreaterThanOrEqual(MIN_COLUMN_WIDTH - 0.01);
+      });
+      expect(width(widths)).toBeCloseTo(page, 1);
+    }
+  });
+
+  it('holds a weighted number column at its widest value', () => {
+    const columns = cols(['description', 'net', 'gross'], (k) => (k === 'net' ? 3 : 10));
+    // The share of net is about 63 pt, wider than the narrowest column.
+    const measures = [m(300, 300, 50), m(75, 70, 40), m(75, 70, 40)];
+    expect(lay(columns, measures)[1]).toBeGreaterThanOrEqual(70);
+    expect(widthProblems(columns, measures, INVOICE_TABLE_WIDTH)).toEqual([
+      'column_too_narrow:net',
+    ]);
   });
 });

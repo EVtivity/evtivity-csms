@@ -3,6 +3,10 @@
 
 // Browser-safe: imported by the CSMS through `@evtivity/lib/notification-events`.
 
+/** The longest subject and body of a notification template, for a save and a preview. */
+export const TEMPLATE_SUBJECT_MAX = 500;
+export const TEMPLATE_BODY_MAX = 50_000;
+
 /**
  * Every notification event sent to drivers. Matches the groups on the CSMS Driver
  * Events tab. Only these have an operator on/off switch (`driver_event_settings`):
@@ -289,7 +293,7 @@ const NO_SECRETS: SecurityTemplateSecrets = { links: [], codes: [] };
 /**
  * Security templates: every event that
  * carries an account link or a sign-in code, plus the notices that tell an account
- * holder about a security change. Editing one needs `settings.system:write` and
+ * holder about a security change and the operators that a setup code was used. Editing one needs `settings.system:write` and
  * access to every site; a saved one keeps its links and codes as the server builds
  * them and links only to the CSMS or portal; dispatch falls back to the shipped
  * file for a stored one that breaks those rules. Payout onboarding is here because
@@ -310,6 +314,8 @@ export const SECURITY_TEMPLATE_EVENTS: Readonly<Record<string, SecurityTemplateS
   'driver.PasswordChanged': NO_SECRETS,
   'driver.MfaDisabled': NO_SECRETS,
   'mfa.VerificationCode': { links: [], codes: ['code'] },
+  // Tells that a controller moved to another device: its text is the way to notice a takeover.
+  'localController.SetupCodeUsed': NO_SECRETS,
   'site.PayoutOnboarding': { links: ['onboardingUrl'], codes: [] },
   'fleet.InvitationNewDriver': { links: ['registerUrl'], codes: [] },
   'fleet.InvitationExistingDriver': { links: ['invitationsUrl'], codes: [] },

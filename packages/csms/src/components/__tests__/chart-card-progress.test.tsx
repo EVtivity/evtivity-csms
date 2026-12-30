@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Progress } from '../ui/progress';
 import { CHART_CARD_CLASS, ChartCard } from '../charts/ChartCard';
 
@@ -93,5 +93,19 @@ describe('ChartCard', () => {
     for (const cls of CHART_CARD_CLASS.split(' ')) expect(card.classList).toContain(cls);
     expect(screen.getByText('body').parentElement?.classList).toContain('flex-1');
     expect(card.lastElementChild).toBe(screen.getByTestId('footer'));
+  });
+});
+
+describe('ChartCard help', () => {
+  it('shows its info sign at every width, reachable by a tap and by Tab', () => {
+    render(
+      <ChartCard title="Energy" info="All energy of the day.">
+        body
+      </ChartCard>,
+    );
+    const sign = screen.getByRole('img', { name: 'All energy of the day.' });
+    expect(sign.closest('.hidden')).toBeNull();
+    fireEvent.focus(sign);
+    expect(screen.getByRole('tooltip').textContent).toBe('All energy of the day.');
   });
 });

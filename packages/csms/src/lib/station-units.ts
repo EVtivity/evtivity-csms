@@ -19,6 +19,8 @@ export interface StationUnit {
   longitude?: string | null;
   evseIds: string[];
   evseNumbers: number[];
+  /** EVSEs without the value the load budget of the unit counts them by (the units route only). */
+  evsesWithoutRating?: number[];
 }
 
 /** The station's units in unit order: sort order, then name. */

@@ -4,6 +4,7 @@
 import { operatorTone } from '@evtivity/lib/record-status';
 import { Fragment, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityLink } from '@/components/entity-link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -24,7 +25,6 @@ import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
 import { FormField } from '@/components/ui/form-field';
 import { CollapsibleCard } from '@/components/ui/collapsible-card';
-import { ErrorState } from '@/components/ui/content-state';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -38,10 +38,10 @@ import {
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { downloadApiFile, fetchApiFile } from '@/lib/csv-download';
-import { ApiError } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { invoiceDiscountTotals, isDiscountedLine, lineListNet } from '@/lib/invoice-discount';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isStateConflict } from '@/lib/error-message';
+import { invoiceSendQuestion, invoiceSentToast, type InvoiceSendResult } from '@/lib/invoice-send';
 import { printPdf } from '@/lib/print-pdf';
 import { formatCents, formatTaxPercent } from '@/lib/formatting';
 import { describeInvoiceLine } from '@/lib/invoice-lines';
@@ -133,6 +133,8 @@ interface InvoiceDetailData {
   lineItems: InvoiceLineItem[];
   driver: InvoiceDriver | null;
   fleet?: { id: string; name: string } | null;
+  /** A fleet invoice: the email addresses Send goes to. */
+  fleetBillingContacts?: string[] | null;
   taxBreakdown: InvoiceTaxBreakdownLine[];
   creditedInvoice: InvoiceReference | null;
   creditNote: InvoiceReference | null;
@@ -184,12 +186,7 @@ export function InvoiceDetail(): React.JSX.Element {
   const [creditSubmitted, setCreditSubmitted] = useState(false);
   const [recordOpen, setRecordOpen] = useState(false);
 
-  const {
-    data,
-    isLoading,
-    isLoadingError: isError,
-    error,
-  } = useQuery<InvoiceDetailData>({
+  const { data, isLoading, error, refetch } = useQuery<InvoiceDetailData>({
     queryKey: ['invoices', id],
     queryFn: () => api.get<InvoiceDetailData>(`/v1/invoices/${id ?? ''}`),
     enabled: id != null,
@@ -204,9 +201,25 @@ export function InvoiceDetail(): React.JSX.Element {
       invalidateMoney();
     },
     onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      sayRefused(err, () => {
+        setVoidOpen(false);
+      });
     },
   });
+
+  /** A refused action: the reason. When somebody else was first, the page reads again and says so. */
+  function sayRefused(err: unknown, close: () => void): void {
+    const changed = isStateConflict(err);
+    if (changed) {
+      close();
+      invalidateMoney();
+    }
+    toast({
+      variant: 'destructive',
+      title: getErrorMessage(err, t),
+      ...(changed ? { description: t('invoices.changedMeanwhile') } : {}),
+    });
+  }
 
   /** After a money change: the invoice, the invoice lists, the ledger and the finance figures. */
   function invalidateMoney(): void {
@@ -232,7 +245,9 @@ export function InvoiceDetail(): React.JSX.Element {
       invalidateMoney();
     },
     onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      sayRefused(err, () => {
+        setPaidOpen(false);
+      });
     },
   });
 
@@ -248,14 +263,19 @@ export function InvoiceDetail(): React.JSX.Element {
       void navigate(`/invoices/${result.invoice.id}`);
     },
     onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      // Somebody else was first: the page then names their credit note.
+      sayRefused(err, () => {
+        setCreditOpen(false);
+      });
     },
   });
 
   const resendMutation = useMutation({
-    mutationFn: () => api.post(`/v1/invoices/${id ?? ''}/send`, {}),
-    onSuccess: () => {
-      toast({ variant: 'success', title: t('invoices.resendSuccess') });
+    mutationFn: () => api.post<InvoiceSendResult>(`/v1/invoices/${id ?? ''}/send`, {}),
+    onSuccess: (sent) => {
+      const creditNote = data?.invoice.kind === 'credit_note';
+      const done = t(creditNote ? 'invoices.resendCreditNoteSuccess' : 'invoices.resendSuccess');
+      toast(invoiceSentToast(sent, done, t));
       setResendOpen(false);
       invalidateInvoice();
     },
@@ -302,16 +322,14 @@ export function InvoiceDetail(): React.JSX.Element {
     );
   }
 
-  if (isError || data == null) {
-    const notFound = error instanceof ApiError && error.status === 404;
+  if (data == null) {
     return (
-      <DetailPage backTo="/drivers" title={t('invoices.title')}>
-        {notFound ? (
-          <p className="text-muted-foreground">{t('invoices.notFound')}</p>
-        ) : (
-          <ErrorState />
-        )}
-      </DetailPage>
+      <DetailLoadError
+        backTo="/invoices"
+        title={t('invoices.title')}
+        error={error}
+        onRetry={refetch}
+      />
     );
   }
 
@@ -365,10 +383,15 @@ export function InvoiceDetail(): React.JSX.Element {
     setCreditOpen(true);
   }
 
+  /** What did not work and why: two files that fail one after the other are told apart. */
+  function sayFileFailed(title: string, err: unknown): void {
+    toast({ variant: 'destructive', title, description: getErrorMessage(err, t) });
+  }
+
   function handleDownload(): void {
     downloadApiFile(`/v1/invoices/${invoice.id}/pdf`, `${invoice.invoiceNumber}.pdf`).catch(
       (err: unknown) => {
-        toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+        sayFileFailed(t('invoices.pdfDownloadFailed'), err);
       },
     );
   }
@@ -377,7 +400,7 @@ export function InvoiceDetail(): React.JSX.Element {
     void fetchInvoicePdf(invoice)
       .then(printPdf)
       .catch((err: unknown) => {
-        toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+        sayFileFailed(t('invoices.printFailed'), err);
       });
   }
 
@@ -453,7 +476,7 @@ export function InvoiceDetail(): React.JSX.Element {
             ? `/fleets/${fleetId}?tab=billing&sub=invoices`
             : invoice.driverId != null
               ? `/drivers/${invoice.driverId}?tab=invoices`
-              : '/drivers'
+              : '/invoices'
         }
         title={invoice.invoiceNumber}
         subtitle={
@@ -638,14 +661,17 @@ export function InvoiceDetail(): React.JSX.Element {
         open={resendOpen}
         onOpenChange={setResendOpen}
         variant="default"
-        title={t('invoices.resendInvoice')}
-        description={
-          isMemberInvoice
-            ? t('invoices.confirmResendMember')
-            : isFleetInvoice
-              ? t('invoices.confirmResendFleet')
-              : t('invoices.confirmResend')
-        }
+        title={t(isCreditNote ? 'invoices.resendCreditNote' : 'invoices.resendInvoice')}
+        description={invoiceSendQuestion(
+          {
+            number: invoice.invoiceNumber,
+            fleetName: isFleetInvoice && !isMemberInvoice ? (data.fleet?.name ?? '') : null,
+            fleetEmails: data.fleetBillingContacts,
+            driver: data.driver,
+            withPdf: isFleetInvoice,
+          },
+          t,
+        )}
         confirmLabel={t(invoice.sentAt != null ? 'invoices.resend' : 'invoices.send')}
         isPending={resendMutation.isPending}
         onConfirm={() => {
@@ -758,11 +784,11 @@ export function InvoiceDetail(): React.JSX.Element {
                 </DescriptionItem>
               )}
               <DescriptionItem label={t('invoices.issuedAt')}>
-                {invoice.issuedAt != null ? formatDateTime(invoice.issuedAt, timezone) : '-'}
+                {invoice.issuedAt != null ? formatDateTime(invoice.issuedAt, companyTimezone) : '-'}
               </DescriptionItem>
               {!isCreditNote && (
                 <DescriptionItem label={t('invoices.dueAt')}>
-                  {invoice.dueAt != null ? formatDateTime(invoice.dueAt, timezone) : '-'}
+                  {invoice.dueAt != null ? formatDateTime(invoice.dueAt, companyTimezone) : '-'}
                 </DescriptionItem>
               )}
               {creditedInvoice != null && (

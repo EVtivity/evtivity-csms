@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { Tooltip } from '@/components/ui/tooltip';
 
 interface VariableChipProps {
@@ -20,11 +21,13 @@ export function VariableChip({
   onInsert,
   draggable,
 }: VariableChipProps): React.JSX.Element {
+  const disabled = useFieldDisabled(undefined) === true;
   const text = `{{${name}}}`;
   const chip = (
     <button
       type="button"
-      draggable={draggable}
+      disabled={disabled}
+      draggable={disabled ? false : draggable}
       onDragStart={
         draggable === true
           ? (e) => {
@@ -36,7 +39,7 @@ export function VariableChip({
       onClick={() => {
         onInsert(name);
       }}
-      className="cursor-pointer select-none rounded-sm bg-muted px-2 py-1 text-sm transition-colors hover:bg-muted/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      className="cursor-pointer select-none rounded-sm bg-muted px-2 py-1 text-sm transition-colors hover:bg-muted/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
     >
       {text}
     </button>

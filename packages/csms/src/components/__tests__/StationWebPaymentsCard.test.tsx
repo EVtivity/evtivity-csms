@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { getMock, putMock, deleteMock, toastMock } = vi.hoisted(() => ({
@@ -26,7 +26,7 @@ vi.mock('@/lib/timezone', () => ({
   formatDateTime: (value: string) => value,
 }));
 
-import { StationWebPaymentsCard } from '../station/StationWebPaymentsCard';
+import { mergeSupport, StationWebPaymentsCard } from '../station/StationWebPaymentsCard';
 
 const DISABLED = {
   enabled: false,
@@ -78,7 +78,7 @@ const NOT_SUPPORTED_LIVE = {
 };
 
 function mockGet(
-  config: typeof DISABLED | typeof ENABLED,
+  config: (typeof DISABLED | typeof ENABLED) & { unconfirmed?: boolean },
   stored: Record<string, unknown> = NOT_CHECKED,
   live: Record<string, unknown> = SUPPORTED_LIVE,
 ): void {
@@ -90,8 +90,10 @@ function mockGet(
   });
 }
 
+let queryClient: QueryClient;
+
 function renderCard(ocppProtocol: string | null = 'ocpp2.1', isOnline = true): void {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <StationWebPaymentsCard stationId="sta_1" ocppProtocol={ocppProtocol} isOnline={isOnline} />
@@ -102,13 +104,14 @@ function renderCard(ocppProtocol: string | null = 'ocpp2.1', isOnline = true): v
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  permission.canWrite = true;
 });
 
 describe('StationWebPaymentsCard', () => {
   it('shows no portal note while the station holds the current template', async () => {
     mockGet(ENABLED);
     renderCard();
-    expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
+    expect(await screen.findByTitle(ENABLED.urlTemplate)).toBeTruthy();
     expect(screen.queryByTestId('dynamic-qr-template-outdated')).toBeNull();
     expect(screen.queryByTestId('dynamic-qr-loopback')).toBeNull();
   });
@@ -121,7 +124,15 @@ describe('StationWebPaymentsCard', () => {
     renderCard();
     expect(await screen.findByTestId('dynamic-qr-template-outdated')).toBeTruthy();
     expect(screen.getByText('stations.dynamicQrTemplateOutdated')).toBeTruthy();
-    expect(screen.getByText(ENABLED.urlTemplate)).toBeTruthy();
+    expect(screen.getByTitle(ENABLED.urlTemplate)).toBeTruthy();
+  });
+
+  it('names no button to a person who may only read', async () => {
+    permission.canWrite = false;
+    mockGet({ ...ENABLED, unconfirmed: true, currentUrlTemplate: 'https://new.example.com/qr/x' });
+    renderCard();
+    expect(await screen.findByText('stations.dynamicQrUnconfirmedReadOnly')).toBeTruthy();
+    expect(screen.getByText('stations.dynamicQrTemplateOutdatedReadOnly')).toBeTruthy();
   });
 
   it('shows no template note while dynamic QR codes are off', async () => {
@@ -165,7 +176,7 @@ describe('StationWebPaymentsCard', () => {
         qrCodeQuality: null,
       });
     });
-    expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
+    expect(await screen.findByTitle(ENABLED.urlTemplate)).toBeTruthy();
   });
 
   it('starts from the company defaults and sends their QR code quality', async () => {
@@ -250,7 +261,7 @@ describe('StationWebPaymentsCard', () => {
     Object.assign(navigator, { clipboard: { writeText } });
     mockGet(ENABLED);
     renderCard();
-    expect(await screen.findByText(ENABLED.urlTemplate)).toBeTruthy();
+    expect(await screen.findByTitle(ENABLED.urlTemplate)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'common.copy' }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(ENABLED.urlTemplate);
@@ -332,6 +343,79 @@ describe('StationWebPaymentsCard', () => {
     expect(screen.getByText('stations.dynamicQrNotSupportedHint')).toBeTruthy();
     const enable = screen.getByText('stations.dynamicQrEnable').closest('button');
     expect(enable?.disabled).toBe(true);
+  });
+
+  it('keeps what the station answered when the page reads its data again', async () => {
+    mockGet(
+      { ...DISABLED, defaults: { validitySeconds: 60, totpLength: 8, qrCodeQuality: 'High' } },
+      NOT_CHECKED,
+      { ...SUPPORTED_LIVE, qrCodeQualityAvailable: false },
+    );
+    renderCard();
+    fireEvent.click(await screen.findByText('stations.dynamicQrCheckSupport'));
+    await screen.findByText('stations.dynamicQrQualityUnavailable');
+    await act(() => queryClient.invalidateQueries({ queryKey: ['stations', 'sta_1'] }));
+    const quality = screen.getByLabelText<HTMLSelectElement>('stations.dynamicQrQuality');
+    expect(quality.disabled).toBe(true);
+    expect(quality.value).toBe('');
+    expect(screen.queryByText('stations.dynamicQrReasonNotChecked')).toBeNull();
+  });
+
+  it('keeps the check when its own answer comes back as a stored report', async () => {
+    const stored = {
+      ...SUPPORTED_LIVE,
+      source: 'device_model',
+      checkedAt: '2026-10-09T12:00:00.400Z',
+      qrCodeQualityAvailable: null,
+    };
+    mockGet(DISABLED, stored, { ...SUPPORTED_LIVE, qrCodeQualityAvailable: false });
+    renderCard();
+    fireEvent.click(await screen.findByText('stations.dynamicQrCheckSupport'));
+    await screen.findByText('stations.dynamicQrQualityUnavailable');
+    // The second read once lost what the first one had carried over.
+    for (let read = 0; read < 2; read++) {
+      await act(() => queryClient.invalidateQueries({ queryKey: ['stations', 'sta_1'] }));
+      expect(screen.getByText('stations.dynamicQrQualityUnavailable')).toBeTruthy();
+      expect(screen.getByText('stations.dynamicQrCheckedLive')).toBeTruthy();
+    }
+  });
+
+  it('shows a newer report that says something else than the check, and forgets nothing', () => {
+    const check = { ...NOT_CHECKED, reason: 'timeout', source: 'station', checkedAt: '2026-10-09' };
+    const report = { ...SUPPORTED_LIVE, source: 'device_model', checkedAt: '2026-10-10' };
+    const merged = mergeSupport(check as never, report as never);
+    expect(merged).toMatchObject({ status: 'supported', source: 'device_model' });
+    const later = { ...report, checkedAt: '2026-10-11', qrCodeQualityAvailable: null };
+    expect(mergeSupport(merged, later as never)).toMatchObject({
+      checkedAt: '2026-10-11',
+      qrCodeQualityAvailable: true,
+    });
+  });
+
+  it('keeps saying that the station did not answer the check', async () => {
+    mockGet(DISABLED, NOT_CHECKED, {
+      ...NOT_CHECKED,
+      reason: 'timeout',
+      source: 'station',
+      checkedAt: '2026-10-09T12:00:00.000Z',
+    });
+    renderCard();
+    fireEvent.click(await screen.findByText('stations.dynamicQrCheckSupport'));
+    await screen.findByText('stations.dynamicQrReasonTimeout');
+    await act(() => queryClient.invalidateQueries({ queryKey: ['stations', 'sta_1'] }));
+    expect(screen.getByText('stations.dynamicQrReasonTimeout')).toBeTruthy();
+  });
+
+  it('turns every setting off for a station that does not support dynamic QR codes', async () => {
+    mockGet(DISABLED, NOT_CHECKED, NOT_SUPPORTED_LIVE);
+    renderCard();
+    fireEvent.click(await screen.findByText('stations.dynamicQrCheckSupport'));
+    await screen.findByText('stations.dynamicQrNotSupportedHint');
+    for (const field of ['Validity', 'Length', 'Quality']) {
+      expect(screen.getByLabelText<HTMLInputElement>(`stations.dynamicQr${field}`).disabled).toBe(
+        true,
+      );
+    }
   });
 
   it('shows a stored device model result on load', async () => {

@@ -59,6 +59,7 @@ function setup(
     applyRequests,
     recordBoot: () => Promise.resolve(),
     recordMessage: () => Promise.resolve(),
+    recordConnection: () => Promise.resolve(),
     recheck,
     setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>,
     clearTimeout: () => undefined,
@@ -216,6 +217,7 @@ describe('bus depot connection kill switch recheck', () => {
       applyRequests,
       recordBoot: () => Promise.resolve(),
       recordMessage: () => Promise.resolve(),
+      recordConnection: () => Promise.resolve(),
       recheck: () => Promise.resolve(row),
       setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>,
       clearTimeout: () => undefined,
@@ -307,5 +309,70 @@ describe('bus depot connection request list metrics', () => {
     await sendList(() => Promise.reject(new Error('apply failed')));
     expect(await lists('applied')).toBe(applied + 1);
     expect(await lists('failed')).toBe(failed + 1);
+  });
+});
+
+describe('bus depot connection state', () => {
+  function open(): {
+    ws: FakeWs;
+    connection: Vdv463Connection;
+    states: string[];
+    tick: () => void;
+  } {
+    const ws = new FakeWs();
+    const states: string[] = [];
+    let tick: () => void = () => undefined;
+    const connection = new Vdv463Connection(ws as unknown as WebSocket, system, {
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      now: () => new Date('2026-11-03T10:00:00Z'),
+      readSnapshot: () => Promise.resolve([]),
+      applyRequests: () => Promise.resolve(),
+      recordBoot: () => Promise.resolve(),
+      recordMessage: () => Promise.resolve(),
+      recordConnection: (_id, connectionId, event) => {
+        expect(connectionId).toBe(connection.id);
+        states.push(event);
+        return Promise.resolve();
+      },
+      recheck: () => Promise.resolve(system),
+      setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>,
+      clearTimeout: () => undefined,
+      setInterval: (fn) => {
+        tick = fn;
+        return 0 as unknown as ReturnType<typeof setInterval>;
+      },
+      clearInterval: () => undefined,
+      onClosed: () => undefined,
+    });
+    return {
+      ws,
+      connection,
+      states,
+      tick: () => {
+        tick();
+      },
+    };
+  }
+
+  it('is open at the start and at every ping, and closed once at the end', async () => {
+    const { connection, states, tick } = open();
+    tick();
+    connection.close(4005, 'The depot system changed');
+    await connection.stateStored;
+    expect(states).toEqual(['opened', 'seen', 'closed']);
+  });
+
+  it('ends when the depot system goes away', async () => {
+    const { ws, connection, states } = open();
+    ws.emit('close');
+    await connection.stateStored;
+    expect(states).toEqual(['opened', 'closed']);
+  });
+
+  it('leaves the state to the newer connection that replaced it', async () => {
+    const { connection, states } = open();
+    connection.close(4000, 'Replaced by a newer connection');
+    await connection.stateStored;
+    expect(states).toEqual(['opened']);
   });
 });

@@ -228,6 +228,7 @@ vi.mock('@evtivity/database', async () => ({
   resolveAccountBilling: () =>
     Promise.resolve(h.state.accountCredit instanceof Error ? null : h.state.accountCredit),
   readUsageLimits: () => Promise.resolve(null),
+  readFleetCreditLimit: () => Promise.resolve(null),
   // The company sessions-at-once setting at its default of 1 (I2: the default
   // decides as before). Not traced, like the fleet card readers above.
   getSessionsAtOncePerCard: () => Promise.resolve(1),

@@ -111,6 +111,20 @@ function inList(column: SQL, ids: readonly string[]): SQL | null {
   )})`;
 }
 
+/** The field of an entry that holds the name of its record. */
+const RECORDED_NAMES: Partial<Record<AuditEntityType, SQL>> = {
+  station: sql`'stationId'`,
+  site: sql`'name'`,
+  fleet: sql`'name'`,
+};
+
+/** A deleted record is only in its own history: Created holds its name after, Deleted before. */
+function recordedName(entityType: AuditEntityType, pattern: string): SQL[] {
+  const field = RECORDED_NAMES[entityType];
+  if (field == null) return [];
+  return [sql`before->>${field} ILIKE ${pattern}`, sql`after->>${field} ILIKE ${pattern}`];
+}
+
 /** The rows of one audit table a search finds: by its actor, or by the record it is about. */
 export function auditSearchCondition(
   entityType: AuditEntityType,
@@ -124,8 +138,7 @@ export function auditSearchCondition(
     inList(sql`actor_api_key_id`, search.apiKeyIds),
     sql`actor_label ILIKE ${search.pattern}`,
     inList(sql`${sql.identifier(`${idColumn}_snapshot`)}`, ids),
-    // A deleted station is only in its own history.
-    entityType === 'station' ? sql`before->>'stationId' ILIKE ${search.pattern}` : null,
+    ...recordedName(entityType, search.pattern),
   ].filter((condition): condition is SQL => condition != null);
   return sql`(${sql.join(found, sql` OR `)})`;
 }

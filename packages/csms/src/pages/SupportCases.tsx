@@ -22,9 +22,10 @@ import { CreateButton } from '@/components/create-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { useUrlFilters } from '@/hooks/use-url-filters';
+import { URL_IDS, useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
@@ -68,26 +69,30 @@ const SUPPORT_CASE_SORT_KEYS = [
   'createdAt',
 ] as const;
 
-const FILTER_KEYS = [
-  'status',
-  'category',
-  'priority',
-  'assignedTo',
-  'aiState',
-  'resolutionSource',
-] as const;
+const FILTERS = {
+  status: STATUS_OPTIONS,
+  category: SUPPORT_CASE_CATEGORIES,
+  priority: SUPPORT_CASE_PRIORITIES,
+  assignedTo: URL_IDS.user,
+  aiState: DRIVER_AI_STATES,
+  resolutionSource: SUPPORT_CASE_RESOLUTION_SOURCES,
+} as const;
 
 export function SupportCases(): React.JSX.Element {
   const { t } = useTranslation();
   const canReadUsers = useCanReadSource('/users');
   const timezone = useUserTimezone();
   const navigate = useNavigate();
-  const urlFilters = useUrlFilters(FILTER_KEYS);
+  const urlFilters = useUrlFilters(FILTERS);
 
-  const listSort = useListSort(SUPPORT_CASE_SORT_KEYS);
+  const listSort = useListSort(SUPPORT_CASE_SORT_KEYS, {
+    category: textsAt(t, 'supportCases.categories'),
+    priority: null,
+    status: textsAt(t, 'supportCases.statuses'),
+  });
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: cases,
     isLoading,
     isError,
@@ -149,7 +154,7 @@ export function SupportCases(): React.JSX.Element {
               <SearchInput
                 value={search}
                 onDebouncedChange={setSearch}
-                resultCount={listTotal}
+                resultCount={resultCount}
                 placeholder={t('supportCases.searchPlaceholder')}
                 className="max-w-none"
               />
@@ -259,7 +264,6 @@ export function SupportCases(): React.JSX.Element {
             }
             activeCount={activeFilterCount}
             onClearAll={clearFilters}
-            gridClassName="md:grid-cols-3 lg:grid-cols-4"
           />
         </CardContent>
       </Card>
@@ -297,11 +301,9 @@ export function SupportCases(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={8}>
@@ -359,7 +361,9 @@ export function SupportCases(): React.JSX.Element {
               ))}
               {cases?.length === 0 && (
                 <TableStateRow colSpan={8}>
-                  <EmptyState>{t('supportCases.noCases')}</EmptyState>
+                  <EmptyState>
+                    {search !== '' ? t('common.noResults') : t('supportCases.noCases')}
+                  </EmptyState>
                 </TableStateRow>
               )}
             </TableBody>

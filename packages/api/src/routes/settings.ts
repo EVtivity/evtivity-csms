@@ -120,6 +120,7 @@ import {
   assertTemplateAllowed,
   typedSettingValue,
   EMAIL_LAYOUT_TEMPLATE,
+  EmailLayoutContentMissingError,
   encryptString,
   WEBHOOK_SIGNING_SECRET_KEY,
   clearNotificationSettingsCache,
@@ -139,6 +140,7 @@ import {
   TAX_BASES,
   isChargerPlateColorKey,
   normalizeChargerPlateColor,
+  resolveBrandColor,
   resolveChargerPlateColor,
   UI_LANGUAGES,
   isMobileAppSettingKey,
@@ -176,6 +178,8 @@ import {
   isInvoiceSellerSettingKey,
   normalizeInvoiceSellerSetting,
   REMOVED_INVOICE_SELLER_SETTING_KEYS,
+  COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+  COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
   COMPANY_VAT_ID_KEY,
   COMPANY_BIC_KEY,
   COMPANY_IBAN_KEY,
@@ -358,7 +362,7 @@ async function invalidateNotificationSettings(): Promise<void> {
   }
 }
 import { saveCheckedSettings, type SettingWrite } from '../lib/checked-settings.js';
-import { refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
+import { parseZodRequest, refuseUnmeantFields, zodSchema } from '../lib/zod-schema.js';
 import { DEPOT_SYSTEM_CHANGED_CHANNEL } from '../lib/depot-system-channel.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -382,6 +386,7 @@ import {
 import { isAllSiteUser, requireAllSiteAccess } from '../lib/site-access.js';
 import { config as apiConfig } from '../lib/config.js';
 import { portalUrl } from '../lib/portal-url.js';
+import { AI_SYSTEM_PROMPT_MAX_LENGTH } from '@evtivity/lib/ai-config';
 import { storedSystemPrompt } from '../services/ai/engine/prompt-defaults.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { publishOcpiTariffSettingChange } from '../lib/ocpi-tariff-push.js';
@@ -467,20 +472,14 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   if (ai !== undefined) return ai;
   // A saved but unchanged built-in prompt is stored empty, so the surface
   // keeps following the built-in prompt and its later improvements.
-  if (typeof value === 'string' && key === 'chatbotAi.systemPrompt') {
-    return { value: storedSystemPrompt('chatbot', value) };
-  }
-  if (typeof value === 'string' && key === 'supportAi.systemPrompt') {
-    return { value: storedSystemPrompt('support', value) };
-  }
-  if (typeof value === 'string' && key === 'opsAi.systemPrompt') {
-    return { value: storedSystemPrompt('ops', value) };
-  }
-  if (typeof value === 'string' && key === 'driverAi.systemPrompt') {
-    return { value: storedSystemPrompt('driver', value) };
+  const promptSurface = SYSTEM_PROMPT_SURFACES.get(key);
+  if (promptSurface != null && typeof value === 'string') {
+    // Counted on the text as typed, like the field of the page.
+    if (value.length > AI_SYSTEM_PROMPT_MAX_LENGTH) return null;
+    return { value: storedSystemPrompt(promptSurface, value) };
   }
   if (key === COMPANY_PRICE_DISPLAY_KEY) return isPriceDisplay(value) ? { value } : null;
-  if (key === EMAIL_WRAPPER_TEMPLATE_KEY) return emailLayoutAllowed(value) ? { value } : null;
+  if (key === EMAIL_WRAPPER_TEMPLATE_KEY) return emailLayoutError(value) == null ? { value } : null;
   if (key === STATION_MESSAGE_LANGUAGE_KEY) {
     return isStationMessageLanguage(value) ? { value } : null;
   }
@@ -606,6 +605,14 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   return isSupportedCurrency(code) ? { value: code } : null;
 }
 
+/** The system prompt setting of each AI surface. */
+const SYSTEM_PROMPT_SURFACES = new Map<string, 'chatbot' | 'support' | 'ops' | 'driver'>([
+  ['chatbotAi.systemPrompt', 'chatbot'],
+  ['supportAi.systemPrompt', 'support'],
+  ['opsAi.systemPrompt', 'ops'],
+  ['driverAi.systemPrompt', 'driver'],
+]);
+
 const invalidCurrencyError = {
   error: `company.currency must be one of: ${SUPPORTED_CURRENCIES.join(', ')}`,
   code: 'VALIDATION_ERROR',
@@ -615,18 +622,21 @@ const EMAIL_WRAPPER_TEMPLATE_KEY = 'email.wrapperTemplate';
 
 /**
  * The email layout wraps every HTML email. It saves only when it sends: plain
- * variables and if/unless blocks, and no raw variable but `{{{content}}}`, the
- * rendered body. Empty restores the built-in layout.
+ * variables and if/unless blocks, no raw variable but `{{{content}}}`, the
+ * rendered body, and that one outside of every block. Empty restores the
+ * built-in layout. Returns the refusal, or null for a layout that may be stored.
  */
-function emailLayoutAllowed(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  if (value === '') return true;
+function emailLayoutError(value: unknown): { error: string; code: string } | null {
+  if (value === '') return null;
   try {
+    if (typeof value !== 'string') return invalidEmailWrapperError;
     assertTemplateAllowed(value, EMAIL_LAYOUT_TEMPLATE);
-    return true;
-  } catch {
-    // fail-open: an invalid layout is operator input, the caller answers 400.
-    return false;
+    return null;
+  } catch (err) {
+    // An invalid layout is operator input, the caller answers 400.
+    return err instanceof EmailLayoutContentMissingError
+      ? { error: err.message, code: ERROR_CODES.EMAIL_LAYOUT_CONTENT_MISSING }
+      : invalidEmailWrapperError;
   }
 }
 
@@ -904,6 +914,12 @@ function invalidAiSettingError(key: string): { error: string; code: string } | n
   if (key === 'chatbotAi.enabled' || key === 'supportAi.enabled' || isAiFlagSettingKey(key)) {
     return { error: `${key} must be true or false`, code: 'VALIDATION_ERROR' };
   }
+  if (SYSTEM_PROMPT_SURFACES.has(key)) {
+    return {
+      error: `${key} must be a text of at most ${String(AI_SYSTEM_PROMPT_MAX_LENGTH)} characters`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (key === 'ai.mcp.allowedOrigins') {
     return {
       error: `${key} must be a list of at most ${String(AI_MCP_MAX_ALLOWED_ORIGINS)} http(s) origins without a path`,
@@ -996,7 +1012,9 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (key === MOBILE_APP_IOS_APP_IDS_KEY) return invalidMobileAppIosAppIdsError;
   if (key === MOBILE_APP_ANDROID_APP_LINKS_KEY) return invalidMobileAppAndroidLinksError;
   if (key === COMPANY_PRICE_DISPLAY_KEY) return invalidPriceDisplayError;
-  if (key === EMAIL_WRAPPER_TEMPLATE_KEY) return invalidEmailWrapperError;
+  if (key === EMAIL_WRAPPER_TEMPLATE_KEY) {
+    return emailLayoutError(value) ?? invalidEmailWrapperError;
+  }
   if (key === COMPANY_TAX_BASIS_KEY) return invalidTaxBasisError;
   if (key === COMPANY_COUNTRY_KEY) {
     return {
@@ -1529,6 +1547,10 @@ export function settingsRoutes(app: FastifyInstance): void {
       // Whether tariff prices are entered excluding ('net') or including
       // ('gross') tax, so clients show a price in the display the driver chose.
       result['taxBasis'] = await getCompanyTaxBasis();
+      // A color an earlier version stored in another form is shown as the default.
+      if (result['themeColor'] != null) {
+        result['themeColor'] = resolveBrandColor(result['themeColor']);
+      }
       // Front plate colors of the 3D site layout chargers: empty follows the brand color.
       result['chargerColorAc'] = resolveChargerPlateColor(
         result['chargerColorAc'],
@@ -1561,7 +1583,9 @@ export function settingsRoutes(app: FastifyInstance): void {
               .object({
                 reservationEnabled: z
                   .boolean()
-                  .describe('Whether reservations are enabled in the portal'),
+                  .describe(
+                    'Whether new reservations can be made. False refuses every create with 403 RESERVATION_DISABLED; existing reservations stay and can be changed and cancelled',
+                  ),
                 supportEnabled: z
                   .boolean()
                   .describe('Whether the support case feature is enabled in the portal'),
@@ -1644,7 +1668,9 @@ export function settingsRoutes(app: FastifyInstance): void {
                   .number()
                   .int()
                   .min(0)
-                  .describe('Maximum reservation duration in hours'),
+                  .describe(
+                    'Maximum reservation duration in hours. The setting takes 1 to 168; 0 means no maximum and comes only from a value stored before that range',
+                  ),
                 reservationBusyCheckHours: z
                   .number()
                   .min(0)
@@ -1953,6 +1979,7 @@ export function settingsRoutes(app: FastifyInstance): void {
             [
               ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.AI_BASE_URL_INVALID,
+              ERROR_CODES.EMAIL_LAYOUT_CONTENT_MISSING,
               ...SESSION_PROOF_ERROR_CODES,
             ],
             sessionProofErrorFields,
@@ -2083,6 +2110,7 @@ export function settingsRoutes(app: FastifyInstance): void {
             [
               ERROR_CODES.VALIDATION_ERROR,
               ERROR_CODES.AI_BASE_URL_INVALID,
+              ERROR_CODES.EMAIL_LAYOUT_CONTENT_MISSING,
               ...SESSION_PROOF_ERROR_CODES,
             ],
             sessionProofErrorFields,
@@ -2288,6 +2316,89 @@ export function settingsRoutes(app: FastifyInstance): void {
       await rescheduleReportsIfTimezoneChanged(row.key, row.value, undefined, actor, request.log);
       await publishOcpiTariffSettingChange(row.key, row.value, undefined);
       return settingItemForReply(row.key, row.value);
+    },
+  );
+
+  const einvoiceEndpointBody = z.object({
+    scheme: z
+      .string()
+      .describe(
+        'Scheme of the electronic address of the seller, four digits (0204 for a German Leitweg-ID, 9930 for a German VAT ID). Empty together with id clears both',
+      ),
+    id: z.string().describe('The electronic address in that scheme, one line of text'),
+  });
+
+  // The scheme and the ID name one address: two writes could leave a half of it stored.
+  app.put(
+    '/settings/einvoice-endpoint',
+    {
+      onRequest: [authorize('settings.system:write')],
+      preValidation: [refuseUnmeantFields(einvoiceEndpointBody)],
+      schema: {
+        tags: ['Settings'],
+        summary: 'Save the electronic address of the seller for e-invoices',
+        operationId: 'updateEinvoiceEndpoint',
+        description:
+          'Saves company.einvoiceEndpointScheme and company.einvoiceEndpointId together, in one transaction. Both are set, or both are empty.',
+        security: [{ bearerAuth: [] }],
+        body: zodSchema(einvoiceEndpointBody),
+        response: {
+          200: successResponse,
+          400: errorWith('Only one of the two is set, or one is not valid', [
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
+          404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
+      const body = request.body as z.infer<typeof einvoiceEndpointBody>;
+      const pair = [
+        { key: COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, typed: body.scheme },
+        { key: COMPANY_EINVOICE_ENDPOINT_ID_KEY, typed: body.id },
+      ] as const;
+      const written: Array<{ key: string; value: string }> = [];
+      for (const { key, typed } of pair) {
+        const value = normalizeInvoiceSellerSetting(key, typed);
+        if (value == null) {
+          await reply.status(400).send(invalidInvoiceSellerError(key));
+          return;
+        }
+        written.push({ key, value });
+      }
+      if (new Set(written.map(({ value }) => value === '')).size > 1) {
+        await reply.status(400).send({
+          error: 'Set the scheme and the ID of the e-invoice endpoint together, or empty both',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+
+      const saved = await saveCheckedSettings('company.einvoiceEndpoint', (stored) =>
+        Promise.resolve({
+          written: written.filter(({ key, value }) => (stored.get(key) ?? '') !== value),
+        }),
+      );
+      if (saved == null) return;
+      const actor = getAuditActor(request);
+      for (const { key, value } of saved.written) {
+        clearCachesForKey(key);
+        await writeAudit(
+          { table: settingAuditLog, idColumn: 'setting_key' },
+          {
+            entityId: key,
+            entityIdSnapshot: key,
+            action: 'updated',
+            ...actor,
+            before: { key, value: saved.before.get(key) ?? null },
+            after: { key, value },
+          },
+          db,
+          request.log,
+        );
+      }
+      return { success: true };
     },
   );
 
@@ -2735,7 +2846,7 @@ export function settingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
-      const body = request.body as z.infer<typeof smtpSettingsBody>;
+      const body = parseZodRequest(smtpSettingsBody, request.body);
       const encryptionKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
       if (body.password !== undefined && body.password !== '' && encryptionKey === '') {
         await reply.status(500).send({

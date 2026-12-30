@@ -51,6 +51,8 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 import {
+  CACHE_RULES,
+  CROSS_INVALIDATION,
   matchCacheRule,
   extractWriteResource,
   tagsForWrite,
@@ -58,10 +60,11 @@ import {
   registerResponseCache,
   cacheRoutes,
   setResponseCacheRedis,
-  noteDashboardEvent,
-  resetDashboardBumpThrottle,
-  DASHBOARD_BUMP_INTERVAL_MS,
-  DASHBOARD_EVENT_TYPES,
+  noteCsmsEvent,
+  noteWatchedStationEvent,
+  resetEventBumpThrottle,
+  EVENT_BUMP_INTERVAL_MS,
+  EVENT_CACHE_TAGS,
   type ResponseCacheRedis,
 } from '../plugins/response-cache.js';
 import { buildScopeHash } from '../lib/access-scope.js';
@@ -96,26 +99,6 @@ class FakeRedis implements ResponseCacheRedis {
     this.store.set(key, String(next));
     return next;
   }
-
-  async scan(
-    _cursor: string,
-    _matchToken: 'MATCH',
-    pattern: string,
-    _countToken: 'COUNT',
-    _count: number,
-  ): Promise<[string, string[]]> {
-    this.check();
-    const prefix = pattern.replace(/\*$/, '');
-    const keys = [...this.store.keys()].filter((k) => k.startsWith(prefix));
-    return ['0', keys];
-  }
-
-  async del(...keys: string[]): Promise<number> {
-    this.check();
-    let n = 0;
-    for (const k of keys) if (this.store.delete(k)) n++;
-    return n;
-  }
 }
 
 describe('matchCacheRule', () => {
@@ -141,6 +124,12 @@ describe('matchCacheRule', () => {
     expect(matchCacheRule('/v1/sites/:siteId/energy-assets/:assetId/reading')).toBeNull();
     expect(matchCacheRule('/v1/sites/sit_a/energy-assets/ena_a/reading')).toBeNull();
     expect(matchCacheRule('/v1/sites/sit_a/energy-assets')?.ttlSeconds).toBe(5);
+  });
+
+  it('never caches what a maintenance window would do to the stations', () => {
+    expect(matchCacheRule('/v1/sites/:siteId/maintenance/station-preview')).toBeNull();
+    expect(matchCacheRule('/v1/sites/sit_a/maintenance/station-preview')).toBeNull();
+    expect(matchCacheRule('/v1/sites/sit_a/maintenance/status')?.ttlSeconds).toBe(5);
   });
 
   it('does not match uncacheable routes', () => {
@@ -172,26 +161,48 @@ describe('extractWriteResource', () => {
 });
 
 describe('tagsForWrite', () => {
-  it('adds cross-resource tags', () => {
-    expect(tagsForWrite('stations')).toEqual(['stations', 'dashboard', 'portal']);
-    expect(tagsForWrite('pricing-holidays')).toEqual(['pricing-holidays', 'pricing']);
+  // What a write changes, and the cached reads that show it.
+  it.each([
+    ['sites', ['dashboard', 'sessions', 'stations', 'reservations', 'portal']],
+    ['stations', ['dashboard', 'portal', 'sites']],
+    ['sessions', ['dashboard', 'sites', 'stations']],
+    ['payments', ['sessions', 'dashboard', 'sites', 'stations']],
+    ['invoices', ['sessions']],
+    ['reservations', ['sites', 'stations', 'portal']],
+    ['fleet-reservations', ['reservations', 'sites', 'stations', 'portal']],
+    ['departures', ['sites']],
+    ['departure-schedules', ['sites']],
+    ['depot-systems', ['sites']],
+    ['fleets', ['sites', 'tokens', 'reservations', 'users']],
+    ['pricing-groups', ['pricing', 'sites', 'stations', 'portal']],
+    ['pricing-holidays', ['pricing', 'sites', 'stations', 'portal']],
+    ['settings', ['security', 'roles', 'sites', 'stations', 'dashboard', 'portal']],
+    ['drivers', ['tokens', 'fleets', 'sessions', 'reservations', 'support-cases', 'sites']],
+    ['tokens', ['drivers']],
+    ['local-controllers', ['stations', 'sites', 'dashboard']],
+    ['css', ['stations', 'sites', 'dashboard', 'portal']],
+    ['firmware-campaigns', ['stations']],
+    ['config-templates', ['stations']],
+    ['event-alert-rules', ['stations']],
+    ['received-payments', ['sessions']],
+    ['sims', ['stations']],
+    ['smart-charging', ['stations']],
+    ['pnc', ['stations']],
+    ['ocpi', ['sessions', 'portal']],
+  ])('a write to %s busts the cached reads that show it', (resource, tags) => {
+    expect(tagsForWrite(resource)).toEqual([resource, ...tags]);
   });
 
-  it('busts the dashboard and session lists on a site write (electricity cost recalculation)', () => {
-    expect(tagsForWrite('sites')).toEqual(['sites', 'dashboard', 'sessions']);
-  });
-
-  it('busts the station and site reads on a Local Controller join, leave or delegation', () => {
-    expect(tagsForWrite('local-controllers')).toEqual(['local-controllers', 'stations', 'sites']);
-  });
-
-  it('busts the session page on a payment action and on an invoice, which it shows', () => {
-    expect(tagsForWrite('payments')).toEqual(['payments', 'sessions', 'dashboard']);
-    expect(tagsForWrite('invoices')).toEqual(['invoices', 'sessions']);
+  it('names only tags that a cache rule reads', () => {
+    const read = new Set(CACHE_RULES.flatMap((rule) => rule.tags));
+    const unread = Object.entries(CROSS_INVALIDATION).flatMap(([resource, tags]) =>
+      tags.filter((tag) => !read.has(tag)).map((tag) => `${resource}: ${tag}`),
+    );
+    expect(unread).toEqual([]);
   });
 
   it('returns only the resource tag when unmapped', () => {
-    expect(tagsForWrite('fleets')).toEqual(['fleets']);
+    expect(tagsForWrite('reports')).toEqual(['reports']);
   });
 });
 
@@ -248,9 +259,11 @@ describe('response cache hooks', () => {
       const header = request.headers['x-test-user'];
       if (typeof header === 'string') {
         const scope = request.headers['x-test-api-key-scope'];
+        const key = request.headers['x-test-api-key'];
         (request as { user?: unknown }).user = {
           userId: header,
           ...(typeof scope === 'string' ? { apiKeyPermissions: scope.split(',') } : {}),
+          ...(typeof key === 'string' ? { isApiKey: true, apiKeyId: key } : {}),
         };
       }
     });
@@ -358,6 +371,21 @@ describe('response cache hooks', () => {
     expect(handlerCalls).toBe(2);
   });
 
+  it('keeps the answers of a session and of each API key of the same user apart', async () => {
+    const callers = [{}, { 'x-test-api-key': '7' }, { 'x-test-api-key': '8' }];
+    for (const expected of ['MISS', 'HIT']) {
+      for (const caller of callers) {
+        const res = await app.inject({
+          method: 'GET',
+          url: '/v1/stations',
+          headers: { 'x-test-user': 'usr_k', ...caller },
+        });
+        expect(res.headers['x-cache']).toBe(expected);
+      }
+    }
+    expect(handlerCalls).toBe(callers.length);
+  });
+
   it('passes through uncached when redis is down', async () => {
     redis.failing = true;
     const res = await app.inject({ method: 'GET', url: '/v1/stations' });
@@ -394,14 +422,20 @@ describe('response cache hooks', () => {
     expect(refused.json()).toEqual({ error: 'Setting not found', code: 'SETTING_NOT_FOUND' });
     expect(redis.store.get('rc:ver:stations')).toBeUndefined();
 
-    redis.store.set('rc:ver:stations', '3');
-    const flushed = await app.inject({
-      method: 'POST',
-      url: '/v1/cache/flush',
-      headers: { 'x-test-user': 'usr_all' },
-    });
-    expect(flushed.statusCode).toBe(200);
-    expect(redis.store.has('rc:ver:stations')).toBe(false);
+    // The first flush after the start, while the counters stand at 0, and one after it.
+    for (let flush = 1; flush <= 2; flush++) {
+      const calls = handlerCalls;
+      const flushed = await app.inject({
+        method: 'POST',
+        url: '/v1/cache/flush',
+        headers: { 'x-test-user': 'usr_all' },
+      });
+      expect(flushed.statusCode).toBe(200);
+      expect(redis.store.get('rc:ver:stations')).toBe(String(flush));
+      const read = await app.inject({ method: 'GET', url: '/v1/stations' });
+      expect(read.headers['x-cache']).toBe('MISS');
+      expect(handlerCalls).toBe(calls + 1);
+    }
   });
 
   it('never stores non-JSON responses matched by a prefix rule', async () => {
@@ -415,18 +449,18 @@ describe('response cache hooks', () => {
   });
 });
 
-describe('noteDashboardEvent', () => {
+describe('noteCsmsEvent', () => {
   let redis: FakeRedis;
 
   beforeEach(() => {
     vi.useFakeTimers();
     redis = new FakeRedis();
     setResponseCacheRedis(redis);
-    resetDashboardBumpThrottle();
+    resetEventBumpThrottle();
   });
 
   afterEach(() => {
-    resetDashboardBumpThrottle();
+    resetEventBumpThrottle();
     setResponseCacheRedis(null);
     vi.useRealTimers();
   });
@@ -434,34 +468,45 @@ describe('noteDashboardEvent', () => {
   const version = (): string | undefined => redis.store.get('rc:ver:dashboard');
 
   it('bumps the dashboard tag at once for a dashboard event, so the refetch reads fresh data', async () => {
-    noteDashboardEvent('session.ended', Date.now());
+    noteCsmsEvent('session.ended', Date.now());
     await vi.advanceTimersByTimeAsync(0);
     expect(version()).toBe('1');
   });
 
+  it('bumps the sites tag for a changed site, also while the dashboard waits, once per burst', async () => {
+    const sites = (): string | undefined => redis.store.get('rc:ver:sites');
+    noteCsmsEvent('session.ended', Date.now());
+    for (let i = 0; i < 50; i += 1) noteCsmsEvent('site.changed', Date.now());
+    await vi.advanceTimersByTimeAsync(0);
+    expect([sites(), version()]).toEqual(['1', '1']);
+    await vi.advanceTimersByTimeAsync(EVENT_BUMP_INTERVAL_MS * 3);
+    expect([sites(), version()]).toEqual(['2', '1']);
+  });
+
   it('ignores events that change no dashboard figure', async () => {
-    noteDashboardEvent('supportCase.newMessage', Date.now());
-    noteDashboardEvent(undefined, Date.now());
-    await vi.advanceTimersByTimeAsync(DASHBOARD_BUMP_INTERVAL_MS * 2);
+    noteCsmsEvent('supportCase.newMessage', Date.now());
+    noteCsmsEvent(undefined, Date.now());
+    await vi.advanceTimersByTimeAsync(EVENT_BUMP_INTERVAL_MS * 2);
     expect(version()).toBeUndefined();
   });
 
   it('bumps once more at the end of the interval for a burst, never more often', async () => {
-    noteDashboardEvent('meter.values', Date.now());
+    noteCsmsEvent('meter.values', Date.now());
     await vi.advanceTimersByTimeAsync(100);
-    noteDashboardEvent('meter.values', Date.now());
-    noteDashboardEvent('station.status', Date.now());
+    noteCsmsEvent('meter.values', Date.now());
+    noteCsmsEvent('station.status', Date.now());
     await vi.advanceTimersByTimeAsync(0);
     expect(version()).toBe('1');
-    await vi.advanceTimersByTimeAsync(DASHBOARD_BUMP_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(EVENT_BUMP_INTERVAL_MS);
     expect(version()).toBe('2');
     // The trailing bump covered the burst: nothing else is pending.
-    await vi.advanceTimersByTimeAsync(DASHBOARD_BUMP_INTERVAL_MS * 2);
+    await vi.advanceTimersByTimeAsync(EVENT_BUMP_INTERVAL_MS * 2);
     expect(version()).toBe('2');
   });
 
   it('covers every event type the CSMS refetches the dashboard on', () => {
-    expect([...DASHBOARD_EVENT_TYPES].sort()).toEqual([
+    const types = [...EVENT_CACHE_TAGS].filter(([, tags]) => tags.includes('dashboard'));
+    expect(types.map(([type]) => type).sort()).toEqual([
       'load.updated',
       'meter.values',
       'ocpp.health',
@@ -472,10 +517,65 @@ describe('noteDashboardEvent', () => {
     ]);
   });
 
+  const bumped = (): string[] =>
+    [...redis.store.keys()]
+      .filter((key) => key.startsWith('rc:ver:'))
+      .map((key) => key.slice('rc:ver:'.length))
+      .sort();
+
+  it.each([
+    ['station.status', ['dashboard', 'portal', 'site-pages', 'stations']],
+    ['session.started', ['dashboard', 'sessions', 'site-pages', 'stations', 'tokens']],
+    ['session.ended', ['dashboard', 'sessions', 'site-pages', 'stations', 'tokens']],
+    ['reservation.changed', ['portal', 'reservations', 'site-pages', 'stations']],
+    ['maintenance.changed', ['portal', 'reservations', 'sites', 'stations']],
+    ['token.changed', ['drivers', 'tokens']],
+    ['payment.settled', ['dashboard', 'sessions']],
+    ['notification.logged', ['notifications']],
+    ['supportCase.newMessage', ['support-cases']],
+    // They come with every meter value: no page cache is emptied for them.
+    ['meter.values', ['dashboard']],
+    ['session.updated', []],
+  ])('%s clears the cached reads that show the state it changed', async (type, tags) => {
+    noteCsmsEvent(type, Date.now());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bumped()).toEqual(tags);
+  });
+
+  it('clears each tag at most once per interval, however many stations send events', async () => {
+    for (let ms = 0; ms < EVENT_BUMP_INTERVAL_MS; ms += 10) {
+      noteCsmsEvent('station.status', Date.now());
+      noteCsmsEvent('session.started', Date.now());
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    await vi.advanceTimersByTimeAsync(EVENT_BUMP_INTERVAL_MS * 2);
+    for (const tag of bumped()) expect([tag, redis.store.get(`rc:ver:${tag}`)]).toEqual([tag, '2']);
+  });
+
+  it('clears the pages of a site on its events, and leaves the site list cached', () => {
+    expect(matchCacheRule('/v1/sites/sit_a/layout')?.tags).toEqual(['sites', 'site-pages']);
+    expect(matchCacheRule('/v1/sites')?.tags).toEqual(['sites']);
+  });
+
+  it('names only tags that a cache rule reads', () => {
+    const read = new Set(CACHE_RULES.flatMap((rule) => rule.tags));
+    for (const [type, tags] of EVENT_CACHE_TAGS) {
+      for (const tag of tags) expect([type, tag, read.has(tag)]).toEqual([type, tag, true]);
+    }
+  });
+
+  it('clears the public charger pages for each event of a watched station, with no wait', async () => {
+    noteCsmsEvent('station.status', Date.now());
+    noteWatchedStationEvent();
+    noteWatchedStationEvent();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(redis.store.get('rc:ver:portal')).toBe('3');
+  });
+
   it('keeps going when the cache is down', async () => {
     redis.failing = true;
     expect(() => {
-      noteDashboardEvent('session.started', Date.now());
+      noteCsmsEvent('session.started', Date.now());
     }).not.toThrow();
     await vi.advanceTimersByTimeAsync(0);
     expect(version()).toBeUndefined();

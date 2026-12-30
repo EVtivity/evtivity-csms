@@ -37,6 +37,9 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: vi.fn(), subscribe, close: vi.fn() }),
 }));
 
+const noteWatchedStationEvent = vi.hoisted(() => vi.fn());
+vi.mock('../plugins/response-cache.js', () => ({ noteWatchedStationEvent }));
+
 import { registerAuth } from '../plugins/auth.js';
 import { getDriverSessionState } from '../lib/driver-active.js';
 import { closeDriverEventStreams, portalEventRoutes } from '../routes/portal/events.js';
@@ -233,6 +236,12 @@ describe('portal event streams', () => {
     const stream = await open(port, '/portal/chargers/CS-1/events');
     expect(stream.status).toBe(200);
     await stream.waitFor(': connected');
+    noteWatchedStationEvent.mockClear();
+    // Another station's event reaches no guest and clears no cached page.
+    for (const handler of handlers) {
+      handler(JSON.stringify({ eventType: 'station.status', stationId: 'sta_other' }));
+    }
+    expect(noteWatchedStationEvent).not.toHaveBeenCalled();
     for (const handler of handlers) {
       handler(
         JSON.stringify({
@@ -243,6 +252,7 @@ describe('portal event streams', () => {
       );
     }
     await stream.waitFor('station.status');
+    expect(noteWatchedStationEvent).toHaveBeenCalled();
     expect(stream.body()).toContain('"stationId":"CS-1"');
     expect(stream.body()).not.toContain('sta_internal01');
     expect(stream.body()).not.toContain('sit_internal01');

@@ -154,6 +154,8 @@ export const receivedPaymentRequests = pgTable(
       .notNull()
       .references(() => receivedPayments.id, { onDelete: 'restrict' }),
     action: varchar('action', { length: 16 }).notNull(),
+    // SHA-256 of what was asked for: the id with other content is refused. Null before v0.1.57.
+    contentHash: varchar('content_hash', { length: 64 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

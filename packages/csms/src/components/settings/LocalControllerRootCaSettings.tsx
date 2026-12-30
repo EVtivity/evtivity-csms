@@ -14,6 +14,7 @@ import { EditButton } from '@/components/edit-button';
 import { useToast } from '@/components/ui/toast';
 import { proofBody, useProofStep } from '@/components/depot-systems/use-proof-step';
 import { api } from '@/lib/api';
+import { certificateOnlyError } from '@/lib/field-checks';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 
 const URL_ = '/v1/settings/local-controller-ca/csms-root';
@@ -88,6 +89,7 @@ export function LocalControllerRootCaSettings(): React.JSX.Element {
         asForm
         isPending={save.isPending}
         onConfirm={() => {
+          if (certificateOnlyError(t, certificates) != null) return false;
           if (proof.ready()) save.mutate();
           return false;
         }}
@@ -96,6 +98,7 @@ export function LocalControllerRootCaSettings(): React.JSX.Element {
           id="lc-csms-root-ca"
           label={t('settings.localControllerRootCa.certificates')}
           help={t('settings.localControllerRootCa.help')}
+          error={certificateOnlyError(t, certificates)}
         >
           <Textarea
             id="lc-csms-root-ca"

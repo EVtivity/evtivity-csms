@@ -92,6 +92,7 @@ vi.mock('drizzle-orm', () => ({
   asc: vi.fn(),
   gte: vi.fn(),
   lte: vi.fn(),
+  notInArray: vi.fn(),
 }));
 
 const mockVolumeError = vi.hoisted(() =>
@@ -211,6 +212,7 @@ import { registerAuth } from '../plugins/auth.js';
 import { reportRoutes } from '../routes/reports.js';
 import { queueReport, computeNextRunAtInTz } from '@evtivity/services/report.service';
 import { db } from '@evtivity/database';
+import { getUserSiteIds } from '../lib/site-access.js';
 
 function insertedValues(): Record<string, unknown> {
   const chain = vi.mocked(db.insert).mock.results.at(-1)?.value as {
@@ -439,6 +441,10 @@ describe('Report routes', () => {
         format: 'csv',
         name: 'Revenue Q1',
         reportType: 'revenue',
+        siteScope: ['sit_1'],
+        filters: {},
+        includesDriverData: true,
+        includesMoney: true,
       },
     ]);
     const response = await app.inject({
@@ -467,6 +473,8 @@ describe('Report routes', () => {
         reportType: 'revenue',
         format: 'csv',
         fileName: 'report.csv',
+        auditReport: { type: 'revenue', driverData: true, money: true },
+        auditSiteIds: ['sit_1'],
       },
       notes: VALID_REPORT_ID,
     });
@@ -1023,7 +1031,7 @@ describe('Report schedule routes', () => {
     const call = mockWriteAudit.mock.calls[0]?.[1] as {
       before: Record<string, unknown>;
     };
-    expect(Object.keys(call.before)).toEqual(['name']);
+    expect(Object.keys(call.before)).toEqual(['name', 'auditReport']);
   });
 
   it('POST /v1/report-schedules refuses a NEVI schedule without quarter and year', async () => {
@@ -1131,7 +1139,7 @@ describe('Report schedule routes', () => {
       headers: { authorization: `Bearer ${token}` },
       payload: { isEnabled: true },
     });
-    expect(computeNextRunAtInTz).toHaveBeenCalledWith('monthly', 2, 10);
+    expect(computeNextRunAtInTz).toHaveBeenCalledWith('monthly', 2, 10, {});
     expect(updateSet()['nextRunAt']).toEqual(new Date('2026-01-02T06:00:00Z'));
     vi.mocked(computeNextRunAtInTz).mockClear();
     setupDbResults([scheduleRow], [{ ...scheduleRow, isEnabled: false }]);
@@ -1145,16 +1153,43 @@ describe('Report schedule routes', () => {
     expect(updateSet()).not.toHaveProperty('nextRunAt');
   });
 
+  it.each([29, 31, 0])('PATCH refuses day %i of the month', async (dayOfMonth) => {
+    setupDbResults([scheduleRow], [scheduleRow]);
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/report-schedules/7',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { dayOfMonth },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('PATCH enables an older schedule with day 31 again', async () => {
+    vi.mocked(computeNextRunAtInTz).mockClear();
+    const older = { ...scheduleRow, dayOfMonth: 31, isEnabled: false };
+    setupDbResults([older], [{ ...older, isEnabled: true }]);
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/report-schedules/7',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { isEnabled: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(computeNextRunAtInTz).toHaveBeenCalledWith('monthly', 2, 31, {});
+  });
+
   it('PATCH recomputes the next run with the stored frequency and days', async () => {
     vi.mocked(computeNextRunAtInTz).mockClear();
-    setupDbResults([scheduleRow], [scheduleRow]);
+    // It ran this month already: a later day must not bring a second run of the month.
+    const lastRunAt = new Date('2026-01-10T06:00:00Z');
+    setupDbResults([{ ...scheduleRow, lastRunAt }], [scheduleRow]);
     await app.inject({
       method: 'PATCH',
       url: '/report-schedules/7',
       headers: { authorization: `Bearer ${token}` },
       payload: { dayOfMonth: 15 },
     });
-    expect(computeNextRunAtInTz).toHaveBeenLastCalledWith('monthly', 2, 15);
+    expect(computeNextRunAtInTz).toHaveBeenLastCalledWith('monthly', 2, 15, { lastRunAt });
     setupDbResults([scheduleRow], [scheduleRow]);
     await app.inject({
       method: 'PATCH',
@@ -1162,7 +1197,7 @@ describe('Report schedule routes', () => {
       headers: { authorization: `Bearer ${token}` },
       payload: { frequency: 'weekly' },
     });
-    expect(computeNextRunAtInTz).toHaveBeenLastCalledWith('weekly', 2, 10);
+    expect(computeNextRunAtInTz).toHaveBeenLastCalledWith('weekly', 2, 10, {});
   });
 
   it('GET /v1/report-schedules returns the report period', async () => {
@@ -1278,6 +1313,186 @@ describe('Report schedule routes', () => {
         filters: { dateFrom: '2026-01-01' },
         scheduleId: 7,
       },
+    });
+  });
+
+  describe('a schedule for one driver, for a person without drivers:read', () => {
+    const FILTERS = { siteId: 'sit_1', driverId: 'drv_secret' };
+    const SCHEDULE = {
+      id: 7,
+      name: 'Weekly',
+      reportType: 'sessions',
+      format: 'csv',
+      frequency: 'weekly',
+      dayOfWeek: 1,
+      dayOfMonth: null,
+      filters: FILTERS,
+      reportPeriod: 'previousWeek',
+      recipientEmails: [],
+      isEnabled: true,
+      siteScope: null,
+      nextRunAt: '2024-01-08T06:00:00.000Z',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+    const mayRead = (drivers: boolean): void => {
+      mockHasPermission.mockImplementation((_request, permission) =>
+        Promise.resolve(drivers || permission !== 'drivers:read'),
+      );
+    };
+    const call = (method: 'GET' | 'PATCH', url: string, payload?: object) =>
+      app.inject({
+        method,
+        url,
+        headers: { authorization: `Bearer ${token}` },
+        ...(payload != null ? { payload } : {}),
+      });
+    afterEach(() => {
+      mayRead(true);
+    });
+
+    it('is listed with its next run, and says only that there is a driver', async () => {
+      mayRead(false);
+      const plain = { ...SCHEDULE, id: 8, filters: { siteId: 'sit_1' } };
+      setupDbResults([SCHEDULE, plain]);
+      const hidden = await call('GET', '/report-schedules');
+      expect(hidden.body).not.toContain('drv_secret');
+      expect(hidden.json().data).toMatchObject([
+        { filters: { siteId: 'sit_1' }, filteredByDriver: true, nextRunAt: SCHEDULE.nextRunAt },
+        { filters: { siteId: 'sit_1' }, filteredByDriver: false },
+      ]);
+      mayRead(true);
+      setupDbResults([SCHEDULE]);
+      const shown = await call('GET', '/report-schedules');
+      expect(shown.json().data).toMatchObject([{ filters: FILTERS, filteredByDriver: true }]);
+    });
+
+    it('keeps its driver: every change is refused, also one that sends filters without it', async () => {
+      mayRead(false);
+      for (const body of [
+        { name: 'Mine' },
+        { filters: { siteId: 'sit_1' } },
+        { filters: {} },
+        { reportType: 'energy', filters: {} },
+      ]) {
+        setupDbResults([SCHEDULE], [SCHEDULE]);
+        const res = await call('PATCH', '/report-schedules/7', body);
+        expect(res.statusCode, JSON.stringify(body)).toBe(403);
+        expect(res.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(res.body).not.toContain('drv_secret');
+      }
+      // Who may read drivers takes the driver out.
+      mayRead(true);
+      setupDbResults([SCHEDULE], [{ ...SCHEDULE, filters: {} }]);
+      const res = await call('PATCH', '/report-schedules/7', { filters: {} });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ filters: {}, filteredByDriver: false });
+    });
+  });
+
+  describe('what each History row says about who may read it', () => {
+    const SCHEDULE = {
+      id: 7,
+      name: 'Weekly',
+      reportType: 'sessions',
+      format: 'csv',
+      frequency: 'weekly',
+      dayOfWeek: 1,
+      dayOfMonth: null,
+      filters: { driverId: 'drv_1' },
+      reportPeriod: 'custom',
+      recipientEmails: [],
+      isEnabled: true,
+      siteScope: ['sit_1', 'sit_2'],
+      nextRunAt: null,
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+    const OF_SCHEDULE = {
+      auditSiteIds: ['sit_1', 'sit_2'],
+      auditReport: { type: 'sessions', driverData: true, money: false },
+    };
+    const send = async (method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) => {
+      const res = await app.inject({
+        method,
+        url,
+        headers: { authorization: `Bearer ${token}` },
+        ...(payload != null ? { payload } : {}),
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return mockWriteAudit.mock.calls.at(-1)?.[1] as { before?: object; after?: object };
+    };
+
+    afterEach(() => {
+      vi.mocked(getUserSiteIds).mockResolvedValue(null);
+      mockHasPermission.mockImplementation(() => Promise.resolve(true));
+    });
+
+    it('stamps a created, changed and deleted schedule', async () => {
+      setupDbResults([{ id: 'drv_1' }], [SCHEDULE]);
+      const { name, reportType, format, frequency, filters } = SCHEDULE;
+      const created = await send('POST', '/report-schedules', {
+        name,
+        reportType,
+        format,
+        frequency,
+        filters,
+      });
+      expect(created.after).toMatchObject(OF_SCHEDULE);
+
+      setupDbResults([SCHEDULE], [{ ...SCHEDULE, reportType: 'energy', filters: {} }]);
+      const changed = await send('PATCH', '/report-schedules/7', {
+        reportType: 'energy',
+        filters: {},
+      });
+      // Each view says what it was then, so a move to another type opens nothing of before.
+      expect(changed.before).toMatchObject(OF_SCHEDULE);
+      expect(changed.after).toMatchObject({
+        auditSiteIds: ['sit_1', 'sit_2'],
+        auditReport: { type: 'energy', driverData: false, money: false },
+      });
+
+      setupDbResults([SCHEDULE]);
+      expect((await send('DELETE', '/report-schedules/7')).before).toMatchObject(OF_SCHEDULE);
+    });
+
+    it('stamps a generated, a run now and a deleted report with the columns it holds', async () => {
+      vi.mocked(getUserSiteIds).mockResolvedValue(['sit_1']);
+      mockHasPermission.mockImplementation((_request, permission) =>
+        Promise.resolve(permission !== 'payments:read'),
+      );
+      const holds = { auditReport: { type: 'sessions', driverData: true, money: false } };
+      const generated = await send('POST', '/reports/generate', {
+        name: 'Mine',
+        reportType: 'sessions',
+        format: 'csv',
+      });
+      expect(generated.after).toMatchObject({ ...holds, auditSiteIds: ['sit_1'] });
+
+      setupDbResults([{ ...SCHEDULE, filters: {} }]);
+      const run = await send('POST', '/report-schedules/7/run-now');
+      expect(run.after).toMatchObject({ ...holds, auditSiteIds: ['sit_1'] });
+
+      setupDbResults([
+        {
+          id: VALID_REPORT_ID,
+          name: 'Mine',
+          reportType: 'sessions',
+          siteScope: ['sit_1'],
+          filters: {},
+          includesDriverData: false,
+          includesMoney: true,
+        },
+      ]);
+      const deleted = await send('DELETE', `/reports/${VALID_REPORT_ID}`);
+      expect(deleted.before).toEqual({
+        id: VALID_REPORT_ID,
+        name: 'Mine',
+        reportType: 'sessions',
+        siteScope: ['sit_1'],
+        auditSiteIds: ['sit_1'],
+        auditReport: { type: 'sessions', driverData: false, money: true },
+      });
     });
   });
 

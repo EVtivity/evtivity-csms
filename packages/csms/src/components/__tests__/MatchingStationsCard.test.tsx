@@ -70,4 +70,18 @@ describe('MatchingStationsCard', () => {
       );
     });
   });
+
+  it('sorts the status by its words, not by the stored value', async () => {
+    getMock.mockResolvedValue({
+      data: [{ id: 'sta_1', stationId: 'CS-1', model: 'X', isOnline: true }],
+      total: 1,
+    });
+    renderCard();
+    fireEvent.click(await screen.findByTestId('sort-status'));
+    await waitFor(() => {
+      const url = String(getMock.mock.lastCall?.[0]);
+      const order = new URLSearchParams(url.split('?')[1]).get('valueOrder') ?? '';
+      expect(order.split(',').sort()).toEqual(['false', 'true']);
+    });
+  });
 });

@@ -6,6 +6,7 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
+import { FeatureOffCard } from '@/components/feature-off-card';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { FormField } from '@/components/ui/form-field';
@@ -21,11 +22,14 @@ import {
   PaymentTerminalsTable,
 } from '@/components/payment-terminals/PaymentTerminalsTable';
 import { useListSort } from '@/hooks/use-list-sort';
+import { booleanTexts, textsAt, textsOf } from '@/lib/sort-texts';
 import {
+  terminalProviderName,
   usePaymentTerminalFeature,
   type PaymentTerminal,
 } from '@/components/payment-terminals/payment-terminal-types';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { URL_IDS, urlFilterValue } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
@@ -43,8 +47,8 @@ function listFilters(params: URLSearchParams): Partial<Record<FilterKey, string>
   if (status === 'active' || status === 'inactive') filters.status = status;
   const online = params.get('online');
   if (online === 'true' || online === 'false') filters.online = online;
-  const siteId = params.get('siteId');
-  if (siteId != null && siteId !== '') filters.siteId = siteId;
+  const siteId = urlFilterValue(params.get('siteId'), URL_IDS.site);
+  if (siteId !== '') filters.siteId = siteId;
   return filters;
 }
 
@@ -52,6 +56,7 @@ function listFilters(params: URLSearchParams): Partial<Record<FilterKey, string>
 export function paymentTerminalExportQuery(
   search: string,
   filters: Partial<Record<FilterKey, string>>,
+  sort: Record<string, string> = {},
 ): string {
   const params = new URLSearchParams();
   if (search !== '') params.set('search', search);
@@ -59,6 +64,7 @@ export function paymentTerminalExportQuery(
     const value = filters[key];
     if (value != null && value !== '') params.set(key, value);
   }
+  for (const [key, value] of Object.entries(sort)) params.set(key, value);
   return params.toString();
 }
 
@@ -74,11 +80,7 @@ export function PaymentTerminals(): React.JSX.Element {
     return (
       <div className="space-y-6">
         <ListPageHeader title={t('paymentTerminals.title')} />
-        <Card>
-          <CardContent className="p-6 text-center text-muted-foreground">
-            {t('paymentTerminals.featureOff')}
-          </CardContent>
-        </Card>
+        <FeatureOffCard>{t('paymentTerminals.featureOff')}</FeatureOffCard>
       </div>
     );
   }
@@ -113,14 +115,18 @@ function PaymentTerminalsList(): React.JSX.Element {
     [setSearchParams],
   );
 
-  const listSort = useListSort(PAYMENT_TERMINAL_SORT_KEYS);
+  const listSort = useListSort(PAYMENT_TERMINAL_SORT_KEYS, {
+    provider: textsOf(['simulated', 'idtech'], (provider) => terminalProviderName(t, provider)),
+    status: textsAt(t, 'paymentTerminals.status'),
+    online: booleanTexts(t('paymentTerminals.online'), t('paymentTerminals.offline')),
+  });
   const extraParams = useMemo(() => {
     const params = { ...(filters as Record<string, string>), ...listSort.params };
     return Object.keys(params).length > 0 ? params : undefined;
   }, [filters, listSort.params]);
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: terminals,
     isLoading,
     isError,
@@ -143,8 +149,8 @@ function PaymentTerminalsList(): React.JSX.Element {
   };
 
   function handleExport(): void {
-    // Export CSV exports the list with the search and the filters on screen.
-    const query = paymentTerminalExportQuery(search, filters);
+    // Export CSV exports the list with the search, the filters and the sort on screen.
+    const query = paymentTerminalExportQuery(search, filters, listSort.params);
     downloadApiFile(
       `/v1/payment-terminals/export${query ? `?${query}` : ''}`,
       'payment-terminals.csv',
@@ -157,7 +163,7 @@ function PaymentTerminalsList(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
-      resultCount={listTotal}
+      resultCount={resultCount}
       placeholder={t('paymentTerminals.searchPlaceholder')}
       className="w-full"
     />
@@ -246,7 +252,6 @@ function PaymentTerminalsList(): React.JSX.Element {
             filters={filterControls}
             activeCount={activeFilterCount}
             onClearAll={clearFilters}
-            gridClassName="md:grid-cols-4"
           />
         </CardContent>
       </Card>

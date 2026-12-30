@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { asc, count, desc } from 'drizzle-orm';
+import { asc, count, desc, sql } from 'drizzle-orm';
 import { fleetReservations, reservations } from '@evtivity/database';
 import { defineListSort } from '../list-sort.js';
 
@@ -15,12 +15,15 @@ export const fleetReservationListSort = defineListSort(
     name: fleetReservations.name,
     status: fleetReservations.status,
     reservationCount: count(reservations.id),
-    startsAt: fleetReservations.startsAt,
+    // Without a start time the booking starts when it is made, as the list shows it.
+    startsAt: sql`coalesce(${fleetReservations.startsAt}, ${fleetReservations.createdAt})`,
     expiresAt: fleetReservations.expiresAt,
     createdAt: fleetReservations.createdAt,
   },
   {
     tieBreaker: fleetReservations.id,
     defaultOrder: [desc(fleetReservations.createdAt), asc(fleetReservations.id)],
+    worded: ['status'],
+    standIn: ['name'],
   },
 );

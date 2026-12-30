@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { formatEnergy, formatNumber } from '@/lib/formatting';
 import {
   stationDisplayState,
+  stationStateCountKey,
   stationStateLabelKey,
   stationStateTextColor,
   type StationDisplayState,
@@ -107,14 +108,13 @@ export function LayoutSummaryChip({
             )}
             style={{ color: stationStateTextColor(state) }}
             aria-label={t('sites.layoutView.summaryFocus', {
-              n: count,
-              state: t(stationStateLabelKey(state)),
+              stations: t(stationStateCountKey(state), { count }),
             })}
             onClick={() => {
               onFocusState(state);
             }}
           >
-            {count} {t(stationStateLabelKey(state))}
+            {t(stationStateCountKey(state), { count })}
           </button>
         </span>
       ))}
@@ -186,7 +186,9 @@ export function LayoutStationList({
       )}
       {shown.length === 0 && (
         <p className="px-1 text-xs text-muted-foreground">
-          {t('sites.layoutView.noStationMatches')}
+          {t(
+            stations.length === 0 ? 'sites.noStationsAtSite' : 'sites.layoutView.noStationMatches',
+          )}
         </p>
       )}
       <ul

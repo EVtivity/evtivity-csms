@@ -35,7 +35,7 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDepotTime, formatLocalTime, isoWeekdayNames } from '@/lib/depot-time';
-import { formatNumber } from '@/lib/formatting';
+import { formatPercentFixed } from '@/lib/formatting';
 import { DepartureScheduleDialog } from './DepartureScheduleDialog';
 import { DepartureDialog } from './DepartureDialog';
 import { DepartureImportDialog } from './DepartureImportDialog';
@@ -53,7 +53,6 @@ import {
   type Departure,
   type DepartureSchedule,
   type DepartureStatus,
-  type FleetVehicleOption,
 } from './departure-types';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
@@ -106,7 +105,11 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
     status: 'scheduled',
     nowMs: 0,
   });
-  const { page: schedulePage, setPage: setSchedulePage } = useListPage();
+  const {
+    page: schedulePage,
+    setPage: setSchedulePage,
+    pageCount: schedulePageCount,
+  } = useListPage();
   const [scheduleDialog, setScheduleDialog] = useState<{
     schedule: DepartureSchedule | null;
   } | null>(null);
@@ -128,7 +131,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
         departureListPath(fleetId, listFilter.status, departurePage, pageSize, listFilter.nowMs),
       ),
   });
-  const urlScheduleSort = useListSort(SCHEDULE_SORT_KEYS);
+  const urlScheduleSort = useListSort(SCHEDULE_SORT_KEYS, { priority: null });
   // A new sort starts again at page 1.
   const scheduleSort: ListSort<ScheduleSortKey> = {
     ...urlScheduleSort,
@@ -150,16 +153,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
         }`,
       ),
   });
-  const vehicles = useQuery({
-    queryKey: ['fleets', fleetId, 'vehicles', 'departure-options'],
-    queryFn: () =>
-      api.get<{ data: FleetVehicleOption[]; total: number }>(
-        `/v1/fleets/${fleetId}/vehicles?page=1&limit=100`,
-      ),
-    enabled: canWrite,
-  });
-
-  const vehicleList = vehicles.data?.data ?? [];
   const weekdays = isoWeekdayNames();
 
   const cancelMutation = useMutation({
@@ -187,7 +180,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
   const departureRows = departures.data?.data ?? [];
   const scheduleRows = schedules.data?.data ?? [];
   const departurePages = pageCount(departures.data?.total ?? 0);
-  const schedulePages = pageCount(schedules.data?.total ?? 0);
+  const schedulePages = schedulePageCount(schedules.data?.total ?? 0);
 
   return (
     <>
@@ -288,7 +281,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
                           {d.expectedArrivalSocPercent != null
                             ? t('fleets.departures.expectedArrivalWithSoc', {
                                 time: formatDepotTime(d.expectedArrivalAt, tz),
-                                soc: `${formatNumber(d.expectedArrivalSocPercent, 0)}%`,
+                                soc: formatPercentFixed(d.expectedArrivalSocPercent, 0),
                               })
                             : t('fleets.departures.expectedArrival', {
                                 time: formatDepotTime(d.expectedArrivalAt, tz),
@@ -310,13 +303,16 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
                       {plannedHere && d.predictedReadyAt != null
                         ? formatDepotTime(d.predictedReadyAt, tz)
                         : NOT_PLANNED}
-                      {plannedHere && d.predictedMaxReadyAt != null && (
-                        <div className="text-xs text-muted-foreground">
-                          {t('fleets.departures.predictedMaxReady', {
-                            time: formatDepotTime(d.predictedMaxReadyAt, tz),
-                          })}
-                        </div>
-                      )}
+                      {plannedHere &&
+                        d.predictedMaxReadyAt != null &&
+                        d.targetSocMaxPercent != null && (
+                          <div className="text-xs text-muted-foreground">
+                            {t('fleets.departures.predictedMaxReady', {
+                              max: formatPercentFixed(d.targetSocMaxPercent, 0),
+                              time: formatDepotTime(d.predictedMaxReadyAt, tz),
+                            })}
+                          </div>
+                        )}
                     </TableCell>
                     <TableCell data-testid={`departure-reason-${d.id}`}>
                       {departureReasonLabel(t, d, planning)}
@@ -465,7 +461,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
               if (!open) setScheduleDialog(null);
             }}
             schedule={scheduleDialog?.schedule ?? null}
-            vehicles={vehicleList}
           />
           <DepartureDialog
             fleetId={fleetId}
@@ -474,7 +469,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
               if (!open) setDepartureDialog(null);
             }}
             departure={departureDialog?.departure ?? null}
-            vehicles={vehicleList}
           />
           <DepartureImportDialog fleetId={fleetId} open={importOpen} onOpenChange={setImportOpen} />
         </>

@@ -19,10 +19,13 @@ import { useAiStatus } from '@/components/ai/use-ai-status';
 import type { AiToolStepView } from '@/components/ai/ai-turn';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
-import { formatNumber } from '@/lib/formatting';
+import { formatFileSize } from '@/lib/formatting';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
+import { SUPPORT_TEXT_FILE_KEPT_BYTES } from '@evtivity/lib/support-case-options';
 import { randomUuidV4 } from '@evtivity/lib/uuid';
+import { InfoNote } from '@/components/ui/info-note';
+import { useToast } from '@/components/ui/toast';
 import { Pagination } from '@/components/ui/pagination';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { EmptyState } from '@/components/ui/content-state';
@@ -71,12 +74,19 @@ interface MessageThreadProps {
 
 const ATTACHMENT_NAME = /\.(jpe?g|png|webp|gif|pdf|csv|txt|json|log|jsonl|ndjson)$/i;
 
+const TEXT_NAME = /\.(csv|txt|json|log|jsonl|ndjson)$/i;
+
 /** A first look by type or name; the API checks the content before anything is sent. */
 function isAttachable(file: File): boolean {
   return (
     ATTACHMENT_NAME.test(file.name) ||
     (file.type !== '' && ATTACHMENT_ACCEPT.split(',').includes(file.type))
   );
+}
+
+/** The API stores only the first part of a longer text file (`sanitizeText`). */
+function isShortened(file: File): boolean {
+  return TEXT_NAME.test(file.name) && file.size > SUPPORT_TEXT_FILE_KEPT_BYTES;
 }
 
 /** The file the API refused with the message (`details.fileName`). */
@@ -98,6 +108,7 @@ export function MessageThread({
   onMessageSent,
 }: MessageThreadProps): React.JSX.Element {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const canWriteSupport = useHasPermission('support:write');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -112,6 +123,7 @@ export function MessageThread({
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{
+    name: string;
     current: number;
     total: number;
   } | null>(null);
@@ -172,7 +184,11 @@ export function MessageThread({
       // Every file goes up before the message exists: a refused one sends nothing.
       const attachments: string[] = [];
       for (const [index, file] of pendingFiles.entries()) {
-        setUploadProgress({ current: index + 1, total: pendingFiles.length });
+        setUploadProgress({
+          name: file.name,
+          current: index + 1,
+          total: pendingFiles.length,
+        });
         refusedFile = file.name;
         // The server picks the type (the browser gives none for .log and
         // .jsonl) and storage enforces the size and type of the presigned upload.
@@ -264,10 +280,17 @@ export function MessageThread({
   }
 
   async function handleDownload(attachment: Attachment): Promise<void> {
-    const { downloadUrl } = await api.get<{ downloadUrl: string }>(
-      `/v1/support-cases/${caseId}/messages/${String(attachment.messageId)}/attachments/${String(attachment.id)}/download-url`,
-    );
-    window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+    try {
+      const { downloadUrl } = await api.get<{ downloadUrl: string }>(
+        `/v1/support-cases/${caseId}/messages/${String(attachment.messageId)}/attachments/${String(attachment.id)}/download-url`,
+      );
+      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: getErrorMessage(err, t, 'supportCases.downloadFailed'),
+      });
+    }
   }
 
   return (
@@ -312,7 +335,13 @@ export function MessageThread({
               aria-label={t('supportCases.messagePlaceholder')}
               placeholder={t('supportCases.messagePlaceholder')}
               rows={3}
+              {...(isInternal ? {} : { 'aria-describedby': 'support-message-reader' })}
             />
+            {!isInternal && (
+              <p id="support-message-reader" className="text-xs text-muted-foreground">
+                {t('supportCases.driverSeesText')}
+              </p>
+            )}
             {pendingFiles.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {pendingFiles.map((file, i) => (
@@ -328,10 +357,16 @@ export function MessageThread({
                 ))}
               </div>
             )}
+            {pendingFiles.filter(isShortened).map((file, i) => (
+              <InfoNote key={i} tone="warning">
+                {t('supportCases.textShortened', { fileName: file.name })}
+              </InfoNote>
+            ))}
             {uploadProgress != null && (
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
                   {t('supportCases.uploadingFileProgress', {
+                    name: uploadProgress.name,
                     current: uploadProgress.current,
                     total: uploadProgress.total,
                   })}
@@ -341,6 +376,7 @@ export function MessageThread({
                   pulse
                   value={(uploadProgress.current / uploadProgress.total) * 100}
                   aria-label={t('supportCases.uploadingFileProgress', {
+                    name: uploadProgress.name,
                     current: uploadProgress.current,
                     total: uploadProgress.total,
                   })}
@@ -497,9 +533,7 @@ function MessageBubble({
             >
               <Download className="h-3 w-3" />
               {att.fileName}
-              <span className="text-muted-foreground">
-                ({formatNumber(att.fileSize / 1024, 0)} KB)
-              </span>
+              <span className="text-muted-foreground">({formatFileSize(att.fileSize)})</span>
             </button>
           ))}
         </div>

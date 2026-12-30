@@ -40,6 +40,13 @@ export const SEEDED_PAYMENT = {
   iban: 'DE89370400440532013000',
 } as const;
 
+/** A vehicle id a charger read (it can start a session) and a license plate: masked everywhere. */
+export const SEEDED_VEHICLE = {
+  vin: 'WVWZZZE1ZMP012345',
+  macAddress: 'A0B1C2D3E4F5',
+  licensePlate: 'B-SD 4711',
+} as const;
+
 /** Personal data: masked or hashed on support and driver, sent as is on chatbot. */
 export const SEEDED_PERSONAL = {
   email: 'jane.seed@example.com',
@@ -81,6 +88,29 @@ export function seededRecord(): Record<string, unknown> {
       { action: 'Authorize', payload: { idTag: SEEDED_PERSONAL.idTag } },
     ],
     transactionId: '4111111111111111',
+    // The shapes of a session list row and of a vehicle.
+    sessions: [
+      {
+        vehicleName: SEEDED_VEHICLE.licensePlate,
+        vehicleCapture: { value: SEEDED_VEHICLE.vin, type: 'VIN', source: 'id_token' },
+      },
+      {
+        vehicleName: '2024 Tesla Model 3',
+        vehicleCapture: { value: SEEDED_VEHICLE.macAddress, type: 'MacAddress', source: 'id_tag' },
+      },
+    ],
+    // OCPP 1.6 has no type beside the idTag; a 2.x station writes it in any letter case.
+    ocppMessages: [
+      { idTag: SEEDED_VEHICLE.vin },
+      { idTag: SEEDED_VEHICLE.macAddress },
+      { idTag: `VID:${SEEDED_VEHICLE.macAddress}` },
+      { additionalIdToken: SEEDED_VEHICLE.vin, type: 'vin' },
+    ],
+    vehicle: {
+      vin: SEEDED_VEHICLE.vin,
+      evccid: SEEDED_VEHICLE.macAddress,
+      licensePlate: SEEDED_VEHICLE.licensePlate,
+    },
   };
 }
 
@@ -99,7 +129,7 @@ function digits(value: string): string {
 
 /**
  * The seeded values found in clear in `body` that the redaction level must
- * mask: secrets and full card numbers and IBANs everywhere, and on support
+ * mask: secrets, full card numbers, IBANs, vehicle ids and license plates everywhere, and on support
  * and driver the email address, the phone number and the token ids.
  */
 export function findLeaks(body: string, level: RedactionSurface): string[] {
@@ -114,6 +144,9 @@ export function findLeaks(body: string, level: RedactionSurface): string[] {
   )
     found.push('groupedCard');
   if (body.includes(SEEDED_PAYMENT.iban)) found.push('iban');
+  for (const [name, value] of Object.entries(SEEDED_VEHICLE)) {
+    if (body.includes(value)) found.push(name);
+  }
   if (level !== 'chatbot') {
     for (const [name, value] of Object.entries(SEEDED_PERSONAL)) {
       if (body.includes(value)) found.push(name);

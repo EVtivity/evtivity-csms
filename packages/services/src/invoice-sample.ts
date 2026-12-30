@@ -33,7 +33,13 @@ const ISSUED = new Date('2026-06-04T12:00:00Z');
 const DUE = new Date('2026-06-18T12:00:00Z');
 const CREDITED_ISSUED = new Date('2026-05-31T12:00:00Z');
 
-function session(n: number, driverName: string, driverId: string | null): Line['metadata'] {
+function session(
+  n: number,
+  driverName: string,
+  driverId: string | null,
+  ofFleet: boolean,
+): Line['metadata'] {
+  const stationName = `DEPOT-0${String((n % 4) + 1)}`;
   const started = new Date(Date.UTC(2026, 4, 3 + (n % 25), 8 + (n % 9), 15));
   const ended = new Date(started.getTime() + (40 + n * 7) * 60_000);
   const energyWh = 8_000 + n * 1_733;
@@ -43,10 +49,11 @@ function session(n: number, driverName: string, driverId: string | null): Line['
     energyWh,
     driverName,
     ...(driverId != null ? { driverId } : {}),
-    stationName: `DEPOT-0${String((n % 4) + 1)}`,
+    // Only the lines of a fleet invoice name their place (fleet-invoice.service.ts).
+    ...(ofFleet ? { stationName: `Harbour Depot ${stationName}` } : {}),
     session: {
       siteName: 'Harbour Depot',
-      stationName: `DEPOT-0${String((n % 4) + 1)}`,
+      stationName,
       unitName: null,
       evseId: (n % 2) + 1,
       connectorId: 1,
@@ -127,6 +134,7 @@ export function sampleInvoiceDetail(
         i,
         kind === 'member' ? 'Alex Morgan' : driverName,
         kind === 'member' ? 'drv_s1' : driverId,
+        fleetLike,
       ),
     );
   });
@@ -178,7 +186,9 @@ export function sampleInvoiceDetail(
         billTo: fleetLike ? billTo : null,
         language: null,
         sentAt: null,
+        emailClaimedAt: null,
         overdueNoticeSentAt: null,
+        overdueNoticeClaimedAt: null,
         fleetManagersNotifiedAt: null,
         issuedAt: ISSUED,
         dueAt: kind === 'creditNote' ? null : DUE,

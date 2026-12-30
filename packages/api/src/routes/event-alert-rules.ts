@@ -14,6 +14,8 @@ import {
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
+import { readsFullRecipients, recipientRefusal } from '../lib/recipient-view.js';
+import { shownRecipientOf } from '@evtivity/lib/recipient-address';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import { authorize } from '../middleware/rbac.js';
@@ -24,6 +26,16 @@ const RULE_AUDIT = { table: eventAlertRuleAuditLog, idColumn: 'event_alert_rule_
 // Company-wide configuration: a site-restricted user gets this 404 before any
 // read or write (requireAllSiteAccess, features/site-access-control.md).
 const ALL_SITES_RULE_NOT_FOUND = { error: 'Rule not found', code: 'RULE_NOT_FOUND' } as const;
+
+type AlertRule = typeof eventAlertRules.$inferSelect;
+
+/** A rule for a reader and for the history: of the address of a web call only the host. */
+function shownRule(rule: AlertRule): AlertRule {
+  return {
+    ...rule,
+    notifyRecipient: shownRecipientOf(rule.notifyChannel, rule.notifyRecipient),
+  };
+}
 
 const ruleItem = z
   .object({
@@ -43,7 +55,9 @@ const ruleItem = z
     notifyRecipient: z
       .string()
       .max(500)
-      .describe('Recipient address for the chosen channel (empty when none is set)'),
+      .describe(
+        'Recipient address for the chosen channel (empty when none is set). The list holds the full webhook URL only for a user with stations:write and access to all sites, everybody else gets its host',
+      ),
   })
   .loose();
 
@@ -96,7 +110,10 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
         db.select({ count: count() }).from(eventAlertRules),
       ]);
 
-      return { data: rows, total: totalRow?.count ?? 0 } satisfies PaginatedResponse<unknown>;
+      const data = (await readsFullRecipients(request, 'stations:write'))
+        ? rows
+        : rows.map(shownRule);
+      return { data, total: totalRow?.count ?? 0 } satisfies PaginatedResponse<unknown>;
     },
   });
 
@@ -110,7 +127,10 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
       body: zodSchema(createRuleBody),
       response: {
         201: itemResponse(ruleItem),
-        400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+        400: errorWith('Validation error', [
+          ERROR_CODES.VALIDATION_ERROR,
+          ERROR_CODES.WEB_ADDRESS_HAS_SIGN_IN,
+        ]),
         404: errorWith('Rule not found, or the user is restricted to some sites', [
           ERROR_CODES.RULE_NOT_FOUND,
         ]),
@@ -122,6 +142,8 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
     handler: async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_RULE_NOT_FOUND))) return;
       const body = request.body as z.infer<typeof createRuleBody>;
+      const refusal = recipientRefusal(body.notifyChannel, body.notifyRecipient, 'notifyRecipient');
+      if (refusal != null) return reply.status(400).send(refusal);
       // One rule per component and variable (uq_event_alert_rules_component_variable).
       const [rule] = await db
         .insert(eventAlertRules)
@@ -141,7 +163,7 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
           entityIdSnapshot: String(rule.id),
           action: 'created',
           ...getAuditActor(request),
-          after: rule,
+          after: shownRule(rule),
         },
         db,
         request.log,
@@ -161,7 +183,10 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
       body: zodSchema(updateRuleBody),
       response: {
         200: itemResponse(ruleItem),
-        400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+        400: errorWith('Validation error', [
+          ERROR_CODES.VALIDATION_ERROR,
+          ERROR_CODES.WEB_ADDRESS_HAS_SIGN_IN,
+        ]),
         404: errorWith('Rule not found', [ERROR_CODES.RULE_NOT_FOUND]),
       },
     },
@@ -169,8 +194,19 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_RULE_NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof ruleIdParams>;
       const body = request.body as z.infer<typeof updateRuleBody>;
-
       const [before] = await db.select().from(eventAlertRules).where(eq(eventAlertRules.id, id));
+      if (before == null) {
+        return reply.status(404).send({ error: 'Rule not found', code: 'RULE_NOT_FOUND' });
+      }
+      // The recipient has to fit the channel as both are after the change.
+      if (body.notifyRecipient != null || body.notifyChannel != null) {
+        const refusal = recipientRefusal(
+          body.notifyChannel ?? before.notifyChannel,
+          body.notifyRecipient ?? before.notifyRecipient,
+          'notifyRecipient',
+        );
+        if (refusal != null) return reply.status(400).send(refusal);
+      }
       const [updated] = await db
         .update(eventAlertRules)
         .set({ ...body, updatedAt: new Date() })
@@ -181,9 +217,14 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
         return reply.status(404).send({ error: 'Rule not found', code: 'RULE_NOT_FOUND' });
       }
       const changedKeys = (Object.keys(body) as (keyof typeof body)[]).filter(
-        (key) => before?.[key] !== updated[key],
+        (key) => before[key] !== updated[key],
       );
       if (changedKeys.length > 0) {
+        const shownBefore = shownRule(before);
+        const shownAfter = shownRule(updated);
+        const hiddenChange =
+          changedKeys.includes('notifyRecipient') &&
+          shownBefore.notifyRecipient === shownAfter.notifyRecipient;
         await writeAudit(
           RULE_AUDIT,
           {
@@ -191,8 +232,9 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
             entityIdSnapshot: String(id),
             action: 'updated',
             ...getAuditActor(request),
-            before: Object.fromEntries(changedKeys.map((key) => [key, before?.[key] ?? null])),
-            after: Object.fromEntries(changedKeys.map((key) => [key, updated[key]])),
+            before: Object.fromEntries(changedKeys.map((key) => [key, shownBefore[key]])),
+            after: Object.fromEntries(changedKeys.map((key) => [key, shownAfter[key]])),
+            notes: hiddenChange ? 'Webhook address changed' : null,
           },
           db,
           request.log,
@@ -234,7 +276,7 @@ export function eventAlertRuleRoutes(app: FastifyInstance): void {
           entityIdSnapshot: String(id),
           action: 'deleted',
           ...getAuditActor(request),
-          before: deleted,
+          before: shownRule(deleted),
         },
         db,
         request.log,

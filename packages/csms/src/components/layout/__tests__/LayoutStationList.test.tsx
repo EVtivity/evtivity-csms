@@ -65,6 +65,12 @@ describe('LayoutStationList', () => {
     expect(screen.getByText('sites.layoutView.noStationMatches')).toBeTruthy();
   });
 
+  it('says that a site has no stations, not that a search found none', () => {
+    list([]);
+    expect(screen.getByText('sites.noStationsAtSite')).toBeTruthy();
+    expect(screen.queryByText('sites.layoutView.noStationMatches')).toBeNull();
+  });
+
   it('moves between the rows with the arrow keys and needs no search for a few stations', () => {
     list(STATIONS.slice(0, 3));
     expect(screen.queryByRole('textbox')).toBeNull();

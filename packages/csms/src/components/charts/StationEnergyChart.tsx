@@ -11,6 +11,10 @@ import {
   getGridColor,
   formatChartDateLabel,
   categoryChartResponsive,
+  axisTitle,
+  categoryAxis,
+  barValuesAxis,
+  valuesAboveBars,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { ChartCard } from '@/components/charts/ChartCard';
@@ -41,23 +45,21 @@ export function StationEnergyChart({
       },
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
-      plotOptions: {
-        bar: { borderRadius: 4, columnWidth: '60%' },
-      },
-      dataLabels: {
-        formatter: (val: number) => formatNumber(val / 1000, 1),
-      },
+      ...valuesAboveBars(
+        isDark,
+        data.map((d) => d.energyWh),
+        (val) => formatNumber(val / 1000, 1),
+      ),
       xaxis: {
-        categories: data.map((d) => d.date),
-        labels: {
-          formatter: formatChartDateLabel,
-        },
+        ...categoryAxis(data.map((d) => d.date)),
+        labels: { formatter: formatChartDateLabel },
       },
       yaxis: {
-        title: { text: t('charts.kWh') },
-        labels: {
-          formatter: (val: number) => formatNumber(val / 1000, 1),
-        },
+        ...barValuesAxis(
+          data.map((d) => d.energyWh),
+          { smallestStep: 100 },
+        ),
+        ...axisTitle(t('charts.kWh'), (val) => formatNumber(val / 1000, 1)),
       },
       tooltip: {
         y: {

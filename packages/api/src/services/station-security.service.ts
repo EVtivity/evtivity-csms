@@ -5,6 +5,7 @@ import { hash } from 'argon2';
 import { eq } from 'drizzle-orm';
 import {
   AppError,
+  RefusedError,
   STATION_PASSWORD_HASH_OPTIONS,
   ValidationError,
   generateStationPassword,
@@ -15,22 +16,61 @@ import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { isOcpp21 } from '@evtivity/lib';
 import type { Ocpp201NetworkInterface, StationOcppProtocol } from '@evtivity/lib';
 import {
+  client,
   db,
   chargingStations,
   connectionLogs,
   stationAuditLog,
   writeAudit,
 } from '@evtivity/database';
-import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
-import type { CommandResult } from '@evtivity/services/ocpp-command';
+import {
+  certificateSignIn,
+  mayStillSwitch,
+  openCertificateInstall,
+} from '@evtivity/services/certificate-install';
+import {
+  SECURITY_CHANGE_DEADLINE_MS,
+  SecurityChangeEndedError,
+  awaitRestartForPassword,
+  cancelPendingSecurityProfile,
+  claimSecurityChange,
+  endOfferedPasswords,
+  holdsSecurityChange,
+  isPasswordInUse,
+  offerPassword,
+  releaseSecurityChange,
+  setMayUseCertificate,
+  setPendingSecurityProfile,
+  setSecurityProfile,
+  usePassword,
+  withdrawPassword,
+} from '@evtivity/services/station-security-state';
+import {
+  StationCommandFailedError,
+  StationRefusedError,
+  applyNetworkProfile,
+  changeOutcome,
+  getStationVariables,
+  messageTimeoutSeconds,
+  ocpp201NetworkTarget,
+  openChangeSender,
+  planNetworkProfile,
+  prioritySlots,
+  sendStationPassword,
+  stationProtocolOf,
+  upgradeSecurityProfile,
+} from '@evtivity/services/station-security-switch';
+import type { SecurityChangeClaim } from '@evtivity/services/station-security-state';
+import type { ChangeSender, Offer, Taken } from '@evtivity/services/station-security-switch';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { config } from '../lib/config.js';
 import { syncCssStationSecurity } from '../lib/css-pairing.js';
 
-// The only writer of a station's Basic Auth password and security profile.
-// Credentials switch only after the station accepts them (OCPP 2.1 A01.FR.03),
-// an upgrade is accepted before the station hears of it, and stays pending until the station connects with the new profile
-// (A05), so a failed change never locks a station out.
+// The changes an operator makes to a station's Basic Auth password, security profile and address.
+// The commands are in @evtivity/services/station-security-switch, everything that is stored goes
+// through @evtivity/services/station-security-state. What a station may hold is accepted before the
+// station hears of it, and taken back only when it certainly does not have it, so a failed change
+// never locks a station out.
 
 interface Logger {
   warn: (obj: unknown, msg?: string) => void;
@@ -39,6 +79,8 @@ interface Logger {
 export interface SecurityChangeContext {
   actor: AuditActorInfo;
   log: Logger;
+  /** When every change of this request must have ended (`Date.now()`); 50 s from now without one. */
+  deadline?: number;
 }
 
 interface StationRow {
@@ -77,13 +119,8 @@ async function loadStation(stationDbId: string): Promise<StationRow> {
   return { ...rest, hasPassword: basicAuthPasswordHash != null };
 }
 
-function protocolOf(station: StationRow): StationOcppProtocol {
-  const protocol = station.ocppProtocol;
-  return protocol === 'ocpp1.6' || protocol === 'ocpp2.0.1' ? protocol : 'ocpp2.1';
-}
-
 function assertValidPassword(password: string, station: StationRow): void {
-  assertValidPasswordFor(password, protocolOf(station));
+  assertValidPasswordFor(password, stationProtocolOf(station));
 }
 
 function assertValidPasswordFor(password: string, protocol: StationOcppProtocol): void {
@@ -94,55 +131,6 @@ function assertValidPasswordFor(password: string, protocol: StationOcppProtocol)
       `${PASSWORD_ERRORS[error] ?? 'Invalid password'} (16-${String(max)} characters, letters, digits and * - _ = : + | @ .)`,
     );
   }
-}
-
-function commandError(action: string, result: CommandResult): AppError {
-  return new AppError(
-    `${action} failed: ${result.error ?? 'no response'}`,
-    502,
-    'OCPP_COMMAND_FAILED',
-  );
-}
-
-function rejected(action: string, status: string | undefined, hint = ''): AppError {
-  return new AppError(
-    `The station did not accept ${action} (${status ?? 'no status'})${hint}`,
-    502,
-    'STATION_SECURITY_CHANGE_REJECTED',
-  );
-}
-
-// A SetVariables reply: 2.1 carries a per-variable attributeStatus, the 1.6
-// ChangeConfiguration it is translated to carries a status.
-function setVariableStatus(response: Record<string, unknown> | undefined): string | undefined {
-  const results = response?.['setVariableResult'] as { attributeStatus?: string }[] | undefined;
-  return results?.[0]?.attributeStatus ?? (response?.['status'] as string | undefined);
-}
-
-async function setVariable(
-  station: StationRow,
-  component: string,
-  variable: string,
-  value: string,
-  accept: string[] = ['Accepted'],
-  rejectionHint = '',
-): Promise<void> {
-  const result = await sendOcppCommandAndWait(station.stationId, 'SetVariables', {
-    setVariableData: [
-      { component: { name: component }, variable: { name: variable }, attributeValue: value },
-    ],
-  });
-  if (result.error != null) throw commandError(`${component}.${variable}`, result);
-  const status = setVariableStatus(result.response);
-  if (status == null || !accept.includes(status))
-    throw rejected(`${component}.${variable}`, status, rejectionHint);
-}
-
-/** The usual cause when a station refuses to switch to a TLS network profile (A05.FR.02-03). */
-function missingCertificateHint(securityProfile: number): string {
-  if (securityProfile < 2) return '';
-  const station = securityProfile === 3 ? ' and a station certificate' : '';
-  return `. For TLS the station needs the CA certificate that signed the server certificate${station}: install it, then try again`;
 }
 
 async function logConnectionEvent(
@@ -191,70 +179,268 @@ async function invalidateStationAuth(
   await publishStationAuthInvalidation(getPubSub(), station.id, ctx.log);
 }
 
-async function storePasswordHash(
-  station: StationRow,
-  password: string,
-  ctx: SecurityChangeContext,
-): Promise<void> {
-  await db
-    .update(chargingStations)
-    .set({ basicAuthPasswordHash: await hashStationPassword(password), updatedAt: new Date() })
-    .where(eq(chargingStations.id, station.id));
-  await invalidateStationAuth(station, ctx);
+/** One change while it holds the station. */
+interface RunningChange {
+  /** Every write names it: a change that lost the station stores nothing more. */
+  claim: SecurityChangeClaim;
+  sender: ChangeSender;
+  /** What the station may use from now on, for the audit row of a change that fails. */
+  open: Set<string>;
+  /** The station took over a new password, whatever becomes of the rest. */
+  passwordChanged: boolean;
 }
 
-async function sendPassword(station: StationRow, password: string): Promise<void> {
-  // 2.1 SetVariables(SecurityCtrlr.BasicAuthPassword); the OCPP server sends
-  // ChangeConfiguration(AuthorizationKey, hex) to a 1.6 station.
-  await setVariable(station, 'SecurityCtrlr', 'BasicAuthPassword', password);
+/**
+ * Runs one change of a station's password, security profile or address: nothing else changes them
+ * meanwhile, and it ends at its deadline. A change that failed and left something stored says so.
+ */
+async function runChange<T>(
+  stationDbId: string,
+  what: string,
+  ctx: SecurityChangeContext,
+  work: (station: StationRow, change: RunningChange) => Promise<T>,
+  resetNeeded?: () => Promise<boolean>,
+): Promise<T> {
+  await loadStation(stationDbId);
+  const deadline = ctx.deadline ?? Date.now() + SECURITY_CHANGE_DEADLINE_MS;
+  const claim = await claimSecurityChange(stationDbId);
+  if (claim == null) {
+    throw new AppError(
+      'Another change of this station is in progress. Try again in a moment.',
+      409,
+      'STATION_CHANGE_IN_PROGRESS',
+    );
+  }
+  const change: RunningChange = {
+    claim,
+    sender: openChangeSender({
+      deadline,
+      assertHeld: async () => {
+        if (!(await holdsSecurityChange(claim))) throw new SecurityChangeEndedError();
+      },
+      ...(resetNeeded != null ? { resetNeeded } : {}),
+    }),
+    open: new Set(),
+    passwordChanged: false,
+  };
+  try {
+    // The installation of a certificate switches the profile and restarts the station itself, step
+    // by step. Asked while this change holds the station: from then on no installation goes on.
+    if ((await openCertificateInstall(client, stationDbId)) != null) {
+      throw new AppError(
+        'A certificate is being installed on this station, so its password, security profile and address cannot be changed now. Wait until that has ended, or cancel the installation',
+        409,
+        'CERTIFICATE_INSTALL_RUNNING',
+      );
+    }
+    const station = await loadStation(stationDbId);
+    try {
+      return await work(station, change);
+    } catch (err) {
+      if (err instanceof SecurityChangeEndedError) {
+        await audit(station, `${what} ended: another change took over`, ctx);
+        throw err;
+      }
+      if (change.open.size === 0 && !change.passwordChanged) throw err;
+      const kept = [...(change.passwordChanged ? ['new password in use'] : []), ...change.open];
+      const code = err instanceof AppError ? err.code : 'INTERNAL_ERROR';
+      await audit(station, `${what} failed (${code}), stored: ${kept.join(', ')}`, ctx);
+      throw unfinished(err, change);
+    }
+  } finally {
+    await releaseSecurityChange(claim).catch((err: unknown) => {
+      // fail-open: the claim ends by itself.
+      ctx.log.warn({ err, stationId: stationDbId }, 'Failed to release the change of a station');
+    });
+  }
+}
+
+/** The answer of a change that failed after something was stored. */
+function unfinished(err: unknown, change: RunningChange): unknown {
+  if (!(err instanceof StationRefusedError || err instanceof StationCommandFailedError)) return err;
+  // Only the new password is in use; the CSMS knows that the rest did not happen.
+  if (change.open.size === 0) {
+    const { message, statusCode, code } = err;
+    return new RefusedError(message, statusCode, code, { details: { passwordChanged: 1 } });
+  }
+  // Of an address there is nothing to accept, but the station may use the new one at its next start.
+  return new AppError(
+    'The station did not confirm the whole change. The CSMS accepts the old and the new settings for now.',
+    504,
+    'STATION_CHANGE_UNCONFIRMED',
+  );
+}
+
+/** The last answer of the station was a no. */
+function isRefusal(err: unknown): boolean {
+  return (
+    err instanceof StationRefusedError ||
+    (err instanceof StationCommandFailedError && changeOutcome(err.result) === 'refused')
+  );
+}
+
+const NEW_PASSWORD_OFFERED = 'new password accepted beside the old one';
+
+/**
+ * Accepts the password at the sign-in, sends the command that holds it, and takes it back only when
+ * the station certainly does not have it.
+ */
+async function sendOfferedPassword<T>(
+  station: StationRow,
+  passwordHash: string,
+  change: RunningChange,
+  send: () => Promise<T>,
+): Promise<T | 'accepted'> {
+  const insteadOfOldest = station.securityProfile === 0;
+  if (!(await offerPassword(change.claim, passwordHash, { insteadOfOldest }))) {
+    throw new AppError(
+      'The station has not confirmed the last three passwords and may use any of them. Wait until it has signed in with one of them, or accept only the old password on its Security tab.',
+      409,
+      'STATION_PASSWORDS_UNCONFIRMED',
+    );
+  }
+  change.open.add(NEW_PASSWORD_OFFERED);
+  try {
+    return await send();
+  } catch (err) {
+    if (change.sender.outcome(err) !== 'unknown') {
+      await withdrawPassword(change.claim, passwordHash);
+      change.open.delete(NEW_PASSWORD_OFFERED);
+      throw err;
+    }
+    // It has signed in with the new password meanwhile, and refuses the one it has.
+    if (!isRefusal(err) || !(await isPasswordInUse(station.id, passwordHash))) throw err;
+    return 'accepted';
+  }
+}
+
+/**
+ * Sends a new password as a command of its own; in use once the station accepted it (A01.FR.03).
+ * One the station uses only after its next restart stays accepted beside the old one until then.
+ */
+async function sendNewPassword(
+  station: StationRow,
+  password: string,
+  change: RunningChange,
+  ctx: SecurityChangeContext,
+): Promise<Taken> {
+  const passwordHash = await hashStationPassword(password);
+  const taken = await sendOfferedPassword(station, passwordHash, change, () =>
+    sendStationPassword(station, password, change.sender.send),
+  );
+  if (taken === 'after_restart') {
+    await awaitRestartForPassword(change.claim);
+    return taken;
+  }
+  await usePassword(change.claim, passwordHash);
+  change.open.delete(NEW_PASSWORD_OFFERED);
+  change.passwordChanged = true;
+  await invalidateStationAuth(station, ctx);
+  return taken;
 }
 
 export interface PasswordChangeResult {
   // 'station': the station accepted it. 'stored': saved for a station that is
   // offline or does not use a password yet; configure it on the station.
   appliedTo: 'station' | 'stored';
+  /** The station uses the new password after its next restart; both are accepted until then. */
+  restartNeeded: boolean;
 }
+
+const afterRestartNote = (restartNeeded: boolean): string =>
+  restartNeeded ? ', used after the next restart of the station' : '';
 
 export async function changeStationPassword(
   stationDbId: string,
   password: string,
   ctx: SecurityChangeContext,
 ): Promise<PasswordChangeResult> {
-  const station = await loadStation(stationDbId);
+  return runChange(stationDbId, 'Password change', ctx, (station, change) =>
+    applyPassword(station, password, change, ctx),
+  );
+}
+
+async function applyPassword(
+  station: StationRow,
+  password: string,
+  change: RunningChange,
+  ctx: SecurityChangeContext,
+): Promise<PasswordChangeResult> {
   assertValidPassword(password, station);
   const usesPassword = station.securityProfile === 1 || station.securityProfile === 2;
   const appliedTo = station.isOnline && usesPassword ? 'station' : 'stored';
-  if (appliedTo === 'station') await sendPassword(station, password);
-  await storePasswordHash(station, password, ctx);
+  let restartNeeded = false;
+  if (appliedTo === 'station') {
+    restartNeeded = (await sendNewPassword(station, password, change, ctx)) === 'after_restart';
+  } else {
+    await usePassword(change.claim, await hashStationPassword(password), {
+      keepOffered: station.isOnline,
+    });
+    await invalidateStationAuth(station, ctx);
+  }
   if (!station.isOnline) {
     await syncCssStationSecurity(station.stationId, {
       securityProfile: station.securityProfile,
       password,
     });
   }
-  await logConnectionEvent(station, 'password_changed', { changedBy: 'operator', appliedTo }, ctx);
-  await audit(station, `Station credentials set (${appliedTo})`, ctx);
-  return { appliedTo };
+  await logConnectionEvent(
+    station,
+    'password_changed',
+    { changedBy: 'operator', appliedTo, ...(restartNeeded ? { restartNeeded } : {}) },
+    ctx,
+  );
+  await audit(
+    station,
+    `Station credentials set (${appliedTo})${afterRestartNote(restartNeeded)}`,
+    ctx,
+  );
+  return { appliedTo, restartNeeded };
 }
 
 export async function rotateStationPassword(
   stationDbId: string,
   ctx: SecurityChangeContext,
-): Promise<void> {
-  const station = await loadStation(stationDbId);
-  if (station.securityProfile !== 1 && station.securityProfile !== 2) {
-    throw new AppError(
-      'Credential rotation only applies to security profiles 1 and 2',
-      400,
-      'ROTATION_NOT_APPLICABLE',
+): Promise<Pick<PasswordChangeResult, 'restartNeeded'>> {
+  return runChange(stationDbId, 'Password rotation', ctx, async (station, change) => {
+    if (station.securityProfile !== 1 && station.securityProfile !== 2) {
+      throw new AppError(
+        'Credential rotation only applies to security profiles 1 and 2',
+        400,
+        'ROTATION_NOT_APPLICABLE',
+      );
+    }
+    if (!station.isOnline) throw new AppError('Station is offline', 409, 'STATION_OFFLINE');
+    const taken = await sendNewPassword(station, generateStationPassword(), change, ctx);
+    const restartNeeded = taken === 'after_restart';
+    await logConnectionEvent(
+      station,
+      'credentials_rotated',
+      { rotatedBy: 'operator', ...(restartNeeded ? { restartNeeded } : {}) },
+      ctx,
     );
-  }
-  if (!station.isOnline) throw new AppError('Station is offline', 409, 'STATION_OFFLINE');
-  const password = generateStationPassword();
-  await sendPassword(station, password);
-  await storePasswordHash(station, password, ctx);
-  await logConnectionEvent(station, 'credentials_rotated', { rotatedBy: 'operator' }, ctx);
-  await audit(station, 'Station credentials rotated', ctx);
+    await audit(station, `Station credentials rotated${afterRestartNote(restartNeeded)}`, ctx);
+    return { restartNeeded };
+  });
+}
+
+/**
+ * Only the password in use counts from now on: the way out when a station never confirms a new one.
+ * A station that uses a new one is locked out, so the page asks first.
+ */
+export async function acceptOnlyOldPassword(
+  stationDbId: string,
+  ctx: SecurityChangeContext,
+): Promise<void> {
+  await runChange(stationDbId, 'End of the unconfirmed passwords', ctx, async (station, change) => {
+    if (!(await endOfferedPasswords(change.claim))) return;
+    await invalidateStationAuth(station, ctx);
+    await audit(
+      station,
+      'New passwords the station did not confirm are not accepted any more',
+      ctx,
+    );
+  });
 }
 
 export interface InitialStationPassword {
@@ -289,19 +475,17 @@ export interface ProfileChangeResult {
   status: 'updated' | 'pending' | 'unchanged';
 }
 
-// The password check cache binds the stored hash only, so a pending profile
-// change needs no station auth invalidation.
-async function setPendingProfile(station: StationRow, profile: number | null): Promise<void> {
-  await db
-    .update(chargingStations)
-    .set({ pendingSecurityProfile: profile, updatedAt: new Date() })
-    .where(eq(chargingStations.id, station.id));
-}
-
 export interface ProfileChangeOptions {
   // Network interface of the new network profile. Required for an online
   // OCPP 2.0.1 upgrade, ignored otherwise.
   ocppInterface?: Ocpp201NetworkInterface | undefined;
+  /** The operator knows that a station which still switches to its certificate is shut out. */
+  confirmMayStillSwitch?: boolean | undefined;
+  /**
+   * The operator knows that a station behind a Local Controller is shut out by security profile 3
+   * when it has no certificate: the CSMS does not know of one.
+   */
+  confirmCertificateUnknown?: boolean | undefined;
 }
 
 export async function changeSecurityProfile(
@@ -311,15 +495,81 @@ export async function changeSecurityProfile(
   ctx: SecurityChangeContext,
   options: ProfileChangeOptions = {},
 ): Promise<ProfileChangeResult> {
-  const station = await loadStation(stationDbId);
+  return runChange(
+    stationDbId,
+    `Change to security profile ${String(profile)}`,
+    ctx,
+    (station, change) => applyProfile(station, profile, password, change, ctx, options),
+    // OCPP 1.6 only: a station that signed in with the new profile has reconnected for it already.
+    async () => {
+      const now = await loadStation(stationDbId);
+      return stationProtocolOf(now) !== 'ocpp1.6' || now.securityProfile !== profile;
+    },
+  );
+}
+
+/** Security profile 3 by hand: only for a station that can sign in with a certificate of its own. */
+async function assertCertificate(
+  stationDbId: string,
+  options: ProfileChangeOptions,
+): Promise<void> {
+  const signIn = await certificateSignIn(client, stationDbId);
+  if (signIn === 'no') {
+    throw new AppError(
+      'The CSMS has no valid certificate of this station, so security profile 3 would lock it out',
+      409,
+      'STATION_CERTIFICATE_MISSING',
+    );
+  }
+  if (signIn === 'unknown' && options.confirmCertificateUnknown !== true) {
+    throw new AppError(
+      'The CSMS does not know whether this station has a certificate. Without one, security profile 3 locks it out',
+      409,
+      'STATION_CERTIFICATE_UNKNOWN',
+    );
+  }
+}
+
+async function applyProfile(
+  station: StationRow,
+  profile: number,
+  password: string | undefined,
+  change: RunningChange,
+  ctx: SecurityChangeContext,
+  options: ProfileChangeOptions,
+): Promise<ProfileChangeResult> {
+  // Profiles 1 and 2 take back a profile 3 the station was told of. Profile 0 shuts nobody out: it
+  // lets the station in with its certificate too, and the state stays for the next change.
+  const maySwitch = profile !== 3 && (await mayStillSwitch(client, station.id));
+  if (maySwitch && profile !== 0 && options.confirmMayStillSwitch !== true) {
+    throw new AppError(
+      'The station may still switch to its new certificate by itself and would be shut out then',
+      409,
+      'CHARGER_MAY_STILL_SWITCH',
+    );
+  }
+  if (maySwitch && profile === 0) await setMayUseCertificate(change.claim, true);
+  const result = await moveToProfile(station, profile, password, change, ctx, options);
+  if (profile !== 0) await setMayUseCertificate(change.claim, false);
+  return result;
+}
+
+async function moveToProfile(
+  station: StationRow,
+  profile: number,
+  password: string | undefined,
+  change: RunningChange,
+  ctx: SecurityChangeContext,
+  options: ProfileChangeOptions,
+): Promise<ProfileChangeResult> {
   const needsPassword = profile === 1 || profile === 2;
   if (password != null) assertValidPassword(password, station);
 
   if (profile === station.securityProfile) {
-    if (password != null) await changeStationPassword(stationDbId, password, ctx);
+    if (password != null) await applyPassword(station, password, change, ctx);
     if (station.pendingSecurityProfile == null) return { status: 'unchanged' };
     // Saving the current profile cancels a pending upgrade.
-    await setPendingProfile(station, null);
+    await cancelPendingSecurityProfile(change.claim, station.securityProfile);
     await audit(
       station,
       `Security profile upgrade to ${String(station.pendingSecurityProfile)} cancelled`,
@@ -327,6 +577,8 @@ export async function changeSecurityProfile(
     );
     return { status: 'updated' };
   }
+
+  if (profile === 3) await assertCertificate(station.id, options);
 
   if (needsPassword && password == null && !station.hasPassword) {
     throw new AppError(
@@ -338,19 +590,9 @@ export async function changeSecurityProfile(
 
   if (!station.isOnline) {
     // Provisioning: the station is configured on site to match.
-    await db
-      .update(chargingStations)
-      .set({
-        securityProfile: profile,
-        pendingSecurityProfile: null,
-        ...(password != null
-          ? { basicAuthPasswordHash: await hashStationPassword(password) }
-          : needsPassword
-            ? {}
-            : { basicAuthPasswordHash: null }),
-        updatedAt: new Date(),
-      })
-      .where(eq(chargingStations.id, station.id));
+    const passwordHash =
+      password != null ? await hashStationPassword(password) : needsPassword ? undefined : null;
+    await setSecurityProfile(change.claim, profile, passwordHash);
     await invalidateStationAuth(station, ctx);
     await syncCssStationSecurity(station.stationId, { securityProfile: profile, password });
     await audit(station, `Security profile set to ${String(profile)} (station offline)`, ctx);
@@ -366,44 +608,69 @@ export async function changeSecurityProfile(
     );
   }
 
+  const network = { tlsUrl: config.OCPP_STATION_TLS_URL, ocppInterface: options.ocppInterface };
   // Checked before anything is sent, so a refused request changes nothing.
   const network201 =
-    protocolOf(station) === 'ocpp2.0.1'
-      ? ocpp201NetworkTarget(station, profile, options.ocppInterface)
+    stationProtocolOf(station) === 'ocpp2.0.1'
+      ? ocpp201NetworkTarget(station, profile, network)
       : null;
 
   // A station that already uses a password keeps authenticating with it until
   // the upgrade completes, so a new password is applied first, on its own.
   const currentUsesPassword = station.securityProfile === 1 || station.securityProfile === 2;
   if (password != null && currentUsesPassword && needsPassword) {
-    await changeStationPassword(stationDbId, password, ctx);
+    await applyPassword(station, password, change, ctx);
   }
-  const passwordForUpgrade = needsPassword && !currentUsesPassword ? password : undefined;
+  const newPassword = needsPassword && !currentUsesPassword ? password : undefined;
+  /** The password that went out inside the network profile (2.1). */
+  let hashInProfile: string | null = null;
 
-  // Sends the command after which the station may use the new profile at any moment: a 1.6 station
-  // disconnects on it (A05.FR.06), a 2.x one may restart by itself. So the profile and its password
-  // are accepted before it goes out. Refused, the station keeps what it has. Without an answer the
-  // new profile stays accepted beside the old one.
-  const offer = async (send: () => Promise<void>): Promise<void> => {
-    if (passwordForUpgrade != null) await storePasswordHash(station, passwordForUpgrade, ctx);
-    await setPendingProfile(station, profile);
+  const pending = `security profile ${String(profile)} accepted beside ${String(station.securityProfile)}`;
+  // The new profile is accepted before the station hears of it. Refused or never sent, the station
+  // keeps what it has. Without an answer the new profile stays accepted beside the old one.
+  const offer: Offer = async (send) => {
+    await setPendingSecurityProfile(change.claim, profile);
+    change.open.add(pending);
     try {
       await send();
     } catch (err) {
-      if (err instanceof AppError && err.code === 'STATION_SECURITY_CHANGE_REJECTED') {
-        // An earlier upgrade may have arrived: a station refuses a value it has (A05.FR.01).
-        await setPendingProfile(station, station.pendingSecurityProfile);
+      if (change.sender.outcome(err) === 'unknown') {
+        // The first try arrived when the station has switched: it refuses the value it has now
+        // (A05.FR.01).
+        if (isRefusal(err) && (await loadStation(station.id)).securityProfile === profile) return;
+        throw err;
+      }
+      // An earlier upgrade may have arrived, so its profile comes back.
+      await setPendingSecurityProfile(change.claim, station.pendingSecurityProfile, profile);
+      change.open.delete(pending);
+      if (hashInProfile != null) {
+        await withdrawPassword(change.claim, hashInProfile);
+        change.open.delete(NEW_PASSWORD_OFFERED);
       }
       throw err;
     }
   };
-  if (protocolOf(station) === 'ocpp1.6') {
-    await upgrade16(station, profile, passwordForUpgrade, offer);
-  } else if (network201 != null) {
-    await upgrade201(station, profile, passwordForUpgrade, network201, offer);
-  } else {
-    await upgrade21(station, profile, passwordForUpgrade, offer);
-  }
+  await upgradeSecurityProfile(
+    station,
+    profile,
+    newPassword == null
+      ? undefined
+      : {
+          value: newPassword,
+          send: async () => {
+            await sendNewPassword(station, newPassword, change, ctx);
+          },
+          offer: async (send) => {
+            const passwordHash = await hashStationPassword(newPassword);
+            await sendOfferedPassword(station, passwordHash, change, send);
+            hashInProfile = passwordHash;
+          },
+        },
+    network,
+    network201,
+    offer,
+    change.sender.send,
+  );
   await logConnectionEvent(
     station,
     'security_profile_change_sent',
@@ -412,253 +679,6 @@ export async function changeSecurityProfile(
   );
   await audit(station, `Security profile upgrade to ${String(profile)} sent to the station`, ctx);
   return { status: 'pending' };
-}
-
-type Offer = (send: () => Promise<void>) => Promise<void>;
-
-// OCPP 1.6 Security Whitepaper: set AuthorizationKey when needed, then
-// ChangeConfiguration(SecurityProfile), then a Hard reset (OCTT 1.6 security tests).
-async function upgrade16(
-  station: StationRow,
-  profile: number,
-  password: string | undefined,
-  offer: Offer,
-): Promise<void> {
-  if (password != null) await sendPassword(station, password);
-  await offer(() => setVariable(station, 'SecurityCtrlr', 'SecurityProfile', String(profile)));
-  await reset(station, 'Immediate');
-}
-
-async function reset(station: StationRow, type: 'Immediate' | 'OnIdle'): Promise<void> {
-  const result = await sendOcppCommandAndWait(station.stationId, 'Reset', { type });
-  if (result.error != null) throw commandError('Reset', result);
-  const status = result.response?.['status'] as string | undefined;
-  if (status !== 'Accepted' && status !== 'Scheduled') throw rejected('Reset', status);
-}
-
-async function getVariables(
-  station: StationRow,
-  items: { component: string; instance?: string; variable: string; variableInstance?: string }[],
-): Promise<(string | undefined)[]> {
-  const result = await sendOcppCommandAndWait(station.stationId, 'GetVariables', {
-    getVariableData: items.map((i) => ({
-      component: { name: i.component, ...(i.instance != null ? { instance: i.instance } : {}) },
-      variable: {
-        name: i.variable,
-        ...(i.variableInstance != null ? { instance: i.variableInstance } : {}),
-      },
-    })),
-  });
-  if (result.error != null) throw commandError('GetVariables', result);
-  const results = (result.response?.['getVariableResult'] ?? []) as {
-    attributeStatus?: string;
-    attributeValue?: string;
-    component?: { name?: string; instance?: string };
-    variable?: { name?: string };
-  }[];
-  return items.map((item) => {
-    const match = results.find(
-      (r) =>
-        r.component?.name === item.component &&
-        r.variable?.name === item.variable &&
-        (item.instance == null || r.component.instance === item.instance),
-    );
-    return match?.attributeStatus === 'Accepted' ? match.attributeValue : undefined;
-  });
-}
-
-// The Basic Auth username is the station id (security profiles 1 and 2, checked by the
-// OCPP connection auth), so a profile carrying a password names it as the
-// identity. NetworkConnectionProfileType.identity holds at most 48 characters;
-// a longer id is left out and the station keeps using its own id.
-const MAX_PROFILE_IDENTITY_LENGTH = 48;
-
-function basicAuthCredentials(
-  stationId: string,
-  password: string,
-): { identity?: string; basicAuthPassword: string } {
-  return stationId.length <= MAX_PROFILE_IDENTITY_LENGTH
-    ? { identity: stationId, basicAuthPassword: password }
-    : { basicAuthPassword: password };
-}
-
-function prioritySlots(priority: string | undefined): string[] {
-  const slots = (priority ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s !== '');
-  if (slots.length === 0) {
-    throw new AppError(
-      'The station did not report NetworkConfigurationPriority',
-      502,
-      'STATION_SECURITY_CHANGE_REJECTED',
-    );
-  }
-  return slots;
-}
-
-// Profiles 2 and 3 need TLS. Moving from plain WebSocket to TLS needs the
-// public wss:// address; otherwise the station keeps its current address.
-function needsTlsUrl(station: StationRow, profile: number): boolean {
-  return profile >= 2 && station.securityProfile < 2;
-}
-
-function tlsUrl(): string {
-  const url = config.OCPP_STATION_TLS_URL;
-  if (url == null || url === '') {
-    throw new AppError(
-      'OCPP_STATION_TLS_URL is not configured, so the station cannot be moved to TLS',
-      400,
-      'STATION_TLS_URL_NOT_CONFIGURED',
-    );
-  }
-  return url;
-}
-
-// NetworkConnectionProfileType.messageTimeout guideline (OCPP 2.0.1 and 2.1).
-const DEFAULT_MESSAGE_TIMEOUT_SECONDS = 30;
-
-function messageTimeoutSeconds(reported: string | undefined): number {
-  const value = Number(reported ?? DEFAULT_MESSAGE_TIMEOUT_SECONDS);
-  return Number.isInteger(value) && value > 0 ? value : DEFAULT_MESSAGE_TIMEOUT_SECONDS;
-}
-
-// SetNetworkProfile into the lowest free slot, put it first in
-// NetworkConfigurationPriority with the old slots after it, then Reset(OnIdle).
-// The station falls back to the old slots when the new one fails (B10.FR.03)
-// and drops the lower profiles once it connects with the new one (A05.FR.06).
-async function applyNetworkProfile(
-  station: StationRow,
-  slots: string[],
-  connectionData: Record<string, unknown>,
-  offer: Offer = (send) => send(),
-): Promise<void> {
-  let newSlot = 1;
-  while (slots.includes(String(newSlot))) newSlot++;
-  const result = await sendOcppCommandAndWait(station.stationId, 'SetNetworkProfile', {
-    configurationSlot: newSlot,
-    connectionData,
-  });
-  if (result.error != null) throw commandError('SetNetworkProfile', result);
-  const status = result.response?.['status'] as string | undefined;
-  if (status !== 'Accepted') throw rejected('SetNetworkProfile', status);
-
-  // Rejected here when the station lacks a CSMS root certificate (profiles 2-3)
-  // or a station certificate (profile 3), A05.FR.02-03: the message says so.
-  await offer(() =>
-    setVariable(
-      station,
-      'OCPPCommCtrlr',
-      'NetworkConfigurationPriority',
-      [String(newSlot), ...slots].join(','),
-      ['Accepted', 'RebootRequired'],
-      missingCertificateHint(Number(connectionData['securityProfile'])),
-    ),
-  );
-  await reset(station, 'OnIdle');
-}
-
-// OCPP 2.1 A05: the new profile copies the active slot's NetworkConfiguration.
-async function upgrade21(
-  station: StationRow,
-  profile: number,
-  password: string | undefined,
-  offer: Offer,
-): Promise<void> {
-  const [priority] = await getVariables(station, [
-    { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
-  ]);
-  const slots = prioritySlots(priority);
-  const activeSlot = slots[0] ?? '';
-  const [currentUrl, ocppInterface, messageTimeout] = await getVariables(station, [
-    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'OcppCsmsUrl' },
-    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'OcppInterface' },
-    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'MessageTimeout' },
-  ]);
-
-  const ocppCsmsUrl = needsTlsUrl(station, profile) ? tlsUrl() : currentUrl;
-  if (ocppCsmsUrl == null || ocppCsmsUrl === '') {
-    throw new AppError(
-      'The station did not report its CSMS URL',
-      502,
-      'STATION_SECURITY_CHANGE_REJECTED',
-    );
-  }
-
-  await applyNetworkProfile(
-    station,
-    slots,
-    {
-      // Ignored by 2.1 stations; required by OCTT TC_A_19.
-      ocppVersion: 'OCPP20',
-      ocppInterface: ocppInterface ?? 'Wired0',
-      ocppTransport: 'JSON',
-      messageTimeout: messageTimeoutSeconds(messageTimeout),
-      ocppCsmsUrl,
-      securityProfile: profile,
-      ...(password != null ? basicAuthCredentials(station.stationId, password) : {}),
-    },
-    offer,
-  );
-}
-
-interface Ocpp201NetworkTarget {
-  ocppCsmsUrl: string;
-  ocppInterface: Ocpp201NetworkInterface;
-}
-
-// OCPP 2.0.1 has no NetworkConfiguration component to read the active slot
-// from, so the new profile is built from what the CSMS knows: the address the
-// station connects on (or the public TLS address) and the operator's interface.
-function ocpp201NetworkTarget(
-  station: StationRow,
-  profile: number,
-  ocppInterface: Ocpp201NetworkInterface | undefined,
-): Ocpp201NetworkTarget {
-  if (ocppInterface == null) {
-    throw new ValidationError(
-      'ocppInterface is required to upgrade the security profile of a connected OCPP 2.0.1 station',
-    );
-  }
-  if (needsTlsUrl(station, profile)) return { ocppCsmsUrl: tlsUrl(), ocppInterface };
-  if (station.ocppEndpointUrl == null || station.ocppEndpointUrl === '') {
-    throw new AppError(
-      'The address this station connects on is not known yet. It is recorded when the station next connects.',
-      400,
-      'STATION_ENDPOINT_URL_UNKNOWN',
-    );
-  }
-  return { ocppCsmsUrl: station.ocppEndpointUrl, ocppInterface };
-}
-
-// OCPP 2.0.1 A05: 2.0.1 profiles carry no identity or password, so the
-// password goes first through SetVariables; the username is the station id.
-async function upgrade201(
-  station: StationRow,
-  profile: number,
-  password: string | undefined,
-  target: Ocpp201NetworkTarget,
-  offer: Offer,
-): Promise<void> {
-  const [priority, messageTimeout] = await getVariables(station, [
-    { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
-    { component: 'OCPPCommCtrlr', variable: 'MessageTimeout', variableInstance: 'Default' },
-  ]);
-  const slots = prioritySlots(priority);
-  if (password != null) await sendPassword(station, password);
-  await applyNetworkProfile(
-    station,
-    slots,
-    {
-      ocppVersion: 'OCPP20',
-      ocppTransport: 'JSON',
-      ocppCsmsUrl: target.ocppCsmsUrl,
-      messageTimeout: messageTimeoutSeconds(messageTimeout),
-      securityProfile: profile,
-      ocppInterface: target.ocppInterface,
-    },
-    offer,
-  );
 }
 
 export type EndpointMoveResult =
@@ -682,52 +702,81 @@ export async function moveStationEndpoint(
   ctx: SecurityChangeContext,
   options: ProfileChangeOptions = {},
 ): Promise<EndpointMoveResult> {
-  const station = await loadStation(stationDbId);
-  const protocol = protocolOf(station);
-  if (!station.isOnline || protocol === 'ocpp1.6') return { status: 'manual' };
-  const [priority, ocppInterface, messageTimeout] = isOcpp21(protocol)
-    ? await activeSlotSettings(station)
-    : await ocpp201SlotSettings(station, options.ocppInterface);
-  await applyNetworkProfile(station, prioritySlots(priority), {
-    ocppVersion: 'OCPP20',
-    ocppInterface,
-    ocppTransport: 'JSON',
-    messageTimeout: messageTimeoutSeconds(messageTimeout),
-    ocppCsmsUrl,
-    securityProfile: station.securityProfile,
+  return runChange(stationDbId, 'Address change', ctx, async (station, change) => {
+    const { send } = change.sender;
+    const protocol = stationProtocolOf(station);
+    if (!station.isOnline || protocol === 'ocpp1.6') return { status: 'manual' };
+    const [priority, ocppInterface, messageTimeout] = isOcpp21(protocol)
+      ? await activeSlotSettings(station, send)
+      : await ocpp201SlotSettings(station, options.ocppInterface, send);
+    await applyNetworkProfile(
+      station,
+      planNetworkProfile(prioritySlots(priority), {
+        ocppVersion: 'OCPP20',
+        ocppInterface,
+        ocppTransport: 'JSON',
+        messageTimeout: messageTimeoutSeconds(messageTimeout),
+        ocppCsmsUrl,
+        securityProfile: station.securityProfile,
+      }),
+      // From the priority list on the station uses the new address at its next restart.
+      async (sendPriority) => {
+        const opened = `network profile to ${ocppCsmsUrl} may be in use`;
+        change.open.add(opened);
+        try {
+          await sendPriority();
+        } catch (err) {
+          if (change.sender.outcome(err) !== 'unknown') change.open.delete(opened);
+          throw err;
+        }
+      },
+      send,
+    );
+    await logConnectionEvent(station, 'endpoint_change_sent', { ocppCsmsUrl }, ctx);
+    await audit(station, `Network profile to ${ocppCsmsUrl} sent to the station`, ctx);
+    return { status: 'sent' };
   });
-  await logConnectionEvent(station, 'endpoint_change_sent', { ocppCsmsUrl }, ctx);
-  await audit(station, `Network profile to ${ocppCsmsUrl} sent to the station`, ctx);
-  return { status: 'sent' };
 }
 
 async function activeSlotSettings(
   station: StationRow,
+  send: ChangeSender['send'],
 ): Promise<[string | undefined, string, string | undefined]> {
-  const [priority] = await getVariables(station, [
-    { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
-  ]);
+  const [priority] = await getStationVariables(
+    station,
+    [{ component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' }],
+    send,
+  );
   const activeSlot = prioritySlots(priority)[0] ?? '';
-  const [ocppInterface, messageTimeout] = await getVariables(station, [
-    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'OcppInterface' },
-    { component: 'NetworkConfiguration', instance: activeSlot, variable: 'MessageTimeout' },
-  ]);
+  const [ocppInterface, messageTimeout] = await getStationVariables(
+    station,
+    [
+      { component: 'NetworkConfiguration', instance: activeSlot, variable: 'OcppInterface' },
+      { component: 'NetworkConfiguration', instance: activeSlot, variable: 'MessageTimeout' },
+    ],
+    send,
+  );
   return [priority, ocppInterface ?? 'Wired0', messageTimeout];
 }
 
 async function ocpp201SlotSettings(
   station: StationRow,
   ocppInterface: Ocpp201NetworkInterface | undefined,
+  send: ChangeSender['send'],
 ): Promise<[string | undefined, string, string | undefined]> {
   if (ocppInterface == null) {
     throw new ValidationError(
       'ocppInterface is required to change the endpoint of a connected OCPP 2.0.1 station',
     );
   }
-  const [priority, messageTimeout] = await getVariables(station, [
-    { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
-    { component: 'OCPPCommCtrlr', variable: 'MessageTimeout', variableInstance: 'Default' },
-  ]);
+  const [priority, messageTimeout] = await getStationVariables(
+    station,
+    [
+      { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
+      { component: 'OCPPCommCtrlr', variable: 'MessageTimeout', variableInstance: 'Default' },
+    ],
+    send,
+  );
   return [priority, ocppInterface, messageTimeout];
 }
 

@@ -188,9 +188,11 @@ describe('formatRelativeTime with locale', () => {
   it('formats relative time in the locale (de)', () => {
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now);
-    // Narrow German labels differ between ICU versions, so compare against the runtime's own output.
-    const de = new Intl.RelativeTimeFormat('de', { style: 'narrow' });
+    // Short, not narrow: "vor 14 m" reads as metres. The labels differ between ICU versions, so compare against the runtime's own output.
+    const de = new Intl.RelativeTimeFormat('de', { style: 'short' });
     expect(formatRelativeTime(new Date(now - 30_000), 'UTC', 'de')).toBe(de.format(-30, 'second'));
+    expect(formatRelativeTime(new Date(now - 14 * 60_000), 'UTC', 'de')).toBe('vor 14 Min.');
+    expect(formatRelativeTime(new Date(now - 14 * 60_000), 'UTC', 'en')).toBe('14m ago');
     expect(formatRelativeTime(new Date(now - 3 * 3600_000), 'UTC', 'de')).toBe(
       de.format(-3, 'hour'),
     );

@@ -23,10 +23,6 @@ const ALLOWED: Record<string, string> = {
   'hooks/use-form-errors.ts': 'the shared solution',
   'lib/api.ts': 'defines it',
   'payments/api.ts': 'reads the reason of a declined payment, not a form field',
-  'components/roaming/TariffMappingFields.tsx':
-    'display only: both pages submit on tariffMappingErrors(values, null, t) and reset on a change',
-  'pages/RoamingTariffMappingCreate.tsx': 'hides the general line while a field shows the refusal',
-  'pages/RoamingTariffMappingDetail.tsx': 'hides the general line while a field shows the refusal',
   'components/TemplateEditPanel.tsx': 'shows the reason in the message of a failed save',
   'components/settings/PaymentProviderSettings.tsx': 'display only: the provider that was refused',
   'components/settings/PaymentWebhookSetup.tsx':

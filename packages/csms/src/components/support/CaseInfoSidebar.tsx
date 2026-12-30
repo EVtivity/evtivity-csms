@@ -9,14 +9,17 @@ import {
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Eye, FileText, Paperclip, Trash2 } from 'lucide-react';
+import { Eye, FileText, Paperclip } from 'lucide-react';
 import {
   FileViewerDialog,
   IMAGE_CONTENT_TYPES,
   formatFileSize,
 } from '@/components/FileViewerDialog';
 import type { ViewerFile } from '@/components/FileViewerDialog';
+import { RemoveIconButton } from '@/components/remove-icon-button';
 import { SaveButton } from '@/components/save-button';
+import { Input } from '@/components/ui/input';
+import { useCanReadSource } from '@/navigation/route-access';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { UserCombobox } from '@/components/user-combobox';
@@ -80,6 +83,7 @@ function withoutStored(picks: Partial<CaseFields>, stored: CaseFields): Partial<
 export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX.Element {
   const { t } = useTranslation();
   const canWriteSupport = useHasPermission('support:write');
+  const canReadUsers = useCanReadSource('/users');
   const queryClient = useQueryClient();
 
   // Only the picks not saved yet: a new message or a change of another agent
@@ -92,6 +96,9 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
     assignedTo: caseDetail.assignedTo ?? '',
   };
   const [picks, setPicks] = useState<Partial<CaseFields>>({});
+  // The status the agent saw when choosing another one. A reload must not replace it: the save
+  // names it, so a case the driver closed or reopened meanwhile is not changed back unseen.
+  const [seenStatus, setSeenStatus] = useState(caseDetail.status);
   const values: CaseFields = { ...stored, ...picks };
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [deleteAttachment, setDeleteAttachment] = useState<Attachment | null>(null);
@@ -107,18 +114,12 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
   const allAttachments = caseDetail.attachments;
 
   const getDownloadUrl = useCallback(
-    async (file: ViewerFile): Promise<string | null> => {
-      const att = allAttachments.find((a) => a.id === file.id);
-      if (att == null) return null;
-      try {
-        const res = await api.get<{ downloadUrl: string }>(
-          `/v1/support-cases/${caseDetail.id}/messages/${String(att.messageId)}/attachments/${String(att.id)}/download-url`,
-        );
-        return res.downloadUrl;
-      } catch (err) {
-        console.warn('Load support case attachment download URL failed', err);
-        return null;
-      }
+    async (file: ViewerFile): Promise<string> => {
+      const messageId = allAttachments.find((a) => a.id === file.id)?.messageId;
+      const res = await api.get<{ downloadUrl: string }>(
+        `/v1/support-cases/${caseDetail.id}/messages/${String(messageId)}/attachments/${String(file.id)}/download-url`,
+      );
+      return res.downloadUrl;
     },
     [allAttachments, caseDetail.id],
   );
@@ -157,11 +158,13 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
 
   function pick(field: keyof CaseFields, value: string): void {
     updateMutation.reset();
+    if (field === 'status' && picks.status == null) setSeenStatus(stored.status);
     setPicks((current) => ({ ...current, [field]: value }));
   }
 
   function handleSidebarUpdate(): void {
     const patch: Record<string, unknown> = withoutStored(picks, stored);
+    if (patch.status != null) patch.expectedStatus = seenStatus;
     if (patch.assignedTo === '') patch.assignedTo = null;
     if (Object.keys(patch).length > 0) {
       updateMutation.mutate(patch);
@@ -176,6 +179,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
             <Select
               id="case-status-select"
               value={values.status}
+              disabled={!canWriteSupport}
               onChange={(e) => {
                 pick('status', e.target.value);
               }}
@@ -197,6 +201,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
             <Select
               id="case-priority-edit"
               value={values.priority}
+              disabled={!canWriteSupport}
               onChange={(e) => {
                 pick('priority', e.target.value);
               }}
@@ -212,6 +217,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
             <Select
               id="case-category-edit"
               value={values.category}
+              disabled={!canWriteSupport}
               onChange={(e) => {
                 pick('category', e.target.value);
               }}
@@ -224,18 +230,24 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
             </Select>
           </FormField>
           <FormField id="case-assigned-to-edit" label={t('supportCases.assignedTo')}>
-            <UserCombobox
-              id="case-assigned-to-edit"
-              value={values.assignedTo}
-              valueLabel={
-                values.assignedTo !== '' && values.assignedTo === caseDetail.assignedTo
-                  ? caseDetail.assignedToName
-                  : undefined
-              }
-              onChange={(id) => {
-                pick('assignedTo', id);
-              }}
-            />
+            {canReadUsers ? (
+              <UserCombobox
+                id="case-assigned-to-edit"
+                value={values.assignedTo}
+                valueLabel={
+                  values.assignedTo !== '' && values.assignedTo === caseDetail.assignedTo
+                    ? caseDetail.assignedToName
+                    : undefined
+                }
+                disabled={!canWriteSupport}
+                onChange={(id) => {
+                  pick('assignedTo', id);
+                }}
+              />
+            ) : (
+              // Without the right to read users there is nobody to pick from: the name only.
+              <Input id="case-assigned-to-edit" value={caseDetail.assignedToName ?? '-'} disabled />
+            )}
           </FormField>
 
           <div className="flex flex-wrap items-center justify-end gap-3">
@@ -290,19 +302,15 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                     )}
                     <span className="truncate flex-1">{att.fileName}</span>
                   </button>
-                  {canWriteSupport && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteAttachment(att);
-                      }}
-                      className="shrink-0 p-0.5 text-muted-foreground hover:text-destructive"
-                      aria-label={t('supportCases.deleteAttachment')}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  <RemoveIconButton
+                    access="support:write"
+                    size="xs"
+                    title={t('supportCases.deleteAttachment')}
+                    subject={att.fileName}
+                    onClick={() => {
+                      setDeleteAttachment(att);
+                    }}
+                  />
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {formatFileSize(att.fileSize)}
                   </span>

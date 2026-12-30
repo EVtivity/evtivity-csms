@@ -50,7 +50,7 @@ export function LegalDocumentPanel({
           />
         </>
       )}
-      <LegalVersionHistory documentKey={doc.key} />
+      <LegalVersionHistory documentKey={doc.key} requirement={doc.requirement} />
     </>
   );
 }

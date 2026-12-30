@@ -20,6 +20,7 @@ import { staleSessionCleanupHandler } from './handlers/stale-session-cleanup.js'
 import { dashboardSnapshotHandler } from './handlers/dashboard-snapshot.js';
 import { reservationExpiryCheckHandler } from './handlers/reservation-expiry-check.js';
 import { offlineCommandCleanupHandler } from './handlers/offline-command-cleanup.js';
+import { certificateAlertsHandler } from './handlers/certificate-alerts.js';
 import { certificateExpirationCheckHandler } from './handlers/certificate-expiration-check.js';
 import { stationMessageChargingRefreshHandler } from './handlers/station-message-charging-refresh.js';
 import { paymentCaptureRetryHandler } from './handlers/payment-capture-retry.js';
@@ -75,6 +76,7 @@ const JOB_HANDLERS = new Map<string, JobHandlerFn>([
   ['reservation-expiry-check', reservationExpiryCheckHandler],
   ['offline-command-cleanup', offlineCommandCleanupHandler],
   ['certificate-expiration-check', certificateExpirationCheckHandler],
+  ['certificate-alerts', certificateAlertsHandler],
   ['station-message-charging-refresh', stationMessageChargingRefreshHandler],
   ['payment-capture-retry', paymentCaptureRetryHandler],
   // Payments a lost answer, a crash or an outage left open (features/payments.md).

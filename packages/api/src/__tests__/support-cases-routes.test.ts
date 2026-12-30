@@ -56,6 +56,7 @@ const mocks = vi.hoisted(() => {
       'set',
       'onConflictDoUpdate',
       'onConflictDoNothing',
+      'for',
     ];
     for (const m of methods) {
       chain[m] = (...args: unknown[]) => {
@@ -128,6 +129,13 @@ vi.mock('@evtivity/database', () => {
     client: { __client: true },
     writeAudit: mocks.writeAudit,
     supportCaseAuditLog: { __table: 'supportCaseAuditLog' },
+    insertAudits: async (
+      tx: { insert: (table: unknown) => Record<string, (row: unknown) => unknown> },
+      config: { table: unknown },
+      rows: unknown[],
+    ) => {
+      for (const row of rows) await tx.insert(config.table)['values']?.(row);
+    },
     supportCases: t('supportCases', [
       'id',
       'caseNumber',
@@ -179,6 +187,7 @@ vi.mock('drizzle-orm', () => ({
     vi.fn(() => 'sql'),
     { join: vi.fn(() => 'sql'), raw: vi.fn(() => 'sql') },
   ),
+  exists: vi.fn((query: unknown) => ({ exists: query })),
   desc: vi.fn(),
   count: vi.fn(),
   inArray: mocks.inArray,
@@ -211,6 +220,11 @@ vi.mock('@evtivity/lib', () => ({
   formatCurrencyAmount: (cents: number, currency: string) =>
     `${(cents / 100).toFixed(2)} ${currency}`,
   notificationMoney: (cents: number, currency: string) => `money:${String(cents)}:${currency}`,
+  // What a request schema refuses.
+  ValidationError: class extends Error {
+    readonly statusCode = 400;
+    readonly code = 'VALIDATION_ERROR';
+  },
 }));
 
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
@@ -394,8 +408,16 @@ function firstArg(call: DbCall | undefined, method: string): unknown {
   return call?.methods[method]?.[0]?.[0];
 }
 
-function auditActions(): string[] {
-  return mocks.writeAudit.mock.calls.map((c) => (c[1] as { action: string }).action);
+/** The audit rows of a request: those in the transaction of the change, then the later ones. */
+function auditRows(): Array<Record<string, unknown>> {
+  return [
+    ...callsOf('insert', 'supportCaseAuditLog').map((c) => firstArg(c, 'values')),
+    ...mocks.writeAudit.mock.calls.map((c) => c[1] as unknown),
+  ] as Array<Record<string, unknown>>;
+}
+
+function auditActions(): unknown[] {
+  return auditRows().map((row) => row['action']);
 }
 
 describe('support case routes', () => {
@@ -464,7 +486,10 @@ describe('support case routes', () => {
   // ---------------------------------------------------------------- list
   describe('GET /support-cases', () => {
     it('applies status, category, priority, assignee and search filters with pagination', async () => {
+      mocks.requestHasPermission.mockResolvedValue(false);
+      // The drivers whose name holds the search text, then the page and the count.
       queue(
+        [],
         [{ ...baseCase(), driverName: 'A B', assignedToName: null, isRead: true }],
         [{ count: 7 }],
       );
@@ -484,9 +509,19 @@ describe('support case routes', () => {
       expect(mocks.eq).toHaveBeenCalledWith('supportCases.assignedTo', ASSIGNEE_ID);
       expect(mocks.ilike).toHaveBeenCalledWith('supportCases.subject', '%CASE-1%');
       expect(mocks.ilike).toHaveBeenCalledWith('supportCases.caseNumber', '%CASE-1%');
-      const dataQuery = state.calls[0];
+      const dataQuery = state.calls[1];
       expect(firstArg(dataQuery, 'limit')).toBe(5);
       expect(firstArg(dataQuery, 'offset')).toBe(5);
+    });
+
+    it('searches the name of the driver, which the list shows, also without drivers:read', async () => {
+      mocks.requestHasPermission.mockResolvedValue(false);
+      queue([], [], [{ count: 0 }]);
+      await inject('GET', '/support-cases?search=Rosa');
+      expect(callsOf('select', 'drivers')).toHaveLength(1);
+      expect(JSON.stringify(firstArg(callsOf('select', 'supportCases')[0], 'where'))).toContain(
+        '"exists"',
+      );
     });
 
     it('returns total 0 when the count query yields no row and applies no filters', async () => {
@@ -986,7 +1021,7 @@ describe('support case routes', () => {
         DRIVER_ID,
       );
       expect(auditActions()).toEqual(['created', 'sessions_linked']);
-      expect(mocks.writeAudit.mock.calls[1]?.[1]).toEqual(
+      expect(auditRows()[1]).toEqual(
         expect.objectContaining({ after: { sessionIds: [SESSION_ID] }, actorUserId: USER_ID }),
       );
     });
@@ -1041,6 +1076,48 @@ describe('support case routes', () => {
       expect(mocks.db.execute).not.toHaveBeenCalled();
     });
 
+    it.each([[{}], [{ sessionIds: [] }]])(
+      'refuses a restricted operator a case without a session or station: %j',
+      async (links) => {
+        mocks.getUserSiteIds.mockResolvedValue(['sit_a']);
+        queue([baseCase()]);
+        const res = await inject('POST', '/support-cases', { ...validBody, ...links });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({
+          code: 'SUPPORT_CASE_SITE_REQUIRED',
+          field: 'stationId',
+        });
+        expect(state.calls).toHaveLength(0);
+        expect(mocks.db.execute).not.toHaveBeenCalled();
+      },
+    );
+
+    it('trims the subject and the description and refuses blank ones', async () => {
+      queue([baseCase()], []);
+      await inject('POST', '/support-cases', {
+        ...validBody,
+        subject: '  Overcharged ',
+        description: ' Twice  ',
+      });
+      expect(firstArg(callsOf('insert', 'supportCases')[0], 'values')).toEqual(
+        expect.objectContaining({ subject: 'Overcharged', description: 'Twice' }),
+      );
+      const blank = await inject('POST', '/support-cases', { ...validBody, subject: '   ' });
+      expect(blank.statusCode).toBe(400);
+      expect(blank.json().code).toBe('VALIDATION_ERROR');
+    });
+
+    it('creates a case of a restricted operator with a station of the own sites only', async () => {
+      mocks.getUserSiteIds.mockResolvedValue(['sit_a']);
+      queue([{ id: STATION_ID }], [baseCase({ stationId: STATION_ID })]);
+      const res = await inject('POST', '/support-cases', { ...validBody, stationId: STATION_ID });
+      expect(res.statusCode).toBe(200);
+      expect(firstArg(callsOf('insert', 'supportCases')[0], 'values')).toMatchObject({
+        stationId: STATION_ID,
+      });
+      expect(callsOf('insert', 'supportCaseSessions')).toHaveLength(0);
+    });
+
     it('skips the session site check for an unrestricted operator', async () => {
       queue([baseCase()], [], []);
       const res = await inject('POST', '/support-cases', {
@@ -1056,7 +1133,7 @@ describe('support case routes', () => {
       queue([]);
       const res = await inject('POST', '/support-cases', validBody);
       expect(res.statusCode).toBe(500);
-      expect(mocks.writeAudit).not.toHaveBeenCalled();
+      expect(auditActions()).toEqual([]);
     });
 
     it('rejects a body without a category', async () => {
@@ -1093,7 +1170,18 @@ describe('support case routes', () => {
       expect(res.statusCode).toBe(409);
       expect(res.json<{ code: string }>().code).toBe('SUPPORT_CASE_CHANGED');
       expect(callsOf('insert', 'supportCaseMessages')).toHaveLength(0);
-      expect(mocks.writeAudit).not.toHaveBeenCalled();
+      expect(auditActions()).toEqual([]);
+    });
+
+    it('answers 409 when the operator chose the status on an older one', async () => {
+      queue([baseCase({ status: 'resolved' })]);
+      const res = await inject('PATCH', `/support-cases/${CASE_ID}`, {
+        status: 'in_progress',
+        expectedStatus: 'open',
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ code: string }>().code).toBe('SUPPORT_CASE_CHANGED');
+      expect(callsOf('update')).toHaveLength(0);
     });
 
     it('resolves a case: sets resolvedAt, posts system messages, notifies and audits', async () => {
@@ -1123,7 +1211,7 @@ describe('support case routes', () => {
           updatedAt: expect.any(Date),
         }),
       );
-      expect(set).not.toHaveProperty('closedAt');
+      expect(set['closedAt']).toBeNull();
       const msgs = firstArg(callsOf('insert', 'supportCaseMessages')[0], 'values') as Array<{
         body: string;
         senderType: string;
@@ -1148,7 +1236,7 @@ describe('support case routes', () => {
         DRIVER_ID,
       );
       expect(auditActions()).toEqual(['status_changed', 'priority_changed', 'category_changed']);
-      expect(mocks.writeAudit.mock.calls[0]?.[1]).toEqual(
+      expect(auditRows()[0]).toEqual(
         expect.objectContaining({ before: { status: 'open' }, after: { status: 'resolved' } }),
       );
     });
@@ -1186,7 +1274,7 @@ describe('support case routes', () => {
       expect(res.statusCode).toBe(200);
       expect(firstArg(callsOf('update')[0], 'set')).toEqual({ updatedAt: expect.any(Date) });
       expect(callsOf('insert')).toHaveLength(0);
-      expect(mocks.writeAudit).not.toHaveBeenCalled();
+      expect(auditActions()).toEqual([]);
     });
 
     it('assigns to a named operator', async () => {
@@ -1203,7 +1291,7 @@ describe('support case routes', () => {
         body: string;
       }>;
       expect(msgs.map((m) => m.body)).toEqual(['Assigned to Ann Lee']);
-      expect(mocks.writeAudit.mock.calls[0]?.[1]).toEqual(
+      expect(auditRows()[0]).toEqual(
         expect.objectContaining({
           action: 'assigned',
           before: { assignedTo: null },
@@ -1224,7 +1312,7 @@ describe('support case routes', () => {
       expect(mocks.manageableUsersCondition).toHaveBeenCalledWith(['sit_a']);
       expect(callsOf('update')).toHaveLength(0);
       expect(callsOf('insert')).toHaveLength(0);
-      expect(mocks.writeAudit).not.toHaveBeenCalled();
+      expect(auditActions()).toEqual([]);
 
       mocks.getUserSiteIds.mockResolvedValue(null);
       state.calls = [];
@@ -1257,9 +1345,11 @@ describe('support case routes', () => {
         [{ id: SESSION_ID }, { id: SESSION_ID_2 }], // added sessions in scope
         [{ id: 'ses_000000000003' }], // removed session in scope
         [{ id: SESSION_ID }, { id: SESSION_ID_2 }], // added sessions of the case driver
+        [{ stationId: null }], // the locked case row
+        [{ sessionId: 'ses_000000000003' }], // its sessions now
+        [baseCase()],
         [], // insert sessions
         [], // delete sessions
-        [baseCase()],
       );
       const res = await inject('PATCH', `/support-cases/${CASE_ID}`, {
         addSessionIds: [SESSION_ID, SESSION_ID_2],
@@ -1277,8 +1367,64 @@ describe('support case routes', () => {
         'ses_000000000003',
       ]);
       expect(auditActions()).toEqual(['sessions_linked', 'sessions_unlinked']);
-      expect(mocks.writeAudit.mock.calls[1]?.[1]).toEqual(
+      expect(auditRows()[1]).toEqual(
         expect.objectContaining({ before: { sessionIds: ['ses_000000000003'] } }),
+      );
+    });
+
+    describe('unlinking the last session of a case', () => {
+      const remove = () =>
+        inject('PATCH', `/support-cases/${CASE_ID}`, {
+          status: 'closed',
+          removeSessionIds: [SESSION_ID],
+        });
+      const before = [
+        [baseCase()],
+        [{ id: CASE_ID }], // case access
+        [{ id: SESSION_ID }], // removed session in scope
+      ];
+
+      it('is refused to a restricted operator of a case without a station, before any write', async () => {
+        mocks.getUserSiteIds.mockResolvedValue(['sit_a']);
+        queue(...before, [{ stationId: null }], [{ sessionId: SESSION_ID }]);
+        const res = await remove();
+        expect(res.statusCode).toBe(409);
+        expect(res.json<{ code: string }>().code).toBe('SUPPORT_CASE_LAST_SESSION');
+        for (const op of ['insert', 'update', 'delete'] as const) {
+          expect(callsOf(op)).toHaveLength(0);
+        }
+        expect(auditActions()).toEqual([]);
+        const lock = state.calls.find((c) => c.methods['for'] != null);
+        expect(firstArg(lock, 'for')).toBe('update');
+      });
+
+      it('is allowed while another session or the station keeps the case at a site', async () => {
+        mocks.getUserSiteIds.mockResolvedValue(['sit_a']);
+        queue(
+          ...before,
+          [{ stationId: null }],
+          [{ sessionId: SESSION_ID }, { sessionId: SESSION_ID_2 }],
+          [baseCase()],
+        );
+        expect((await remove()).statusCode).toBe(200);
+
+        queue(...before, [{ stationId: STATION_ID }], [baseCase()]);
+        expect((await remove()).statusCode).toBe(200);
+      });
+
+      it('is allowed to an operator with access to every site', async () => {
+        queue([baseCase()], [baseCase()]);
+        expect((await remove()).statusCode).toBe(200);
+        expect(state.calls.some((c) => c.methods['for'] != null)).toBe(false);
+      });
+    });
+
+    it('opening a case again clears its resolved and closed times', async () => {
+      queue([baseCase({ status: 'closed', closedAt: NOW, resolvedAt: NOW })], [baseCase()], []);
+      const res = await inject('PATCH', `/support-cases/${CASE_ID}`, { status: 'in_progress' });
+      expect(res.statusCode).toBe(200);
+      expect(firstArg(callsOf('update', 'supportCases')[0], 'set')).toEqual(
+        expect.objectContaining({ resolvedAt: null, closedAt: null, resolutionSource: null }),
       );
     });
 
@@ -1750,7 +1896,7 @@ describe('support case routes', () => {
     const url = `/support-cases/${CASE_ID}/refund`;
 
     function refundQueue(sessionStation: unknown[] = [{ siteId: 'sit_a', transactionId: 'tx-9' }]) {
-      queue([baseCase()], [{ sessionId: SESSION_ID }], sessionStation, []);
+      queue([baseCase()], [{ sessionId: SESSION_ID }], sessionStation, [{ id: 1 }]);
     }
 
     it('returns 404 when the case does not exist', async () => {
@@ -1851,6 +1997,12 @@ describe('support case routes', () => {
         'PAYMENT_OPERATION_PENDING',
         "The payment has an operation waiting for the provider's confirmation. Try again later.",
       ],
+      [
+        { status: 'request_id_reused' },
+        409,
+        'PAYMENT_REQUEST_ID_REUSED',
+        'requestId was already used for another refund: send a new requestId for a new refund',
+      ],
     ])('maps refund outcome %o to %i %s', async (outcome, status, code, error) => {
       refundQueue();
       mocks.refundPaymentRecord.mockResolvedValue(outcome);
@@ -1870,6 +2022,7 @@ describe('support case routes', () => {
         refundStatus: 'succeeded',
         refundedNowCents: 500,
         pendingCents: 0,
+        refunds: [{ refundId: 're_1', amountCents: 500 }],
       });
 
       const res = await inject('POST', url, { sessionId: SESSION_ID, amountCents: 500 });
@@ -1893,6 +2046,7 @@ describe('support case routes', () => {
         senderId: USER_ID,
         body: 'Refund of 5.00 USD issued for session tx-9',
         isInternal: false,
+        sendId: expect.any(String),
       });
       expect(mocks.dispatchDriverNotification).toHaveBeenCalledWith(
         { __client: true },
@@ -1920,6 +2074,61 @@ describe('support case routes', () => {
       );
     });
 
+    const repeated = (refundStatus: string) => {
+      mocks.refundPaymentRecord.mockResolvedValue({
+        status: 'refunded',
+        record: paymentRecord({ status: 'partially_refunded', refundedAmountCents: 500 }),
+        refundStatus,
+        refundedNowCents: 0,
+        pendingCents: refundStatus === 'pending' ? 500 : 0,
+        repeated: true,
+        refunds: [{ refundId: 're_1', amountCents: 500 }],
+      });
+      const requestId = '6f0d1c1e-0000-4000-8000-000000000001';
+      return { sessionId: SESSION_ID, amountCents: 500, requestId };
+    };
+
+    it.each(['succeeded', 'pending'])(
+      'tells nobody of a repeated refund the case knows (%s)',
+      async (refundStatus) => {
+        // The unique send id of the case takes no second message.
+        queue(
+          [baseCase()],
+          [{ sessionId: SESSION_ID }],
+          [{ siteId: 'sit_a' }],
+          [],
+          [{ id: 1, senderType: 'system' }],
+        );
+        const payload = repeated(refundStatus);
+
+        const res = await inject('POST', url, payload);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ refundStatus, refundedAmountCents: 500 });
+        expect(mocks.refundPaymentRecord).toHaveBeenCalledWith(
+          { ...payload, actorUserId: USER_ID },
+          { __ctx: true },
+        );
+        expect(
+          callsOf('insert', 'supportCaseMessages')[0]?.methods['onConflictDoNothing'],
+        ).toHaveLength(1);
+        expect(mocks.writeAudit).not.toHaveBeenCalled();
+        expect(mocks.notifySupportCaseEvent).not.toHaveBeenCalled();
+        expect(mocks.dispatchDriverNotification).not.toHaveBeenCalled();
+      },
+    );
+
+    it('writes the message a first try did not get to, with the whole amount', async () => {
+      refundQueue();
+      const res = await inject('POST', url, repeated('succeeded'));
+      expect(res.statusCode).toBe(200);
+      expect(firstArg(callsOf('insert', 'supportCaseMessages')[0], 'values')).toMatchObject({
+        body: 'Refund of 5.00 USD issued for session tx-9',
+      });
+      expect(auditActions()).toEqual(['refund_issued']);
+      expect(mocks.dispatchDriverNotification).not.toHaveBeenCalled();
+    });
+
     it('records a pending refund without notifying the driver yet', async () => {
       refundQueue([]);
       mocks.refundPaymentRecord.mockResolvedValue({
@@ -1928,6 +2137,7 @@ describe('support case routes', () => {
         refundStatus: 'pending',
         refundedNowCents: 0,
         pendingCents: 1500,
+        refunds: [{ refundId: 're_1', amountCents: 1500 }],
       });
 
       const res = await inject('POST', url, { sessionId: SESSION_ID });
@@ -1961,6 +2171,7 @@ describe('support case routes', () => {
         refundStatus: 'succeeded',
         refundedNowCents: 1500,
         pendingCents: 0,
+        refunds: [{ refundId: 're_1', amountCents: 1500 }],
       });
       const res = await inject('POST', url, { sessionId: SESSION_ID });
       expect(res.statusCode).toBe(200);

@@ -16,6 +16,7 @@ export const firmwareCampaignListSort = defineListSort(
   {
     tieBreaker: firmwareCampaigns.id,
     defaultOrder: [desc(firmwareCampaigns.createdAt), desc(firmwareCampaigns.id)],
+    worded: ['status'],
   },
 );
 
@@ -29,5 +30,6 @@ export const firmwareCampaignStationListSort = defineListSort(
   {
     tieBreaker: firmwareCampaignStations.id,
     defaultOrder: [asc(chargingStations.stationId), asc(firmwareCampaignStations.id)],
+    worded: ['status'],
   },
 );

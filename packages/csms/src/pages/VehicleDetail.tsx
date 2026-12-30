@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { vehicleYearOptions } from '@evtivity/lib/vehicle-year';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,13 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useTab } from '@/hooks/use-tab';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatVehicleId, isTypedEvccid, normalizeEvccid } from '@evtivity/lib/vehicle-id';
+import { modelForMake } from '@evtivity/lib/vehicle-model';
+import {
+  FIRST_VEHICLE_YEAR,
+  isVehicleYear,
+  lastVehicleYear,
+  vehicleYearOptions,
+} from '@evtivity/lib/vehicle-year';
 import { isVehicleBodyType, isVehicleColor } from '@evtivity/lib/vehicle-appearance';
 import {
   VehicleAppearanceFields,
@@ -165,7 +172,12 @@ export function VehicleDetail(): React.JSX.Element {
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const { data: vehicle, isLoading } = useQuery({
+  const {
+    data: vehicle,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['drivers', id, 'vehicles', vehicleId],
     queryFn: () => api.get<Vehicle>(`/v1/drivers/${id ?? ''}/vehicles/${vehicleId ?? ''}`),
     enabled: id != null && vehicleId != null,
@@ -303,8 +315,11 @@ export function VehicleDetail(): React.JSX.Element {
     const errors: Record<string, string> = {};
     if (!make.trim()) errors.make = t('validation.required');
     if (!model.trim()) errors.model = t('validation.required');
-    if (year.trim() !== '' && !/^\d{4}$/.test(year.trim())) {
-      errors.year = t('vehicles.yearFormat');
+    if (year.trim() !== '' && year !== (vehicle?.year ?? '') && !isVehicleYear(year.trim())) {
+      errors.year = t('vehicles.yearFormat', {
+        from: FIRST_VEHICLE_YEAR,
+        to: lastVehicleYear(),
+      });
     }
     if (vin.trim() !== '' && !/^[A-HJ-NPR-Z0-9]{17}$/i.test(vin.trim())) {
       errors.vin = t('vehicles.vinFormat');
@@ -336,7 +351,14 @@ export function VehicleDetail(): React.JSX.Element {
   }
 
   if (vehicle == null) {
-    return <FieldError>{t('vehicles.vehicleNotFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo={`/drivers/${id ?? ''}?tab=vehicles`}
+        title={t('vehicles.title')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const displayName = [vehicle.make, vehicle.model].filter(Boolean).join(' ') || '-';
@@ -386,6 +408,9 @@ export function VehicleDetail(): React.JSX.Element {
                       id="edit-make"
                       value={make}
                       onChange={setMake}
+                      onCommit={(value) => {
+                        setModel(modelForMake(model, value, lookup?.models ?? []));
+                      }}
                       options={lookup?.makes ?? []}
                     />
                   </FormField>
@@ -428,7 +453,6 @@ export function VehicleDetail(): React.JSX.Element {
                       onChange={(e) => {
                         setVin(e.target.value);
                       }}
-                      maxLength={17}
                     />
                   </FormField>
                   <FormField id="edit-plate" label={t('vehicles.licensePlate')}>

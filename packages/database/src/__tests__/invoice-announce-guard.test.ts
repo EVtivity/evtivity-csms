@@ -16,10 +16,17 @@ const EXEMPT = new Set([
   'database/src/lib/fleet-managers.ts',
 ]);
 
+// A send claim alone (`email_claimed_at`, `overdue_notice_claimed_at`) is in no list: only a
+// statement that sets nothing else is left out.
+const CLAIM_ONLY =
+  '(?!\\s+(?:i\\s+)?SET (?:email|overdue_notice)_claimed_at = (?:now\\(\\)|NULL)\\s+WHERE\\b)';
+
 const RULES = [
   {
-    write:
-      /\.(?:insert|update|delete)\(\s*invoices\s*\)|(?:INSERT INTO|UPDATE|DELETE FROM) invoices\b/,
+    write: new RegExp(
+      '\\.(?:insert|update|delete)\\(\\s*invoices\\s*\\)|(?:INSERT INTO|DELETE FROM) invoices\\b' +
+        `|UPDATE invoices\\b${CLAIM_ONLY}`,
+    ),
     notice: 'announceInvoiceChange(',
   },
   {
@@ -38,5 +45,17 @@ describe('invoice and ledger refresh notices', () => {
     const files = packageSources(EXEMPT);
     expect(files.some((file) => write.test(file.text))).toBe(true);
     expect(unannouncedWrites(files, write, notice)).toEqual([]);
+  });
+
+  it('leaves out a send claim, and nothing written beside one', () => {
+    const { write } = RULES[0]!;
+    expect(write.test('UPDATE invoices SET email_claimed_at = NULL\n WHERE id = 1')).toBe(false);
+    expect(write.test('UPDATE invoices i SET overdue_notice_claimed_at = now()\nWHERE 1')).toBe(
+      false,
+    );
+    expect(write.test('UPDATE invoices SET email_claimed_at = now(), status = 1 WHERE 1')).toBe(
+      true,
+    );
+    expect(write.test('UPDATE invoices SET sent_at = now(), email_claimed_at = NULL')).toBe(true);
   });
 });

@@ -38,6 +38,12 @@ describe('TaxPriceHint', () => {
     expect(container.textContent).toBe('pricing.netPriceHint:€0.30');
   });
 
+  it('renders nothing for a price that is refused', () => {
+    for (const price of ['1000000', '-1', '0.12345', 'abc']) {
+      expect(render(<TaxPriceHint price={price} taxRate="0.19" />).container.textContent).toBe('');
+    }
+  });
+
   it('renders nothing without a tax rate or price, or before the tax basis loads', () => {
     expect(render(<TaxPriceHint price="0.25" taxRate="" />).container.textContent).toBe('');
     expect(render(<TaxPriceHint price="" taxRate="0.19" />).container.textContent).toBe('');

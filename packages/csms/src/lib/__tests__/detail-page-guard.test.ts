@@ -46,6 +46,19 @@ describe('detail page shell', () => {
     expect(text).not.toContain("from '@/components/back-button'");
   });
 
+  // `DetailPage` and `DetailLoadError` need `backTo` or `backForceTo` (their types); a Back button
+  // beside them could leave the parent out.
+  it('draws Back through DetailPage, and goes back in the history only in BackButton', () => {
+    const files = (pattern: RegExp): string[] =>
+      Object.entries(SOURCES)
+        .filter(([, text]) => pattern.test(text))
+        .map(([file]) => file);
+    expect(files(/<BackButton\b/)).toEqual(['../../components/ui/detail-page.tsx']);
+    expect(files(/navigate\(-\d|history\.(back|go)\(/)).toEqual([
+      '../../components/back-button.tsx',
+    ]);
+  });
+
   it('leaves the page padding to the layout', () => {
     expect(SOURCES[LAYOUT]).toMatch(PAGE_PADDING);
     const padded = Object.entries(SOURCES)

@@ -304,7 +304,7 @@ function refuse(
 /**
  * The budget decision for one model call. In order: company monthly, site
  * monthly, site daily (system-initiated surfaces only), user daily
- * (interactive surfaces only), driver daily (`driver_support` only, the
+ * (interactive surfaces and an insight a user regenerates), driver daily (`driver_support` only, the
  * driver of the case). The first refusal wins; a budget of 0 is no limit.
  */
 export async function evaluateAiBudgets(
@@ -335,7 +335,9 @@ export async function evaluateAiBudgets(
       return refuse('AI_SITE_BUDGET_EXCEEDED', 'site', 'day', day.end, now);
     }
   }
-  if (interactive && input.userId !== undefined && ctx.limits.userDailyTokens > 0) {
+  // An insight with a user is one the user asked for (Regenerate): its tokens count for that user.
+  const askedByUser = interactive || input.surface === 'insight';
+  if (askedByUser && input.userId !== undefined && ctx.limits.userDailyTokens > 0) {
     const used = await ctx.tokens({ kind: 'user', userId: input.userId }, day);
     if (used >= ctx.limits.userDailyTokens) {
       return refuse('AI_BUDGET_EXCEEDED', 'user', 'day', day.end, now);

@@ -175,7 +175,10 @@ vi.mock('@evtivity/database', () => ({
   claimAndLogAllocations: (input: never) => hooks.claim(input),
   writeLoadManagementRecords: (...args: never[]) => hooks.write(...args),
   loadManagementFenceHolds: () => hooks.fenceHolds(),
+  // Only after a failed fence read or send, which the harness never has.
+  loseUnsentCommands: () => Promise.reject(new Error('not simulated')),
   recordAllocationEntryReply: () => Promise.resolve(),
+  markAllocationEntriesNotSent: () => Promise.resolve(),
   // The depot plan the TxProfile probe hands the plan dispatch.
   isFleetChargingEnabled: () => Promise.resolve(true),
   getSitePlan: () => Promise.resolve(hooks.sitePlan()),

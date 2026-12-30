@@ -51,7 +51,9 @@ export const paymentAttentionField = z
     detail: z
       .string()
       .nullable()
-      .describe('What the payment provider said when it refused the request, else null'),
+      .describe(
+        'What the payment provider said when it refused the request or the rest of the cost, else null',
+      ),
     captureCents: z
       .number()
       .int()

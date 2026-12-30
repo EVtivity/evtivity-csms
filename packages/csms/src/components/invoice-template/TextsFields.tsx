@@ -9,6 +9,8 @@ import {
   htmlToRichText,
   richTextToHtml,
 } from '@evtivity/lib/invoice-rich-text';
+import { sameJson } from '@evtivity/lib/merge-edits';
+import type { RichText } from '@evtivity/lib/invoice-rich-text';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { INVOICE_TEXT_VARIABLES } from '@evtivity/lib/invoice-template-rules';
 import { FormField } from '@/components/ui/form-field';
@@ -17,6 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { WysiwygEditor } from '@/components/wysiwyg-editor';
 import type { WysiwygEditorHandle } from '@/components/wysiwyg-editor';
 import { FieldError } from '@/components/ui/field-error';
+import { templateTextError } from '@/lib/invoice-templates';
 
 const RICH_FIELDS = ['intro', 'closing', 'footer'] as const;
 type RichField = (typeof RICH_FIELDS)[number];
@@ -25,45 +28,60 @@ interface Props {
   document: InvoiceTemplateDocument;
   onChange: (document: InvoiceTemplateDocument) => void;
   language: InvoiceLanguage;
+  /** The typed texts the document cannot hold, by their problem code (`TemplateEditor`). */
+  refused: Readonly<Record<string, string>>;
+  /** Hands a refused text to the editor, or null once the field holds an allowed one. */
+  onRefused: (code: string, text: string | null) => void;
+  /** The editor's save problems: each text shows its own. */
+  problems: readonly string[];
   disabled?: boolean;
 }
 
-/** One invoice text: bold, italic and lists, with a picker that inserts a variable. */
+/**
+ * One invoice text: bold, italic and lists, with a picker that inserts a variable. It shows
+ * the refused text while there is one, else the document's text.
+ */
 function RichTextField({
   field,
   language,
   document,
   onChange,
+  refused,
+  onRefused,
+  problems,
   disabled,
-}: {
-  field: RichField;
-  language: InvoiceLanguage;
-  document: InvoiceTemplateDocument;
-  onChange: (document: InvoiceTemplateDocument) => void;
-  disabled: boolean;
-}): React.JSX.Element {
+}: Omit<Props, 'disabled'> & { field: RichField; disabled: boolean }): React.JSX.Element {
   const { t } = useTranslation();
   const editor = useRef<WysiwygEditorHandle>(null);
-  const [html, setHtml] = useState(() => richTextToHtml(document.texts[language][field]));
-  const [refused, setRefused] = useState(false);
+  const stored = document.texts[language][field];
+  // The HTML as typed, kept while the document holds that text: the editor's own HTML
+  // for it can differ from `richTextToHtml`, and writing it back would move the cursor.
+  const [typed, setTyped] = useState<{ html: string; rich: RichText } | null>(null);
+  const refusedCode = `template_not_allowed:${language}.${field}`;
+  const html =
+    refused[refusedCode] ??
+    (typed != null && sameJson(typed.rich, stored) ? typed.html : richTextToHtml(stored));
+  const error = templateTextError(problems, `${language}.${field}`, t);
   const id = `invoice-text-${language}-${field}`;
 
   function update(next: string): void {
-    setHtml(next);
+    let rich: RichText;
     try {
-      const rich = htmlToRichText(next);
-      setRefused(false);
-      onChange({
-        ...document,
-        texts: {
-          ...document.texts,
-          [language]: { ...document.texts[language], [field]: rich },
-        },
-      });
+      rich = htmlToRichText(next);
     } catch (err) {
       if (!(err instanceof RichTextNotAllowedError)) throw err;
-      setRefused(true);
+      onRefused(refusedCode, next);
+      return;
     }
+    setTyped({ html: next, rich });
+    if (refused[refusedCode] != null) onRefused(refusedCode, null);
+    onChange({
+      ...document,
+      texts: {
+        ...document.texts,
+        [language]: { ...document.texts[language], [field]: rich },
+      },
+    });
   }
 
   return (
@@ -93,13 +111,7 @@ function RichTextField({
       {field === 'footer' && (
         <p className="text-xs text-muted-foreground">{t('invoiceTemplates.footerHelp')}</p>
       )}
-      {refused && (
-        <FieldError>
-          {t('invoiceTemplates.codes.template_not_allowed', {
-            subject: t(`invoiceTemplates.textFields.${field}`),
-          })}
-        </FieldError>
-      )}
+      {error != null && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </div>
   );
 }
@@ -109,10 +121,14 @@ export function TextsFields({
   document,
   onChange,
   language,
+  refused,
+  onRefused,
+  problems,
   disabled = false,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const noteId = `invoice-zero-rate-${language}`;
+  const noteError = templateTextError(problems, `${language}.zeroRateNote`, t);
   return (
     // Keyed by language so each language's editors start from its own stored texts.
     <div key={language} className="space-y-6" data-testid="texts-fields">
@@ -123,16 +139,25 @@ export function TextsFields({
           language={language}
           document={document}
           onChange={onChange}
+          refused={refused}
+          onRefused={onRefused}
+          problems={problems}
           disabled={disabled}
         />
       ))}
-      <FormField id={noteId} label={t('invoiceTemplates.zeroRateNote')} as="custom">
+      <FormField
+        id={noteId}
+        label={t('invoiceTemplates.zeroRateNote')}
+        as="custom"
+        error={noteError}
+      >
         <Textarea
           id={noteId}
           rows={2}
           value={document.texts[language].zeroRateNote}
           disabled={disabled}
-          aria-describedby={`${noteId}-help`}
+          invalid={noteError != null}
+          aria-describedby={noteError != null ? `${noteId}-error ${noteId}-help` : `${noteId}-help`}
           onChange={(e) => {
             onChange({
               ...document,

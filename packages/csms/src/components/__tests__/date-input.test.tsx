@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useState, type SyntheticEvent } from 'react';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -14,6 +14,7 @@ vi.mock('react-i18next', () => ({
 
 import { DateInput } from '../ui/date-input';
 import { Label } from '../ui/label';
+import { stoppedByUnreadableDate } from '../../lib/unreadable-date';
 
 afterEach(cleanup);
 
@@ -59,6 +60,24 @@ describe('DateInput', () => {
     expect(field.className.split(/\s+/).filter((c) => /^h-\d/.test(c))).toEqual(['h-10']);
   });
 
+  it('opens its calendar whole on a phone when the field is in the middle', () => {
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    rects.mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') !== 'dialog') return new DOMRect(125, 80, 100, 40);
+      return new DOMRect(parseFloat(this.style.left), parseFloat(this.style.top), 320, 380);
+    });
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(320);
+    const screenWidth = vi.spyOn(document.documentElement, 'clientWidth', 'get');
+    screenWidth.mockReturnValue(390);
+    render(<Harness onValue={vi.fn()} />);
+    const calendar = openCalendar();
+    expect(calendar.style.left).toBe('62px');
+    expect(calendar.className).toMatch(/\bfixed\b/);
+    rects.mockRestore();
+    width.mockRestore();
+    screenWidth.mockRestore();
+  });
+
   it('passes on a typed day in ISO or the locale form, and clears', () => {
     const onValue = vi.fn();
     render(<Harness onValue={onValue} />);
@@ -75,14 +94,67 @@ describe('DateInput', () => {
     expect(onValue).toHaveBeenLastCalledWith('');
   });
 
-  it('puts the last day back when a typed day is not a real day', () => {
-    const onValue = vi.fn();
-    render(<Harness initial="2026-11-22" onValue={onValue} />);
+  it.each(['2027-02-30', '2027-02-30 25:61', 'tomorrow'])(
+    'keeps %s, says that it is no date and stops the save until it is corrected',
+    (typed) => {
+      const onValue = vi.fn();
+      const onSubmit = vi.fn((e: SyntheticEvent) => {
+        e.preventDefault();
+      });
+      render(
+        <form onSubmit={onSubmit}>
+          <Harness initial="2026-11-22" onValue={onValue} />
+          <button type="submit">Save</button>
+        </form>,
+      );
+      const field = screen.getByLabelText<HTMLInputElement>('Day');
+      const save = screen.getByRole('button', { name: 'Save' });
+      fireEvent.change(field, { target: { value: typed } });
+      // While it is typed nothing is wrong yet.
+      expect(screen.queryByText('validation.dateUnreadable')).toBeNull();
+      fireEvent.click(save);
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(field);
+      fireEvent.blur(field);
+      expect(field.value).toBe(typed);
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      expect(field.getAttribute('aria-describedby')).toBe(
+        screen.getByText('validation.dateUnreadable').id,
+      );
+      expect(onValue).not.toHaveBeenCalled();
+
+      fireEvent.change(field, { target: { value: '2027-03-01' } });
+      expect(screen.queryByText('validation.dateUnreadable')).toBeNull();
+      expect(onValue).toHaveBeenLastCalledWith('2027-03-01');
+      fireEvent.click(save);
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('stops a save button outside a form through stoppedByUnreadableDate', () => {
+    const onSave = vi.fn();
+    render(
+      <div data-date-fields>
+        <Harness initial="2026-11-22" onValue={vi.fn()} />
+        <button
+          type="button"
+          onClick={(e) => {
+            if (!stoppedByUnreadableDate(e.currentTarget)) onSave();
+          }}
+        >
+          Save
+        </button>
+      </div>,
+    );
     const field = screen.getByLabelText<HTMLInputElement>('Day');
-    fireEvent.change(field, { target: { value: '2026-02-30' } });
+    fireEvent.change(field, { target: { value: 'tomorrow' } });
     fireEvent.blur(field);
-    expect(field.value).toBe('2026-11-22');
-    expect(onValue).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: '2026-12-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 
   it('shows the day in use again when the caller does not take the typed day', () => {

@@ -176,6 +176,11 @@ export function StationAiInsightsRow({
           {t('stations.aiInsights.maintenance')}
         </p>
       )}
+      {canWrite && suppressed && !operatorSuppressed && !off && (
+        <p className="text-sm font-normal text-muted-foreground">
+          {t('stations.aiInsights.suppressOutlasts')}
+        </p>
+      )}
 
       <AiInsightsSuppressDialog
         target="station"

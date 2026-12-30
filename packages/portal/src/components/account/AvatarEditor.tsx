@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { DriverAvatar } from '@/components/account/DriverAvatar';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { usePortalFeatures, PORTAL_FEATURES_QUERY_KEY } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
 import { RemoveButton } from '@/components/remove-button';
@@ -134,7 +134,12 @@ export function AvatarEditor({
         // Storage went away after the features read: hide the upload again.
         void queryClient.invalidateQueries({ queryKey: PORTAL_FEATURES_QUERY_KEY });
       } else {
-        setError(getErrorMessage(err, t, 'account.avatarSaveFailed'));
+        // The API speaks of an attachment when it cannot read the picture.
+        setError(
+          getApiErrorCode(err) === 'AI_ATTACHMENT_REJECTED'
+            ? t('account.avatarUnreadable')
+            : getErrorMessage(err, t, 'account.avatarSaveFailed'),
+        );
       }
       return false;
     } finally {
@@ -174,14 +179,18 @@ export function AvatarEditor({
     });
   }
 
-  function onFile(file: File): void {
+  async function onFile(file: File): Promise<void> {
     if (lib == null) return;
     const problem = lib.avatarFileProblem(file);
     if (problem != null) {
       setError(t(problem === 'too_large' ? 'account.avatarTooLarge' : 'account.avatarWrongType'));
       return;
     }
-    void run(() => uploadAvatarImage(file));
+    if (!(await lib.avatarFileReadable(file))) {
+      setError(t('account.avatarUnreadable'));
+      return;
+    }
+    await run(() => uploadAvatarImage(file));
   }
 
   function remove(): Promise<boolean> | undefined {
@@ -299,7 +308,9 @@ export function AvatarEditor({
             ref={fileInput}
             accept={lib?.AVATAR_MIME_TYPES.join(',')}
             testId="avatar-file"
-            onFile={onFile}
+            onFile={(file) => {
+              void onFile(file);
+            }}
           />
           <UploadButton
             variant="default"

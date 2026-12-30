@@ -9,7 +9,9 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useToast } from '@/components/ui/toast';
-import { getErrorMessage } from '@/lib/error-message';
+import { getApiErrorCode } from '@/lib/api';
+import { isAnswerLost } from '@/lib/answer-lost';
+import { getErrorMessage, isRateLimited } from '@/lib/error-message';
 import { cn } from '@/lib/utils';
 import { submitSetupDetails } from '@/payments/api';
 import { adyenRefusedMessage } from '@/payments/adyen/config';
@@ -49,6 +51,7 @@ export function parseReturn(params: URLSearchParams): ReturnRequest | null {
   return { provider, attemptId, driverId, redirectResult };
 }
 
+// `refused` is an answer that stays the same: only `failed` offers Retry.
 type View =
   | { kind: 'working' }
   | { kind: 'invalid' }
@@ -91,8 +94,12 @@ export function PaymentReturn(): React.JSX.Element {
       setView({ kind: 'failed', message: t('paymentProviders.adyen.return.failed') });
     } catch (err: unknown) {
       setView({
-        kind: 'failed',
-        message: getErrorMessage(err, t, 'paymentProviders.adyen.return.failed'),
+        kind: isAnswerLost(err) || isRateLimited(err) ? 'failed' : 'refused',
+        // The values come from the link, not from a form: its fields mean nothing to a person.
+        message:
+          getApiErrorCode(err) === 'VALIDATION_ERROR'
+            ? t('paymentProviders.adyen.return.notSaved')
+            : getErrorMessage(err, t, 'paymentProviders.adyen.return.failed'),
       });
     }
   }, [request, navigate, t, toast]);

@@ -6,6 +6,7 @@ import { fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsOf } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -34,6 +35,7 @@ import { fromZonedInput, isoOrNull, toZonedInput, zonedInputToIso } from '@evtiv
 import { maintenanceWindowEnd } from '@/lib/maintenance-window-end';
 import { formatDateTime } from '@/lib/timezone';
 import { useHasPermission } from '@/lib/auth';
+import { stoppedByUnreadableDate } from '@/lib/unreadable-date';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { CloseIconButton } from '@/components/close-icon-button';
@@ -339,7 +341,13 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     pageSize: historyPageSize,
     pageCount: historyPageCount,
   } = useListPage();
-  const listSort = useListSort(MAINTENANCE_EVENT_SORT_KEYS);
+  const listSort = useListSort(MAINTENANCE_EVENT_SORT_KEYS, {
+    status: textsOf(Object.keys(STATUS_I18N_KEY), (status) =>
+      t(STATUS_I18N_KEY[status as keyof typeof STATUS_I18N_KEY]),
+    ),
+    eventType: { immediate: t('maintenance.typeImmediate'), one_off: t('maintenance.typeOneOff') },
+    reason: null,
+  });
   // A new sort starts again at page 1.
   const historySort = {
     ...listSort,
@@ -728,7 +736,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
       </TabPanel>
 
       {canWrite && createOpen && (
-        <TabPanel title={t('maintenance.schedule')}>
+        <TabPanel title={t('maintenance.schedule')} data-date-fields>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="space-y-4">
               <FormField id="field-maintenance-mode" label={t('maintenance.mode')} as="group">
@@ -860,8 +868,8 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
             />
             <Button
               className="relative"
-              onClick={() => {
-                createMutation.mutate();
+              onClick={(e) => {
+                if (!stoppedByUnreadableDate(e.currentTarget)) createMutation.mutate();
               }}
               disabled={saveDisabled}
             >
@@ -1060,6 +1068,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
           endsActive ? 'maintenance.confirmEndDescription' : 'maintenance.confirmCancelDescription',
         )}
         confirmLabel={t(endsActive ? 'maintenance.endNow' : 'common.confirm')}
+        cancelLabel={t('maintenance.keep')}
         variant="destructive"
         onConfirm={() => {
           if (confirmCancelId != null) {
@@ -1301,7 +1310,10 @@ function EditEventForm({
     removesAllStations;
 
   return (
-    <div className="space-y-4 rounded-md border border-primary/40 bg-primary/5 p-3">
+    <div
+      className="space-y-4 rounded-md border border-primary/40 bg-primary/5 p-3"
+      data-date-fields
+    >
       <div className="flex items-center justify-between">
         <p className="font-semibold text-sm">
           {isActive ? t('maintenance.editingActive') : t('maintenance.editingScheduled')}
@@ -1414,7 +1426,8 @@ function EditEventForm({
         <Button
           className="relative"
           disabled={saveDisabled}
-          onClick={() => {
+          onClick={(e) => {
+            if (stoppedByUnreadableDate(e.currentTarget)) return;
             const payload = buildPayload();
             if (
               Object.keys(payload.metadata).length === 0 &&

@@ -624,7 +624,7 @@ describe('1NCE adapter: sessions from PDP context events', () => {
       .listSessions({ providerSimId: ICCID }, { range: range(7) })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SimProviderError);
-    expect((err as SimProviderError).kind).toBe('unavailable');
+    expect((err as SimProviderError).kind).toBe('bad_reply');
   });
 });
 
@@ -821,7 +821,7 @@ describe('1NCE adapter: network reset and Test Connection', () => {
       const { provider } = makeProvider((url) =>
         url.pathname.endsWith('/v2/sims') ? { body: [], headers } : undefined,
       );
-      await expect(provider.testConnection()).rejects.toMatchObject({ kind: 'unavailable' });
+      await expect(provider.testConnection()).rejects.toMatchObject({ kind: 'bad_reply' });
     }
   });
 });

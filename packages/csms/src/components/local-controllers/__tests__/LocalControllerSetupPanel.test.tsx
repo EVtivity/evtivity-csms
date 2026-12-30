@@ -68,6 +68,7 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     installKind: null,
     platform: null,
     packageVersion: null,
+    stationTrustProblem: null,
     setupCodeExpiresAt: null,
     setupProblem: null,
     releaseVersion: '0.1.57',
@@ -185,6 +186,19 @@ describe('Local controller installation', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: CREATE }).disabled).toBe(true);
     },
   );
+
+  it('says that the certificate of a controller on security profile 3 ends with the code', () => {
+    const warning = 'localControllers.setup.certificateEnds';
+    setup(controller({ securityProfile: 3 }));
+    fireEvent.click(screen.getByRole('button', { name: CREATE }));
+    expect(screen.getByText(warning)).toBeTruthy();
+    cleanup();
+    setup(controller());
+    fireEvent.click(screen.getByRole('button', { name: CREATE }));
+    expect(screen.queryByText(warning)).toBeNull();
+    // What a new code does not solve after a theft.
+    expect(screen.getByText('localControllers.setup.afterTheft')).toBeTruthy();
+  });
 
   it('revokes an open code after a confirmation', async () => {
     apiMock.delete.mockResolvedValue({ success: true });

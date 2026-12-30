@@ -114,4 +114,27 @@ describe('createBootGuardMiddleware', () => {
     await expect(middleware(ctx, next)).rejects.toMatchObject({ errorCode: 'SecurityError' });
     expect(next).not.toHaveBeenCalled();
   });
+
+  it('lets a station with an allowed ended certificate send its SignCertificate, nothing else', async () => {
+    const middleware = createBootGuardMiddleware();
+    const pass = async (action: string, expired: boolean): Promise<boolean> => {
+      const ctx = makeCtx(action, 'Pending');
+      ctx.session.clientCertificate = { id: 1, managed: true, expired, use: null };
+      const next = vi.fn();
+      await middleware(ctx, next).catch((err: unknown) => {
+        expect(err).toBeInstanceOf(OcppError);
+      });
+      return next.mock.calls.length === 1;
+    };
+    expect(await pass('SignCertificate', true)).toBe(true);
+    for (const action of [
+      'TransactionEvent',
+      'StartTransaction',
+      'Authorize',
+      'StatusNotification',
+    ]) {
+      expect(await pass(action, true), action).toBe(false);
+    }
+    expect(await pass('SignCertificate', false)).toBe(false);
+  });
 });

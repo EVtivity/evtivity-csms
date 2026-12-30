@@ -270,6 +270,17 @@ describe('SiteFleetReadinessTab', () => {
     ).toBeTruthy();
   });
 
+  it('says why the plan is not made again', async () => {
+    postMock.mockRejectedValueOnce(new Error('Fleet charging is turned off.'));
+    wrap(plan());
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'sites.fleetReadiness.recalculate' }),
+    );
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+    });
+  });
+
   it('names the setting when fleet charging is off', async () => {
     wrap(plan({ planning: false, notPlanningReason: 'fleet_charging_disabled' }));
     expect((await screen.findByTestId('fleet-readiness-not-planning')).textContent).toContain(
@@ -356,7 +367,10 @@ describe('SiteFleetReadinessTab', () => {
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'sites.fleetReadiness.assignVehicle' }),
     );
-    expect(await within(dialog).findByText('validation.selectRequired')).toBeTruthy();
+    const message = await within(dialog).findByText('validation.selectRequired');
+    const field = within(dialog).getByLabelText('fleets.departures.vehicle');
+    expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(putMock).not.toHaveBeenCalled();
   });
 

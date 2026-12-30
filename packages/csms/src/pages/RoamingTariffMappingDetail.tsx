@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Trash2 } from 'lucide-react';
 import { EditButton } from '@/components/edit-button';
@@ -18,6 +19,7 @@ import {
   TariffMappingFields,
   tariffMappingBody,
   tariffMappingErrors,
+  tariffMappingFormValues,
   tariffMappingValues,
   EMPTY_TARIFF_MAPPING,
 } from '@/components/roaming/TariffMappingFields';
@@ -26,12 +28,13 @@ import type {
   TariffMappingValues,
 } from '@/components/roaming/TariffMappingFields';
 import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { api } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useSavedToast } from '@/components/saved-message';
 import { useHasPermission } from '@/lib/auth';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 
 interface TariffMapping {
   id: number;
@@ -58,7 +61,12 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  const { data: mapping, isLoading } = useQuery({
+  const {
+    data: mapping,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['ocpi-tariff-mappings', id],
     queryFn: () => api.get<TariffMapping>(`/v1/ocpi/tariff-mappings/${id ?? ''}`),
     enabled: id != null,
@@ -97,14 +105,17 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
     setEditing(true);
   }
 
-  const validationErrors = tariffMappingErrors(values, updateMutation.error, t);
-  // Field errors from the API show next to their field.
-  const fieldError = Object.keys(getApiErrorFieldDetails(updateMutation.error)).length > 0;
+  const clientErrors = tariffMappingErrors(values, t);
+  const { errors, saveError } = useFormErrors(
+    updateMutation,
+    clientErrors,
+    tariffMappingFormValues(values),
+  );
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(tariffMappingErrors(values, null, t)).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     updateMutation.mutate(changedFields(tariffMappingBody(values), tariffMappingBody(base)));
   }
 
@@ -113,7 +124,14 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
   }
 
   if (mapping == null) {
-    return <FieldError>{t('roaming.tariffs.mappingDetails')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/roaming/tariffs"
+        title={t('roaming.tariffs.mappingDetails')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const displayName = mapping.ocpiTariffId;
@@ -153,13 +171,10 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
               <TariffMappingFields
                 idPrefix="edit-mapping"
                 values={values}
-                onChange={(next) => {
-                  updateMutation.reset();
-                  setValues(next);
-                }}
-                errors={hasSubmitted ? validationErrors : {}}
+                onChange={setValues}
+                errors={hasSubmitted ? errors : {}}
               />
-              {updateMutation.isError && !fieldError && <SaveError error={updateMutation.error} />}
+              {updateMutation.isError && <SaveError error={saveError} />}
               <div className="flex justify-end gap-2">
                 <CancelButton
                   onClick={() => {

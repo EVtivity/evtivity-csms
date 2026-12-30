@@ -176,6 +176,21 @@ describe('a start whose reply is lost', () => {
   });
 });
 
+it('names a reservation that begins soon at the first question, and starts nothing', async () => {
+  postMock.mockRejectedValue(
+    new ApiError(409, { code: 'RESERVATION_BUFFER_ACTIVE', error: 'Reserved soon' }),
+  );
+  status = 'available';
+  await open();
+  await tapStart();
+  expect(screen.getByText('Reserved soon')).toBeTruthy();
+  // No car has to be plugged in first to learn it.
+  expect(postMock.mock.calls.map(([url]) => String(url))).toEqual([
+    '/v1/portal/chargers/CS-1/evse/1/check-status',
+  ]);
+  expect(screen.queryByText('charger.evNotDetectedTitle')).toBeNull();
+});
+
 describe('a port named by its web address', () => {
   it('offers no start while another session uses it', async () => {
     status = 'charging';

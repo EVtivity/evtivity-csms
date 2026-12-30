@@ -9,6 +9,7 @@ import { AddIconButton } from '@/components/add-icon-button';
 import { EditIconButton } from '@/components/edit-icon-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { MinusIconButton } from '@/components/minus-icon-button';
+import { UnitRatingNotice } from '@/components/load-management/UnitRatingNotice';
 import { useHasPermission } from '@/lib/auth';
 import { groupEvsesByUnit, unitStatus, type StationUnit } from '@/lib/station-units';
 import {
@@ -149,6 +150,18 @@ export function StationUnitTree<E extends TreeEvse>({
               </div>
             )}
           </div>
+          {unit.evsesWithoutRating != null && unit.evsesWithoutRating.length > 0 && (
+            <UnitRatingNotice
+              units={[
+                {
+                  stationDbId: stationId,
+                  unitId: unit.id,
+                  unitName: unit.name,
+                  evseNumbers: unit.evsesWithoutRating,
+                },
+              ]}
+            />
+          )}
           {unitEvses.length === 0 ? (
             <EmptyState>{t('stationUnits.noEvses')}</EmptyState>
           ) : (

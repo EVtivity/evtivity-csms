@@ -3,7 +3,7 @@
 
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { cleanup, render, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, fireEvent, waitFor } from '@testing-library/react';
 
 let language = 'en';
 
@@ -15,7 +15,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { UNREADABLE_NUMBER } from '@/lib/typed-decimal';
+import { numberRefused, UNREADABLE_NUMBER } from '@/lib/typed-decimal';
 import { DecimalInput, type DecimalInputProps } from '../ui/decimal-input';
 import { FormField } from '../ui/form-field';
 
@@ -54,6 +54,17 @@ describe('DecimalInput', () => {
     language = 'en';
   });
   afterEach(cleanup);
+
+  it('is described by the message it shows itself, and by nothing once the text is right', () => {
+    const { container } = render(<Harness initial="" onChange={() => {}} />);
+    const input = getInput(container);
+    fireEvent.change(input, { target: { value: '-5' } });
+    fireEvent.blur(input);
+    const id = input.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(id)?.textContent).toBe('validation.numberNegative');
+    fireEvent.change(input, { target: { value: '5' } });
+    expect(input.hasAttribute('aria-describedby')).toBe(false);
+  });
 
   it('displays a canonical value with the separator of the UI language', () => {
     language = 'de';
@@ -167,6 +178,101 @@ describe('DecimalInput', () => {
     expect(input.getAttribute('aria-describedby')).toBe('amount-error');
     fireEvent.change(input, { target: { value: '5' } });
     expect(row.queryByText('too small')).not.toBeNull();
+  });
+
+  it('says what is wrong when a save was refused while the cursor is still in the field', () => {
+    const { container, queryByText } = render(<Harness initial="" onChange={() => undefined} />);
+    const input = getInput(container);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '-7' } });
+    expect(input.getAttribute('aria-invalid')).not.toBe('true');
+    act(numberRefused);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(queryByText('validation.numberNegative')).not.toBeNull();
+  });
+
+  // L8
+  it('leaves the number fields of another form alone when a save is refused', async () => {
+    const { container, queryByText } = render(
+      <>
+        <form>
+          <Harness initial="" onChange={() => undefined} />
+        </form>
+        <form>
+          <Harness initial="" onChange={() => undefined} decimalScale={2} />
+          <button type="submit">Create</button>
+        </form>
+        <button type="button">Save the page</button>
+      </>,
+    );
+    const [other, own] = [...container.querySelectorAll('input')];
+    const [create, page] = [...container.querySelectorAll('button')];
+    if (other == null || own == null || create == null || page == null) throw new Error('missing');
+    fireEvent.change(other, { target: { value: '-7' } });
+    fireEvent.blur(other);
+    fireEvent.change(own, { target: { value: '7.405' } });
+    act(() => {
+      create.focus();
+    });
+    act(numberRefused);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(own);
+    });
+    expect(queryByText('validation.numberDecimals')).not.toBeNull();
+    // A save outside of every form puts the focus into none of them.
+    act(() => {
+      page.focus();
+    });
+    act(numberRefused);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.activeElement).toBe(page);
+  });
+
+  it('judges a text again only when the person has left the field', () => {
+    const { container, queryByText } = render(<Harness initial="" onChange={() => undefined} />);
+    const input = getInput(container);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '-7' } });
+    act(numberRefused);
+    expect(queryByText('validation.numberNegative')).not.toBeNull();
+    fireEvent.change(input, { target: { value: '-' } });
+    expect(input.getAttribute('aria-invalid')).not.toBe('true');
+    fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('still says it when the refused save puts the focus back into the field', async () => {
+    const { container, queryByText } = render(
+      <form>
+        <Harness initial="" onChange={() => undefined} />
+        <Harness initial="" onChange={() => undefined} decimalScale={2} />
+        <button type="submit">Create</button>
+      </form>,
+    );
+    const [first, second] = [...container.querySelectorAll('input')];
+    const button = container.querySelector('button');
+    if (first == null || second == null || button == null) throw new Error('not rendered');
+    act(() => {
+      second.focus();
+    });
+    fireEvent.change(second, { target: { value: '7.405' } });
+    act(() => {
+      first.focus();
+    });
+    fireEvent.change(first, { target: { value: '-7' } });
+    act(() => {
+      button.focus();
+    });
+    act(numberRefused);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(first);
+    });
+    expect(first.getAttribute('aria-invalid')).toBe('true');
+    expect(queryByText('validation.numberNegative')).not.toBeNull();
+    expect(queryByText('validation.numberDecimals')).not.toBeNull();
+    // The message goes as soon as the text is right.
+    fireEvent.change(first, { target: { value: '7' } });
+    expect(queryByText('validation.numberNegative')).toBeNull();
   });
 
   it('keeps a minus sign when negatives are allowed', () => {

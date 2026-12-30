@@ -304,6 +304,14 @@ export function normalizeMeasurandList(csv: string): string {
     .join(',');
 }
 
+/** The names of a list that no OCPP version knows, in list order. */
+export function unknownMeasurands(csv: string): string[] {
+  return csv
+    .split(',')
+    .map((m) => m.trim())
+    .filter((m) => m !== '' && !KNOWN_MEASURANDS.has(m));
+}
+
 /** The measurands of a list a station of this protocol knows, in list order. */
 export function measurandsForProtocol(csv: string, protocol: string | null | undefined): string {
   const allowed =
@@ -392,7 +400,7 @@ export function validateDataPlanSetting(key: string, value: unknown): string | n
     if (items.length === 0 || items.some((m) => m === '')) {
       return `${key} must list at least one measurand, separated by commas`;
     }
-    const unknown = items.filter((m) => !KNOWN_MEASURANDS.has(m));
+    const unknown = unknownMeasurands(value);
     if (unknown.length > 0) return `${key} has unknown measurands: ${unknown.join(', ')}`;
     return null;
   }
@@ -421,6 +429,8 @@ export interface BuildDataPlanCommandsOptions {
   includeHeartbeat: boolean;
   /** `charging` sends only the readings while charging (a charging kind change). */
   scope?: 'all' | 'charging';
+  /** False for a Local Controller: only the heartbeat, no metering settings. Default true. */
+  metering?: boolean;
 }
 
 function setVariable(component: string, variable: string, value: string): DataPlanCommand {
@@ -464,6 +474,7 @@ export function buildDataPlanCommands(
         setVariable('OCPPCommCtrlr', 'HeartbeatInterval', String(values.heartbeatInterval)),
       );
     }
+    if (options.metering === false) return commands;
     if (charging.meterValueInterval > 0) {
       commands.push(
         setVariable('SampledDataCtrlr', 'TxUpdatedInterval', String(charging.meterValueInterval)),

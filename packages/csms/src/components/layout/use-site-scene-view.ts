@@ -634,7 +634,10 @@ export function useSiteSceneView({
         lightColor: resolveCssColor(stationStateColor(state)),
         // Each EVSE's number and own light (the plates of a charger with more than one EVSE).
         evseLamps: evses.map((e) => {
-          const lamp = evseLampState({ status: s.status, state }, e);
+          const lamp = evseLampState(
+            { status: s.status, statusReason: s.statusReason, state, evses: s.evses },
+            e,
+          );
           return {
             number: e.evseId,
             color: resolveCssColor(stationStateColor(lamp.state)),

@@ -67,6 +67,8 @@ export function validateReservationDateRange(opts: DateRangeValidationOpts): {
   expiresAtError: string | null;
 } {
   const MIN_DURATION_MS = 60_000;
+  // The server takes a start of the last five minutes as now (START_GRACE_MS).
+  const START_GRACE_MS = 5 * 60_000;
   const startsAtTrim = opts.startsAt.trim();
   const expiresAtTrim = opts.expiresAt.trim();
 
@@ -88,7 +90,7 @@ export function validateReservationDateRange(opts: DateRangeValidationOpts): {
     return { startsAtError: 'invalid', expiresAtError: null };
   }
 
-  if (startsAtTrim !== '' && startsAtTime < Date.now() - MIN_DURATION_MS) {
+  if (startsAtTrim !== '' && startsAtTime < Date.now() - START_GRACE_MS) {
     return { startsAtError: 'startsInPast', expiresAtError: null };
   }
   if (expiresAtTime - Date.now() < MIN_DURATION_MS) {

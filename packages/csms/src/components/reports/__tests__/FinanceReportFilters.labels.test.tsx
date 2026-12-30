@@ -86,7 +86,9 @@ describe.each(LOCALES)('one label per meaning in %s', (lang, csms) => {
 
   it('generated reports name statuses and payment methods as the finance pages do', () => {
     const report = getReportLabels(lang);
-    expect(report.finance.statuses).toEqual(csms.invoices.status);
+    // "Issued, Paid or Credited" is a choice of the list filter, never the status of an invoice.
+    const { finalized } = csms.invoices.status;
+    expect({ ...report.finance.statuses, finalized }).toEqual(csms.invoices.status);
     expect(report.finance.methods).toEqual(csms.finance.paymentMethods);
   });
 });

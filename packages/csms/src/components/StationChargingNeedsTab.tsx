@@ -30,9 +30,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { booleanTexts, textsAt } from '@/lib/sort-texts';
 import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { stationErrorText } from '@/lib/station-error-text';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatEnergy, formatNumberUpTo } from '@/lib/formatting';
@@ -201,7 +203,7 @@ export function StationChargingNeedsTab({
     pageSize: limit,
     pageCount,
   } = useListPage();
-  const { page: rulePage, setPage: setRulePage } = useListPage();
+  const { page: rulePage, setPage: setRulePage, pageCount: rulePageCount } = useListPage();
   const [createOpen, setCreateOpen] = useState(false);
   const [clearTarget, setClearTarget] = useState<MonitoringRule | null>(null);
   const [component, setComponent] = useState('');
@@ -211,7 +213,12 @@ export function StationChargingNeedsTab({
   const [severity, setSeverity] = useState('0');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // The two tables share the URL sort; their keys differ, so a sort applies to one table.
-  const schedulesListSort = useListSort(EV_CHARGING_SCHEDULE_SORT_KEYS);
+  const schedulesListSort = useListSort(EV_CHARGING_SCHEDULE_SORT_KEYS, {
+    withinLimits: booleanTexts(
+      t('stationChargingNeeds.withinLimits'),
+      t('stationChargingNeeds.exceedsLimits'),
+    ),
+  });
   // A new sort starts again at page 1.
   const schedulesSort: ListSort<EvChargingScheduleSortKey> = {
     ...schedulesListSort,
@@ -221,7 +228,11 @@ export function StationChargingNeedsTab({
     },
   };
   const schedulesSortQuery = new URLSearchParams(schedulesListSort.params).toString();
-  const rulesListSort = useListSort(MONITORING_RULE_SORT_KEYS);
+  const rulesListSort = useListSort(MONITORING_RULE_SORT_KEYS, {
+    type: null,
+    severity: null,
+    status: textsAt(t, 'stationChargingNeeds.status'),
+  });
   // A new sort starts again at page 1.
   const rulesSort: ListSort<MonitoringRuleSortKey> = {
     ...rulesListSort,
@@ -269,11 +280,6 @@ export function StationChargingNeedsTab({
       api.post<MonitoringRule>(`/v1/stations/${stationId}/monitoring-rules`, body),
     onSuccess: () => {
       setCreateOpen(false);
-      setHasSubmitted(false);
-      setComponent('');
-      setVariable('');
-      setValue('');
-      setSeverity('0');
     },
     onError: (err: unknown) => {
       toast({ title: getErrorMessage(err, t), variant: 'destructive' });
@@ -287,7 +293,8 @@ export function StationChargingNeedsTab({
   const clearMutation = useMutation({
     mutationFn: (ruleId: number) =>
       api.delete(`/v1/stations/${stationId}/monitoring-rules/${String(ruleId)}`),
-    onSuccess: () => {
+    // Also after a refusal: another person may have cleared the monitor meanwhile.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['stations', stationId, 'monitoring-rules'] });
     },
     onError: (err: unknown) => {
@@ -459,7 +466,13 @@ export function StationChargingNeedsTab({
                 label={t('stationChargingNeeds.addMonitor')}
                 disabled={!isOnline}
                 onClick={() => {
+                  // A new monitor starts empty, also after a cancelled one.
                   setHasSubmitted(false);
+                  setComponent('');
+                  setVariable('');
+                  setType('UpperThreshold');
+                  setValue('');
+                  setSeverity('0');
                   setCreateOpen(true);
                 }}
               />
@@ -511,7 +524,7 @@ export function StationChargingNeedsTab({
                   </TableCell>
                   <TableCell>
                     {rule.errorInfo != null ? (
-                      <Tooltip content={rule.errorInfo}>
+                      <Tooltip content={stationErrorText(t, rule.errorInfo)}>
                         <Badge variant={RULE_STATUS_VARIANTS[rule.status] ?? 'outline'}>
                           {t(ruleStatusLabel(rule.status))}
                         </Badge>
@@ -528,6 +541,7 @@ export function StationChargingNeedsTab({
                       <RemoveIconButton
                         access={canWrite}
                         title={t('stationChargingNeeds.clearMonitor')}
+                        subject={`${rule.component} ${rule.variable}, ${rule.type} ${rule.value}`}
                         disabled={clearMutation.isPending}
                         onClick={() => {
                           setClearTarget(rule);
@@ -542,7 +556,7 @@ export function StationChargingNeedsTab({
           <div className="mt-4">
             <Pagination
               page={rulePage}
-              totalPages={pageCount(rules?.total ?? 0)}
+              totalPages={rulePageCount(rules?.total ?? 0)}
               onPageChange={setRulePage}
             />
           </div>

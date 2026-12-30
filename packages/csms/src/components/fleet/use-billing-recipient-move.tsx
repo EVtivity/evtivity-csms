@@ -9,7 +9,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isStateConflict } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 import { fleetSessionsKey } from '@/lib/list-query-keys';
 
 interface MoveRequest {
@@ -56,18 +57,20 @@ export function useBillingRecipientMove(fleetId: string, period: string): Billin
         variant: 'success',
         title: t('billingRecipient.movedCount', { count: result.movedCount }),
       });
+      setPending(null);
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId] });
       // The moved sessions show their new billing recipient on the Sessions tab.
       void queryClient.invalidateQueries({ queryKey: fleetSessionsKey(fleetId) });
     },
     onError: (err: unknown) => {
+      // Another person was first: the question is settled, and the month is read again.
+      if (!isStateConflict(err)) return;
       toast({
         variant: 'destructive',
         title: getErrorMessage(err, t, 'billingRecipient.moveFailed'),
       });
-    },
-    onSettled: () => {
       setPending(null);
+      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId] });
     },
   });
 
@@ -106,8 +109,16 @@ export function useBillingRecipientMove(fleetId: string, period: string): Billin
         if (pending != null) mutation.mutate(pending);
         return false;
       }}
-    />
+    >
+      {mutation.isError && (
+        <SaveError>{getErrorMessage(mutation.error, t, 'billingRecipient.moveFailed')}</SaveError>
+      )}
+    </ConfirmDialog>
   );
 
-  return { canMove, request: setPending, dialog };
+  const request = (move: MoveRequest): void => {
+    mutation.reset();
+    setPending(move);
+  };
+  return { canMove, request, dialog };
 }

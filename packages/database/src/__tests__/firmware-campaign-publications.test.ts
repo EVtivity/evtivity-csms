@@ -103,7 +103,10 @@ describe('failFirmwarePublicationMembers', () => {
   });
 
   it('fails each waiting member through the campaign station writer', async () => {
-    const { sql, texts } = recordingSql([{ station_id: 'sta_a' }, { station_id: 'sta_b' }]);
+    const { sql, texts } = recordingSql([
+      { station_id: 'sta_a', site_id: 'sit_1' },
+      { station_id: 'sta_b', site_id: null },
+    ]);
     applyFirmwareCampaignStationStatus
       .mockResolvedValueOnce({ changed: true, campaignCompleted: false })
       .mockResolvedValueOnce({ changed: true, campaignCompleted: true });
@@ -123,8 +126,8 @@ describe('failFirmwarePublicationMembers', () => {
       }),
     );
     expect(failed).toEqual([
-      { stationUuid: 'sta_a', campaignCompleted: false },
-      { stationUuid: 'sta_b', campaignCompleted: true },
+      { stationUuid: 'sta_a', siteId: 'sit_1', campaignCompleted: false },
+      { stationUuid: 'sta_b', siteId: null, campaignCompleted: true },
     ]);
   });
 });
@@ -137,6 +140,9 @@ describe('isFailedFirmwarePublicationStatus', () => {
       'PublishFailed',
       'Rejected',
       'CommandFailed',
+      'ControllerOffline',
+      'ControllerTimeout',
+      'CampaignCanceled',
     ]) {
       expect(isFailedFirmwarePublicationStatus(s)).toBe(true);
     }

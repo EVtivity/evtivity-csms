@@ -17,6 +17,8 @@ import {
   runToolCall,
 } from '../services/ai/tools/execute.js';
 import type { ToolsetEntry } from '../services/ai/tools/execute.js';
+import { AI_TOOL_CATALOG } from '../services/ai/tools/catalog.js';
+import { toolPolicy } from '../services/ai/tools/policy.js';
 import type { AiCatalogTool } from '../services/ai/tools/catalog-types.js';
 import { dropStrictNulls, toStrictSchema } from '../services/ai/tools/schema.js';
 import { chatbotToolset, supportToolset } from '../services/ai/surfaces/toolsets.js';
@@ -319,4 +321,60 @@ describe('an AI tool call token behind a trusted proxy', () => {
     expect(seen).toEqual([false, false]);
     await app.close();
   });
+});
+
+// The gate of the catalog only lists the fields. Here every policy with redacted fields runs.
+describe('the redacted fields of every policy', () => {
+  const secret = 's771-never-leaves';
+  const guarded = AI_TOOL_CATALOG.filter(
+    (tool) => toolPolicy(tool.operationId).redactedFields.length > 0,
+  );
+  let app: FastifyInstance;
+  let answer: unknown;
+
+  beforeAll(async () => {
+    app = Fastify();
+    registerAiToolCallContext(app);
+    app.all('/*', (_request, reply) =>
+      typeof answer === 'string' ? reply.type('text/plain').send(answer) : reply.send(answer),
+    );
+    await app.ready();
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const run = (tool: AiCatalogTool, surface: 'chatbot' | 'support') =>
+    runToolCall(
+      app,
+      {
+        entry: { ...entry(), tool },
+        args: Object.fromEntries(tool.pathParams.map((name) => [name, 'x'])),
+      },
+      'Bearer t',
+      { surface, userId: 'usr_1', via: { channel: 'chat', toolCallId: 'atc_1' } },
+    );
+
+  it('finds the tools with redacted fields', () => {
+    expect(guarded.map((tool) => tool.operationId)).toEqual(
+      expect.arrayContaining(['getOcppEventSettings', 'listEventAlertRules', 'getPaymentTerminal']),
+    );
+  });
+
+  it.each(guarded.map((tool) => [tool.operationId, tool] as const))(
+    '%s hands on none of them, at any depth and of any type',
+    async (operationId, tool) => {
+      const { redactedFields } = toolPolicy(operationId);
+      const fields = Object.fromEntries(redactedFields.map((name) => [name, secret]));
+      const nested = Object.fromEntries(redactedFields.map((name) => [name, { a: [secret] }]));
+      answer = { kept: 'yes', ...fields, data: [{ ...fields, deep: { list: [nested] } }] };
+      for (const surface of ['chatbot', 'support'] as const) {
+        const result = await run(tool, surface);
+        expect(JSON.stringify(result)).not.toContain(secret);
+        expect(result.value).toEqual({ kept: 'yes', data: [{ deep: { list: [{}] } }] });
+      }
+      answer = `plain text with ${secret}`;
+      expect(JSON.stringify(await run(tool, 'chatbot'))).not.toContain(secret);
+    },
+  );
 });

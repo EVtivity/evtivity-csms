@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useRef } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
   DndContext,
@@ -18,6 +20,33 @@ import {
   rectSortingStrategy,
   sortableKeyboardCoordinates,
 } from '@dnd-kit/sortable';
+
+/**
+ * What a screen reader hears of a drag. The first `onDragOver` comes at once, for the widget over
+ * its own place: it says nothing, or it would replace "Picked up" before anybody hears it.
+ */
+export function dragAnnouncements(
+  t: TFunction,
+  name: (id: UniqueIdentifier) => string,
+  moved: { current: boolean },
+): Announcements {
+  return {
+    onDragStart: ({ active }) => {
+      moved.current = false;
+      return t('dashboard.dnd.pickedUp', { name: name(active.id) });
+    },
+    onDragOver: ({ active, over }) => {
+      if (over == null || (!moved.current && over.id === active.id)) return undefined;
+      moved.current = true;
+      return t('dashboard.dnd.movedOver', { name: name(active.id), over: name(over.id) });
+    },
+    onDragEnd: ({ active, over }) =>
+      over != null
+        ? t('dashboard.dnd.dropped', { name: name(active.id), over: name(over.id) })
+        : t('dashboard.dnd.cancelled', { name: name(active.id) }),
+    onDragCancel: ({ active }) => t('dashboard.dnd.cancelled', { name: name(active.id) }),
+  };
+}
 
 /**
  * A zone of dashboard widgets the user reorders by drag and drop: with a
@@ -51,18 +80,8 @@ export function SortableZone({
   );
 
   const name = (id: UniqueIdentifier): string => names[String(id)] ?? String(id);
-  const announcements: Announcements = {
-    onDragStart: ({ active }) => t('dashboard.dnd.pickedUp', { name: name(active.id) }),
-    onDragOver: ({ active, over }) =>
-      over != null
-        ? t('dashboard.dnd.movedOver', { name: name(active.id), over: name(over.id) })
-        : undefined,
-    onDragEnd: ({ active, over }) =>
-      over != null
-        ? t('dashboard.dnd.dropped', { name: name(active.id), over: name(over.id) })
-        : t('dashboard.dnd.cancelled', { name: name(active.id) }),
-    onDragCancel: ({ active }) => t('dashboard.dnd.cancelled', { name: name(active.id) }),
-  };
+  const moved = useRef(false);
+  const announcements = dragAnnouncements(t, name, moved);
 
   function onDragEnd(event: DragEndEvent): void {
     const { active, over } = event;

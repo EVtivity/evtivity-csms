@@ -23,8 +23,18 @@ vi.mock('@evtivity/database', async () => {
   const { createFakeDb, fakeDatabaseModule } = await import('./helpers/fake-db.js');
   h.fake = createFakeDb();
   return fakeDatabaseModule(h.fake, {
-    redactAuditPayload: (v: unknown) => ({ redacted: v }),
-    announceAuditChange: () => undefined,
+    // One call per row, with the facts in `after` as the real writer stores them.
+    insertAudits: async (
+      tx: { insert: (table: unknown) => { values: (row: unknown) => Promise<unknown> } },
+      config: { table: unknown },
+      rows: { after?: object; facts?: object }[],
+    ) => {
+      for (const { facts, ...row } of rows) {
+        await tx
+          .insert(config.table)
+          .values(facts == null ? row : { ...row, after: { ...row.after, ...facts } });
+      }
+    },
     writeAudit: (_cfg: unknown, args: Record<string, unknown>) => {
       h.audits.push(args);
       return Promise.resolve();
@@ -104,6 +114,13 @@ beforeEach(() => {
   log.warn.mockClear();
 });
 
+/** The audit rows written with the change, all inside its transaction. */
+function txAudits(): { action: string; actor: string; before: unknown; after: unknown }[] {
+  const rows = h.fake.find('insert', 'support_case_audit_log');
+  expect(rows.every((c) => c.inTx)).toBe(true);
+  return rows.map((c) => c.values as ReturnType<typeof txAudits>[number]);
+}
+
 const baseInput = {
   subject: 'Charger broken',
   description: 'It does not start',
@@ -139,7 +156,7 @@ describe('createSupportCase', () => {
       senderId: 'drv_1',
       isInternal: false,
     });
-    expect(h.audits.map((a) => a['action'])).toEqual(['created', 'sessions_linked']);
+    expect(txAudits().map((a) => a.action)).toEqual(['created', 'sessions_linked']);
     expect(h.operatorNotices[0]).toEqual([
       'new_case',
       'cas_1',
@@ -148,6 +165,18 @@ describe('createSupportCase', () => {
       null,
     ]);
     expect(h.events[0]).toEqual(['supportCase.created', 'cas_1', 'drv_1', { toOperators: true }]);
+  });
+
+  it('links a session named twice once', async () => {
+    h.fake.queue('insert:support_cases', [caseRow()]);
+    await svc.createSupportCase({ ...baseInput, sessionIds: ['ses_1', 'ses_1'] });
+    expect(h.fake.find('insert', 'support_case_sessions')[0]!.values).toEqual([
+      { caseId: 'cas_1', sessionId: 'ses_1' },
+    ]);
+    expect(txAudits().at(-1)).toMatchObject({
+      action: 'sessions_linked',
+      after: { sessionIds: ['ses_1'] },
+    });
   });
 
   it('defaults the number to 1 when the sequence reads nothing', async () => {
@@ -179,9 +208,10 @@ describe('createSupportCase', () => {
     ]);
     expect(auditRows.every((c) => c.inTx)).toBe(true);
     expect((auditRows[1]!.values as { after: unknown }).after).toMatchObject({
-      redacted: { decision: 'granted', noticeVersion: 2, language: 'de' },
+      decision: 'granted',
+      noticeVersion: 2,
+      language: 'de',
     });
-    expect(h.audits).toHaveLength(0);
     // Operators hear nothing until the AI step ends.
     expect(h.operatorNotices).toHaveLength(0);
     expect(h.events[0]).toEqual(['supportCase.created', 'cas_1', 'drv_1', { toOperators: false }]);
@@ -199,13 +229,11 @@ describe('createSupportCase', () => {
       aiState: 'skipped',
       aiStateReason: 'rate_limited',
     });
-    expect(h.audits).toEqual([
-      expect.objectContaining({
-        action: 'escalated_from_ai',
-        actor: 'system',
-        after: { aiState: 'skipped', reason: 'rate_limited' },
-      }),
-    ]);
+    expect(txAudits().at(-1)).toMatchObject({
+      action: 'escalated_from_ai',
+      actor: 'system',
+      after: { aiState: 'skipped', reason: 'rate_limited' },
+    });
     expect(h.operatorNotices).toHaveLength(1);
   });
 
@@ -256,7 +284,7 @@ describe('createSupportCase', () => {
 
   it('throws when the insert returns no row', async () => {
     await expect(svc.createSupportCase(baseInput)).rejects.toThrow('Failed to create support case');
-    expect(h.audits).toHaveLength(0);
+    expect(txAudits()).toHaveLength(0);
   });
 });
 
@@ -286,7 +314,6 @@ describe('updateSupportCase', () => {
       removeSessionIds: ['ses_4'],
       userId: 'usr_1',
       actor: operator,
-      log,
     });
     expect(updated?.status).toBe('resolved');
     const set = h.fake.find('update', 'support_cases')[0]!.set as Record<string, unknown>;
@@ -310,7 +337,7 @@ describe('updateSupportCase', () => {
     expect(
       await sqlParams(opArgs(h.fake.find('delete', 'support_case_sessions')[0], 'where')?.[0]),
     ).toEqual(expect.arrayContaining(['cas_1', 'ses_4']));
-    expect(h.audits.map((a) => a['action'])).toEqual([
+    expect(txAudits().map((a) => a.action)).toEqual([
       'escalated_from_ai',
       'status_changed',
       'priority_changed',
@@ -354,8 +381,41 @@ describe('updateSupportCase', () => {
       'Status changed from resolved to in_progress',
     ]);
     // No AI step was open: no escalation audit.
-    expect(h.audits.map((a) => a['action'])).toEqual(['status_changed', 'status_changed']);
+    expect(txAudits().map((a) => a.action)).toEqual(['status_changed', 'status_changed']);
     expect(h.driverNotices).toHaveLength(0);
+  });
+
+  it.each(['resolved', 'in_progress', 'open'] as const)(
+    'clears the closing time of a closed case that becomes %s',
+    async (status) => {
+      h.fake.queue('update:support_cases', [caseRow({ status })]);
+      await svc.updateSupportCase({
+        existing: caseRow({ status: 'closed', closedAt: new Date() }),
+        status,
+        userId: 'usr_1',
+        actor: operator,
+      });
+      const set = h.fake.find('update', 'support_cases')[0]!.set as Record<string, unknown>;
+      expect(set['closedAt']).toBeNull();
+    },
+  );
+
+  it('links and unlinks a session named twice once', async () => {
+    h.fake.queue('update:support_cases', [caseRow()]);
+    await svc.updateSupportCase({
+      existing: caseRow(),
+      addSessionIds: ['ses_3', 'ses_3'],
+      removeSessionIds: ['ses_4', 'ses_4'],
+      userId: 'usr_1',
+      actor: operator,
+    });
+    expect(h.fake.find('insert', 'support_case_sessions')[0]!.values).toEqual([
+      { caseId: 'cas_1', sessionId: 'ses_3' },
+    ]);
+    expect(txAudits()).toMatchObject([
+      { action: 'sessions_linked', after: { sessionIds: ['ses_3'] } },
+      { action: 'sessions_unlinked', before: { sessionIds: ['ses_4'] } },
+    ]);
   });
 
   it('writes no message or audit when nothing changed, and unassigns', async () => {
@@ -371,7 +431,7 @@ describe('updateSupportCase', () => {
     });
     expect(h.fake.find('insert', 'support_case_messages')).toHaveLength(0);
     expect(h.fake.find('delete')).toHaveLength(0);
-    expect(h.audits).toHaveLength(0);
+    expect(txAudits()).toHaveLength(0);
 
     await svc.updateSupportCase({
       existing: caseRow({ assignedTo: 'usr_2' }),
@@ -382,7 +442,7 @@ describe('updateSupportCase', () => {
     expect(
       (h.fake.find('insert', 'support_case_messages')[0]!.values as { body: string }[])[0]!.body,
     ).toBe('Assignment removed');
-    expect(h.audits[0]).toMatchObject({
+    expect(txAudits()[0]).toMatchObject({
       action: 'assigned',
       before: { assignedTo: 'usr_2' },
       after: { assignedTo: null },
@@ -417,6 +477,21 @@ describe('updateSupportCase status guard', () => {
     );
   });
 
+  it('refuses a status change chosen on another status than the case has now', async () => {
+    const change = (expectedStatus: 'open' | 'resolved') =>
+      svc.updateSupportCase({
+        existing: caseRow({ status: 'resolved' }),
+        status: 'in_progress',
+        expectedStatus,
+        userId: 'usr_1',
+        actor: operator,
+      });
+    await expect(change('open')).rejects.toBeInstanceOf(svc.SupportCaseStatusChangedError);
+    expect(h.fake.find('update', 'support_cases')).toHaveLength(0);
+    h.fake.queue('update:support_cases', [caseRow({ status: 'in_progress' })]);
+    await expect(change('resolved')).resolves.toMatchObject({ status: 'in_progress' });
+  });
+
   it('refuses a status change when the driver closed or reopened the case meanwhile', async () => {
     // No row matches: the stored status is no longer the one the operator read.
     await expect(
@@ -430,7 +505,7 @@ describe('updateSupportCase status guard', () => {
     ).rejects.toBeInstanceOf(svc.SupportCaseStatusChangedError);
     expect(h.fake.find('insert', 'support_case_sessions')).toHaveLength(0);
     expect(h.fake.find('insert', 'support_case_messages')).toHaveLength(0);
-    expect(h.audits).toHaveLength(0);
+    expect(txAudits()).toHaveLength(0);
     expect(h.events).toHaveLength(0);
   });
 
@@ -443,7 +518,7 @@ describe('updateSupportCase status guard', () => {
     });
     const update = h.fake.find('update', 'support_cases')[0]!;
     expect(await sqlParams(opArgs(update, 'where')?.[0])).not.toContain('open');
-    expect(h.audits.map((a) => a['action'])).toEqual(['priority_changed']);
+    expect(txAudits().map((a) => a.action)).toEqual(['priority_changed']);
   });
 });
 
@@ -487,12 +562,63 @@ describe('operator messages, reads and refunds', () => {
     expect(opArgs(call, 'onConflictDoUpdate')).toBeDefined();
   });
 
+  it('records a refund once, and nothing for a refund the case knows', async () => {
+    const send = () =>
+      svc.recordSupportCaseRefund({
+        supportCase: { id: 'cas_1', driverId: null },
+        userId: 'usr_1',
+        message: 'Refunded 5.00',
+        refundId: 're_1',
+        audit: { sessionId: 'ses_1', amountCents: 500, currency: 'USD' },
+        actor: operator,
+        log,
+      });
+    h.fake.queue('insert:support_case_messages', [{ id: 1 }]);
+    await send();
+    // The unique send id of the case takes no second row.
+    h.fake.queue('insert:support_case_messages', []);
+    h.fake.queue('select:support_case_messages', [{ id: 1, senderType: 'system' }]);
+    await send();
+    const [first, second] = h.fake
+      .find('insert', 'support_case_messages')
+      .map((c) => (c.values as { sendId: string }).sendId);
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(second).toBe(first);
+    expect(h.audits).toHaveLength(1);
+    expect(h.events).toHaveLength(1);
+  });
+
+  // A client picks the send id of its messages, and the one of a refund can be worked out.
+  it.each([
+    ['a message of a person took its key', [{ id: 9, senderType: 'operator' }]],
+    ['the message of its key cannot be found', []],
+  ])('records a refund although %s', async (_name, stored) => {
+    h.fake.queue('insert:support_case_messages', []);
+    h.fake.queue('select:support_case_messages', stored);
+    await svc.recordSupportCaseRefund({
+      supportCase: { id: 'cas_1', driverId: null },
+      userId: 'usr_1',
+      message: 'Refunded 5.00',
+      refundId: 're_1',
+      audit: { sessionId: 'ses_1', amountCents: 500, currency: 'USD' },
+      actor: operator,
+      log,
+    });
+    const written = h.fake.find('insert', 'support_case_messages').at(-1)?.values;
+    expect(written).toMatchObject({ senderType: 'system', body: 'Refunded 5.00' });
+    expect(written).not.toHaveProperty('sendId');
+    expect(h.audits).toHaveLength(1);
+    expect(h.events).toHaveLength(1);
+  });
+
   it('records a refund, and still audits when the message fails', async () => {
+    h.fake.queue('insert:support_case_messages', [{ id: 1 }]);
     const auditValues = { sessionId: 'ses_1', amountCents: 500, currency: 'USD' };
     await svc.recordSupportCaseRefund({
       supportCase: { id: 'cas_1', driverId: 'drv_1' },
       userId: 'usr_1',
       message: 'Refunded 5.00',
+      refundId: 're_1',
       audit: auditValues,
       actor: operator,
       log,
@@ -508,6 +634,7 @@ describe('operator messages, reads and refunds', () => {
       supportCase: { id: 'cas_1', driverId: null },
       userId: 'usr_1',
       message: 'Refunded',
+      refundId: 're_2',
       audit: auditValues,
       actor: operator,
       log,
@@ -626,8 +753,8 @@ describe('addDriverMessage', () => {
         action: 'status_changed',
         actor: 'driver',
         actorDriverId: 'drv_1',
-        before: { redacted: { status, resolutionSource } },
-        after: { redacted: { status: 'open', resolutionSource: null, reason: 'driver_replied' } },
+        before: { status, resolutionSource },
+        after: { status: 'open', resolutionSource: null, reason: 'driver_replied' },
       });
       expect(h.events[0]).toEqual(['supportCase.updated', 'cas_1', 'drv_1']);
       // The operator hears of it through the driver reply notice.
@@ -663,7 +790,7 @@ describe('addDriverMessage', () => {
       expect.arrayContaining(['cas_1', 'closed']),
     );
     expect(h.fake.find('insert', 'support_case_audit_log')[0]!.values).toMatchObject({
-      before: { redacted: { status: 'closed', resolutionSource: 'operator' } },
+      before: { status: 'closed', resolutionSource: 'operator' },
     });
     expect(h.events[0]).toEqual(['supportCase.updated', 'cas_1', 'drv_1']);
   });
@@ -898,10 +1025,8 @@ describe('closeSupportCaseByDriver', () => {
       action: 'status_changed',
       actor: 'driver',
       actorDriverId: 'drv_1',
-      before: { redacted: { status: 'in_progress' } },
-      after: {
-        redacted: { status: 'resolved', resolutionSource: 'driver', reason: 'driver_closed' },
-      },
+      before: { status: 'in_progress' },
+      after: { status: 'resolved', resolutionSource: 'driver', reason: 'driver_closed' },
     });
     expect(h.operatorNotices).toEqual([
       ['driver_closed', 'cas_1', 'CASE-00007', 'Charger broken', 'usr_2'],

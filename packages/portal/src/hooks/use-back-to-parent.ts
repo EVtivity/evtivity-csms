@@ -46,6 +46,19 @@ export function isVisitStart(location: Pick<Location, 'key' | 'state'>): boolean
 }
 
 /**
+ * Back to the page before, or to `parent` when this is the first page of the visit (opened from a
+ * link or by its address), which has nothing in the app to go back to.
+ */
+export function useBackOrTo(parent: string): () => void {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return useCallback(() => {
+    if (isVisitStart(location)) void navigate(parent, { replace: true });
+    else void navigate(-1);
+  }, [location, navigate, parent]);
+}
+
+/**
  * Back for a page that has one parent list (a support case, the new case
  * form). Opened from that list, it goes back in history to it, so the list
  * keeps its own back to where the driver came from. Opened another way (a

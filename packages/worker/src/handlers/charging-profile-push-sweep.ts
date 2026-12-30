@@ -4,6 +4,7 @@
 import type { Logger } from 'pino';
 import type postgres from 'postgres';
 import { client } from '@evtivity/database';
+import { PUSH_INTERRUPTED } from '@evtivity/lib';
 
 /**
  * A charging profile push (or template clear) runs in the API process that
@@ -20,7 +21,7 @@ export interface ChargingProfilePushSweepResult {
 
 /**
  * Ends the pushes an API restart cut off: their `pending` stations go
- * `failed` with "Push interrupted" and the push goes `completed`. Status
+ * `failed` with `PUSH_INTERRUPTED` and the push goes `completed`. Status
  * guards keep a station result or a completed push as it is (P5), so a rerun
  * or a late result changes nothing.
  */
@@ -42,7 +43,7 @@ export async function sweepStuckChargingProfilePushes(
     ),
     failed AS (
       UPDATE charging_profile_push_stations
-      SET status = 'failed', error_info = 'Push interrupted', updated_at = now()
+      SET status = 'failed', error_info = ${PUSH_INTERRUPTED}, updated_at = now()
       WHERE push_id IN (SELECT id FROM stuck) AND status = 'pending'
       RETURNING id
     ),
@@ -66,8 +67,8 @@ export const STUCK_CONFIG_PUSH_MINUTES = 60;
 
 /**
  * Ends the configuration template pushes an API restart cut off, the same way
- * as the charging profile pushes: `pending` stations go `failed` with "Push
- * interrupted" and the push goes `completed`, status guarded (P5).
+ * as the charging profile pushes: `pending` stations go `failed` with
+ * `PUSH_INTERRUPTED` and the push goes `completed`, status guarded (P5).
  */
 export async function sweepStuckConfigTemplatePushes(
   sql: postgres.Sql,
@@ -87,7 +88,7 @@ export async function sweepStuckConfigTemplatePushes(
     ),
     failed AS (
       UPDATE config_template_push_stations
-      SET status = 'failed', error_info = 'Push interrupted', updated_at = now()
+      SET status = 'failed', error_info = ${PUSH_INTERRUPTED}, updated_at = now()
       WHERE push_id IN (SELECT id FROM stuck) AND status = 'pending'
       RETURNING id
     ),

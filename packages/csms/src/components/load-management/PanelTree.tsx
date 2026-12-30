@@ -83,6 +83,8 @@ interface PanelTreeProps {
   /** The item the right pane shows; its row is highlighted. */
   selection?: InfrastructureSelection | null;
   onSelect: (selection: InfrastructureSelection) => void;
+  /** The person may add a panel, so an empty tree says so. */
+  canWrite?: boolean;
   /** A station to show: the nodes above it start open and its row scrolls into view. */
   focusStationId?: string | null;
 }
@@ -120,6 +122,7 @@ export function PanelTree({
   transformers = [],
   selection = null,
   onSelect,
+  canWrite = false,
   focusStationId = null,
 }: PanelTreeProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -194,7 +197,7 @@ export function PanelTree({
                   ? 'sites.noStationsAtSite'
                   : allNotOnCircuit.length === 0
                     ? 'loadManagement.stationsNotOnCircuitEmpty'
-                    : 'loadManagement.noSearchMatches',
+                    : 'common.noSearchMatches',
               )}
             </p>
           ) : (
@@ -236,11 +239,13 @@ export function PanelTree({
       )}
 
       {view === 'onCircuit' && hierarchy.length === 0 && (
-        <EmptyState>{t('loadManagement.noPanels')}</EmptyState>
+        <EmptyState>
+          {canWrite ? t('loadManagement.noPanels') : t('loadManagement.noPanelsView')}
+        </EmptyState>
       )}
 
       {view === 'onCircuit' && hierarchy.length > 0 && nothingFound && (
-        <EmptyState>{t('loadManagement.noSearchMatches')}</EmptyState>
+        <EmptyState>{t('common.noSearchMatches')}</EmptyState>
       )}
 
       {view === 'onCircuit' && unlinkedTransformers.length > 0 && (
@@ -363,7 +368,7 @@ function ThreadRow({
           {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </button>
       ) : (
-        <span className="w-5" aria-hidden="true" />
+        <span className="w-6 shrink-0" aria-hidden="true" />
       )}
       <button
         type="button"
@@ -508,7 +513,7 @@ function CircuitNode({
             )}
           </button>
         ) : (
-          <span className="w-5" aria-hidden="true" />
+          <span className="w-6 shrink-0" aria-hidden="true" />
         )}
         <button
           type="button"
@@ -559,7 +564,7 @@ function UnmanagedLoadItem({
       }`}
     >
       {/* The place of the chevron, so the icon lines up with the rows beside it. */}
-      <span className="w-5 shrink-0" aria-hidden="true" />
+      <span className="w-6 shrink-0" aria-hidden="true" />
       <button
         type="button"
         onClick={() => {

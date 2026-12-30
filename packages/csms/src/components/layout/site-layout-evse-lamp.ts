@@ -17,14 +17,33 @@ const STATION_WIDE: ReadonlySet<StationDisplayState> = new Set([
 ]);
 
 /**
+ * Whether the station itself is faulted. Its status also reads `faulted` for
+ * one faulted connector (`stationAvailabilitySql`), so the reason decides; a
+ * replayed station has none, and there a faulted connector explains it.
+ */
+function isStationFault(station: LampStation): boolean {
+  if (station.status !== 'faulted') return false;
+  if (station.statusReason != null) return station.statusReason !== 'connector_faulted';
+  return !station.evses.some((e) => e.connectors.some((c) => c.status === 'faulted'));
+}
+
+interface LampStation {
+  status: string | null;
+  /** Why the station is faulted or unavailable (`stationStatusReasonSql`). */
+  statusReason?: string | null | undefined;
+  state: StationDisplayState;
+  evses: ReadonlyArray<{ connectors: ReadonlyArray<{ status: string }> }>;
+}
+
+/**
  * The state of one EVSE's light: the station's own state while the whole
- * station is faulted (its status, not a connector), in maintenance,
+ * station is faulted (its own fault, not a connector's), in maintenance,
  * unavailable or offline, else the EVSE's own (`evseDisplayState`: a faulted
  * connector turns only its EVSE's light red). It pulses while a connector of
  * the EVSE charges or discharges, and blinks while faulted.
  */
 export function evseLampState(
-  station: { status: string | null; state: StationDisplayState },
+  station: LampStation,
   evse: {
     connectors: ReadonlyArray<{
       status: string;
@@ -33,12 +52,11 @@ export function evseLampState(
     }>;
   },
 ): { state: StationDisplayState; pulsing: boolean; blinking: boolean } {
-  const state =
-    station.status === 'faulted'
-      ? 'faulted'
-      : STATION_WIDE.has(station.state)
-        ? station.state
-        : evseDisplayState(evse);
+  const state = isStationFault(station)
+    ? 'faulted'
+    : STATION_WIDE.has(station.state)
+      ? station.state
+      : evseDisplayState(evse);
   return {
     state,
     pulsing: state === 'charging' && evse.connectors.some((c) => connectorFlows(c.status)),

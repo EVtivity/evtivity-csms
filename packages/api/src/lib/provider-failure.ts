@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply } from 'fastify';
+import { z } from 'zod';
 import { formatCurrencyAmount } from '@evtivity/lib';
 import type { ProviderFailure, RefundOutcome } from '@evtivity/payments';
 
@@ -9,6 +10,22 @@ type RefundFailure = Extract<
   RefundOutcome,
   { status: 'provider_refused' | 'provider_unavailable' }
 >;
+
+/** The caller's id of a refund request (`refundPaymentRecord`). */
+export const refundRequestId = z
+  .guid()
+  .optional()
+  .describe(
+    'Client id of this refund. The same request sent again with the same id answers with the refund it made and refunds nothing more; the id sent with another payment, amount or reason is 409 PAYMENT_REQUEST_ID_REUSED. After a refusal by the payment provider (409 REFUND_REFUSED) a new try needs a new id. Without an id every request is a refund of its own: when the answer to a partial refund is lost and the request is sent again, the same amount can be refunded twice, up to what is left of the payment.',
+  );
+
+/** Answers a refund whose request id was used for another refund. */
+export async function sendRefundIdReused(reply: FastifyReply): Promise<void> {
+  await reply.status(409).send({
+    error: 'requestId was already used for another refund: send a new requestId for a new refund',
+    code: 'PAYMENT_REQUEST_ID_REUSED',
+  });
+}
 
 /**
  * Answers a refund the payment provider refused or did not confirm: what was

@@ -11,7 +11,7 @@ import {
   siteAuditLog,
   stationConfigurations,
   chargingStations,
-  writeAudit,
+  insertAudits,
 } from '@evtivity/database';
 import {
   FREE_VEND_OCPP_21_VARIABLES,
@@ -19,6 +19,7 @@ import {
   freeVendRestoreVariables21,
   freeVendRestoreKeys16,
 } from '@evtivity/lib';
+import { templateNameFrom } from '@evtivity/lib/template-limits';
 import type { ConfigTemplateVariable, FreeVendRestoreKey16 } from '@evtivity/lib';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { templateProtocolCondition } from '@evtivity/services/config-push';
@@ -27,6 +28,7 @@ import {
   expireQueuedFreeVendValues,
   pushFreeVendSwitch,
 } from '@evtivity/services/free-vend-push';
+import { announceSiteChanged } from '../lib/site-events.js';
 import { invalidateFreeVendCaches } from '../lib/station-site-invalidation.js';
 import { publishOcpiLocationPush } from '../lib/ocpi-location-push.js';
 
@@ -59,7 +61,6 @@ async function ensureAutoTemplate(
   template: AutoTemplate,
   replaceVariables: boolean,
   actor: AuditActorInfo,
-  log: FastifyBaseLogger,
 ): Promise<string | null> {
   if (existingId != null) {
     const [existing] = await tx
@@ -76,8 +77,7 @@ async function ensureAutoTemplate(
           .set({ variables: template.variables, updatedAt: new Date() })
           .where(eq(configTemplates.id, existing.id))
           .returning();
-        await writeAudit(
-          { table: configTemplateAuditLog, idColumn: 'template_id' },
+        await insertAudits(tx, { table: configTemplateAuditLog, idColumn: 'template_id' }, [
           {
             entityId: existing.id,
             entityIdSnapshot: existing.id,
@@ -87,9 +87,7 @@ async function ensureAutoTemplate(
             after: updated ?? existing,
             notes: `restore values captured for free-vend on site ${site.id}`,
           },
-          tx,
-          log,
-        );
+        ]);
       }
       return existing.id;
     }
@@ -99,8 +97,7 @@ async function ensureAutoTemplate(
     .values({ ...template, targetFilter: { siteId: site.id } })
     .returning();
   if (created == null) return null;
-  await writeAudit(
-    { table: configTemplateAuditLog, idColumn: 'template_id' },
+  await insertAudits(tx, { table: configTemplateAuditLog, idColumn: 'template_id' }, [
     {
       entityId: created.id,
       entityIdSnapshot: created.id,
@@ -109,9 +106,7 @@ async function ensureAutoTemplate(
       after: created,
       notes: `auto-created for free-vend on site ${site.id}`,
     },
-    tx,
-    log,
-  );
+  ]);
   return created.id;
 }
 
@@ -150,13 +145,13 @@ function restoreTemplates(
 ): { t21: AutoTemplate; t16: AutoTemplate } {
   return {
     t21: {
-      name: `Free Vend Off - ${site.name} (OCPP 2.1)`,
+      name: templateNameFrom('Free Vend Off - ', site.name, ' (OCPP 2.1)'),
       description: `Auto generated. Restores authorization at ${site.name} when free vend is turned off (OCPP 2.1): the values the stations reported when free vend was turned on.`,
       ocppVersion: '2.1',
       variables: variables21,
     },
     t16: {
-      name: `Free Vend Off - ${site.name} (OCPP 1.6)`,
+      name: templateNameFrom('Free Vend Off - ', site.name, ' (OCPP 1.6)'),
       description: `Auto generated. Restores authorization at ${site.name} when free vend is turned off (OCPP 1.6): the values the stations reported when free vend was turned on.`,
       ocppVersion: '1.6',
       variables: variables16,
@@ -195,21 +190,20 @@ export async function setSiteFreeVend(
         current,
         current.freeVendTemplateId21,
         {
-          name: `Free Vend - ${current.name} (OCPP 2.1)`,
+          name: templateNameFrom('Free Vend - ', current.name, ' (OCPP 2.1)'),
           description: `Auto generated. Free Vend configuration for ${current.name} (OCPP 2.1).`,
           ocppVersion: '2.1',
           variables: FREE_VEND_OCPP_21_VARIABLES,
         },
         false,
         actor,
-        log,
       );
       const free16 = await ensureAutoTemplate(
         tx,
         current,
         current.freeVendTemplateId16,
         {
-          name: `Free Vend - ${current.name} (OCPP 1.6)`,
+          name: templateNameFrom('Free Vend - ', current.name, ' (OCPP 1.6)'),
           description: `Auto generated. Free Vend configuration for ${current.name} (OCPP 1.6). OCPP 1.6 has no standard free-vend mechanism; these keys work with most stations but some vendors require vendor-specific keys (edit and re-push as needed).`,
           ocppVersion: '1.6',
           variables: FREE_VEND_OCPP_16_KEYS.map((k) => ({
@@ -220,7 +214,6 @@ export async function setSiteFreeVend(
         },
         false,
         actor,
-        log,
       );
       changes = { freeVendTemplateId21: free21, freeVendTemplateId16: free16 };
       // Capture what the stations have before free vend changes it. While
@@ -244,7 +237,6 @@ export async function setSiteFreeVend(
           t21,
           true,
           actor,
-          log,
         );
         changes.freeVendRestoreTemplateId16 = await ensureAutoTemplate(
           tx,
@@ -253,7 +245,6 @@ export async function setSiteFreeVend(
           t16,
           true,
           actor,
-          log,
         );
       }
       pushTemplate21 = free21;
@@ -273,7 +264,6 @@ export async function setSiteFreeVend(
         t21,
         false,
         actor,
-        log,
       );
       const restore16 = await ensureAutoTemplate(
         tx,
@@ -282,7 +272,6 @@ export async function setSiteFreeVend(
         t16,
         false,
         actor,
-        log,
       );
       changes = { freeVendRestoreTemplateId21: restore21, freeVendRestoreTemplateId16: restore16 };
       pushTemplate21 = restore21;
@@ -303,8 +292,7 @@ export async function setSiteFreeVend(
     // What an earlier switch still has to send must not reach a station after this one.
     await endOpenFreeVendPushes(tx, { ...current, ...changes });
     if (!enabled) await expireQueuedFreeVendValues(tx, current.id, { ...current, ...changes });
-    await writeAudit(
-      { table: siteAuditLog, idColumn: 'site_id' },
+    await insertAudits(tx, { table: siteAuditLog, idColumn: 'site_id' }, [
       {
         entityId: current.id,
         entityIdSnapshot: current.id,
@@ -314,9 +302,7 @@ export async function setSiteFreeVend(
         after: updated ?? current,
         notes: enabled ? 'free-vend enabled' : 'free-vend disabled',
       },
-      tx,
-      log,
-    );
+    ]);
     return {
       wasEnabled: current.freeVendEnabled,
       switchedAt: updated?.freeVendSwitchedAt ?? null,
@@ -327,6 +313,7 @@ export async function setSiteFreeVend(
 
   // Before the answer and the pushes: no process prices or frees by the old value.
   await invalidateFreeVendCaches(log);
+  announceSiteChanged(site.id);
   // The OCPI location tells partners whether charging is free.
   if (outcome.wasEnabled !== enabled) await publishOcpiLocationPush(site.id, null, log);
 

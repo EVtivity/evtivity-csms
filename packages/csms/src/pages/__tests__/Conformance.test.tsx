@@ -6,7 +6,7 @@ import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { getMock, postMock } = vi.hoisted(() => {
+const { getMock, postMock, ApiError } = vi.hoisted(() => {
   // The theme store reads matchMedia when the app modules load; jsdom has none.
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -16,17 +16,35 @@ const { getMock, postMock } = vi.hoisted(() => {
     addListener: () => undefined,
     removeListener: () => undefined,
   }));
-  return { getMock: vi.fn(), postMock: vi.fn() };
+  class ApiError extends Error {
+    constructor(
+      public readonly status: number,
+      public readonly body: unknown,
+    ) {
+      super(`API error ${String(status)}`);
+    }
+  }
+  return { getMock: vi.fn(), postMock: vi.fn(), ApiError };
 });
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    // The API codes have a text; every other key shows as itself.
+    t: (key: string) => (key.startsWith('errors.') ? `text of ${key}` : key),
+    i18n: { language: 'en' },
+  }),
 }));
-vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock } }));
+vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock }, ApiError }));
+const toastMock = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
-  return { ...actual, useHasCompanyWidePermission: () => true };
+  return { ...actual, useHasCompanyWidePermission: () => mayRun };
+});
+let mayRun = true;
+beforeEach(() => {
+  mayRun = true;
 });
 vi.mock('@/lib/timezone', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/timezone')>();
@@ -105,6 +123,65 @@ describe('Conformance page', () => {
         sutType: 'csms',
       });
     });
+  });
+
+  it('shows the error with Retry when the runs do not load, not an empty list', async () => {
+    getMock.mockRejectedValueOnce(new ApiError(500, null));
+    renderPage();
+    const error = await screen.findByTestId('error-state');
+    expect(screen.queryByText('conformance.noRuns')).toBeNull();
+    fireEvent.click(within(error).getByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByText('conformance.noRuns')).toBeTruthy();
+  });
+
+  it('names no button to a person who may only read', async () => {
+    mayRun = false;
+    renderPage();
+    expect(await screen.findByText('conformance.noRunsView')).toBeTruthy();
+    expect(screen.queryByText('conformance.noRuns')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'conformance.runTests' })).toBeNull();
+  });
+
+  it('shows a refused start in the language of the page', async () => {
+    postMock.mockRejectedValue(
+      new ApiError(429, { error: 'Too many requests', code: 'RATE_LIMITED' }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'conformance.runTests' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'conformance.runTests' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        variant: 'destructive',
+        title: 'text of errors.RATE_LIMITED',
+      });
+    });
+  });
+
+  it('counts only errors in the Errors column', async () => {
+    getMock.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          ocppVersion: 'ocpp2.1',
+          sutType: 'csms',
+          status: 'completed',
+          totalTests: 80,
+          passed: 40,
+          failed: 11,
+          skipped: 22,
+          errors: 7,
+          notApplicable: 0,
+          durationMs: 10,
+          createdAt: '2026-10-19T00:00:00Z',
+        },
+      ],
+      total: 1,
+    });
+    renderPage();
+    const row = await screen.findByTestId('conformance-run-row-1');
+    expect(within(row).getByText('7')).toBeTruthy();
+    expect(within(row).queryByText('29')).toBeNull();
   });
 
   it('shows the system under test of each run', async () => {

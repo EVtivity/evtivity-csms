@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Pagination } from '@/components/ui/pagination';
 import i18n, { loadLanguage } from '../index';
 
 describe('i18n document language', () => {
@@ -15,6 +17,18 @@ describe('i18n document language', () => {
     await loadLanguage('en');
     expect(document.documentElement.lang).toBe('en');
     expect(i18n.language).toBe('en');
+  });
+});
+
+describe('a page that is open while the language changes', () => {
+  it('shows the shared pager in the new language too', async () => {
+    await loadLanguage('de');
+    const pager = createElement(Pagination, { page: 2, totalPages: 3, onPageChange: () => {} });
+    const { container } = render(pager);
+    expect(container.textContent).toBe('ZurückSeite 2 von 3Weiter');
+    await act(() => loadLanguage('en'));
+    expect(container.textContent).toBe('PrevPage 2 of 3Next');
+    cleanup();
   });
 });
 

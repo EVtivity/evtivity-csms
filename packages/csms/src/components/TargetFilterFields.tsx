@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Select } from '@/components/ui/select';
@@ -19,7 +20,8 @@ export interface TargetFilterValue {
   dataPlan?: DataPlan;
 }
 
-interface FilterOptions {
+/** The answer of a `filter-options` route. */
+export interface TargetFilterOptions {
   sites: { id: string; name: string }[];
   vendors: { id: string; name: string }[];
   models: string[];
@@ -27,7 +29,7 @@ interface FilterOptions {
 }
 
 interface Props {
-  /** GET endpoint that returns FilterOptions and accepts ?siteId&vendorId&model query params. */
+  /** GET endpoint that returns TargetFilterOptions and accepts ?siteId&vendorId&model&stationId query params. */
   endpoint: string;
   /** Stable React Query key prefix used for caching the cascading lookups. */
   queryKeyPrefix: readonly unknown[];
@@ -39,6 +41,8 @@ interface Props {
   helpText?: string;
   /** Show the Data Plan selector (configuration templates). */
   showDataPlan?: boolean;
+  /** What is wrong with the target: a person limited to some sites has to choose one of them. */
+  siteError?: string | false | undefined;
 }
 
 export function TargetFilterFields({
@@ -49,18 +53,29 @@ export function TargetFilterFields({
   idPrefix = 'target-filter',
   helpText,
   showDataPlan = false,
+  siteError,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
 
+  // The saved station: the list is limited and may leave it out otherwise.
+  const [savedStation] = useState(value.stationId ?? '');
   const params = new URLSearchParams();
   if (value.siteId) params.set('siteId', value.siteId);
   if (value.vendorId) params.set('vendorId', value.vendorId);
   if (value.model) params.set('model', value.model);
+  if (savedStation !== '') params.set('stationId', savedStation);
   const queryString = params.toString();
 
   const { data: options } = useQuery({
-    queryKey: [...queryKeyPrefix, value.siteId ?? '', value.vendorId ?? '', value.model ?? ''],
-    queryFn: () => api.get<FilterOptions>(`${endpoint}${queryString ? `?${queryString}` : ''}`),
+    queryKey: [
+      ...queryKeyPrefix,
+      value.siteId ?? '',
+      value.vendorId ?? '',
+      value.model ?? '',
+      savedStation,
+    ],
+    queryFn: () =>
+      api.get<TargetFilterOptions>(`${endpoint}${queryString ? `?${queryString}` : ''}`),
   });
 
   function update(patch: Partial<TargetFilterValue>): void {
@@ -85,7 +100,7 @@ export function TargetFilterFields({
         description={helpText ?? t('configTemplates.targetFilterHelp')}
       />
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-        <FormField id={`${idPrefix}-site`} label={t('configTemplates.site')}>
+        <FormField id={`${idPrefix}-site`} label={t('configTemplates.site')} error={siteError}>
           <Select
             id={`${idPrefix}-site`}
             value={value.siteId ?? ''}
@@ -174,11 +189,4 @@ export function TargetFilterFields({
       </div>
     </>
   );
-}
-
-/** Resolution helpers for showing the filter values back as labels. */
-export interface TargetFilterResolvers {
-  siteName: (id: string) => string;
-  vendorName: (id: string) => string;
-  stationName: (id: string) => string;
 }

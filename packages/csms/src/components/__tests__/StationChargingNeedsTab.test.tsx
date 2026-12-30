@@ -163,7 +163,9 @@ describe('StationChargingNeedsTab', () => {
     renderTab();
     await screen.findByText('stationChargingNeeds.status.active');
     expect(screen.queryByText('stationChargingNeeds.addMonitor')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'stationChargingNeeds.clearMonitor' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /^stationChargingNeeds\.clearMonitor/ }),
+    ).toBeNull();
   });
 
   it('disables the 2.1-only monitor types for an OCPP 2.0.1 station', async () => {
@@ -234,6 +236,20 @@ describe('StationChargingNeedsTab', () => {
         severity: 0,
       });
     });
+  });
+
+  it('starts empty again after a cancelled monitor', async () => {
+    mockData();
+    renderTab();
+    fireEvent.click(await screen.findByText('stationChargingNeeds.addMonitor'));
+    fireEvent.change(screen.getByLabelText('stationChargingNeeds.component'), {
+      target: { value: 'EVSE' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    fireEvent.click(screen.getByText('stationChargingNeeds.addMonitor'));
+    expect(screen.getByLabelText<HTMLInputElement>('stationChargingNeeds.component').value).toBe(
+      '',
+    );
   });
 
   it('disables adding a monitor while the station is offline', async () => {

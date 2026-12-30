@@ -44,6 +44,7 @@ import { useToast } from '@/components/ui/toast';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { useListPage } from '@/hooks/use-list-page';
 import { useListSort } from '@/hooks/use-list-sort';
+import { onlineTexts } from '@/lib/sort-texts';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
@@ -271,7 +272,7 @@ function batchSummary(t: TFunction, batch: NonNullable<SiteDynamicQrView['latest
       batch.action === 'enable'
         ? 'sites.dynamicQr.enablingProgress'
         : 'sites.dynamicQr.disablingProgress',
-      { finished, total: batch.total },
+      { finished, count: batch.total },
     );
   }
   return t(
@@ -302,7 +303,7 @@ export function SiteDynamicQrPanel({ siteId }: { siteId: string }): React.JSX.El
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('stations:write');
   const search = useUrlSearch();
-  const listSort = useListSort(SORT_KEYS);
+  const listSort = useListSort(SORT_KEYS, { online: onlineTexts(t) });
   const [status, setStatus] = useState('');
   const [online, setOnline] = useState('');
   const { visibility, setVisibility } = useColumnVisibility('siteDynamicQr', COLUMNS);
@@ -445,12 +446,11 @@ export function SiteDynamicQrPanel({ siteId }: { siteId: string }): React.JSX.El
       >
         <ListFilterBar
           className="px-6 pb-4"
-          gridClassName="md:grid-cols-3"
           search={
             <SearchInput
               value={search.value}
               onDebouncedChange={search.set}
-              resultCount={data?.total}
+              resultCount={data?.total ?? null}
               placeholder={t('stations.searchPlaceholder')}
               className="w-full"
             />

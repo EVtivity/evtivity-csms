@@ -32,12 +32,14 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: getMock, put: putMock, post: postMock, delete: deleteMock },
 }));
 
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { ApiError } from '@/lib/api';
 import { StationMessageSettings } from '../settings/StationMessageSettings';
 
 const TEMPLATES = {
@@ -54,6 +56,20 @@ function renderSettings(settings: Record<string, unknown>): void {
       <StationMessageSettings settings={settings} />
     </QueryClientProvider>,
   );
+}
+
+/** The page with other saved settings, as after a save. */
+function renderSaved(first: Record<string, unknown>): (next: Record<string, unknown>) => void {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (settings: Record<string, unknown>) => (
+    <QueryClientProvider client={queryClient}>
+      <StationMessageSettings settings={settings} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(tree(first));
+  return (next) => {
+    rerender(tree(next));
+  };
 }
 
 function byId(id: string): HTMLElement {
@@ -122,6 +138,24 @@ describe('StationMessageSettings', () => {
     });
   });
 
+  it('draws the preview again once another price format or brand line is saved', async () => {
+    const save = renderSaved({ 'stationMessage.pricingFormat': 'compact' });
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+    save({ 'stationMessage.pricingFormat': 'standard' });
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(2);
+    });
+    save({
+      'stationMessage.pricingFormat': 'standard',
+      'stationMessage.brandLine': 'A brand',
+    });
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('switches the edited template language and saves with it', async () => {
     renderSettings({ 'stationMessage.language': 'de' });
     await waitFor(() => {
@@ -140,6 +174,22 @@ describe('StationMessageSettings', () => {
     await waitFor(() => {
       expect(putMock).toHaveBeenCalledWith('/v1/station-message-templates/available?language=en', {
         body: 'EN edited',
+      });
+    });
+  });
+
+  it('says why a template was not saved', async () => {
+    putMock.mockRejectedValue(new ApiError(400, { error: 'Unknown variable {{x}}' }));
+    renderSettings({ 'stationMessage.language': 'en' });
+    await waitFor(() => {
+      expect(body().value).toBe('EN available');
+    });
+    fireEvent.change(body(), { target: { value: 'EN changed' } });
+    fireEvent.click(saveButton(-1));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'Unknown variable {{x}}',
+        variant: 'destructive',
       });
     });
   });

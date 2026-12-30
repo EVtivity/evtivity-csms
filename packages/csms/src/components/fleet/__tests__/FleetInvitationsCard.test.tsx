@@ -127,20 +127,24 @@ describe('FleetInvitationsCard', () => {
     expect(h.del).not.toHaveBeenCalled();
   });
 
-  it('shows a refused revoke as an error toast', async () => {
+  it('shows a refused revoke in the question, which stays open, and reads the list again', async () => {
     h.del.mockRejectedValue(
       new ApiError(409, { error: 'No longer open', code: 'FLEET_INVITATION_NOT_PENDING' }),
     );
     renderCard(true);
     fireEvent.click(await screen.findByTestId('fleet-invitation-revoke-inv_pending'));
     const dialog = await screen.findByRole('dialog');
+    h.get.mockResolvedValue({ data: [invitation('accepted')], total: 1 });
     fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.invitations.revoke' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('No longer open');
+    expect(h.toast).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(h.toast).toHaveBeenCalledWith({
-        title: 'fleets.invitations.revokeFailed',
-        description: 'No longer open',
-        variant: 'destructive',
-      });
+      expect(screen.queryByTestId('fleet-invitation-revoke-inv_pending')).toBeNull();
+    });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
   });
 });

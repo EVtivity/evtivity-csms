@@ -27,5 +27,6 @@ export const accessLogListSort = defineListSort(
   {
     tieBreaker: accessLogs.id,
     defaultOrder: [desc(accessLogs.createdAt), desc(accessLogs.id)],
+    worded: ['action'],
   },
 );

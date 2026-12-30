@@ -7,13 +7,14 @@ import {
   customRange,
   initialPeriod,
   simRateLimitWait,
-  formatDataBytes,
+  formatSimData,
   notFetchedRuns,
   periodOptions,
   providerName,
   rangeWindowDays,
   refreshResultLines,
   resetSuccessKey,
+  simResetErrorMessage,
   selectedPeriod,
   simSourceKey,
   simSourcePath,
@@ -23,6 +24,7 @@ import {
   usageNearLimit,
   zonedDate,
 } from '../sim-connectivity';
+import { presetAfterRefresh } from '../use-sim-refresh';
 
 describe('periodOptions', () => {
   it('offers 1, 3, 7, 14 and 31 days', () => {
@@ -145,6 +147,17 @@ describe('timelineRows', () => {
   });
 });
 
+describe('presetAfterRefresh', () => {
+  it('widens the timeline to the days a Refresh fetched, and never narrows it', () => {
+    expect(presetAfterRefresh(1, 1)).toBe(24);
+    expect(presetAfterRefresh(24, 1)).toBe(24);
+    expect(presetAfterRefresh(24, 3)).toBe(168);
+    expect(presetAfterRefresh(24, 7)).toBe(168);
+    expect(presetAfterRefresh(24, 14)).toBe(744);
+    expect(presetAfterRefresh(744, 1)).toBe(744);
+  });
+});
+
 describe('refreshResultLines', () => {
   it('reports stored counts and a read signal', () => {
     expect(
@@ -228,6 +241,15 @@ describe('refreshResultLines', () => {
       'stations.sim.result.providerFailed.auth',
       'stations.sim.result.stationSkipped.noDeviceModel',
     ]);
+    // An answer with an error is not the same as no answer.
+    expect(
+      ['bad_reply', 'unavailable'].map(
+        (kind) => line({ result: 'failed', kind }, { result: 'ok' })[0],
+      ),
+    ).toEqual([
+      'stations.sim.result.providerFailed.badReply',
+      'stations.sim.result.providerFailed.unavailable',
+    ]);
     expect(line({ result: 'failed', kind: 'surprise' }, { result: 'failed' })).toEqual([
       'stations.sim.result.providerFailed.other',
       'stations.sim.result.stationFailed.other',
@@ -265,11 +287,20 @@ describe('small helpers', () => {
     expect(usageNearLimit(null)).toBe(false);
   });
 
-  it('formats data amounts up to GB', () => {
-    expect(formatDataBytes(500)).toBe('500 B');
-    expect(formatDataBytes(1536)).toBe('1.5 KB');
-    expect(formatDataBytes(5 * 1024 ** 2)).toBe('5.0 MB');
-    expect(formatDataBytes(3 * 1024 ** 3)).toBe('3.00 GB');
+  it('formats data amounts in the unit of the provider: a 500 MB plan reads 500 MB', () => {
+    expect(formatSimData(500_000_000, 'hologram')).toBe('500 MB');
+    expect(formatSimData(500 * 1024 ** 2, '1nce')).toBe('500 MB');
+    // Usage next to its limit: the same unit.
+    expect(formatSimData(425_000_000, 'hologram')).toBe('425 MB');
+    expect(formatSimData(425 * 1024 ** 2, '1nce')).toBe('425 MB');
+  });
+
+  it('formats data of no or several providers in decimal units, from B to GB', () => {
+    expect(formatSimData(999, null)).toBe('999 B');
+    expect(formatSimData(1500, null)).toBe('1.5 KB');
+    expect(formatSimData(500_000_000 + 500 * 1024 ** 2, null)).toBe('1.02 GB');
+    expect(formatSimData(20_000_000, null)).toBe('20 MB');
+    expect(formatSimData(1000, '1nce')).toBe('1,000 B');
   });
 
   it('gives the calendar date in a time zone', () => {
@@ -345,6 +376,24 @@ describe('provider names and the reset message', () => {
     expect(providerName('1nce')).toBe('1NCE');
     expect(providerName('kore')).toBe('kore');
     expect(providerName(null)).toBe('');
+  });
+
+  it('names the provider that is off, for a reset and a Refresh', () => {
+    const t = ((key: string, values?: object) => `${key} ${JSON.stringify(values)}`) as never;
+    const off = new ApiError(400, { error: 'off', code: 'SIM_PROVIDER_OFF' });
+    expect(simResetErrorMessage(off, t, 'hologram')).toBe(
+      'stations.sim.resetProviderOff {"provider":"Hologram"}',
+    );
+    expect(
+      refreshResultLines({
+        provider: { result: 'skipped', reason: 'sim_provider_off', provider: '1nce' },
+      }),
+    ).toEqual([
+      {
+        key: 'stations.sim.result.providerSkipped.simProviderOff',
+        values: { provider: '1NCE' },
+      },
+    ]);
   });
 
   it('says a queued reset runs within a few minutes', () => {

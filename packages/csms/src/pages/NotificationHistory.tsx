@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useTab } from '@/hooks/use-tab';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { EmailLogTab } from '@/components/notifications/EmailLogTab';
-import { SmsLogTab } from '@/components/notifications/SmsLogTab';
+import { MessageLogTab } from '@/components/notifications/MessageLogTab';
 import { PushLogTab } from '@/components/notifications/PushLogTab';
 
 export function NotificationHistory(): React.JSX.Element {
@@ -19,6 +19,7 @@ export function NotificationHistory(): React.JSX.Element {
           <TabsTrigger value="email">{t('notifications.emailTab')}</TabsTrigger>
           <TabsTrigger value="sms">{t('notifications.smsTab')}</TabsTrigger>
           <TabsTrigger value="push">{t('notifications.pushTab')}</TabsTrigger>
+          <TabsTrigger value="webhook">{t('notifications.webhookTab')}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="email">
@@ -26,11 +27,15 @@ export function NotificationHistory(): React.JSX.Element {
         </TabsContent>
 
         <TabsContent value="sms">
-          <SmsLogTab />
+          <MessageLogTab channel="sms" />
         </TabsContent>
 
         <TabsContent value="push">
           <PushLogTab />
+        </TabsContent>
+
+        <TabsContent value="webhook">
+          <MessageLogTab channel="webhook" />
         </TabsContent>
       </Tabs>
     </div>

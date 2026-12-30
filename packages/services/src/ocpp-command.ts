@@ -47,6 +47,13 @@ export interface CommandResult {
    */
   offline?: boolean;
   /**
+   * True when the OCPP server is sure that the station never got the command: no connection
+   * anywhere, the connection closed or the wait ran out while it was still behind another command,
+   * or the OCPP version cannot express it. Without it an error leaves open whether it arrived, also
+   * together with `offline`.
+   */
+  notSent?: boolean;
+  /**
    * True when the command went out and its reply was lost (the connection closed
    * first, or the reply failed the schema): the station may have acted on it.
    * Unlike `timedOut` the wait did not run out.
@@ -67,7 +74,9 @@ export interface CommandResult {
  * wait (default 35 s) for a caller that must not hold on a slow station; the
  * result is then `timedOut` after that time. `noQueue` never holds the command
  * for a station that is not connected (result `offline`), for a command that
- * means nothing on a later reconnect. `pubsub` sends through that client instead
+ * means nothing on a later reconnect. `callerSettles` (ReserveNow): a refusal is
+ * the caller's to handle, so it cancels no reservation. `waitForHolder`: once a process has sent the
+ * command, the "offline" of another one that is not sure of it counts no more. `pubsub` sends through that client instead
  * of the process-wide one (the OCPP server, which sets none).
  */
 export async function sendOcppCommandAndWait(
@@ -75,19 +84,26 @@ export async function sendOcppCommandAndWait(
   action: string,
   payload: Record<string, unknown>,
   version?: string,
-  options: { timeoutMs?: number; noQueue?: boolean; pubsub?: PubSubClient } = {},
+  options: {
+    timeoutMs?: number;
+    noQueue?: boolean;
+    callerSettles?: boolean;
+    waitForHolder?: boolean;
+    pubsub?: PubSubClient;
+  } = {},
 ): Promise<CommandResult> {
   const timeoutMs = options.timeoutMs ?? RESPONSE_TIMEOUT_MS;
   const commandId = crypto.randomUUID();
   const pubsub = options.pubsub ?? getPubSub();
 
-  const noQueue = options.noQueue;
+  const { noQueue, callerSettles, waitForHolder = false } = options;
 
   try {
     const result = await awaitPubSubReply<CommandResult>(pubsub, {
       replyChannel: OCPP_COMMAND_RESULTS_CHANNEL,
       commandId,
       timeoutMs,
+      ...(waitForHolder ? { overruledBySent: (reply) => reply['offline'] === true } : {}),
       send: () =>
         publishOcppCommand(pubsub, {
           commandId,
@@ -96,6 +112,8 @@ export async function sendOcppCommandAndWait(
           payload,
           version,
           noQueue,
+          callerSettles,
+          ...(waitForHolder ? { notifySent: true } : {}),
         }),
     });
     return (

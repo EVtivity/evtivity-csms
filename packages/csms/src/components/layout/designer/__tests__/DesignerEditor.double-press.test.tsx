@@ -176,8 +176,16 @@ describe('a double click or double tap on the layout', () => {
   };
   const framed = () => {
     const at = station()?.at;
-    expect(focusOn.mock.calls).toEqual([[{ x: at?.x, z: at?.z }, expect.any(Number)]]);
-    return focusOn.mock.calls[0]?.[1] as number;
+    expect(focusOn.mock.calls).toEqual([
+      [
+        {
+          ids: [expect.stringMatching(/^eq:station:/)],
+          at: { x: at?.x, z: at?.z },
+          sizeM: expect.any(Number) as number,
+        },
+      ],
+    ]);
+    return (focusOn.mock.calls[0]?.[0] as { sizeM: number }).sizeM;
   };
 
   it.each(['view', 'edit'])(

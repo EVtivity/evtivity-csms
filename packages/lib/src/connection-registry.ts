@@ -3,6 +3,8 @@
 
 import type { Redis } from 'ioredis';
 
+import { OCPP_COMMANDS_CHANNEL } from './ocpp-command-publish.js';
+
 const KEY_PREFIX = 'ocpp:conn:';
 // An entry lives this long without a refresh. The owning OCPP process
 // refreshes every entry it holds on each ping monitor cycle (30 s,
@@ -27,6 +29,11 @@ export interface ConnectionRegistry {
   /** Removes the entry only while it still names this instance. */
   unregister(stationId: string, instanceId: string): Promise<void>;
   getInstanceId(stationId: string): Promise<string | null>;
+  /**
+   * How many OCPP server processes listen for commands now. Optional: without it nobody can tell
+   * whether another process has a station that no entry names.
+   */
+  countListeners?(): Promise<number>;
   /**
    * Refreshes the TTL of every listed station this instance holds, and
    * recreates an expired entry. Never takes over an entry that names another
@@ -64,5 +71,10 @@ export class RedisConnectionRegistry implements ConnectionRegistry {
 
   async getInstanceId(stationId: string): Promise<string | null> {
     return this.redis.get(KEY_PREFIX + stationId);
+  }
+
+  async countListeners(): Promise<number> {
+    const reply = await this.redis.pubsub('NUMSUB', OCPP_COMMANDS_CHANNEL);
+    return Number(reply[1]);
   }
 }

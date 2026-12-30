@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { and, sql, inArray } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -20,13 +20,14 @@ import { AI_VIA_CHANNELS, readAiAuditVia } from '@evtivity/lib/ai-proposals';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { auditSearchCondition, readAuditSearch } from '../lib/audit-search.js';
 import { hideSiteRowFields, readableAuditTypes } from '../lib/audit-read-permissions.js';
+import { shortenHistoryRecipients } from '../lib/recipient-view.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
-import { errorWith, paginatedResponse } from '../lib/response-schemas.js';
-import { ERROR_CODES } from '../lib/error-codes.generated.js';
+import { paginatedResponse } from '../lib/response-schemas.js';
+import { reportHistoryAccess, type ReportHistoryAccess } from '../lib/report-access.js';
 import { getUserSiteIds } from '../lib/site-access.js';
-import { resolveAuditEntityNames } from '../lib/audit-entity-names.js';
+import { resolveAuditEntityNames, resolveAuditValueNames } from '../lib/audit-entity-names.js';
 import { supportCaseSiteCondition } from '../lib/support-case-scope.js';
 import { visibleUserIds } from '../lib/user-management-scope.js';
 import { inSimSiteWindowsSql, simVisibleSql } from '../lib/sim-site-scope.js';
@@ -81,7 +82,9 @@ const auditQuerystring = paginationQuery.extend({
   ...auditListSort.query,
 });
 
-const entityAuditQuerystring = paginationQuery.extend({ ...entityAuditListSort.query });
+const entityAuditQuerystring = paginationQuery.extend({
+  ...entityAuditListSort.query,
+});
 
 const auditItem = z
   .object({
@@ -98,13 +101,21 @@ const auditItem = z
     actorName: z
       .string()
       .nullable()
-      .describe('Resolved display name for the operator / driver / api key actor'),
+      .describe(
+        'Resolved display name for the operator / driver / api key actor; an API key as "Key name (owner)"',
+      ),
     entityName: z
       .string()
       .nullable()
       .optional()
       .describe(
         'Readable name of the entity (station OCPP id, site name, driver name, and so on); null when it has none',
+      ),
+    valueNames: z
+      .record(z.string(), z.string())
+      .optional()
+      .describe(
+        'Readable names of the ids in before and after (site, station, EVSE number, driver, RFID card, fleet), for the records the caller may read',
       ),
     before: z.unknown().nullable().optional(),
     after: z.unknown().nullable().optional(),
@@ -151,6 +162,8 @@ interface NormalizedAuditRow {
   actorName: string | null;
   /** Readable name of the entity, set by resolveAuditEntityNames. */
   entityName?: string | null;
+  /** Readable names of the ids in before and after, set by resolveAuditValueNames. */
+  valueNames?: Record<string, string>;
   before: unknown;
   after: unknown;
   notes: string | null;
@@ -243,6 +256,10 @@ async function resolveActorNames(
   return { byUserId, byDriverId, byApiKeyId };
 }
 
+/**
+ * The name of who did it. An API key is named with its owner, "Nightly Export (Ana Silva)": the
+ * owner alone reads like something the person did by hand.
+ */
 function actorNameFor(
   row: { actorUserId: string | null; actorDriverId: string | null; actorApiKeyId: string | null },
   resolver: {
@@ -251,9 +268,11 @@ function actorNameFor(
     byApiKeyId: Map<string, string>;
   },
 ): string | null {
-  if (row.actorUserId != null) return resolver.byUserId.get(row.actorUserId) ?? null;
+  const user = row.actorUserId != null ? resolver.byUserId.get(row.actorUserId) : undefined;
+  const key = row.actorApiKeyId != null ? resolver.byApiKeyId.get(row.actorApiKeyId) : undefined;
+  if (key != null) return user != null ? `${key} (${user})` : key;
+  if (row.actorUserId != null) return user ?? null;
   if (row.actorDriverId != null) return resolver.byDriverId.get(row.actorDriverId) ?? null;
-  if (row.actorApiKeyId != null) return resolver.byApiKeyId.get(row.actorApiKeyId) ?? null;
   return null;
 }
 
@@ -327,7 +346,8 @@ async function hideInvisibleActors(
   const visible = await visibleUserIds(referenced, viewerId, siteIds);
   if (visible == null) return;
   for (const row of rows) {
-    if (row.actorUserId != null && !visible.has(row.actorUserId)) {
+    // An API key is named only with an owner the viewer sees: a row without one says nothing.
+    if (row.actorUserId == null || !visible.has(row.actorUserId)) {
       row.actorUserId = null;
       row.actorApiKeyId = null;
     }
@@ -563,6 +583,27 @@ function auditNamedSitesCondition(tableName: string, siteList: SQL): SQL {
     AND (${after}->>'siteId' IS NULL OR ${after}->>'siteId' IN (${siteList}))`;
 }
 
+/**
+ * A row about a report or a report schedule shows to a site-restricted viewer only when each of its
+ * views names the sites it covers (`withReportAccess`) and all of them are theirs. A view without the
+ * stamp (every site, or written before the stamp) hides the row (fail closed).
+ */
+function reportSitesCondition(siteIds: string[]): SQL {
+  const table = sql.identifier('report_schedule_audit_log');
+  const theirs = sql`ARRAY[${sql.join(
+    siteIds.map((siteId) => sql`${siteId}`),
+    sql`, `,
+  )}]::text[]`;
+  const within = (view: SQL): SQL => sql`(CASE
+    WHEN jsonb_typeof(${view}->'auditSiteIds') = 'array' AND jsonb_array_length(${view}->'auditSiteIds') > 0
+      THEN ARRAY(SELECT jsonb_array_elements_text(${view}->'auditSiteIds')) <@ ${theirs}
+    ELSE false END)`;
+  const before = sql`${table}.before`;
+  const after = sql`${table}.after`;
+  return sql`(${before} IS NOT NULL OR ${after} IS NOT NULL)
+    AND (${before} IS NULL OR ${within(before)}) AND (${after} IS NULL OR ${within(after)})`;
+}
+
 // The audit row's live entity id, qualified with the audit table: the joined
 // tables have columns of the same name (charging_stations.station_id is the
 // OCPP identity).
@@ -597,6 +638,7 @@ function auditSiteCondition(
   if (entityType === 'sim') {
     return sql`${simVisibleSql(auditIdSql(entityType, idCol), siteIds)} AND ${simAuditStationCondition(siteIds)}`;
   }
+  if (entityType === 'report_schedule') return reportSitesCondition(siteIds);
   const siteExpr = entitySiteSql(entityType, idCol);
   if (siteExpr == null) return null;
   const siteList = sql.join(
@@ -609,22 +651,55 @@ function auditSiteCondition(
   return sql`${siteExpr} IN (${siteList})`;
 }
 
+/** Who reads the history, as far as single rows of a type depend on it. */
+interface AuditReader {
+  userId: string;
+  /** The request came with an API key, not from a signed-in session. */
+  apiKey: boolean;
+  readsPayments: boolean;
+}
+
+async function auditReader(request: FastifyRequest): Promise<AuditReader> {
+  const user = request.user as JwtPayload;
+  return {
+    userId: user.userId,
+    apiKey: user.isApiKey === true,
+    readsPayments: await requestHasPermission(request, 'payments:read'),
+  };
+}
+
 /**
- * Owner condition for one audit table: an
- * AI conversation's history (titles, tool calls and their arguments) shows only
- * to the user who owns the conversation, as the conversation routes do. Null
- * for every other type.
+ * The rows of one audit table the reader may see beyond the site scope, null when it is all:
+ * - An AI conversation's history (titles, tool calls and their arguments) shows only to the
+ *   user who owns the conversation, as the conversation routes do.
+ * - An API key does not see the history of its own user's account: it tells how the user signs
+ *   in, which the user routes keep from it (`userForCaller`).
+ * - The re-bill of a session tells how it was paid, so it needs `payments:read`.
  */
-function auditOwnerCondition(
+function auditReaderCondition(
   entityType: AuditEntityType,
   idCol: string,
-  userId: string,
+  { userId, apiKey, readsPayments }: AuditReader,
 ): SQL | null {
+  if (entityType === 'user' && apiKey) {
+    return sql`${auditIdSql(entityType, `${idCol}_snapshot`)} <> ${userId}`;
+  }
+  if (entityType === 'session' && !readsPayments) {
+    return sql`${auditIdSql(entityType, 'action')} NOT IN ('rebilled', 'manual_billing')`;
+  }
   if (entityType !== 'ai_conversation') return null;
   return sql`EXISTS (SELECT 1 FROM ai_conversations oc WHERE oc.id = ${auditIdSql(
     entityType,
     idCol,
   )} AND oc.user_id = ${userId})`;
+}
+
+/** `reportHistoryAccess`, read only when the History holds rows of reports. */
+async function reportAccessFor(
+  request: FastifyRequest,
+  types: readonly AuditEntityType[],
+): Promise<ReportHistoryAccess | undefined> {
+  return types.includes('report_schedule') ? reportHistoryAccess(request) : undefined;
 }
 
 function asString(v: unknown): string {
@@ -668,7 +743,8 @@ export function auditRoutes(app: FastifyInstance): void {
   // scope applies): their history holds what the resource's own routes show
   // only with it. Without it the per-entity route answers an empty page and
   // /audit leaves the type out. AI conversation rows show to the
-  // conversation's owner only (auditOwnerCondition).
+  // conversation's owner only, and an API key does not see the history of its
+  // own user (auditReaderCondition).
   app.get(
     '/audit/:entityType/:entityId',
     {
@@ -687,23 +763,14 @@ export function auditRoutes(app: FastifyInstance): void {
           }),
         ),
         querystring: zodSchema(entityAuditQuerystring),
-        response: {
-          200: paginatedResponse(auditItem),
-          400: errorWith('Unknown audit entity type', [ERROR_CODES.AUDIT_ENTITY_TYPE_INVALID]),
-        },
+        response: { 200: paginatedResponse(auditItem) },
       },
     },
-    async (request, reply) => {
+    async (request) => {
       const { entityType, entityId } = request.params as {
         entityType: string;
         entityId: string;
       };
-      if (!Object.prototype.hasOwnProperty.call(AUDIT_TABLES, entityType)) {
-        await reply
-          .status(400)
-          .send({ error: 'Unknown entity type', code: 'AUDIT_ENTITY_TYPE_INVALID' });
-        return;
-      }
       const query = request.query as z.infer<typeof entityAuditQuerystring>;
       const { page, limit } = query;
       const offset = (page - 1) * limit;
@@ -744,15 +811,21 @@ export function auditRoutes(app: FastifyInstance): void {
           sources.map((source) => source.type),
         ),
       );
+      const reportAccess = await reportAccessFor(request, [...readable]);
+      const reader = await auditReader(request);
       const parts = await Promise.all(
         sources
           .filter((source) => readable.has(source.type))
           .map(async ({ type, match }) => {
             const siteCond = auditSiteCondition(type, idColumnFor(type), entitySiteIds);
             if (siteCond === null) return { rows: [], total: 0 };
-            const ownerCond = auditOwnerCondition(type, idColumnFor(type), userId);
+            const readerCond = auditReaderCondition(type, idColumnFor(type), reader);
             const scope = sql`${siteCond != null ? sql` AND ${siteCond}` : sql``}${
-              ownerCond != null ? sql` AND ${ownerCond}` : sql``
+              readerCond != null ? sql` AND ${readerCond}` : sql``
+            }${
+              type === 'report_schedule' && reportAccess != null
+                ? sql` AND ${reportAccess.rows}`
+                : sql``
             }`;
             const table = sql.identifier(`${type}_audit_log`);
             const [rowsRes, countRes] = await Promise.all([
@@ -784,11 +857,20 @@ export function auditRoutes(app: FastifyInstance): void {
       );
       await hideInvisibleActors(rows, userId, entitySiteIds);
       await hideForeignStations(rows, entitySiteIds);
+      shortenHistoryRecipients(rows);
       const total = parts.reduce((sum, p) => sum + p.total, 0);
 
       const resolver = await resolveActorNames(rows);
       for (const row of rows) row.actorName = actorNameFor(row, resolver);
-      await resolveAuditEntityNames(rows, entitySiteIds, request.log);
+      await resolveAuditEntityNames(rows, entitySiteIds, request.log, {
+        report_schedule: reportAccess?.names,
+      });
+      await resolveAuditValueNames(
+        rows,
+        entitySiteIds,
+        (types) => readableAuditTypes(request, types),
+        request.log,
+      );
       return { data: rows, total } satisfies PaginatedResponse<unknown>;
     },
   );
@@ -829,6 +911,8 @@ export function auditRoutes(app: FastifyInstance): void {
         ),
       );
       if (types.length === 0) return { data: [], total: 0 } satisfies PaginatedResponse<unknown>;
+      const reportAccess = await reportAccessFor(request, types);
+      const reader = await auditReader(request);
       // A restricted viewer filters only on an operator it can see: the rows of
       // any other operator are not attributed to it, so the filter matches none.
       if (q.actorUserId != null) {
@@ -863,8 +947,9 @@ export function auditRoutes(app: FastifyInstance): void {
           const conds: ReturnType<typeof sql>[] = [];
           const siteCond = auditSiteCondition(t, idCol, siteIds);
           if (siteCond != null) conds.push(siteCond);
-          const ownerCond = auditOwnerCondition(t, idCol, userId);
-          if (ownerCond != null) conds.push(ownerCond);
+          const readerCond = auditReaderCondition(t, idCol, reader);
+          if (readerCond != null) conds.push(readerCond);
+          if (t === 'report_schedule' && reportAccess != null) conds.push(reportAccess.rows);
           if (q.action != null) conds.push(sql`action::text = ${q.action}`);
           if (q.actor != null) conds.push(sql`actor::text = ${q.actor}`);
           if (q.actorUserId != null) conds.push(sql`actor_user_id = ${q.actorUserId}`);
@@ -903,8 +988,9 @@ export function auditRoutes(app: FastifyInstance): void {
         });
       }
 
+      // A subquery: the ORDER BY of a bare UNION takes column names only, no expression.
       const dataSql = sql`
-        ${sql.join(buildBranches('data'), sql` UNION ALL `)}
+        SELECT * FROM (${sql.join(buildBranches('data'), sql` UNION ALL `)}) entries
         ORDER BY ${sql.join(auditListSort.orderBy(q), sql`, `)}
         LIMIT ${q.limit} OFFSET ${offset}
       `;
@@ -935,9 +1021,18 @@ export function auditRoutes(app: FastifyInstance): void {
       );
       await hideInvisibleActors(out, userId, siteIds);
       await hideForeignStations(out, siteIds);
+      shortenHistoryRecipients(out);
       const resolver = await resolveActorNames(out);
       for (const row of out) row.actorName = actorNameFor(row, resolver);
-      await resolveAuditEntityNames(out, siteIds, request.log);
+      await resolveAuditEntityNames(out, siteIds, request.log, {
+        report_schedule: reportAccess?.names,
+      });
+      await resolveAuditValueNames(
+        out,
+        siteIds,
+        (types) => readableAuditTypes(request, types),
+        request.log,
+      );
       const total = (countRes as unknown as Array<{ total: number }>)[0]?.total ?? 0;
       return { data: out, total } satisfies PaginatedResponse<unknown>;
     },

@@ -248,6 +248,26 @@ describe('AvatarEditor, live', () => {
     expect(postMock).not.toHaveBeenCalled();
   });
 
+  it('refuses a picture the browser or the API cannot open', async () => {
+    mockFeatures(true);
+    vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('broken')));
+    renderEditor({ current: null });
+    fireEvent.click(await screen.findByRole('radio', { name: 'account.avatarUpload' }));
+    const input = screen.getByTestId('avatar-file');
+    const photo = new File([new Uint8Array(10)], 'a.jpg', { type: 'image/jpeg' });
+    fireEvent.change(input, { target: { files: [photo] } });
+    expect(await screen.findByText('account.avatarUnreadable')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+
+    postMock.mockRejectedValue(new ApiError(400, { code: 'AI_ATTACHMENT_REJECTED' }));
+    fireEvent.change(input, { target: { files: [photo] } });
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalled();
+    });
+    expect(await screen.findByText('account.avatarUnreadable')).toBeTruthy();
+  });
+
   it('opens the storage dialog, not an inline error, when the upload answers STORAGE_NOT_CONFIGURED', async () => {
     mockFeatures(true);
     postMock.mockRejectedValue(

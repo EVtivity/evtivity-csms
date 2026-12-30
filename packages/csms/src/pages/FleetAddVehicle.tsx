@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
@@ -39,7 +40,7 @@ export function FleetAddVehicle(): React.JSX.Element {
   const [vehicle, setVehicle] = useState<SearchableVehicle | null>(null);
 
   // Adding a vehicle adds its driver to the fleet, with every vehicle of that driver.
-  const addDriverMutation = useMutation({
+  const addDriverMutation = useCreateMutation({
     mutationFn: (driverId: string) => api.post(`/v1/fleets/${id ?? ''}/drivers`, { driverId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'drivers'] });
@@ -95,11 +96,17 @@ export function FleetAddVehicle(): React.JSX.Element {
                   <>
                     <span className="font-medium">{vehicleName(item)}</span>
                     {item.year != null && (
-                      <span className="ml-2 text-muted-foreground">{item.year}</span>
+                      <>
+                        {' '}
+                        <span className="ml-2 text-muted-foreground">{item.year}</span>
+                      </>
                     )}
                     {item.licensePlate != null && (
-                      <span className="ml-2 text-muted-foreground">{item.licensePlate}</span>
-                    )}
+                      <>
+                        {' '}
+                        <span className="ml-2 text-muted-foreground">{item.licensePlate}</span>
+                      </>
+                    )}{' '}
                     <span className="ml-2 text-muted-foreground">{item.driverName}</span>
                   </>
                 )}

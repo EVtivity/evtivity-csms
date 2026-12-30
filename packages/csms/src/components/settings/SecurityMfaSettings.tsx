@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { roleLabel } from '@/lib/role-label';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -48,11 +48,14 @@ export interface SecuritySettingsResponse extends Record<string, unknown> {
   mfa?: SecurityMfaSwitches;
   /** Every role name, the choices of the required roles list. */
   roleNames?: string[];
+  /** Whether an SMTP host and a Twilio account are stored. */
+  emailConfigured?: boolean;
+  smsConfigured?: boolean;
 }
 
 interface Props {
   settings: SecuritySettingsResponse | undefined;
-  /** Without `settings.system:write` the switches are read-only and there is no Save. */
+  /** Without `settings.security:write` the switches are read-only and there is no Save. */
   canWrite: boolean;
   loadFailed?: boolean;
   onRetry?: () => void;
@@ -161,21 +164,9 @@ export function SecurityMfaSettings({
   // Accounts that have only the methods this save switches off: the API counts them and asks.
   const [affected, setAffected] = useState<AffectedAccounts | null>(null);
 
-  // Check if SMTP and Twilio are configured
-  const { data: allSettings } = useQuery({
-    queryKey: ['settings'],
-    queryFn: () => api.get<Record<string, unknown>>('/v1/settings'),
-  });
-
-  const smtpConfigured =
-    allSettings != null &&
-    typeof allSettings['smtp.host'] === 'string' &&
-    allSettings['smtp.host'] !== '';
-
-  const twilioConfigured =
-    allSettings != null &&
-    typeof allSettings['twilio.accountSid'] === 'string' &&
-    allSettings['twilio.accountSid'] !== '';
+  // The API says it: the settings themselves need settings.system:read.
+  const smtpConfigured = settings?.emailConfigured !== false;
+  const twilioConfigured = settings?.smsConfigured !== false;
 
   const mutation = useMutation({
     mutationFn: (vals: Partial<ReturnType<typeof mfaBody>> & { acceptAffected?: true }) =>

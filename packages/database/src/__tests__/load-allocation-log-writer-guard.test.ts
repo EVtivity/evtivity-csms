@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 
 // load_allocation_log and load_allocation_entries have one writer,
 // packages/database/src/lib/load-allocation-log.ts: the header and its entries
-// are written in the cycle's claim transaction, so no limit goes out unlogged,
-// and a station reply only fills an entry that has none.
+// are written before the cycle's claim and before its limits go out, so every
+// reply finds its entry, and a station reply only fills an entry that has none.
 
 const PACKAGES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 

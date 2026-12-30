@@ -28,6 +28,8 @@ import {
 } from './NumberSettingField';
 
 const THRESHOLD_KEY = 'security.recaptcha.threshold';
+/** The longest key the API takes. */
+const KEY_MAX_LENGTH = 255;
 
 /** The form as the fields of the route. */
 function recaptchaBody(form: { enabled: boolean; siteKey: string; threshold: string }) {
@@ -80,12 +82,18 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
   // whether one is stored.
   const hasSavedSecret = settings?.['security.recaptcha.secretKeyConfigured'] === true;
 
+  const keyTooLong = (key: string): string | undefined =>
+    key.trim().length > KEY_MAX_LENGTH
+      ? t('validation.maxLength', { max: KEY_MAX_LENGTH })
+      : undefined;
   const siteKeyError =
-    enabled && siteKey.trim() === '' ? t('errors.RECAPTCHA_SITE_KEY_REQUIRED') : undefined;
+    enabled && siteKey.trim() === ''
+      ? t('errors.RECAPTCHA_SITE_KEY_REQUIRED')
+      : keyTooLong(siteKey);
   const secretKeyError =
     enabled && secretKey.trim() === '' && !hasSavedSecret
       ? t('errors.RECAPTCHA_SECRET_REQUIRED')
-      : undefined;
+      : keyTooLong(secretKey);
   const thresholdError = numberSettingTextError(THRESHOLD_KEY, threshold, t);
 
   const unsaved = JSON.stringify(values) !== JSON.stringify(baseline) || secretKey !== '';

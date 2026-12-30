@@ -575,14 +575,14 @@ describe('Hologram sessions', () => {
       undefined,
       { now: () => now, logger: { warn: vi.fn() } },
     );
-    expect(await errorKind(other.sim.listSessions(REF, { range }))).toBe('unavailable');
+    expect(await errorKind(other.sim.listSessions(REF, { range }))).toBe('bad_reply');
     expect(other.requests).toHaveLength(1);
     const refused = provider(
       () => ({ status: 400, body: { success: false, error: HOLOGRAM_USAGE_TIMESTART_REFUSED } }),
       undefined,
       { now: () => now, logger: { warn: vi.fn() } },
     );
-    expect(await errorKind(refused.sim.listSessions(REF, { range }))).toBe('unavailable');
+    expect(await errorKind(refused.sim.listSessions(REF, { range }))).toBe('bad_reply');
     expect(refused.requests).toHaveLength(2);
   });
 
@@ -854,9 +854,9 @@ describe('Hologram errors', () => {
     ['a 401', { status: 401 }, 'auth'],
     ['another 403', { status: 403, body: { success: false, error: 'Forbidden' } }, 'unsupported'],
     ['a 429', { status: 429 }, 'rate_limited'],
-    ['a 500', { status: 500, body: { success: false } }, 'unavailable'],
-    ['a 503', { status: 503 }, 'unavailable'],
-    ['success false', { status: 200, body: { success: false, error: 'x' } }, 'unavailable'],
+    ['a 500', { status: 500, body: { success: false } }, 'bad_reply'],
+    ['a 503', { status: 503 }, 'bad_reply'],
+    ['success false', { status: 200, body: { success: false, error: 'x' } }, 'bad_reply'],
     ['a network error', 'network-error', 'unavailable'],
   ];
 
@@ -865,7 +865,7 @@ describe('Hologram errors', () => {
     expect(await errorKind(sim.testConnection())).toBe(kind);
   });
 
-  it('maps a reply that is not JSON to unavailable', async () => {
+  it('maps a reply that is not JSON to bad_reply', async () => {
     const impl = (() => Promise.resolve(new Response('<html>', { status: 200 }))) as typeof fetch;
     const sim = new HologramProvider({
       apiKey: API_KEY,
@@ -873,7 +873,7 @@ describe('Hologram errors', () => {
       baseUrl: BASE,
       fetch: impl,
     });
-    expect(await errorKind(sim.testConnection())).toBe('unavailable');
+    expect(await errorKind(sim.testConnection())).toBe('bad_reply');
   });
 
   it('maps a timeout to unavailable', async () => {
@@ -916,8 +916,8 @@ describe('Hologram errors', () => {
     [429, 'rate_limited'],
     [403, 'unsupported'],
     [401, 'auth'],
-    [500, 'unavailable'],
-    [502, 'unavailable'],
+    [500, 'bad_reply'],
+    [502, 'bad_reply'],
   ] as const)('keeps the status mapping of a %i whose body is not JSON', async (status, kind) => {
     const impl = (() =>
       Promise.resolve(
@@ -956,7 +956,7 @@ describe('Hologram errors', () => {
       fetch: impl,
     });
     const err = (await sim.testConnection().catch((e: unknown) => e)) as SimProviderError;
-    expect(err.kind).toBe('unavailable');
+    expect(err.kind).toBe('bad_reply');
     expect(err.message).toContain('too large');
     expect(pulled).toBeLessThan(20);
   });
@@ -973,7 +973,7 @@ describe('Hologram errors', () => {
       fetch: impl,
     });
     await expect(sim.testConnection()).rejects.toMatchObject({
-      kind: 'unavailable',
+      kind: 'bad_reply',
       message: expect.stringContaining('too large') as unknown,
     });
   });
@@ -1006,10 +1006,10 @@ describe('Hologram errors', () => {
     await expect(past.sim.testConnection()).rejects.toMatchObject({ retryAfterSeconds: 0 });
   });
 
-  it('maps any 2xx with success false to unavailable', async () => {
+  it('maps any 2xx with success false to bad_reply', async () => {
     const { sim } = provider(() => ({ status: 201, body: { success: false, error: 'x' } }));
     await expect(sim.testConnection()).rejects.toMatchObject({
-      kind: 'unavailable',
+      kind: 'bad_reply',
       message: 'Hologram GET /organizations/{orgId} answered success false',
     });
   });
@@ -1113,7 +1113,7 @@ describe('Hologram test connection', () => {
     const { sim } = provider(
       connectionRoute([], { [ORG_ID]: { status: 200, body: { success: true, data: 'many' } } }),
     );
-    expect(await errorKind(sim.testConnection())).toBe('unavailable');
+    expect(await errorKind(sim.testConnection())).toBe('bad_reply');
   });
 });
 

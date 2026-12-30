@@ -135,6 +135,28 @@ describe('DriverPncContractsCard', () => {
     });
   });
 
+  it('asks for the PCID only after a try, and opens again without the old text', async () => {
+    renderCard();
+    const open = await screen.findByRole('button', { name: /drivers\.pncContractCreate/ });
+    fireEvent.click(open);
+    const pcid = (): Promise<HTMLElement> => screen.findByLabelText('drivers.pncPcid');
+    await pcid();
+    expect(screen.queryByText('validation.required')).toBeNull();
+    const confirm = screen.getAllByRole('button', { name: /drivers\.pncContractCreate/ }).at(-1);
+    fireEvent.click(confirm as HTMLElement);
+    expect(screen.getByText('validation.required')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+
+    fireEvent.change(await pcid(), { target: { value: 'bad pcid' } });
+    expect(screen.queryByText('validation.required')).toBeNull();
+    expect(screen.getByText('drivers.pncPcidInvalid')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    fireEvent.click(open);
+    expect(((await pcid()) as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('validation.required')).toBeNull();
+    expect(screen.queryByText('drivers.pncPcidInvalid')).toBeNull();
+  });
+
   it('names every missing setting at once, with a link to them', async () => {
     const Refusal = ApiError as unknown as new (body: unknown) => Error;
     postMock.mockRejectedValue(new Refusal({ code: 'LOCAL_CA_NOT_CONFIGURED' }));

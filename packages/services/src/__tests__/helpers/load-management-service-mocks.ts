@@ -5,6 +5,7 @@
 // Each test file mocks the modules with these factories; the state is one
 // instance per test file.
 
+import { entriesAfterNothingSent } from '@evtivity/load-rules/load-limit-failures';
 import { vi } from 'vitest';
 
 // Distinct table identities so the db mock can route results by `.from(table)`.
@@ -72,6 +73,9 @@ export const dbState = (() => {
 
   // results: TableName -> rows[] returned by a select rooted at that table.
   const results = new Map<string, unknown[]>();
+  // What the select of each table was ordered by.
+  const orderedBy = new Map<string, unknown[]>();
+  Object.assign(tables['chargingStations'] ?? {}, { stationId: 'station_id' });
   // insertCalls: TableName -> array of inserted value objects.
   const insertCalls: Array<{ table: string; values: unknown }> = [];
 
@@ -83,25 +87,29 @@ export const dbState = (() => {
   const lastClaim: { input: { header: Record<string, unknown>; entries: unknown[] } | null } = {
     input: null,
   };
-  const fence = { holds: true };
+  const fence = { holds: true, turnedOff: false };
   // The row storeLoadManagementSendOutcome locks (null: the last claim's entries),
   // the entries it stored, and the log entries marked not sent.
   const outcome: {
     locked: unknown;
     stored: unknown[][];
     notSent: Array<{ stationDbId: string; commandId: string; reply: string }>;
-  } = { locked: null, stored: [], notSent: [] };
+    entriesNotSent: string[];
+  } = { locked: null, stored: [], notSent: [], entriesNotSent: [] };
 
   function reset(): void {
     outcome.locked = null;
     outcome.stored.length = 0;
     outcome.notSent.length = 0;
+    outcome.entriesNotSent.length = 0;
     results.clear();
+    orderedBy.clear();
     insertCalls.length = 0;
     updateCalls.length = 0;
     updateReturning.rows = [{ id: 1 }];
     lastClaim.input = null;
     fence.holds = true;
+    fence.turnedOff = false;
   }
 
   // Build a thenable chainable that resolves to the routed result for `from`'s table.
@@ -117,7 +125,10 @@ export const dbState = (() => {
     chain['innerJoin'] = () => chain;
     chain['leftJoin'] = () => chain;
     chain['where'] = () => chain;
-    chain['orderBy'] = () => chain;
+    chain['orderBy'] = (...columns: unknown[]) => {
+      if (fromTable != null) orderedBy.set(fromTable, columns);
+      return chain;
+    };
     chain['groupBy'] = () => chain;
     chain['limit'] = () => chain;
     // Make the chain awaitable: `await db.select(...).from(...).where(...)`.
@@ -163,6 +174,7 @@ export const dbState = (() => {
   return {
     tables,
     results,
+    orderedBy,
     insertCalls,
     updateCalls,
     updateReturning,
@@ -188,6 +200,13 @@ export function databaseMock(): Record<string, unknown> {
             .map((id) => [id, creditLogState.ids.get(id) ?? []]),
         ),
       );
+    }),
+    // Refused only when load management is off, never by the fence.
+    loseUnsentCommands: vi.fn((_sql: unknown, _siteId: string, commandIds: Set<string>) => {
+      if (dbState.fence.turnedOff) return Promise.resolve(false);
+      const locked = dbState.outcome.locked ?? dbState.outcome.stored.at(-1) ?? null;
+      dbState.outcome.stored.push(entriesAfterNothingSent(locked, commandIds));
+      return Promise.resolve(true);
     }),
     // The records writer: builds from the locked row (the test's, else what the
     // claim stored) and stores like an update.
@@ -219,6 +238,10 @@ export function databaseMock(): Record<string, unknown> {
         return Promise.resolve(1);
       },
     ),
+    markAllocationEntriesNotSent: vi.fn((commandIds: string[]) => {
+      dbState.outcome.entriesNotSent.push(...commandIds);
+      return Promise.resolve();
+    }),
     db: dbState.db,
     siteLoadManagement: dbState.tables['siteLoadManagement'],
     panels: dbState.tables['panels'],
@@ -293,7 +316,7 @@ export function drizzleMock(): Record<string, unknown> {
     gte: vi.fn(),
     inArray: vi.fn(),
     sql: Object.assign(vi.fn(), { raw: vi.fn(), join: vi.fn() }),
-    asc: vi.fn(),
+    asc: vi.fn((column: unknown) => ({ asc: column })),
     desc: vi.fn(),
     isNotNull: vi.fn(),
     isNull: vi.fn(),

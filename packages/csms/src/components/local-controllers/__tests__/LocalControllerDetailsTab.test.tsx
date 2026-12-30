@@ -37,6 +37,7 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
+import { ApiError } from '@/lib/api';
 import { LocalControllerDetailsTab } from '../LocalControllerDetailsTab';
 import type { LocalControllerDetail } from '../local-controller-types';
 
@@ -69,6 +70,7 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     installKind: null,
     platform: null,
     packageVersion: null,
+    stationTrustProblem: null,
     setupCodeExpiresAt: null,
     setupProblem: null,
     releaseVersion: '0.1.57',
@@ -119,6 +121,26 @@ beforeEach(() => {
 });
 
 describe('Local controller server certificate', () => {
+  it.each(['refused', 'missing', 'too_many'] as const)(
+    'says why chargers with a certificate may be out: %s',
+    (reason) => {
+      setup(controller({ stationTrustProblem: { reason, chargers: 2 } }));
+      expect(screen.getByText(new RegExp(`trustProblem\\.${reason}`))).toBeTruthy();
+      cleanup();
+      setup(controller());
+      expect(screen.queryByText(/trustProblem/)).toBeNull();
+    },
+  );
+
+  it('advises an update only while the version is too old, when the list was refused', () => {
+    const stationTrustProblem = { reason: 'refused' as const, chargers: 2 };
+    setup(controller({ stationTrustProblem, versionCompatible: false }));
+    expect(screen.getByText(/trustProblem\.refused(?!UpToDate)/)).toBeTruthy();
+    cleanup();
+    setup(controller({ stationTrustProblem, versionCompatible: true }));
+    expect(screen.getByText(/trustProblem\.refusedUpToDate/)).toBeTruthy();
+  });
+
   it('shows the package version beside the running one', () => {
     setup(controller({ packageVersion: '0.1.56' }));
     // The updater and the release keys are of the package.
@@ -141,6 +163,62 @@ describe('Local controller server certificate', () => {
     );
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith(SIGN_URL, { certificateChain: 'CHAIN' });
+    });
+  });
+
+  async function openSign(): Promise<HTMLElement> {
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.certificate.sign' }));
+    return screen.findByRole('dialog');
+  }
+  const signIn = (dialog: HTMLElement): void => {
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'localControllers.certificate.sign' }),
+    );
+  };
+  const chainOf = (dialog: HTMLElement): HTMLTextAreaElement =>
+    within(dialog).getByLabelText('localControllers.certificate.chain');
+
+  it('says that the chain is missing instead of doing nothing', async () => {
+    setup(controller());
+    const dialog = await openSign();
+    expect(within(dialog).queryByText('validation.required')).toBeNull();
+    signIn(dialog);
+    expect(await within(dialog).findByText('validation.required')).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('opens empty again after Cancel', async () => {
+    setup(controller());
+    const dialog = await openSign();
+    signIn(dialog);
+    fireEvent.change(chainOf(dialog), { target: { value: 'CHAIN' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    const again = await openSign();
+    expect(chainOf(again).value).toBe('');
+    expect(within(again).queryByText('validation.required')).toBeNull();
+  });
+
+  it('shows the refusal of the chain at its field until the chain changes', async () => {
+    apiMock.post.mockRejectedValue(
+      new ApiError(400, {
+        error: 'The certificate names another host',
+        code: 'VALIDATION_ERROR',
+        field: 'certificateChain',
+      }),
+    );
+    setup(controller());
+    const dialog = await openSign();
+    fireEvent.change(chainOf(dialog), { target: { value: 'CHAIN' } });
+    signIn(dialog);
+    await waitFor(() => {
+      expect(chainOf(dialog).getAttribute('aria-invalid')).toBe('true');
+    });
+    fireEvent.change(chainOf(dialog), { target: { value: 'OTHER' } });
+    await waitFor(() => {
+      expect(chainOf(dialog).getAttribute('aria-invalid')).not.toBe('true');
     });
   });
 
@@ -269,7 +347,14 @@ describe('Local controller functions', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByLabelText('localControllers.functions.names.Proxy'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
-    expect(await within(dialog).findByText('localControllers.functions.invalid')).toBeTruthy();
+    const message = await within(dialog).findByText('localControllers.functions.proxyAlone');
+    const list = within(dialog).getByRole('group', { name: 'localControllers.functions.title' });
+    expect(list.getAttribute('aria-describedby')).toBe(message.id);
+    // Nothing chosen is another reason.
+    for (const name of ['AuthorizationCache', 'LocalAuthorizationList', 'Proxy']) {
+      fireEvent.click(within(dialog).getByLabelText(`localControllers.functions.names.${name}`));
+    }
+    expect(within(dialog).getByText('localControllers.functions.invalid')).toBeTruthy();
     expect(apiMock.put).not.toHaveBeenCalled();
   });
 });
@@ -311,7 +396,7 @@ describe('Local controller station certificate organization', () => {
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith(
         '/v1/local-controllers/sta_lc0000000001/station-certificate-organization',
-        { csoName: 'Example CPO' },
+        { csoName: 'Example CPO', base: { csoName: '' } },
       );
     });
     await waitFor(() => {
@@ -321,6 +406,34 @@ describe('Local controller station certificate organization', () => {
           variant: 'destructive',
         }),
       );
+    });
+  });
+
+  it('keeps the typed text and replaces the value of another person only with a second save', async () => {
+    apiMock.put
+      .mockRejectedValueOnce(
+        new ApiError(409, {
+          error: 'Another person changed the organization meanwhile',
+          code: 'LOCAL_CONTROLLER_ORGANIZATION_CHANGED',
+          details: { csoName: 'Other CPO' },
+        }),
+      )
+      .mockResolvedValueOnce({ csoName: 'Example CPO', delivery: null });
+    setup(controller({ configuredCsoName: 'First CPO' }));
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.csoName.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getByLabelText<HTMLInputElement>('localControllers.csoName.label');
+    fireEvent.change(field, { target: { value: 'Example CPO' } });
+    const save = within(dialog).getByRole('button', { name: 'common.save' });
+    fireEvent.click(save);
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(field.value).toBe('Example CPO');
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(apiMock.put.mock.calls.map(([, body]) => body as unknown)).toEqual([
+        { csoName: 'Example CPO', base: { csoName: 'First CPO' } },
+        { csoName: 'Example CPO', base: { csoName: 'Other CPO' } },
+      ]);
     });
   });
 
@@ -404,8 +517,16 @@ describe('Local controller extension (standard members)', () => {
     setup(controller({ extension: 'standard' }));
     expect(screen.getByText('localControllers.extension.standard')).toBeTruthy();
     expect(screen.getByText('localControllers.memberList.notApplicable')).toBeTruthy();
+    expect(screen.queryByText('localControllers.memberList.description')).toBeNull();
     expect(screen.queryByText('localControllers.memberList.current')).toBeNull();
     expect(screen.queryByText('localControllers.memberList.send')).toBeNull();
+  });
+});
+
+describe('Local controller security profile', () => {
+  it.each([2, 3] as const)('names profile %i as the registration form does', (securityProfile) => {
+    setup(controller({ securityProfile }));
+    expect(screen.getByText(`localControllers.new.profile${String(securityProfile)}`)).toBeTruthy();
   });
 });
 

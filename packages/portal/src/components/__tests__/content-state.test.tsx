@@ -9,6 +9,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { EmptyState, ErrorState, LoadingState } from '../ui/content-state';
+import { Pagination } from '../ui/pagination';
 
 afterEach(() => {
   cleanup();
@@ -31,6 +32,19 @@ describe('content states', () => {
     expect(retry.className).toContain('border');
     fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('does not send the form that Retry and the page buttons stand in', () => {
+    const onSubmit = vi.fn();
+    render(
+      <form onSubmit={onSubmit}>
+        <ErrorState onRetry={() => undefined} />
+        <Pagination page={2} totalPages={3} onPageChange={() => undefined} />
+      </form>,
+    );
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
+    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('takes its own message and Retry label, and no button without onRetry', () => {

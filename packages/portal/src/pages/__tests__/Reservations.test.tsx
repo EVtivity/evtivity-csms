@@ -6,7 +6,10 @@ import { render, cleanup, waitFor, screen, fireEvent } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, h } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  h: { features: undefined as { reservationEnabled: boolean } | undefined },
+}));
 
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, delete: vi.fn() },
@@ -14,7 +17,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/hooks/use-portal-features', () => ({
-  usePortalFeatures: () => ({ data: undefined }),
+  usePortalFeatures: () => ({ data: h.features }),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -30,6 +33,7 @@ import { Reservations } from '../Reservations';
 afterEach(() => {
   cleanup();
   getMock.mockReset();
+  h.features = undefined;
 });
 
 function reservation(id: string, status: string): Record<string, unknown> {
@@ -80,6 +84,27 @@ describe('Reservations', () => {
     expect(listCalls()[0]).toMatch(/[?&]page=1(&|$)/);
     expect(listCalls()[0]).toMatch(/[?&]limit=10(&|$)/);
     expect(screen.queryByText('common.next')).toBeNull();
+  });
+
+  it('keeps the list without a button for a new one while reservations are off', async () => {
+    mockApi(1);
+    renderPage();
+    expect(await screen.findByText('CS-up1')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'reservations.newReservation' })).toBeTruthy();
+    expect(screen.queryByText('reservations.newTurnedOff')).toBeNull();
+    cleanup();
+    h.features = { reservationEnabled: false };
+    renderPage();
+    expect(await screen.findByText('CS-up1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'reservations.newReservation' })).toBeNull();
+    expect(screen.getByText('reservations.newTurnedOff')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'reservations.cancel' })).toBeTruthy();
+  });
+
+  it('shows when a reservation without a start time began', async () => {
+    mockApi(1);
+    renderPage();
+    expect((await screen.findByText(/reservations\.startsAt/)).textContent).toMatch(/Nov 30, 2026/);
   });
 
   it('Next asks for page 2', async () => {

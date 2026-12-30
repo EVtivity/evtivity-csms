@@ -104,6 +104,15 @@ const rateLimitedResponse = z
   .loose()
   .describe('MCP rate limit of the API key reached');
 
+/** The request limit every API route shares answers before the route does. */
+const requestRateLimitedResponse = z
+  .object({
+    error: z.string().describe('Human-readable error message'),
+    code: z.literal('RATE_LIMITED').describe('Error code returned at this status'),
+  })
+  .loose()
+  .describe('Request limit of the API reached');
+
 const BATCH_REFUSED_MESSAGE =
   'JSON-RPC batch requests are not supported: send one message per POST';
 
@@ -231,7 +240,11 @@ export function mcpRoutes(app: FastifyInstance): void {
           403: errorWith('Origin not allowed, or the key lacks aiMcp:read', [
             ERROR_CODES.FORBIDDEN,
           ]),
-          429: zodSchema(rateLimitedResponse),
+          429: zodSchema(
+            z
+              .union([rateLimitedResponse, requestRateLimitedResponse])
+              .describe('MCP rate limit of the API key, or the request limit of the API, reached'),
+          ),
         },
       },
     },

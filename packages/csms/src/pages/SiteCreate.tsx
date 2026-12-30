@@ -4,7 +4,8 @@
 import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
@@ -60,7 +61,7 @@ export function SiteCreate(): React.JSX.Element {
   const [placement, setPlacement] = useState<ChargerPlacement>('islands');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: Record<string, string>) => api.post<Site>('/v1/sites', body),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['sites'] });

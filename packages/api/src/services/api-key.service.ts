@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { db } from '@evtivity/database';
 import { refreshTokens } from '@evtivity/database';
-import { eq, and, isNull, desc } from 'drizzle-orm';
+import { eq, and, gt, isNull, desc, or } from 'drizzle-orm';
 import { hashToken } from '../lib/token-hash.js';
 
 const API_KEY_BYTES = 32;
@@ -63,7 +63,11 @@ export interface ApiKeyRow {
   tokenSuffix: string | null;
 }
 
-export async function listApiKeys(userId: string): Promise<ApiKeyRow[]> {
+/** The keys of a user that are not revoked. `activeOnly` leaves out the expired ones, which open nothing. */
+export async function listApiKeys(
+  userId: string,
+  { activeOnly = false }: { activeOnly?: boolean } = {},
+): Promise<ApiKeyRow[]> {
   return db
     .select({
       id: refreshTokens.id,
@@ -80,6 +84,9 @@ export async function listApiKeys(userId: string): Promise<ApiKeyRow[]> {
         eq(refreshTokens.userId, userId),
         eq(refreshTokens.type, 'api_key'),
         isNull(refreshTokens.revokedAt),
+        activeOnly
+          ? or(isNull(refreshTokens.expiresAt), gt(refreshTokens.expiresAt, new Date()))
+          : undefined,
       ),
     )
     .orderBy(desc(refreshTokens.createdAt), desc(refreshTokens.id));

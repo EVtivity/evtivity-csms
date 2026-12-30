@@ -93,6 +93,20 @@ describe('AccessLogs date range', () => {
     expect(lastQueryFor('/v1/worker-logs').get('sort')).toBeNull();
   });
 
+  it('sends the order of the shown words with a sort by action or status', async () => {
+    renderPage('/logs?tab=workers&sort=status');
+    await waitFor(() => {
+      const order = lastQueryFor('/v1/worker-logs').get('valueOrder') ?? '';
+      expect(order.split(',').sort()).toEqual(['completed', 'failed', 'started']);
+    });
+    cleanup();
+    renderPage('/logs?sort=action');
+    await waitFor(() => {
+      const order = lastQueryFor('/v1/access-logs').get('valueOrder') ?? '';
+      expect(order.split(',')).toContain('login');
+    });
+  });
+
   it('keeps the range on the Workers tab', async () => {
     renderPage('/logs?tab=workers&from=2026-10-01');
     await waitFor(() => {
@@ -125,6 +139,31 @@ describe('AccessLogs date range', () => {
       expect(apiMock.get).toHaveBeenCalled();
     });
     expect(lastQueryFor('/v1/access-logs').get('from')).toBeNull();
+  });
+});
+
+describe('AccessLogs search', () => {
+  it('says how far back a search without days reads', async () => {
+    renderPage('/logs?search=dana');
+    expect(await screen.findByText('logs.searchPeriod')).toBeTruthy();
+    cleanup();
+    renderPage('/logs?search=dana&from=2026-10-01');
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/access-logs').get('from')).toBe('2026-10-01T00:00:00.000Z');
+    });
+    expect(screen.queryByText('logs.searchPeriod')).toBeNull();
+    cleanup();
+    // With only To, it reads the days before To.
+    renderPage('/logs?search=dana&to=2026-10-01');
+    expect(await screen.findByText('logs.searchPeriodBefore')).toBeTruthy();
+    expect(screen.queryByText('logs.searchPeriod')).toBeNull();
+  });
+
+  it('promises only the job name on the Workers tab, for every day', async () => {
+    renderPage('/logs?tab=workers&search=report');
+    // One search in the filter bar, one above the list on a phone.
+    expect(await screen.findAllByPlaceholderText('logs.workerSearchPlaceholder')).toHaveLength(2);
+    expect(screen.queryByText('logs.searchPeriod')).toBeNull();
   });
 });
 
@@ -190,6 +229,13 @@ describe('AccessLogs filters', () => {
       expect(lastQueryFor('/v1/worker-logs').get('status')).toBe('failed');
     });
     expect(lastQueryFor('/v1/worker-logs').get('queue')).toBe('cron-jobs');
+  });
+
+  it('filters the worker logs by any queue that has jobs', async () => {
+    renderPage('/logs?tab=workers&queue=station-messages');
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/worker-logs').get('queue')).toBe('station-messages');
+    });
   });
 
   it('drops the tab filters from the URL on a tab change', async () => {

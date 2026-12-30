@@ -154,6 +154,7 @@ describe('simLimitItem and simAlertCounts', () => {
         iccid: '8944',
         label: null,
         stationOcppId: 'CS-1',
+        provider: 'hologram',
         usedBytes: '850',
         limitBytes: 1000,
       }),
@@ -164,6 +165,7 @@ describe('simLimitItem and simAlertCounts', () => {
         iccid: '8945',
         label: 'Spare',
         stationOcppId: null,
+        provider: null,
         usedBytes: 1,
         limitBytes: 3,
       }).usedPercent,
@@ -313,6 +315,7 @@ describe('GET /sims/dashboard', () => {
           iccid: '8944',
           label: 'A',
           stationOcppId: 'CS-1',
+          provider: '1nce',
           usedBytes: 1200,
           limitBytes: 1000,
         },
@@ -325,7 +328,11 @@ describe('GET /sims/dashboard', () => {
     const body = res.json();
     expect(body.states).toMatchObject({ total: 3, active: 2, notFetched: 1 });
     expect(body.dataLimit).toMatchObject({ withLimit: 2, overLimit: 1, nearLimit: 1 });
-    expect(body.dataLimit.sims[0]).toMatchObject({ id: 'sim_1', usedPercent: 120 });
+    expect(body.dataLimit.sims[0]).toMatchObject({
+      id: 'sim_1',
+      provider: '1nce',
+      usedPercent: 120,
+    });
     expect(body.usage).toEqual({
       totalBytes: 2048,
       sessions: 3,

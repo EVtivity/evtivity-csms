@@ -41,6 +41,8 @@ import { installBillingDisplays } from '../site-layout-scene-billing-displays';
 import { installStationModel } from '../site-layout-scene-station-model';
 import { installTemplates } from '../site-layout-scene-templates';
 import { installUnitPlates } from '../site-layout-scene-unit-plates';
+import { createPlanSymbols } from '../designer/plan-symbols';
+import { BUS_DISPENSER } from '../regions/generic/site-layout-model-bus-dispenser';
 import { VIRTUAL_SIGN_Y_M, type SceneLayout, type SceneStation } from '../site-layout-scene-types';
 import { ENGLISH_SIGN_TEXTS } from '../regions/us/site-layout-sign-faces';
 
@@ -247,6 +249,45 @@ describe('station model', () => {
     expect(bay.obj.virtualSign?.position.y).toBeCloseTo(VIRTUAL_SIGN_Y_M + 1.5);
     expect(bay.obj.virtualSign?.position.z).toBeCloseTo((rect.minZ + rect.maxZ) / 2);
   });
+
+  it.each([false, true])(
+    'draws a bus charger on the 2D plan where its cabinet stands, not under its arms (merged: %s)',
+    (merged) => {
+      const { obj, scn } = build(
+        station({
+          kind: 'dc',
+          charger: 'bus_dispenser',
+          free: { x: 0, z: 0, rotationDeg: 0, spotType: 'bus_bay' },
+          spots: 2,
+          evseConnectors: [1, 1],
+          cables: [1, 1],
+          connectorKinds: [['ccs1'], ['ccs1']],
+        }),
+        { siteType: 'custom' },
+      );
+      obj.group.position.set(0, 0, 0);
+      obj.group.rotation.set(0, 0, 0);
+      const parent = new THREE.Scene();
+      parent.add(scn.site);
+      scn.site.add(obj.group);
+      scn.objects.set(obj.station.id, obj);
+      if (merged) scn.mergeStations();
+      obj.group.updateMatrix();
+      const symbols = createPlanSymbols(parent, scn.site, () => false);
+      symbols.setOn(true);
+      const lines = parent.children
+        .flatMap((o) => o.children)
+        .find((o) => o instanceof THREE.LineSegments);
+      if (lines == null) throw new Error('no symbol');
+      const box = new THREE.Box3().setFromBufferAttribute(
+        lines.geometry.getAttribute('position') as THREE.BufferAttribute,
+      );
+      // The arms reach 3.5 m to the left and 0.8 m to the right, 4.5 m above the ground.
+      expect((box.min.x + box.max.x) / 2).toBeCloseTo(0, 2);
+      expect(box.max.x - box.min.x).toBeLessThan(BUS_DISPENSER.widthM + 0.2);
+      symbols.dispose();
+    },
+  );
 
   it('puts a bus in each bay of a dual-outlet bus charger with a plug in', () => {
     const bus = sceneCar({ color: null, bodyType: 'bus' });

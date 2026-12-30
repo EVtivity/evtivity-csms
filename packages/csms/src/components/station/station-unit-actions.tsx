@@ -16,13 +16,17 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Select } from '@/components/ui/select';
+import {
+  isUnitRatingMissing,
+  UnitRatingError,
+} from '@/components/load-management/UnitRatingNotice';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { CreateButton } from '@/components/create-button';
 import { useToast } from '@/components/ui/toast';
 import { positionErrors } from '@/lib/position-errors';
 import { changedFields } from '@/hooks/use-loaded-values';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
@@ -136,7 +140,10 @@ function useAssignEvseUnit(stationId: string, onDone?: () => void) {
       refresh();
       savedToast();
     },
-    onError,
+    // The dialog shows which EVSEs lack a value, with the way to them.
+    onError: (err: unknown) => {
+      if (!isUnitRatingMissing(err)) onError(err);
+    },
   });
 }
 
@@ -168,7 +175,10 @@ export function StationUnitNameDialog({
       refresh();
     },
     onError: (err) => {
-      if (apiFieldErrors(err instanceof ApiError ? err.body : null)['ipAddress'] == null) {
+      if (getApiErrorCode(err) === 'STATION_UNIT_NAME_IN_USE') {
+        // Another person may have named the other unit meanwhile.
+        refresh();
+      } else if (apiFieldErrors(err instanceof ApiError ? err.body : null)['ipAddress'] == null) {
         onError(err);
       }
     },
@@ -180,14 +190,19 @@ export function StationUnitNameDialog({
   // The field takes the whole name and says that it is too long, so nothing is left out silently.
   const nameLength = draft?.name.length ?? 0;
   const nameTooLong = nameLength > UNIT_NAME_MAX;
-  // A refused IP address shows at its field, any other refusal as a message.
+  // A name in use and a refused IP address show at their fields, any other refusal as a message.
+  const nameInUse = getApiErrorCode(save.error) === 'STATION_UNIT_NAME_IN_USE';
+  const close = (): void => {
+    save.reset();
+    onDraftChange(null);
+  };
   const ipRefused =
     apiFieldErrors(save.error instanceof ApiError ? save.error.body : null)['ipAddress'] != null;
   return (
     <Dialog
       open={draft != null}
       onOpenChange={(open) => {
-        if (!open) onDraftChange(null);
+        if (!open) close();
       }}
     >
       <DialogContent>
@@ -219,13 +234,14 @@ export function StationUnitNameDialog({
             error={
               nameTooLong
                 ? t('stationUnits.unitNameTooLong', { max: UNIT_NAME_MAX, count: nameLength })
-                : undefined
+                : nameInUse && getErrorMessage(save.error, t)
             }
           >
             <Input
               id="station-unit-name"
               value={draft?.name ?? ''}
               onChange={(e) => {
+                if (nameInUse) save.reset();
                 if (draft != null) onDraftChange({ ...draft, name: e.target.value });
               }}
             />
@@ -307,11 +323,7 @@ export function StationUnitNameDialog({
           </div>
           <p className="text-xs text-muted-foreground">{t('stationUnits.positionHint')}</p>
           <DialogFooter>
-            <CancelButton
-              onClick={() => {
-                onDraftChange(null);
-              }}
-            />
+            <CancelButton onClick={close} />
             <SaveButton
               access="stations:write"
               isPending={save.isPending}
@@ -407,6 +419,7 @@ export function StationUnitAssignDialog({
   const [evseId, setEvseId] = useState('');
   const close = (): void => {
     setEvseId('');
+    assign.reset();
     onClose();
   };
   const assign = useAssignEvseUnit(stationId, close);
@@ -442,6 +455,7 @@ export function StationUnitAssignDialog({
               id="station-unit-assign-evse"
               value={evseId}
               onChange={(e) => {
+                assign.reset();
                 setEvseId(e.target.value);
               }}
             >
@@ -458,6 +472,9 @@ export function StationUnitAssignDialog({
               ))}
             </Select>
           </FormField>
+          {isUnitRatingMissing(assign.error) && (
+            <UnitRatingError error={assign.error} stationDbId={stationId} />
+          )}
           <DialogFooter>
             <CancelButton onClick={close} />
             <SaveButton

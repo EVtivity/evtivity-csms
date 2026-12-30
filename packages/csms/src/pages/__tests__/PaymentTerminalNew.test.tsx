@@ -105,6 +105,7 @@ function renderPage(path = '/payment-terminals/new'): void {
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/payment-terminals/new" element={<PaymentTerminalNew />} />
+          <Route path="/payment-terminals" element={<p>terminal list</p>} />
           <Route path="/payment-terminals/:id" element={<p>terminal page</p>} />
         </Routes>
       </MemoryRouter>
@@ -246,6 +247,27 @@ describe('PaymentTerminalNew', () => {
     fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.new.submit' }));
     expect(await screen.findByText('paymentTerminals.new.deviceIdInvalid')).toBeDefined();
   });
+
+  it('sends a person who can only read to the list', async () => {
+    authState.permissions = ['paymentTerminals:read', 'stations:write'];
+    renderPage();
+    expect(await screen.findByText('terminal list')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'paymentTerminals.new.submit' })).toBeNull();
+  });
+
+  it.each(['vendor', 'model', 'serialNumber'])(
+    'names an over-long %s at its field',
+    async (field) => {
+      authState.allSites = false;
+      renderPage();
+      fireEvent.change(await screen.findByLabelText(`paymentTerminals.fields.${field}`), {
+        target: { value: 'x'.repeat(256) },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.new.submit' }));
+      expect(await screen.findByText('validation.maxLength:{"max":255}')).toBeDefined();
+      expect(apiMock.post).not.toHaveBeenCalled();
+    },
+  );
 
   it('shows no pairing fields without stations:write', async () => {
     authState.permissions = ['paymentTerminals:read', 'paymentTerminals:write'];

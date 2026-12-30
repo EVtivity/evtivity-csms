@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isRequiredDriverEventType } from '@evtivity/lib/notification-events';
+import { ErrorState } from '@/components/ui/content-state';
 import { EventSettingsLayout } from '@/components/EventSettingsLayout';
 import {
   DriverChoiceCard,
@@ -51,7 +52,11 @@ export function DriverEvents(): React.JSX.Element {
   // The mandatory setting is company-wide, as the API requires (access to every site).
   const canEditMandatory = useHasCompanyWidePermission('notifications:write');
 
-  const { data: settings } = useQuery({
+  const {
+    data: settings,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ['driver-event-settings'],
     queryFn: () => api.get<DriverEventSetting[]>('/v1/driver-event-settings'),
     staleTime: 60_000,
@@ -63,6 +68,17 @@ export function DriverEvents(): React.JSX.Element {
     queryFn: () => api.get<MandatoryChannels>('/v1/driver-event-settings/channels'),
     staleTime: 60_000,
   });
+
+  // Never the event types without their settings: each would look turned on.
+  if (isLoadingError) {
+    return (
+      <ErrorState
+        onRetry={() => {
+          void refetch();
+        }}
+      />
+    );
+  }
 
   const enabledMap = new Map<string, boolean>();
   const mandatoryMap = new Map<string, MandatoryChannels>();

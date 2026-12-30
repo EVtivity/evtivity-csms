@@ -6,7 +6,15 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor, escapeChartText } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  getGridColor,
+  escapeChartText,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
+} from '@/lib/chart-theme';
+import { countText } from '@/lib/count-text';
 import { formatNumber } from '@/lib/formatting';
 import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from '@/components/charts/ChartCard';
@@ -63,6 +71,7 @@ export function LocationsByCityChart({
       plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '60%' } },
       xaxis: {
         type: 'category',
+        ...valueAxis(rows.map((r) => r.stationCount)),
         categories: rows.map((r) => r.label),
         labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
       },
@@ -74,13 +83,16 @@ export function LocationsByCityChart({
         y: {
           formatter: (val: number, opts?: { dataPointIndex?: number }) =>
             t('dashboard.cityTooltip', {
-              stations: formatNumber(val, 0),
-              sites: formatNumber(rows[opts?.dataPointIndex ?? -1]?.siteCount ?? 0, 0),
+              stations: countText(t, 'stations', val),
+              sites: countText(t, 'sites', rows[opts?.dataPointIndex ?? -1]?.siteCount ?? 0),
             }),
         },
       },
       colors: [CHART_COLORS.accent],
-      responsive: [{ breakpoint: 768, options: { chart: { height: 250 } } }],
+      responsive: barRowsResponsive(
+        rows.length,
+        rows.map((r) => r.stationCount),
+      ),
     }),
     [isDark, rows, t, i18n.language],
   );
@@ -98,7 +110,7 @@ export function LocationsByCityChart({
           options={options}
           series={series}
           type="bar"
-          height={300}
+          height={barRowsHeight(rows.length)}
         />
       </ChartBody>
     </ChartCard>

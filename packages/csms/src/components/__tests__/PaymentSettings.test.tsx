@@ -172,11 +172,17 @@ let walletDomain: Record<string, unknown> = {
   registration: null,
 };
 
+/** The hold on the General tab. */
+let companyHoldCents = 3750;
+
 function mockGets(
   webhook: (url: string) => Promise<unknown> = () => Promise.resolve(webhookSetup()),
 ): void {
   getMock.mockImplementation((url: string) => {
     if (url === '/v1/settings/stripe') return Promise.resolve(stripeSettings);
+    if (url === '/v1/settings/payments') {
+      return Promise.resolve({ preAuthAmountCents: companyHoldCents });
+    }
     if (url === WALLET_DOMAIN_PATH) return Promise.resolve(walletDomain);
     if (url.startsWith(WEBHOOK_GET_PREFIX)) {
       return webhook(decodeURIComponent(url.slice(WEBHOOK_GET_PREFIX.length)));
@@ -203,12 +209,15 @@ function webhookSetup(endpoints = ENDPOINTS): Record<string, unknown> {
   };
 }
 
-function renderSettings(path = '/settings?sub=stripe'): QueryClient {
+function renderSettings(
+  path = '/settings?sub=stripe',
+  settings?: Record<string, unknown>,
+): QueryClient {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
-        <PaymentSettings />
+        <PaymentSettings settings={settings} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -234,6 +243,7 @@ afterEach(() => {
   permission.hasAllSiteAccess = true;
   stripeSettings = STRIPE_SETTINGS_WITH_SECRETS;
   siteConfig = SITE_CONFIG;
+  companyHoldCents = 3750;
   walletDomain = {
     portalUrl: 'https://portal.example.com',
     domain: 'portal.example.com',
@@ -430,13 +440,12 @@ describe('PaymentSettings Stripe tab', () => {
     }
   });
 
-  it('does not query the webhook setup before the Stripe secret key is configured', async () => {
-    // A fresh install: the API would answer 400 PAYMENT_PROVIDER_NOT_CONFIGURED.
-    stripeSettings = {
-      ...STRIPE_SETTINGS_WITH_SECRETS,
-      secretKey: null,
-      secretKeyConfigured: false,
-    };
+  it.each([
+    ['secret key', { secretKey: null, secretKeyConfigured: false }],
+    ['publishable key', { publishableKey: null }],
+  ])('does not query the webhook setup before the Stripe %s is stored', async (_, missing) => {
+    // The API would answer 400 PAYMENT_PROVIDER_NOT_CONFIGURED.
+    stripeSettings = { ...STRIPE_SETTINGS_WITH_SECRETS, ...missing };
     mockGets();
     renderSettings();
     expect(await screen.findByText('settings.stripeWebhookNotConfigured')).toBeTruthy();
@@ -646,10 +655,24 @@ describe('PaymentSettings Stripe tab', () => {
     expect(await screen.findByText(/Webhook Endpoints: write/)).toBeTruthy();
   });
 
-  it('asks for the secret key when Stripe is not configured', async () => {
+  it('says why the Stripe connection test failed', async () => {
+    mockGets();
+    postMock.mockRejectedValue(
+      new ApiError(400, {
+        code: 'PAYMENT_PROVIDER_CONNECTION_FAILED',
+        error: 'Invalid API Key provided',
+      }),
+    );
+    renderSettings();
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.stripeTestConnection' }));
+    expect(await screen.findByText(/Invalid API Key provided/)).toBeTruthy();
+  });
+
+  it('names no missing key when both are stored and Stripe is not configured', async () => {
     mockGets(() => Promise.reject(new ApiError(400, { code: 'PAYMENT_PROVIDER_NOT_CONFIGURED' })));
     renderSettings();
-    expect(await screen.findByText('settings.stripeWebhookNotConfigured')).toBeTruthy();
+    expect(await screen.findByText('errors.PAYMENT_PROVIDER_NOT_CONFIGURED')).toBeTruthy();
+    expect(screen.queryByText('settings.stripeWebhookNotConfigured')).toBeNull();
   });
 
   it('shows the manual setup with the events, API version and stripe listen command', async () => {
@@ -844,6 +867,114 @@ describe('PaymentSettings Stripe tab', () => {
   });
 });
 
+describe('the hold a site without payment settings of its own starts with', () => {
+  const HOLD = 'settings.stripePreAuthAmount';
+  async function openHold(settings?: Record<string, unknown>): Promise<HTMLInputElement> {
+    renderSettings('/settings?sub=siteConfigs', settings);
+    fireEvent.click(await screen.findByText('Main Street'));
+    return asInput(await screen.findByLabelText(HOLD));
+  }
+
+  it('is the hold of the company, and the first save stores it', async () => {
+    siteConfig = null;
+    mockGets();
+    putMock.mockResolvedValue({});
+    const hold = await openHold();
+    await waitFor(() => {
+      expect(hold.value).toBe('37.50');
+    });
+    fireEvent.change(screen.getByLabelText('payments.connectedAccountId'), {
+      target: { value: 'acct_first' },
+    });
+    fireEvent.submit(hold.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith('/v1/sites/sit_1/payment-config', {
+        create: true,
+        payoutAccountId: 'acct_first',
+        preAuthAmountCents: 3750,
+        platformFeePercent: null,
+      });
+    });
+  });
+
+  it('comes from the settings for someone who may not read the payment provider settings', async () => {
+    siteConfig = null;
+    permission.hasAllSiteAccess = false;
+    mockGets();
+    const hold = await openHold({ 'payments.preAuthAmountCents': 4200 });
+    await waitFor(() => {
+      expect(hold.value).toBe('42.00');
+    });
+    expect(getMock).not.toHaveBeenCalledWith('/v1/settings/payments');
+  });
+
+  it.each([undefined, {}, { 'payments.preAuthAmountCents': 'many' }])(
+    'is empty and asked for when the hold of the company cannot be read: %o',
+    async (settings) => {
+      siteConfig = null;
+      permission.hasAllSiteAccess = false;
+      mockGets();
+      const hold = await openHold(settings);
+      expect(hold.value).toBe('');
+      fireEvent.change(screen.getByLabelText('payments.connectedAccountId'), {
+        target: { value: 'acct_first' },
+      });
+      fireEvent.submit(hold.closest('form') as HTMLFormElement);
+      expect(await screen.findByText('validation.required')).toBeTruthy();
+      expect(putMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps what another person saved first, and what was typed here', async () => {
+    siteConfig = null;
+    mockGets();
+    const hold = await openHold();
+    await waitFor(() => {
+      expect(hold.value).toBe('37.50');
+    });
+    putMock.mockImplementationOnce(() => {
+      siteConfig = {
+        ...SITE_CONFIG,
+        payoutAccountId: 'acct_other',
+        preAuthAmountCents: 12000,
+        platformFeePercent: null,
+      };
+      return Promise.reject(
+        new ApiError(409, { code: 'SITE_PAYMENT_CONFIG_EXISTS', error: 'Another person saved' }),
+      );
+    });
+    const fee = asInput(screen.getByLabelText('settings.sitePlatformFeeOverride'));
+    fireEvent.change(fee, { target: { value: '3' } });
+    fireEvent.submit(hold.closest('form') as HTMLFormElement);
+    // The mocked t knows no text of the code, so the message of the API shows, without the
+    // sentence that nothing was saved.
+    expect(await screen.findByText('Another person saved')).toBeTruthy();
+    await waitFor(() => {
+      expect(hold.value).toBe('120.00');
+    });
+    expect(asInput(screen.getByLabelText('payments.connectedAccountId')).value).toBe('acct_other');
+    expect(fee.value).toBe('3');
+    // The next save changes the fee alone.
+    putMock.mockResolvedValue({});
+    fireEvent.submit(hold.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(putMock).toHaveBeenLastCalledWith('/v1/sites/sit_1/payment-config', {
+        platformFeePercent: 3,
+      });
+    });
+  });
+
+  it('never replaces the stored hold of a site', async () => {
+    siteConfig = { ...SITE_CONFIG, preAuthAmountCents: 12000 };
+    mockGets();
+    const hold = await openHold({ 'payments.preAuthAmountCents': 4200 });
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/settings/payments');
+    });
+    expect(hold.value).toBe('120.00');
+  });
+});
+
 describe("PaymentSettings switch of a site's own payment settings", () => {
   const NOTES = [
     'settings.siteOwnPaymentsOff',
@@ -897,8 +1028,22 @@ describe("PaymentSettings switch of a site's own payment settings", () => {
     });
     fireEvent.change(input, { target: { value: 'acct_second' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
-    expect(await screen.findByText('settings.stripeSaved')).toBeTruthy();
+    expect(await screen.findByText('settings.siteOwnPaymentsSaved')).toBeTruthy();
     expect(shown()).toEqual([]);
+  });
+
+  it('says that the site was not saved, and why', async () => {
+    mockGets();
+    putMock.mockRejectedValue(new ApiError(400, { error: 'The account does not exist' }));
+    const input = await openSite();
+    await waitFor(() => {
+      expect(input.value).not.toBe('');
+    });
+    fireEvent.change(input, { target: { value: 'acct_wrong' } });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+    expect(
+      await screen.findByText('settings.siteOwnPaymentsSaveFailed The account does not exist'),
+    ).toBeTruthy();
   });
 
   it('says what is missing to a user with access to some sites who may read none of it', () => {

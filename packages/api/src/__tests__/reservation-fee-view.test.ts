@@ -12,9 +12,17 @@ vi.mock('@evtivity/database', () => ({
   client: {},
   reservations: {},
 }));
-vi.mock('@evtivity/payments', () => ({}));
+const mockBlocker = vi.fn();
+vi.mock('@evtivity/payments', () => ({
+  reservationFeeBlocker: (...args: unknown[]) => mockBlocker(...args),
+}));
 
-import { reservationFeesView } from '../lib/reservation-fee-view.js';
+import type { PaymentContext } from '@evtivity/payments';
+import {
+  operatorCancellationFeeNow,
+  reservationCancellationFeeView,
+  reservationFeesView,
+} from '../lib/reservation-fee-view.js';
 
 const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -125,5 +133,93 @@ describe('reservationFeesView', () => {
       cancellationFee: null,
       cancellationFeeNow: { grossCents: 0 },
     });
+  });
+});
+
+describe('operatorCancellationFeeNow', () => {
+  const TERMS = { feeTaxBasis: 'gross', feeTaxRate: '0.19', feePerMinute: null };
+  const due = {
+    ...row({ ...TERMS, feeCancellationCents: 300 }),
+    siteId: 'sit_1',
+    startsAt: new Date(),
+  };
+  const payments = {} as PaymentContext;
+  const priced = (cancellationFeeCents: number) => {
+    mockFeeTerms.mockResolvedValue({
+      basis: 'gross',
+      taxRate: '0.19',
+      feePerMinute: null,
+      cancellationFeeCents,
+    });
+  };
+  beforeEach(() => {
+    priced(300);
+    mockBlocker.mockResolvedValue(null);
+  });
+
+  it('names the fee a cancel charges now', async () => {
+    await expect(operatorCancellationFeeNow(due, payments, true, log)).resolves.toEqual({
+      grossCents: 300,
+      taxRate: 0.19,
+      currency: 'USD',
+      noFeeReason: null,
+      feeFrom: null,
+    });
+  });
+
+  it('names nothing to charge, with the reason', async () => {
+    const later = new Date(Date.now() + 3 * 3_600_000);
+    await expect(
+      operatorCancellationFeeNow({ ...due, startsAt: later }, payments, true, log),
+    ).resolves.toMatchObject({
+      grossCents: 0,
+      noFeeReason: 'too_early',
+      feeFrom: new Date(later.getTime() - 3_600_000),
+    });
+    for (const blocker of ['no_payment_method', 'payments_not_configured', 'payout_not_ready']) {
+      mockBlocker.mockResolvedValue(blocker);
+      await expect(operatorCancellationFeeNow(due, payments, true, log)).resolves.toMatchObject({
+        grossCents: 0,
+        noFeeReason: blocker,
+      });
+    }
+    expect(mockBlocker).toHaveBeenLastCalledWith({ driverId: 'drv_1', siteId: 'sit_1' }, payments);
+    await expect(
+      operatorCancellationFeeNow({ ...due, driverId: null }, payments, true, log),
+    ).resolves.toMatchObject({ grossCents: 0, noFeeReason: 'no_driver' });
+    priced(0);
+    await expect(operatorCancellationFeeNow(due, payments, true, log)).resolves.toMatchObject({
+      grossCents: 0,
+      noFeeReason: 'no_fee',
+    });
+    await expect(
+      operatorCancellationFeeNow({ ...due, status: 'cancelled' }, payments, true, log),
+    ).resolves.toBeNull();
+  });
+
+  it('does not name what is missing on the payment side without payments:read', async () => {
+    for (const blocker of ['no_payment_method', 'payments_not_configured', 'payout_not_ready']) {
+      mockBlocker.mockResolvedValue(blocker);
+      await expect(operatorCancellationFeeNow(due, payments, false, log)).resolves.toMatchObject({
+        grossCents: 0,
+        noFeeReason: 'not_chargeable',
+      });
+    }
+    mockBlocker.mockResolvedValue(null);
+    await expect(operatorCancellationFeeNow(due, payments, false, log)).resolves.toMatchObject({
+      grossCents: 300,
+      noFeeReason: null,
+    });
+  });
+
+  it('is unknown, never free, when it cannot be worked out', async () => {
+    mockBlocker.mockRejectedValue(new Error('db down'));
+    await expect(operatorCancellationFeeNow(due, payments, true, log)).resolves.toBeUndefined();
+  });
+
+  it('shows no fee on a reservation without a driver', async () => {
+    await expect(
+      reservationCancellationFeeView({ ...due, driverId: null }, log),
+    ).resolves.toBeNull();
   });
 });

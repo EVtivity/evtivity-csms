@@ -49,7 +49,7 @@ describe('TariffLoadPriorityField', () => {
       <TariffLoadPriorityField value="5" onChange={onChange} idPrefix="t" showError={false} />,
     );
     const input = screen.getByLabelText('pricing.loadPriority');
-    expect(input.getAttribute('aria-describedby')).toBe('t-load-priority-hint');
+    expect(input.getAttribute('aria-describedby')).toBe('t-load-priority-help');
     expect(screen.getByText('pricing.loadPriorityHint')).toBeDefined();
     fireEvent.change(input, { target: { value: '8' } });
     expect(onChange).toHaveBeenCalledWith('8');

@@ -185,6 +185,7 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
     normalizeChargerPlateColor: actual.normalizeChargerPlateColor,
     resolveChargerPlateColor: actual.resolveChargerPlateColor,
     assertTemplateAllowed: actual.assertTemplateAllowed,
+    EmailLayoutContentMissingError: actual.EmailLayoutContentMissingError,
     EMAIL_LAYOUT_TEMPLATE: actual.EMAIL_LAYOUT_TEMPLATE,
     isDataRetentionSettingKey: actual.isDataRetentionSettingKey,
     isDataPlanSettingKey: actual.isDataPlanSettingKey,
@@ -242,6 +243,8 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
     normalizePdfLogo: actual.normalizePdfLogo,
     normalizePdfFooter: actual.normalizePdfFooter,
     INVOICE_SELLER_MAX_LENGTHS: actual.INVOICE_SELLER_MAX_LENGTHS,
+    COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY: actual.COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
+    COMPANY_EINVOICE_ENDPOINT_ID_KEY: actual.COMPANY_EINVOICE_ENDPOINT_ID_KEY,
     COMPANY_INVOICE_EMAIL_KEY: actual.COMPANY_INVOICE_EMAIL_KEY,
     isInvoiceSellerSettingKey: actual.isInvoiceSellerSettingKey,
     normalizeInvoiceSellerSetting: actual.normalizeInvoiceSellerSetting,
@@ -1582,6 +1585,53 @@ describe('Settings routes - full coverage', () => {
         expect(proofState.calls).toBe(1);
         expect(db.insert).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('PUT /v1/settings/einvoice-endpoint', () => {
+    const SCHEME = 'company.einvoiceEndpointScheme';
+    const ID = 'company.einvoiceEndpointId';
+
+    function putEndpoint(payload: Record<string, unknown>) {
+      vi.mocked(db.transaction).mockImplementationOnce(
+        async (fn: (tx: never) => Promise<unknown>) => fn(db as never),
+      );
+      return app.inject({
+        method: 'PUT',
+        url: '/settings/einvoice-endpoint',
+        headers: { authorization: `Bearer ${operatorToken}` },
+        payload,
+      });
+    }
+
+    it('writes the scheme and the ID in one transaction', async () => {
+      setupDbResults([]);
+      const res = await putEndpoint({ scheme: ' 0204 ', id: ' 991-12345-67 ' });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(db.transaction).toHaveBeenCalledTimes(1);
+      const rows = vi
+        .mocked(db.insert)
+        .mock.results.flatMap(
+          (result) =>
+            (result.value as { values: ReturnType<typeof vi.fn> }).values.mock.calls as Array<
+              [Record<string, unknown>]
+            >,
+        )
+        .map(([row]) => row);
+      expect(rows).toContainEqual({ key: SCHEME, value: '0204' });
+      expect(rows).toContainEqual({ key: ID, value: '991-12345-67' });
+    });
+
+    it.each([
+      [{ scheme: '0204', id: '' }],
+      [{ scheme: '', id: '991-12345-67' }],
+      [{ scheme: '204', id: '991-12345-67' }],
+    ])('refuses %j and writes nothing', async (payload) => {
+      setupDbResults([]);
+      const res = await putEndpoint(payload);
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+      expect(db.insert).not.toHaveBeenCalled();
     });
   });
 

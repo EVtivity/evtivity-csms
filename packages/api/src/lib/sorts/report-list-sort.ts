@@ -18,5 +18,6 @@ export const reportListSort = defineListSort(
   {
     tieBreaker: reports.id,
     defaultOrder: [desc(reports.createdAt), desc(reports.id)],
+    worded: ['reportType', 'status'],
   },
 );

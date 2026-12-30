@@ -24,6 +24,7 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SideList } from '@/components/ui/side-list';
 import { VariableChip } from '@/components/ui/variable-chip';
+import { FieldLock } from '@/components/ui/field-lock';
 import { FormField } from '@/components/ui/form-field';
 import {
   NumberSettingField,
@@ -413,8 +414,8 @@ export function StationMessageSettings({
       void queryClient.invalidateQueries({ queryKey: ['audit', 'setting'] });
       toast({ title: t('messages.saved'), variant: 'success' });
     },
-    onError: () => {
-      toast({ title: t('messages.saveFailed'), variant: 'destructive' });
+    onError: (err: unknown) => {
+      toast({ title: getErrorMessage(err, t, 'messages.saveFailed'), variant: 'destructive' });
     },
   });
 
@@ -430,8 +431,8 @@ export function StationMessageSettings({
       void queryClient.invalidateQueries({ queryKey: ['audit', 'setting'] });
       toast({ title: t('messages.resetSuccess'), variant: 'success' });
     },
-    onError: () => {
-      toast({ title: t('messages.saveFailed'), variant: 'destructive' });
+    onError: (err: unknown) => {
+      toast({ title: getErrorMessage(err, t, 'messages.saveFailed'), variant: 'destructive' });
     },
   });
 
@@ -461,7 +462,8 @@ export function StationMessageSettings({
     return () => {
       clearTimeout(timer);
     };
-  }, [selectedState, bodyDraft, templateLanguage]);
+    // The API draws the saved price format and brand line, so a save of them draws it again.
+  }, [selectedState, bodyDraft, templateLanguage, loaded.pricingFormat, loaded.brandLine]);
 
   const visibleVariables = useMemo(
     () => VARIABLES.filter((v) => v.states.has(selectedState)),
@@ -608,120 +610,125 @@ export function StationMessageSettings({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="grid grid-cols-1 md:grid-cols-[220px_1fr]">
-            <div className="border-b p-2 md:border-b-0 md:border-r">
-              <SideList
-                aria-label={t('messages.title')}
-                value={selectedState}
-                onChange={(state) => {
-                  setSelectedState(state as StationMessageState);
-                }}
-                items={STATES.map((state) => ({
-                  value: state,
-                  label: t(STATE_LABEL_KEY[state] as never),
-                }))}
-              />
-            </div>
-            <div className="space-y-4 p-6">
-              <Alert variant="info">
-                <Info className="h-4 w-4" />
-                <AlertDescription>{t('messages.description')}</AlertDescription>
-              </Alert>
-
-              <FormField
-                id="station-message-template-language"
-                label={t('messages.templateLanguage')}
-                help={t('messages.templateLanguageDesc')}
-              >
-                <LanguageSelect
-                  id="station-message-template-language"
-                  value={templateLanguage}
-                  onChange={(value) => {
-                    if (isStationMessageLanguage(value)) setEditLanguage(value);
+      <FieldLock locked={!canWriteTemplates}>
+        <Card>
+          <CardContent className="p-0">
+            <div className="grid grid-cols-1 md:grid-cols-[220px_1fr]">
+              <div className="border-b p-2 md:border-b-0 md:border-r">
+                <SideList
+                  aria-label={t('messages.title')}
+                  value={selectedState}
+                  onChange={(state) => {
+                    setSelectedState(state as StationMessageState);
                   }}
-                  className="sm:w-60"
+                  items={STATES.map((state) => ({
+                    value: state,
+                    label: t(STATE_LABEL_KEY[state] as never),
+                  }))}
                 />
-              </FormField>
+              </div>
+              <div className="space-y-4 p-6">
+                <Alert variant="info">
+                  <Info className="h-4 w-4" />
+                  <AlertDescription>{t('messages.description')}</AlertDescription>
+                </Alert>
 
-              <FormField id="station-message-body" label={t('messages.bodyLabel')}>
-                <Textarea
-                  id="station-message-body"
-                  ref={textareaRef}
-                  value={bodyDraft}
-                  onChange={(e) => {
-                    setBodyDraft(e.target.value);
-                  }}
-                  placeholder={t('messages.bodyPlaceholder')}
-                  className="min-h-[160px] font-mono"
-                />
-              </FormField>
-
-              <FormField
-                id="station-message-variables"
-                label={t('messages.variablesLabel')}
-                as="group"
-                labelClassName="text-xs text-muted-foreground"
-                help={t('messages.variableHint')}
-              >
-                <div className="flex flex-wrap gap-2">
-                  {visibleVariables.map((v) => (
-                    <VariableChip
-                      key={v.name}
-                      name={v.name}
-                      description={t(v.descriptionKey as never)}
-                      onInsert={insertVariableAtCursor}
+                {/* Chooses which text is shown. */}
+                <FieldLock locked={false}>
+                  <FormField
+                    id="station-message-template-language"
+                    label={t('messages.templateLanguage')}
+                    help={t('messages.templateLanguageDesc')}
+                  >
+                    <LanguageSelect
+                      id="station-message-template-language"
+                      value={templateLanguage}
+                      onChange={(value) => {
+                        if (isStationMessageLanguage(value)) setEditLanguage(value);
+                      }}
+                      className="sm:w-60"
                     />
-                  ))}
-                </div>
-              </FormField>
+                  </FormField>
+                </FieldLock>
 
-              <FormField
-                id="station-message-preview"
-                label={t('messages.preview')}
-                as="group"
-                labelClassName="text-xs text-muted-foreground"
-                help={t('messages.previewHint')}
-              >
-                <pre className="min-h-24 whitespace-pre-wrap wrap-break-word rounded-md border bg-muted/30 px-3 py-2 font-mono text-sm">
-                  {preview}
-                </pre>
-              </FormField>
+                <FormField id="station-message-body" label={t('messages.bodyLabel')}>
+                  <Textarea
+                    id="station-message-body"
+                    ref={textareaRef}
+                    value={bodyDraft}
+                    onChange={(e) => {
+                      setBodyDraft(e.target.value);
+                    }}
+                    placeholder={t('messages.bodyPlaceholder')}
+                    className="min-h-[160px] font-mono"
+                  />
+                </FormField>
 
-              {canWriteTemplates && (
-                <div className="flex justify-end flex-wrap items-center gap-3">
-                  <SaveButton
-                    access={canWriteTemplates}
-                    isPending={saveMutation.isPending}
-                    type="button"
-                    disabled={bodyDraft === originalBody}
-                    onClick={() => {
-                      const sent = bodyDraft;
-                      saveMutation.mutate(
-                        { state: selectedState, language: templateLanguage, body: sent },
-                        {
-                          onSuccess: () => {
-                            takeNextTemplateLoad(sent);
+                <FormField
+                  id="station-message-variables"
+                  label={t('messages.variablesLabel')}
+                  as="group"
+                  labelClassName="text-xs text-muted-foreground"
+                  help={t('messages.variableHint')}
+                >
+                  <div className="flex flex-wrap gap-2">
+                    {visibleVariables.map((v) => (
+                      <VariableChip
+                        key={v.name}
+                        name={v.name}
+                        description={t(v.descriptionKey as never)}
+                        onInsert={insertVariableAtCursor}
+                      />
+                    ))}
+                  </div>
+                </FormField>
+
+                <FormField
+                  id="station-message-preview"
+                  label={t('messages.preview')}
+                  as="group"
+                  labelClassName="text-xs text-muted-foreground"
+                  help={t('messages.previewHint')}
+                >
+                  <pre className="min-h-24 whitespace-pre-wrap wrap-break-word rounded-md border bg-muted/30 px-3 py-2 font-mono text-sm">
+                    {preview}
+                  </pre>
+                </FormField>
+
+                {canWriteTemplates && (
+                  <div className="flex justify-end flex-wrap items-center gap-3">
+                    <SaveButton
+                      access={canWriteTemplates}
+                      isPending={saveMutation.isPending}
+                      type="button"
+                      disabled={bodyDraft === originalBody}
+                      onClick={() => {
+                        const sent = bodyDraft;
+                        saveMutation.mutate(
+                          { state: selectedState, language: templateLanguage, body: sent },
+                          {
+                            onSuccess: () => {
+                              takeNextTemplateLoad(sent);
+                            },
                           },
-                        },
-                      );
-                    }}
-                  />
-                  <ResetButton
-                    access={canWriteTemplates}
-                    label={t('messages.resetToDefault')}
-                    onClick={() => {
-                      setResetOpen(true);
-                    }}
-                    disabled={resetMutation.isPending}
-                  />
-                </div>
-              )}
+                        );
+                      }}
+                    />
+                    <ResetButton
+                      access={canWriteTemplates}
+                      label={t('messages.resetToDefault')}
+                      onClick={() => {
+                        setResetOpen(true);
+                      }}
+                      disabled={resetMutation.isPending}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      </FieldLock>
 
       <ConfirmDialog
         open={resetOpen}

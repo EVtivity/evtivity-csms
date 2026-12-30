@@ -71,6 +71,11 @@ describe('SiteAiInsightsRow', () => {
     expect(screen.getByTestId('site-ai-insights-scope').textContent).toContain(
       'aiInsights.scopeStatus.reason.site_not_selected',
     );
+    expect(
+      screen
+        .getByRole('link', { name: 'aiInsights.scopeStatus.settingsLink' })
+        .getAttribute('href'),
+    ).toBe('/settings?tab=ai&sub=insights');
     expect(screen.queryByRole('button', { name: 'sites.aiInsights.suppress' })).toBeNull();
   });
 
@@ -175,6 +180,20 @@ describe('SiteAiInsightsRow', () => {
     });
   });
 
+  it('shows "-" for a person whose account is gone, and no end as until resumed', () => {
+    renderRow({
+      aiInsightsSuppressed: true,
+      aiInsightsSuppressedSources: ['site'],
+      aiInsightsSuppressedAt: '2026-10-15T10:00:00Z',
+      aiInsightsSuppressedUntil: null,
+      aiInsightsSuppressedByName: null,
+      aiInsightsSuppressedReason: 'Rebuild',
+    });
+    expect(screen.getByTestId('site-ai-insights-detail').textContent).toBe(
+      'sites.aiInsights.untilResumed · sites.aiInsights.by(common.na,Rebuild)',
+    );
+  });
+
   it('shows a whole-site maintenance suppression with Suppress still offered', () => {
     perms.add('sites:write');
     renderRow({
@@ -183,6 +202,7 @@ describe('SiteAiInsightsRow', () => {
       aiInsightsSuppressedAt: null,
     });
     expect(screen.getByText('sites.aiInsights.maintenance')).toBeDefined();
+    expect(screen.getByText('sites.aiInsights.suppressOutlasts')).toBeDefined();
     expect(screen.getByRole('button', { name: 'sites.aiInsights.suppress' })).toBeDefined();
     expect(screen.queryByRole('button', { name: 'sites.aiInsights.resume' })).toBeNull();
   });

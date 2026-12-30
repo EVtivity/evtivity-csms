@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  validateFormValues,
   validatePayload,
   formValuesToPayload,
   resolveFields,
@@ -46,7 +47,7 @@ describe('validatePayload', () => {
 
   it('flags a non-integer value', () => {
     const errors = validatePayload({ reservationId: 1.5 }, reservationFields);
-    expect(errors['reservationId']).toEqual({ key: 'validation.invalidNumber' });
+    expect(errors['reservationId']).toEqual({ key: 'validation.wholeNumber' });
   });
 
   it('flags a NaN value', () => {
@@ -391,6 +392,71 @@ describe('formValuesToPayload conversions', () => {
     expect(formValuesToPayload({ at: 'soon', mustAgree: false }, fields, ZONE)).toEqual({
       at: 'soon',
       mustAgree: false,
+    });
+  });
+});
+
+describe('validateFormValues', () => {
+  const list: ResolvedField[] = [
+    {
+      name: 'data',
+      kind: 'array',
+      required: true,
+      arrayItemFields: [
+        { name: 'severity', kind: 'integer', required: true, minimum: 0, maximum: 9 },
+        {
+          name: 'component',
+          kind: 'object',
+          required: true,
+          objectFields: [{ name: 'name', kind: 'string', required: true }],
+        },
+        { name: 'note', kind: 'string', required: false },
+      ],
+    },
+  ];
+
+  it('names the fields of an entry that was added and left empty', () => {
+    expect(validateFormValues({ data: [{}] }, list, ZONE)).toEqual({
+      'data.0.severity': { key: 'validation.required' },
+      'data.0.component.name': { key: 'validation.required' },
+    });
+  });
+
+  it('keeps the place of an entry behind an empty one', () => {
+    const errors = validateFormValues(
+      { data: [{}, { severity: 10, component: { name: 'EVSE' } }] },
+      list,
+      ZONE,
+    );
+    expect(errors['data.1.severity']).toEqual({ key: 'validation.max', params: { max: 9 } });
+    expect(errors['data.0.severity']).toEqual({ key: 'validation.required' });
+  });
+
+  it('asks for the value of an empty entry in a plain list', () => {
+    const ids: ResolvedField[] = [
+      {
+        name: 'id',
+        kind: 'array',
+        required: true,
+        arrayItem: { name: 'id', kind: 'integer', required: true },
+      },
+    ];
+    expect(validateFormValues({ id: ['3', ''] }, ids, ZONE)).toEqual({
+      'id.1': { key: 'validation.required' },
+    });
+  });
+
+  it('marks a required list whose only entry has nothing to send', () => {
+    const optional: ResolvedField[] = [
+      {
+        name: 'data',
+        kind: 'array',
+        required: true,
+        arrayItemFields: [{ name: 'note', kind: 'string', required: false }],
+      },
+    ];
+    expect(validateFormValues({ data: [{}] }, optional, ZONE)).toEqual({
+      data: { key: 'validation.required' },
     });
   });
 });

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isEmailAddress } from '@evtivity/lib/email-address';
+import { SCHEDULE_DAY_OF_MONTH_MAX, type ReportPeriod } from '@evtivity/lib/report-period';
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +10,8 @@ import { Pagination } from '@/components/ui/pagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { wholeNumberError } from '@/lib/field-checks';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CancelButton } from '@/components/cancel-button';
@@ -42,10 +45,10 @@ import {
   readStationFilterValues,
 } from '@/components/reports/StationReportFilters';
 import { ReportPeriodField } from '@/components/reports/ReportPeriodField';
-import type { ReportPeriod } from '@evtivity/lib/report-period';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { ErrorState, EmptyState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { FormField } from '@/components/ui/form-field';
 import { useHasPermission } from '@/lib/auth';
 import { useClientPage } from '@/hooks/use-client-page';
@@ -60,6 +63,8 @@ interface Schedule {
   dayOfMonth: number | null;
   recipientEmails: string[];
   filters: Record<string, string> | null;
+  /** Also when the viewer may not read which driver, and `filters` leaves it out. */
+  filteredByDriver?: boolean;
   reportPeriod: ReportPeriod;
   isEnabled: boolean;
   lastRunAt?: string | null;
@@ -98,7 +103,7 @@ function scheduleForm(schedule: Schedule | null) {
     format: schedule?.format ?? '',
     frequency: schedule?.frequency ?? FREQUENCIES[0],
     dayOfWeek: schedule?.dayOfWeek ?? 0,
-    dayOfMonth: schedule?.dayOfMonth ?? 1,
+    dayOfMonth: String(schedule?.dayOfMonth ?? 1),
     recipientEmails: (schedule?.recipientEmails ?? []).join(', '),
     dateFrom: schedule?.filters?.['dateFrom'] ?? '',
     dateTo: schedule?.filters?.['dateTo'] ?? '',
@@ -164,7 +169,12 @@ export function SchedulesTab(): React.JSX.Element {
   const selectedFormat = formats.includes(format) ? format : (formats[0] ?? format);
   const typeFilters = reportTypeFilters(reportTypes, selectedType);
 
-  const { data: schedulesResponse, isLoading } = useQuery({
+  const {
+    data: schedulesResponse,
+    isLoading,
+    isLoadingError: isError,
+    refetch,
+  } = useQuery({
     queryKey: ['report-schedules'],
     queryFn: () => api.get<{ data: Schedule[] }>('/v1/report-schedules'),
   });
@@ -251,8 +261,12 @@ export function SchedulesTab(): React.JSX.Element {
         variant: emailed === true || notEmailed === 'no_recipients' ? 'success' : 'warning',
       });
     },
-    onError: () => {
-      toast({ title: t('reports.runNowFailed'), variant: 'destructive' });
+    onError: (err: unknown) => {
+      toast({
+        title: t('reports.runNowFailed'),
+        description: getErrorMessage(err, t),
+        variant: 'destructive',
+      });
     },
     onSettled: () => {
       setRunningId(null);
@@ -298,6 +312,14 @@ export function SchedulesTab(): React.JSX.Element {
     if (reportPeriod === 'custom' && dateFrom !== '' && dateTo !== '' && dateFrom > dateTo) {
       errors.dateRange = t('reports.dateRangeReversed');
     }
+    // An older schedule can hold 29 to 31: it keeps its day until someone picks another one.
+    const dayKept =
+      editingSchedule?.frequency === 'monthly' && dayOfMonth === String(editingSchedule.dayOfMonth);
+    const dayError =
+      frequency === 'monthly' && !dayKept
+        ? wholeNumberError(t, dayOfMonth, 1, SCHEDULE_DAY_OF_MONTH_MAX)
+        : undefined;
+    if (dayError != null) errors.dayOfMonth = dayError;
     return errors;
   }
 
@@ -340,7 +362,7 @@ export function SchedulesTab(): React.JSX.Element {
       reportPeriod: values.reportPeriod,
       recipientEmails: emailList(values.recipientEmails),
       ...(values.frequency === 'weekly' ? { dayOfWeek: values.dayOfWeek } : {}),
-      ...(values.frequency === 'monthly' ? { dayOfMonth: values.dayOfMonth } : {}),
+      ...(values.frequency === 'monthly' ? { dayOfMonth: Number(values.dayOfMonth) } : {}),
     };
   }
 
@@ -363,8 +385,15 @@ export function SchedulesTab(): React.JSX.Element {
     }
   }
 
+  // The viewer may not read which driver, so the form has no field for it.
+  const hiddenDriver =
+    editingSchedule?.filteredByDriver === true && editingSchedule.filters?.['driverId'] == null;
   const isPending = createMutation.isPending || updateMutation.isPending;
-  const saveError = createMutation.error ?? updateMutation.error;
+  const { errors, saveError } = useFormErrors(
+    editingSchedule != null ? updateMutation : createMutation,
+    scheduleErrors,
+    { ...form, filters: [dateFrom, dateTo, stationFilters, financeFilters] },
+  );
 
   return (
     <Card>
@@ -380,6 +409,14 @@ export function SchedulesTab(): React.JSX.Element {
         )}
 
         {isLoading && <LoadingLogo size="inline" />}
+
+        {isError && (
+          <ErrorState
+            onRetry={() => {
+              void refetch();
+            }}
+          />
+        )}
 
         {schedules != null && schedules.length === 0 && (
           <EmptyState>{t('reports.noSchedules')}</EmptyState>
@@ -469,8 +506,9 @@ export function SchedulesTab(): React.JSX.Element {
                   <div>
                     <span className="text-muted-foreground">{t('reports.reportPeriod')}</span>
                     <p>{t(`reports.periods.${schedule.reportPeriod}`)}</p>
+                    {schedule.filteredByDriver === true && <p>{t('reports.filteredByDriver')}</p>}
                   </div>
-                  <div>
+                  <div className="min-w-0 wrap-anywhere">
                     <span className="text-muted-foreground">{t('reports.recipientEmails')}</span>
                     <p>{schedule.recipientEmails.join(', ')}</p>
                   </div>
@@ -519,7 +557,7 @@ export function SchedulesTab(): React.JSX.Element {
               <FormField
                 id="schedule-name"
                 label={t('reports.name')}
-                error={hasSubmitted && scheduleErrors.name}
+                error={hasSubmitted && errors.name}
               >
                 <Input
                   id="schedule-name"
@@ -611,15 +649,19 @@ export function SchedulesTab(): React.JSX.Element {
                 )}
 
                 {frequency === 'monthly' && (
-                  <FormField id="schedule-dom" label={t('reports.dayOfMonth')}>
+                  <FormField
+                    id="schedule-dom"
+                    label={t('reports.dayOfMonth')}
+                    error={hasSubmitted && errors.dayOfMonth}
+                  >
                     <Input
                       id="schedule-dom"
                       type="number"
                       min={1}
-                      max={28}
+                      max={SCHEDULE_DAY_OF_MONTH_MAX}
                       value={dayOfMonth}
                       onChange={(e) => {
-                        setDayOfMonth(Number(e.target.value));
+                        setDayOfMonth(e.target.value);
                       }}
                     />
                   </FormField>
@@ -635,10 +677,15 @@ export function SchedulesTab(): React.JSX.Element {
 
               <StationReportFilters
                 idPrefix="schedule"
-                typeFilters={typeFilters}
+                typeFilters={
+                  hiddenDriver ? typeFilters.filter((key) => key !== 'driverId') : typeFilters
+                }
                 values={stationFilters}
                 onChange={setStationFilters}
               />
+              {hiddenDriver && (
+                <p className="text-sm text-muted-foreground">{t('reports.filteredByDriverHint')}</p>
+              )}
 
               <ReportPeriodField
                 id="schedule-period"
@@ -651,7 +698,7 @@ export function SchedulesTab(): React.JSX.Element {
                   id="field-reports-date-range"
                   label={t('reports.dateRange')}
                   as="group"
-                  error={hasSubmitted && scheduleErrors.dateRange}
+                  error={hasSubmitted && errors.dateRange}
                 >
                   <DateRangeControl
                     fullWidth
@@ -669,7 +716,7 @@ export function SchedulesTab(): React.JSX.Element {
               <FormField
                 id="schedule-emails"
                 label={t('reports.recipientEmails')}
-                error={hasSubmitted && scheduleErrors.recipientEmails}
+                error={hasSubmitted && errors.recipientEmails}
               >
                 <Input
                   id="schedule-emails"

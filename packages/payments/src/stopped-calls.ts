@@ -14,6 +14,7 @@ import {
   findRecord,
   isReferenceTaken,
   leaveHoldToOperator,
+  inPaymentTransaction,
   lockRecord,
   markCaptured,
   markTopUpCharged,
@@ -28,7 +29,7 @@ import {
   reservationFeeRequest,
   takenAnswers,
 } from './payment-records.js';
-import type { PaymentRecord, TakenAnswer } from './payment-records.js';
+import type { PaymentRecord, PaymentTxAudit, TakenAnswer } from './payment-records.js';
 import { canBeLookedUp } from './provider-catalog.js';
 
 export { NOT_TAKEN };
@@ -155,7 +156,7 @@ async function answerAgain(
   record: PaymentRecord,
   answered: TakenAnswer,
   { answer, actorUserId }: SettleStoppedInput,
-  ctx: PaymentContext,
+  ctx: PaymentTxAudit<PaymentContext>,
 ): Promise<SettleStoppedOutcome> {
   const operation = OPERATION_OF[answered.kind];
   const facts = `${String(answered.amountCents)}c, reference ${answered.reference}; the payment provider had refused it: ${answered.refused?.reason ?? ''}`;
@@ -176,80 +177,87 @@ export async function settleStoppedCall(
   ctx: PaymentContext,
 ): Promise<SettleStoppedOutcome> {
   const { recordId, answer, actorUserId } = input;
-  const settled = await db.transaction(async (tx): Promise<SettleStoppedOutcome> => {
-    const record = await lockRecord(tx, recordId);
-    if (record == null) return { status: 'not_found' };
-    const [session] =
-      record.sessionId == null
-        ? []
-        : await tx.execute<{ cost: number | null }>(
-            sql`SELECT final_cost_cents AS cost FROM charging_sessions WHERE id = ${record.sessionId}`,
-          );
-    const call = record.openCall;
-    const question = operatorQuestion({ ...record, finalCostCents: session?.cost ?? null });
-    if (question?.requestedAt !== input.requestedAt) return { status: 'not_open' };
-    if (question.answered != null) return answerAgain(tx, record, question.answered, input, ctx);
-    if (call == null) return { status: 'not_open' };
-    const askedCents = question.amountCents;
-    const { operation, key } = call;
-    if (!answer.taken) {
-      const notes = `Not taken, an operator found at the payment provider (${operation} of ${String(askedCents)}c, key ${key})`;
-      if (operation === 'capture') await leaveHoldToOperator(recordId, key, NOT_TAKEN, tx);
-      else if (record.status === 'captured')
-        await markTopUpDeclined(recordId, key, NOT_TAKEN_REASON, tx);
-      else await dropOpenCall(recordId, key, tx);
-      await noteNotTaken(record, { key, notes, actorUserId }, ctx, tx);
+  const settled = await inPaymentTransaction(
+    ctx,
+    async (tx, ctx): Promise<SettleStoppedOutcome> => {
+      const record = await lockRecord(tx, recordId);
+      if (record == null) return { status: 'not_found' };
+      const [session] =
+        record.sessionId == null
+          ? []
+          : await tx.execute<{ cost: number | null }>(
+              sql`SELECT final_cost_cents AS cost FROM charging_sessions WHERE id = ${record.sessionId}`,
+            );
+      const call = record.openCall;
+      const question = operatorQuestion({ ...record, finalCostCents: session?.cost ?? null });
+      if (question?.requestedAt !== input.requestedAt) return { status: 'not_open' };
+      if (question.answered != null) return answerAgain(tx, record, question.answered, input, ctx);
+      if (call == null) return { status: 'not_open' };
+      const askedCents = question.amountCents;
+      const { operation, key } = call;
+      if (!answer.taken) {
+        const notes = `Not taken, an operator found at the payment provider (${operation} of ${String(askedCents)}c, key ${key})`;
+        if (operation === 'capture') await leaveHoldToOperator(recordId, key, NOT_TAKEN, tx);
+        else if (record.status === 'captured')
+          await markTopUpDeclined(recordId, key, NOT_TAKEN_REASON, tx);
+        else await dropOpenCall(recordId, key, tx);
+        await noteNotTaken(record, { key, notes, actorUserId }, ctx, tx);
+        return { status: 'settled', record, operation };
+      }
+      const { amountCents } = answer;
+      if (amountCents == null || answer.reference == null) return { status: 'incomplete' };
+      const reference = providerReference(record.provider, answer.reference);
+      if (amountCents > askedCents) return { status: 'exceeds_request', askedCents };
+      // A top-up is one also when the capture of its hold failed meanwhile.
+      const kind =
+        operation === 'capture'
+          ? 'hold'
+          : operation === 'check' && record.status === 'failed'
+            ? record.providerPaymentId == null
+              ? 'charge'
+              : 'hold'
+            : 'top_up';
+      if (await isReferenceTaken(tx, record, reference, { ownHold: kind === 'hold' })) {
+        return { status: 'reference_taken' };
+      }
+      const notes = `Taken, an operator found at the payment provider: ${String(amountCents)}c, reference ${reference}`;
+      const { requestedAt } = call;
+      await noteTaken(recordId, { kind, key, requestedAt, reference, amountCents }, tx);
+      if (operation === 'capture') {
+        await dropNextTopUp(tx, recordId);
+        const capture = {
+          capturedCents: amountCents,
+          failureReason: null,
+          confirmedRef: reference,
+        };
+        await markCaptured(recordId, { ...capture, notes, actorUserId }, ctx, tx);
+      } else if (kind !== 'top_up') {
+        const by =
+          record.providerPaymentId == null ? { paymentId: reference } : { operationRef: reference };
+        await correctFailedPayment(
+          recordId,
+          { capturedCents: amountCents, ...by, notes, actorUserId },
+          ctx,
+          tx,
+        );
+      } else {
+        await markTopUpCharged(
+          recordId,
+          {
+            key,
+            capturedCents: (record.capturedAmountCents ?? 0) + amountCents,
+            actorUserId,
+            actionReason: notes,
+            topUp: { paymentId: reference, amountCents },
+            previousCapturedCents: record.capturedAmountCents,
+          },
+          ctx,
+          tx,
+        );
+      }
       return { status: 'settled', record, operation };
-    }
-    const { amountCents } = answer;
-    if (amountCents == null || answer.reference == null) return { status: 'incomplete' };
-    const reference = providerReference(record.provider, answer.reference);
-    if (amountCents > askedCents) return { status: 'exceeds_request', askedCents };
-    // A top-up is one also when the capture of its hold failed meanwhile.
-    const kind =
-      operation === 'capture'
-        ? 'hold'
-        : operation === 'check' && record.status === 'failed'
-          ? record.providerPaymentId == null
-            ? 'charge'
-            : 'hold'
-          : 'top_up';
-    if (await isReferenceTaken(tx, record, reference, { ownHold: kind === 'hold' })) {
-      return { status: 'reference_taken' };
-    }
-    const notes = `Taken, an operator found at the payment provider: ${String(amountCents)}c, reference ${reference}`;
-    const { requestedAt } = call;
-    await noteTaken(recordId, { kind, key, requestedAt, reference, amountCents }, tx);
-    if (operation === 'capture') {
-      await dropNextTopUp(tx, recordId);
-      const capture = { capturedCents: amountCents, failureReason: null, confirmedRef: reference };
-      await markCaptured(recordId, { ...capture, notes, actorUserId }, ctx, tx);
-    } else if (kind !== 'top_up') {
-      const by =
-        record.providerPaymentId == null ? { paymentId: reference } : { operationRef: reference };
-      await correctFailedPayment(
-        recordId,
-        { capturedCents: amountCents, ...by, notes, actorUserId },
-        ctx,
-        tx,
-      );
-    } else {
-      await markTopUpCharged(
-        recordId,
-        {
-          key,
-          capturedCents: (record.capturedAmountCents ?? 0) + amountCents,
-          actorUserId,
-          actionReason: notes,
-          topUp: { paymentId: reference, amountCents },
-          previousCapturedCents: record.capturedAmountCents,
-        },
-        ctx,
-        tx,
-      );
-    }
-    return { status: 'settled', record, operation };
-  });
+    },
+  );
   if (settled.status !== 'settled') return settled;
   // Refunds that were reported before the payment they refund was recorded.
   if (answer.taken && settled.record.providerRefunds.length > 0) await countRefunds(recordId, ctx);

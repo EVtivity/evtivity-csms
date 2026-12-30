@@ -57,6 +57,15 @@ function relative(path: string): string {
   return `csms/${path.replace(/^(\.\.\/)+/, '')}`;
 }
 
+/** Files whose date fields save nothing, or whose form is in the file that renders them. */
+const NO_SAVE: Record<string, string> = {
+  'csms/components/DateRangeControl.tsx': 'the shared range of a report or list',
+  'csms/components/layout/LayoutReplayBar.tsx': 'the day a layout shows',
+  'csms/components/StationSecurity.tsx': 'the filter of the connection log',
+  'csms/components/FirmwareDeliveryFields.tsx': 'fields of the firmware campaign forms',
+  'csms/components/SchemaForm.tsx': 'fields of the command form in StationCommands',
+};
+
 /** Counts `<DateInput` elements, skipping comments. */
 export function dateInputCount(source: string): number {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -129,6 +138,23 @@ describe('date range guard', () => {
 
   it('renders every start and end pair of date-times through DateTimeRangeControl', () => {
     expect(dateTimeOffenders()).toEqual([]);
+  });
+
+  // A text that is no date stops the submit of its form, or the button that asks for it.
+  it('keeps date fields in a form, or beside a button that asks stoppedByUnreadableDate', () => {
+    const loose = Object.entries({ ...CSMS_SOURCES, ...PORTAL_SOURCES })
+      .filter(([path, source]) => {
+        const file = relative(path);
+        return (
+          !file.includes('/components/ui/') &&
+          NO_SAVE[file] == null &&
+          /<(DateInput|DateTimeInput|DateTimeRangeControl)\b/.test(source) &&
+          !/<form\b|<DialogForm\b|\basForm\b/.test(source) &&
+          !(source.includes('data-date-fields') && source.includes('stoppedByUnreadableDate('))
+        );
+      })
+      .map(([path]) => relative(path));
+    expect(loose).toEqual([]);
   });
 
   it('counts DateTimeInput elements, not DateInput or comments', () => {

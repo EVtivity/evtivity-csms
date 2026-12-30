@@ -1,13 +1,14 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   AVATAR_LICENSE_TEXT,
   AVATAR_NONE_VALUE,
   AVATAR_MAX_BYTES,
   avatarColorShown,
   avatarFileProblem,
+  avatarFileReadable,
   avatarOptionChoices,
   avatarVariantHasNone,
   avatarVariantSelection,
@@ -309,5 +310,21 @@ describe('postAvatarUpload', () => {
       fetchImpl,
     );
     expect(sent).toEqual({ method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: file });
+  });
+});
+
+describe('avatarFileReadable', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is false only for a picture the browser tried and could not open', async () => {
+    const file = new Blob(['x']);
+    vi.stubGlobal('createImageBitmap', undefined);
+    expect(await avatarFileReadable(file)).toBe(true);
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ close: vi.fn() }));
+    expect(await avatarFileReadable(file)).toBe(true);
+    vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('broken')));
+    expect(await avatarFileReadable(file)).toBe(false);
   });
 });

@@ -131,7 +131,7 @@ describe('OcpiClient verbs', () => {
     safeFetchMock.mockResolvedValue(respond(502, '<html>Bad Gateway</html>'));
 
     await expect(client.put('https://p.example/ocpi/x', {})).rejects.toThrow(
-      'Failed to parse OCPI response from https://p.example/ocpi/x: 502',
+      'Failed to parse OCPI response from p.example: 502',
     );
   });
 
@@ -199,7 +199,7 @@ describe('OcpiClient redirects', () => {
     );
 
     await expect(client.get('https://p.example/ocpi/x')).rejects.toThrow(
-      'Too many redirects for OCPI target: https://p.example/ocpi/x',
+      'Too many redirects for OCPI target: p.example',
     );
     // The first request plus five redirect hops.
     expect(safeFetchMock).toHaveBeenCalledTimes(6);

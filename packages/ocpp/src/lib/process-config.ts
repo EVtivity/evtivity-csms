@@ -3,7 +3,8 @@
 
 import { processVersion } from '@evtivity/lib';
 import type { OcppProcessConfig } from '@evtivity/database';
-import type { OcppConfig } from './config.js';
+import { ocppServedHosts } from './config.js';
+import type { OcppConfig, ServedAddresses } from './config.js';
 
 /**
  * The settings this OCPP process reports in its `ocpp_server_health` row, so
@@ -11,14 +12,15 @@ import type { OcppConfig } from './config.js';
  * every service its own environment). Flags only, never a secret or a PEM.
  */
 export function buildOcppProcessConfig(
-  config: Pick<
-    OcppConfig,
-    | 'OCPP_WS_COMPRESSION'
-    | 'OCPP_MAX_CONNECTIONS_PER_IP'
-    | 'OCPP_MAX_MESSAGES_PER_IP_PER_SECOND'
-    | 'OCPP_MAX_PENDING_AUTH_PER_IP'
-    | 'OCPP_TRUSTED_PROXY_CIDRS'
-  >,
+  config: ServedAddresses &
+    Pick<
+      OcppConfig,
+      | 'OCPP_WS_COMPRESSION'
+      | 'OCPP_MAX_CONNECTIONS_PER_IP'
+      | 'OCPP_MAX_MESSAGES_PER_IP_PER_SECOND'
+      | 'OCPP_MAX_PENDING_AUTH_PER_IP'
+      | 'OCPP_TRUSTED_PROXY_CIDRS'
+    >,
   tls: { enabled: boolean; port: number | null; clientCaConfigured: boolean },
 ): OcppProcessConfig {
   return {
@@ -33,5 +35,7 @@ export function buildOcppProcessConfig(
     trustedProxiesConfigured: config.OCPP_TRUSTED_PROXY_CIDRS.split(',').some(
       (entry) => entry.trim() !== '',
     ),
+    servedHosts: ocppServedHosts(config),
+    stationTlsUrl: config.OCPP_STATION_TLS_URL ?? null,
   };
 }

@@ -37,7 +37,9 @@ import {
   FIRMWARE_STATUS_TO_CAMPAIGN_STATION,
   applyFirmwareCampaignStationStatus,
   rejectFirmwareUpdate,
+  markFirmwareUpdateAccepted,
   markFirmwareUpdateTimedOut,
+  recordLateFirmwareReport,
   failCanceledFirmwareCampaignUpdates,
   dispatchPendingFirmwareCampaigns,
   stationAuditLog,
@@ -62,12 +64,9 @@ import {
   pgErrorCode,
   PG_FOREIGN_KEY_VIOLATION,
   alertStationWatchersIfAvailable,
-  applyStationLimitEvent,
-  markLoadManagementStale,
   recordStationRateUnit,
   type StationLimitEvent,
   recordPhaseToUseRefused,
-  requestLoadManagementRecompute,
   getSimGeneralSettings,
   isSimProviderSwitchOn,
   markSitePlanStale,
@@ -88,6 +87,7 @@ import {
   publishFirmwareCommandOutcome,
 } from './firmware-publication.js';
 import { createProjectionLookups } from './projection-support/lookups.js';
+import { SiteRowQueue, siteRowConcurrency } from './site-row-queue.js';
 import { createProjectionNotifier } from './projection-support/notify.js';
 import type { ProjectionDeps } from './projection-support/context.js';
 import {
@@ -104,7 +104,8 @@ import { createRefusedStopRetry } from './session-lifecycle/refused-stop-retry.j
 import { arrivalOfEvent, judgedText, newestTimestamp } from './station-queue.js';
 import { projectNotifySettlement, settleTransactionEnded } from './session-lifecycle/settlement.js';
 import { reusedTransaction } from './session-lifecycle/reused-transaction.js';
-import { CostUpdatedThrottle, FleetCreditThrottle } from './session-lifecycle/state.js';
+import { FLEET_CREDIT_THROTTLE_MS, FleetCreditThrottle } from '@evtivity/payments';
+import { CostUpdatedThrottle } from './session-lifecycle/state.js';
 import {
   isFreeToPaidSwitch,
   runDuePaymentGate,
@@ -136,6 +137,7 @@ import {
   isOcpp21,
   isOcpp2x,
   LIVENESS_WRITE_INTERVAL_SECONDS,
+  isStationMessageSlot,
   OCPP_COMMAND_TIMEOUT_MS,
 } from '@evtivity/lib';
 import {
@@ -144,6 +146,7 @@ import {
   chargingProfileClearFilter,
   publishOcppCommand,
 } from '@evtivity/lib';
+import { noteStationStart } from '@evtivity/services/charger-server-roots';
 import { enqueueMaintenanceFanout } from '@evtivity/services/maintenance.service';
 import { enqueueStationRefresh } from '@evtivity/services/station-message.service';
 import { pushFreeVendOnReady } from '@evtivity/services/free-vend-push';
@@ -214,6 +217,7 @@ import {
   readingSummary,
   sampledNumber,
 } from './meter-units.js';
+import { noteStationRestart } from './middleware/station-passwords.js';
 import type { PhaseSample, RegisterSample } from './meter-units.js';
 
 // OCPP 2.1 ConnectorType variable values (Connector component) to the
@@ -254,6 +258,13 @@ export interface ProjectionOptions {
   localControllerOfflineWindowMs?: number;
 }
 
+/** A row of charging profiles a station reported before, taken out of the table. */
+interface RemovedProfileRow {
+  evse_id: number | null;
+  profile_data: unknown;
+  created_at: string;
+}
+
 export function registerProjections(
   eventBus: EventBus,
   pubsub: PubSubClient,
@@ -272,6 +283,13 @@ export function registerProjections(
       sendOcppCommandAndWait(stationOcppId, action, payload, version, { ...sendOptions, pubsub }),
   });
   const notify = createProjectionNotifier({ sql, eventBus, pubsub, logger });
+  const siteRows = new SiteRowQueue({
+    sql,
+    lookups,
+    logger,
+    track: (work) => eventBus.track(work),
+    maxConcurrent: siteRowConcurrency(sql.options.max),
+  });
   const localControllerOffline = new LocalControllerOfflineGrouping({
     sql,
     logger,
@@ -287,6 +305,7 @@ export function registerProjections(
     payments: paymentContext(logger, { actor: 'ocpp', actorLabel: 'event-projections' }),
     lookups,
     notify,
+    siteRows,
   };
 
   // Per-station debounce for maintenance re-assert publishes. 30s: long enough
@@ -347,9 +366,6 @@ export function registerProjections(
   // guard still skips when cost is identical, so we only throttle the
   // chatter, not real updates.
   const COST_UPDATED_THROTTLE_MS = 30_000;
-  // Per-fleet credit work of meter readings (notice checks, extensions of a
-  // fleet without credit): at most once a minute per fleet and process (P6).
-  const FLEET_CREDIT_THROTTLE_MS = 60_000;
   // Energy limit read, or the resend of its stop: once a minute per session.
   const ENERGY_LIMIT_THROTTLE_MS = 60_000;
 
@@ -585,16 +601,38 @@ export function registerProjections(
       const ocppProtocol = (event.payload as { ocppProtocol?: string }).ocppProtocol ?? null;
       const remoteAddress = (event.payload as { remoteAddress?: string }).remoteAddress ?? null;
       const endpointUrl = (event.payload as { endpointUrl?: string | null }).endpointUrl ?? null;
+      const { securityProfile, clientCertificateId, directTls, serverRoot, throughController } =
+        event.payload as {
+          securityProfile?: number | null;
+          clientCertificateId?: number | null;
+          directTls?: boolean;
+          serverRoot?: string | null;
+          throughController?: boolean;
+        };
       const viaLocalControllerId =
         (event.payload as { viaLocalControllerId?: string }).viaLocalControllerId ?? null;
-      const connectedMetadata =
-        viaLocalControllerId == null ? null : { viaLocalController: viaLocalControllerId };
+      // Which certificate opened it: `revokeReplacedCertificates` reads the order of the sign-ins.
+      const connectedMetadata = {
+        ...(viaLocalControllerId == null ? {} : { viaLocalController: viaLocalControllerId }),
+        ...(clientCertificateId == null ? {} : { clientCertificateId }),
+      };
+      const ageSeconds =
+        event.occurredAt == null
+          ? 0
+          : Math.max(0, (Date.now() - new Date(event.occurredAt).getTime()) / 1000);
 
       await sql`
         UPDATE charging_stations
         SET is_online = true, last_heartbeat = now(), updated_at = now(),
             ocpp_protocol = COALESCE(${ocppProtocol}, ocpp_protocol),
-            ocpp_endpoint_url = ${endpointUrl}
+            ocpp_endpoint_url = ${endpointUrl},
+            -- When the connection was made, on the clock of the database: this may run later.
+            connected_at = now() - make_interval(secs => ${ageSeconds}),
+            connected_security_profile = ${securityProfile ?? null},
+            connected_certificate_id = ${clientCertificateId ?? null},
+            connected_tls = ${directTls === true},
+            connected_server_root = ${directTls === true ? (serverRoot ?? null) : null},
+            connected_through_controller = ${throughController === true}
         WHERE id = ${stationUuid}
       `;
 
@@ -603,7 +641,7 @@ export function registerProjections(
         () => sql`
           INSERT INTO connection_logs (station_id, event, protocol, remote_address, metadata)
           SELECT ${stationUuid}, 'connected', ${ocppProtocol}, ${remoteAddress},
-            ${connectedMetadata == null ? null : sql.json(connectedMetadata)}
+            ${Object.keys(connectedMetadata).length === 0 ? null : sql.json(connectedMetadata)}
           WHERE EXISTS (SELECT 1 FROM charging_stations WHERE id = ${stationUuid})
         `,
       );
@@ -660,7 +698,7 @@ export function registerProjections(
   async function drainQueue(stationUuid: string, stationOcppId: string): Promise<void> {
     try {
       const drained = await drainOfflineCommandQueue(sql, pubsub, stationOcppId, logger);
-      if (drained.superseded > 0 || drained.sent > 0) {
+      if (drained.superseded > 0 || drained.cancelledFirmware > 0 || drained.sent > 0) {
         await notify.notifyChange(
           'ocpp.message',
           stationUuid,
@@ -830,7 +868,8 @@ export function registerProjections(
 
       await sql`
       UPDATE charging_stations
-      SET is_online = false, updated_at = now()
+      SET is_online = false, updated_at = now(),
+          disconnected_at = CASE WHEN is_online THEN now() ELSE disconnected_at END
       WHERE id = ${stationUuid}
     `;
 
@@ -923,6 +962,16 @@ export function registerProjections(
     const imsi = getString(payload, 'imsi')?.trim() || null;
     const vendorName = getString(payload, 'vendorName');
 
+    // When it started, on the clock of the database: what it listed before says nothing any more
+    // (services root-state.ts).
+    const bootAge =
+      event.occurredAt == null
+        ? 0
+        : Math.max(0, (Date.now() - new Date(event.occurredAt).getTime()) / 1000);
+    if (getString(payload, 'reason') !== 'Triggered') {
+      await noteStationStart(sql, stationUuid, bootAge);
+    }
+
     // Check if station is pending onboarding
     const [current] = await sql`
       SELECT onboarding_status, iccid, firmware_version FROM charging_stations WHERE id = ${stationUuid}
@@ -1007,6 +1056,16 @@ export function registerProjections(
       `;
     }
 
+    if (firmwareVersion != null && current?.firmware_version !== firmwareVersion) {
+      // Another firmware may support what the last one did not: it is asked again.
+      await sql`
+        UPDATE charging_stations
+        SET certificate_support = 'unknown', certificate_support_reason = NULL,
+            certificate_support_checked_at = NULL
+        WHERE id = ${stationUuid} AND certificate_support <> 'unknown'
+      `;
+    }
+
     // The ICCID is stored as reported, so a person's earlier entry no longer
     // names its origin. A SIM attachment is for the SIM the station held,
     // so another SIM (a trailing F does not count) closes it. This close runs
@@ -1088,6 +1147,7 @@ export function registerProjections(
       if (protocol != null) {
         for (const cmd of buildDataPlanCommands(protocol, values, chargingKind, {
           includeHeartbeat: false,
+          metering: planState?.isLocalController !== true,
         })) {
           await publishCmd(cmd.action, cmd.payload, protocol);
         }
@@ -1117,23 +1177,33 @@ export function registerProjections(
   // interval. Its own subscription, so the boot handler above keeps its
   // config push last; one statement keyed by the OCPP identity.
   safeSubscribe('ocpp.BootNotification', async (event: DomainEvent) => {
+    let resends = false;
     try {
       // The records go unknown first, in one statement with applied_at: a cycle
       // never reads applied_at null beside the records of before the boot.
       const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
       if (stationUuid != null) {
         // It may have lost its limits: unknown, reserved at what it may draw until it accepts one.
-        await applyStationLimitEvent(sql, stationUuid, { type: 'boot' });
+        // A changed record nulled applied_at too.
+        resends = await siteRows.applyLimitEvent(stationUuid, { type: 'boot' });
       }
-      await markLoadManagementStale(sql, event.aggregateId);
     } catch (err) {
-      // fail-open: the cycle sends the limit again at the refresh interval.
+      // fail-open: the resend asked for below gives the station its limits again.
       logger.warn(
         { err, stationId: event.aggregateId },
-        'Marking load management for a resend after a boot failed',
+        'Recording a boot on the load management limits failed',
       );
     }
-    await recomputeLoadManagement(event.aggregateId, 'station_boot');
+    // Also when the boot could not be recorded: the station may hold no limit now.
+    if (!resends) await markLimitsForResend(event.aggregateId, 'boot');
+    recomputeLoadManagement(event.aggregateId, 'station_boot');
+  });
+
+  // The proof that the station has not taken a password whose answer was lost.
+  safeSubscribe('ocpp.BootNotification', async (event: DomainEvent) => {
+    const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
+    if (stationUuid == null) return;
+    await noteStationRestart(sql, stationUuid, getString(event.payload, 'reason') ?? null);
   });
 
   // A Local Controller's own boot: read its variables and send its member
@@ -1142,7 +1212,7 @@ export function registerProjections(
   safeSubscribe('ocpp.BootNotification', async (event: DomainEvent) => {
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
-    const [row] = await sql`SELECT kind FROM charging_stations WHERE id = ${stationUuid}`;
+    const [row] = await sql`SELECT kind, site_id FROM charging_stations WHERE id = ${stationUuid}`;
     if (row?.['kind'] !== 'local_controller') return;
     void syncLocalControllerAfterBoot(
       sql,
@@ -1154,9 +1224,18 @@ export function registerProjections(
       stationUuid,
       event.aggregateId,
       logger,
-    ).catch((err: unknown) => {
-      logger.warn({ err, stationId: event.aggregateId }, 'Local Controller sync after boot failed');
-    });
+    )
+      // Its report and member list are stored after the status event of the boot:
+      // an open controller page reads them now.
+      .then(() =>
+        notify.notifyChange('station.status', stationUuid, row['site_id'] as string | null),
+      )
+      .catch((err: unknown) => {
+        logger.warn(
+          { err, stationId: event.aggregateId },
+          'Local Controller sync after boot failed',
+        );
+      });
   });
 
   // Retried on a lost connection: the UPDATE and the registry refresh are idempotent.
@@ -2016,7 +2095,7 @@ export function registerProjections(
             phases,
           }),
         );
-        if (phasesChanged) await recomputeLoadManagement(stationId, 'ev_phases_changed');
+        if (phasesChanged) recomputeLoadManagement(stationId, 'ev_phases_changed');
       } catch (err: unknown) {
         logger.warn({ err, stationId, sessionId }, 'Recording the session phases failed');
       }
@@ -2511,12 +2590,19 @@ export function registerProjections(
         RETURNING campaign_id
       `;
       if (upserted.length === 0) {
-        staleReport = true;
+        // The clock ended the update, but the station runs it: its campaign stays as it is, and
+        // the state of the station below is the real one.
+        staleReport = !(await recordLateFirmwareReport(sql, {
+          stationUuid,
+          requestId: fwRequestId,
+          status,
+        }));
       } else {
         linkedCampaignId = upserted[0]?.campaign_id ?? null;
       }
-    } else {
-      // 1.6 path: no requestId, update most recent non-terminal row for this station
+    } else if (!(await recordLateFirmwareReport(sql, { stationUuid, requestId: null, status }))) {
+      // 1.6 path: no requestId, update most recent non-terminal row for this station, unless the
+      // report is about an update the clock ended (recorded above)
       const updated = await sql<Array<{ campaign_id: string | null }>>`
         UPDATE firmware_updates
         SET status = ${status}, status_info = ${fwStatusInfo}, last_status_at = now(), updated_at = now()
@@ -2806,6 +2892,8 @@ export function registerProjections(
 
     for (const msg of messageInfo) {
       const messageId = msg.id as number;
+      // The station lists its automatic messages too; they have no row here.
+      if (isStationMessageSlot(messageId)) continue;
       const priority = getString(msg, 'priority') ?? 'NormalCycle';
       const messageContent = msg.message as Record<string, unknown> | undefined;
       const content = messageContent != null ? (getString(messageContent, 'content') ?? '') : '';
@@ -2818,7 +2906,7 @@ export function registerProjections(
       const transactionId = getString(msg, 'transactionId');
       const display = msg.display as Record<string, unknown> | undefined;
       const displayEvse = display?.evse as Record<string, unknown> | undefined;
-      const evseId = displayEvse?.evseId as number | undefined;
+      const evseId = displayEvse?.id as number | undefined;
 
       const dmInserted = await sql`
         INSERT INTO display_messages (station_id, ocpp_message_id, priority, status, state, format, language, content, start_date_time, end_date_time, transaction_id, evse_id)
@@ -2938,6 +3026,21 @@ export function registerProjections(
     await notify.notifyChange('certificate.signed', stationUuid, siteId);
   });
 
+  safeSubscribe('certificate.ChargerRequested', async (event: DomainEvent) => {
+    const { csrId, securityProfile, clientCertificateId } = event.payload;
+    if (typeof csrId !== 'number' || typeof securityProfile !== 'number') return;
+    const { autoSignChargerCertificate } = await import('../services/pki/charger-auto-sign.js');
+    const outcome = await autoSignChargerCertificate(sql, pubsub, csrId, {
+      securityProfile,
+      clientCertificateId: typeof clientCertificateId === 'number' ? clientCertificateId : null,
+    });
+    if (outcome !== 'signed') return;
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid == null) return;
+    const siteId = await lookups.resolveSiteId(stationUuid);
+    await notify.notifyChange('certificate.signed', stationUuid, siteId);
+  });
+
   safeSubscribe('pnc.CertificateSignedResult', async (event: DomainEvent) => {
     const stationUuid = await lookups.getStationUuid(event);
     if (stationUuid == null) return;
@@ -2974,6 +3077,40 @@ export function registerProjections(
 
     const siteId = await lookups.resolveSiteId(stationUuid);
     await notify.notifyChange('certificate.signed', stationUuid, siteId);
+  });
+
+  const installedCertificatesChanged = async (stationUuid: string): Promise<void> => {
+    const siteId = await lookups.resolveSiteId(stationUuid);
+    await notify.notifyChange('certificate.signed', stationUuid, siteId);
+  };
+
+  safeSubscribe('command.GetInstalledCertificateIds', async (event: DomainEvent) => {
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid == null) return;
+    const { recordInstalledCertificates } =
+      await import('../services/pki/installed-certificates.js');
+    await recordInstalledCertificates(
+      sql,
+      stationUuid,
+      event.payload.request as Record<string, unknown>,
+      event.payload.response as Record<string, unknown>,
+      event.payload.askedAt as string | null,
+    );
+    await installedCertificatesChanged(stationUuid);
+  });
+
+  safeSubscribe('command.DeleteCertificate', async (event: DomainEvent) => {
+    const stationUuid = await lookups.getStationUuid(event);
+    if (stationUuid == null) return;
+    const { recordDeletedCertificate } = await import('../services/pki/installed-certificates.js');
+    await recordDeletedCertificate(
+      sql,
+      stationUuid,
+      event.payload.request as Record<string, unknown>,
+      event.payload.response as Record<string, unknown>,
+      event.payload.askedAt as string | null,
+    );
+    await installedCertificatesChanged(stationUuid);
   });
 
   // --- Notification dispatch ---
@@ -3092,7 +3229,18 @@ export function registerProjections(
     });
   });
 
+  // The rows the answer to GetChargingProfiles removed, by station, until its report is complete:
+  // the report comes after the answer and gives a profile the station still holds its first time.
+  const removedProfileRows = new Map<
+    string,
+    { requestId: number; rows: Promise<RemovedProfileRow[]> }
+  >();
+  // The rows a clear removed, by station, until the next answer to GetChargingProfiles: one row holds
+  // all profiles of an EVSE, so a clear also removes the copy of a profile the station keeps.
+  const clearedProfileRows = new Map<string, RemovedProfileRow[]>();
+
   safeSubscribe('ocpp.ReportChargingProfiles', async (event: DomainEvent) => {
+    const answered = removedProfileRows.get(event.aggregateId);
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
 
@@ -3102,21 +3250,50 @@ export function registerProjections(
     const chargingLimitSource = (payload.chargingLimitSource as string | undefined) ?? null;
     const tbc = (payload.tbc as boolean | undefined) ?? false;
     const chargingProfile = payload.chargingProfile ?? [];
+    const reportedNow = sql.json(asJson(Array.isArray(chargingProfile) ? chargingProfile : []));
 
     // GetChargingProfiles can produce multiple ReportChargingProfiles
     // messages, each carrying one or more profiles. The first message of a
     // new request supersedes the prior report; subsequent messages of the
     // same request must accumulate. Filter the delete by requestId so we
     // only purge rows from PRIOR refresh cycles, not the current one.
-    await sql`
+    // A row that holds a profile the station still holds unchanged gives it its time.
+    const replaced = await sql<Array<{ created_at: string; same: boolean }>>`
       DELETE FROM charging_profiles
       WHERE station_id = ${stationUuid} AND source = 'station_reported'
         AND COALESCE(evse_id, -1) = COALESCE(${evseId}::int, -1)
         AND COALESCE(request_id, -1) <> COALESCE(${requestId}::int, -1)
+      RETURNING created_at::text AS created_at,
+        EXISTS (
+          SELECT 1 FROM jsonb_array_elements(${reportedNow}) AS reported(profile)
+          WHERE charging_profiles.profile_data @> jsonb_build_array(reported.profile)
+        ) AS same
     `;
+    const removed =
+      answered != null && answered.requestId === requestId
+        ? (await answered.rows).filter((row) => row.evse_id === evseId)
+        : [];
+    if (!tbc && removedProfileRows.get(event.aggregateId) === answered) {
+      removedProfileRows.delete(event.aggregateId);
+    }
+    const known =
+      removed.length === 0
+        ? []
+        : await sql<Array<{ created_at: string }>>`
+            SELECT created_at
+            FROM jsonb_to_recordset(${sql.json(asJson(removed))})
+              AS removed(created_at text, profile_data jsonb)
+            WHERE EXISTS (
+              SELECT 1 FROM jsonb_array_elements(${reportedNow}) AS reported(profile)
+              WHERE removed.profile_data @> jsonb_build_array(reported.profile)
+            )
+          `;
+    const createdAt = [...replaced.filter((row) => row.same), ...known]
+      .map((row) => row.created_at)
+      .sort()[0];
     await sql`
-      INSERT INTO charging_profiles (station_id, source, evse_id, request_id, charging_limit_source, tbc, profile_data, reported_at)
-      VALUES (${stationUuid}, 'station_reported', ${evseId}, ${requestId}, ${chargingLimitSource}, ${tbc}, ${sql.json(asJson(chargingProfile))}, now())
+      INSERT INTO charging_profiles (station_id, source, evse_id, request_id, charging_limit_source, tbc, profile_data, reported_at, created_at)
+      VALUES (${stationUuid}, 'station_reported', ${evseId}, ${requestId}, ${chargingLimitSource}, ${tbc}, ${sql.json(asJson(chargingProfile))}, now(), COALESCE(${createdAt ?? null}::timestamptz, now()))
     `;
     const siteId = await lookups.resolveSiteId(stationUuid);
     await notify.notifyChange('station.chargingProfiles', stationUuid, siteId);
@@ -3432,13 +3609,23 @@ export function registerProjections(
 
   // Asks the worker to compute the station's site again soon (debounced per
   // site). Fail-open: the periodic cycle still runs every 10 seconds.
-  async function recomputeLoadManagement(stationOcppId: string, trigger: string): Promise<void> {
+  // Not awaited: a site whose row is held must not hold up its messages.
+  function recomputeLoadManagement(stationOcppId: string, trigger: string): void {
+    siteRows.requestRecompute(stationOcppId, trigger);
+  }
+
+  // The next cycle of the station's site sends its limits again at once.
+  async function markLimitsForResend(
+    stationOcppId: string,
+    after: 'boot' | 'reconnect',
+  ): Promise<void> {
     try {
-      await requestLoadManagementRecompute(sql, { stationOcppId }, trigger);
+      await siteRows.markForResend(stationOcppId);
     } catch (err) {
+      // fail-open: the cycle sends the limit again at the refresh interval.
       logger.warn(
-        { err, stationId: stationOcppId, trigger },
-        'Asking for a load management recompute failed, the periodic cycle covers it',
+        { err, stationId: stationOcppId, after },
+        'Marking load management for a resend failed',
       );
     }
   }
@@ -3467,7 +3654,7 @@ export function registerProjections(
   // Fail-open: the cycle keeps sending, and the stored copy is written.
 
   // Moves the limit record of the station or of the TxProfile's transaction
-  // (`applyStationLimitEvent`). Fail-open: the next cycle sends again.
+  // (`SiteRowQueue.applyLimitEvent`). Fail-open: the next cycle sends again.
   // The reading requests of accepted EVSE limits (D6, D9): at most two per EVSE and
   // send, the second one after a wait, cancelled when the station disconnects. A
   // station that refuses one is asked nothing more until it connects again.
@@ -3504,7 +3691,7 @@ export function registerProjections(
     message: string,
   ): Promise<boolean> {
     try {
-      return await applyStationLimitEvent(sql, stationUuid, limitEvent);
+      return await siteRows.applyLimitEvent(stationUuid, limitEvent);
     } catch (err) {
       logger.warn({ err, stationId: event.aggregateId }, message);
       return false;
@@ -3738,7 +3925,9 @@ export function registerProjections(
       // off like every refusal (R6, `recordLoadManagementReply`).
       if (
         evseLimitNamesPhase(event) &&
-        (await recordPhaseToUseRefused(sql, stationUuid, transactionId))
+        (await siteRows.run(event.aggregateId, (tx) =>
+          recordPhaseToUseRefused(tx, stationUuid, transactionId),
+        ))
       ) {
         logger.warn(
           { stationId: event.aggregateId, transactionId },
@@ -3877,12 +4066,19 @@ export function registerProjections(
         );
       }
     }
-    await sql`
+    const removed = await sql<Array<RemovedProfileRow & { source: string }>>`
       DELETE FROM charging_profiles
       WHERE station_id = ${stationUuid}
         AND jsonb_path_exists(profile_data, ${filter.path}::jsonpath, ${sql.json(asJson(filter.vars))})
         AND (${filter.evseId}::int IS NULL OR evse_id = ${filter.evseId}::int)
+      RETURNING source, evse_id, profile_data, created_at::text AS created_at
     `;
+    const reported = removed.filter((row) => row.source === 'station_reported');
+    if (reported.length > 0) {
+      const earlier = clearedProfileRows.get(event.aggregateId) ?? [];
+      // Bounded: a station whose profiles nobody reads again gives no answer that empties it.
+      clearedProfileRows.set(event.aggregateId, [...earlier, ...reported].slice(-100));
+    }
     const siteId = await lookups.resolveSiteId(stationUuid);
     await notify.notifyChange('station.chargingProfiles', stationUuid, siteId);
     if (ownCreditClear) return;
@@ -3904,7 +4100,7 @@ export function registerProjections(
         { type: 'cleared' },
         'Marking load management for a resend after a clear failed',
       );
-      if (changed) await recomputeLoadManagement(event.aggregateId, 'limit_cleared');
+      if (changed) recomputeLoadManagement(event.aggregateId, 'limit_cleared');
     }
     // A clear that can match a unit box default: that default may be gone.
     const defaults = profileIdUnknown
@@ -3920,7 +4116,7 @@ export function registerProjections(
         { type: 'defaultsCleared', evseNumbers: defaults },
         'Marking load management for a resend after a default clear failed',
       );
-      if (changed) await recomputeLoadManagement(event.aggregateId, 'limit_cleared');
+      if (changed) recomputeLoadManagement(event.aggregateId, 'limit_cleared');
     }
   });
 
@@ -3933,9 +4129,6 @@ export function registerProjections(
   //   sends no report, so the per-report delete never reached it). Rows of this
   //   request that arrived first stay.
   safeSubscribe('command.GetChargingProfiles', async (event: DomainEvent) => {
-    const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
-    if (stationUuid == null) return;
-
     const request = (event.payload.request ?? {}) as Record<string, unknown>;
     const response = (event.payload.response ?? {}) as { status?: string };
     const criteria = (request.chargingProfile ?? {}) as Record<string, unknown>;
@@ -3946,22 +4139,39 @@ export function registerProjections(
     const evseId = typeof request.evseId === 'number' ? request.evseId : null;
     const requestId = typeof request.requestId === 'number' ? request.requestId : null;
 
+    const stationId = lookups.resolveStationUuid(event.aggregateId);
+    const cleared = clearedProfileRows.get(event.aggregateId) ?? [];
     if (response.status === 'NoProfiles') {
+      clearedProfileRows.delete(event.aggregateId);
+      const stationUuid = await stationId;
+      if (stationUuid == null) return;
       await sql`
         DELETE FROM charging_profiles
         WHERE station_id = ${stationUuid} AND source = 'station_reported'
           AND (${evseId}::int IS NULL OR evse_id = ${evseId}::int)
       `;
     } else if (response.status === 'Accepted' && requestId != null) {
-      await sql`
-        DELETE FROM charging_profiles
-        WHERE station_id = ${stationUuid} AND source = 'station_reported'
-          AND (${evseId}::int IS NULL OR evse_id = ${evseId}::int)
-          AND request_id IS DISTINCT FROM ${requestId}::int
-      `;
+      const rows = stationId.then(async (stationUuid): Promise<RemovedProfileRow[]> => {
+        if (stationUuid == null) return [];
+        const stale = await sql<RemovedProfileRow[]>`
+          DELETE FROM charging_profiles
+          WHERE station_id = ${stationUuid} AND source = 'station_reported'
+            AND (${evseId}::int IS NULL OR evse_id = ${evseId}::int)
+            AND request_id IS DISTINCT FROM ${requestId}::int
+          RETURNING evse_id, profile_data, created_at::text AS created_at
+        `;
+        return [...cleared, ...stale];
+      });
+      clearedProfileRows.delete(event.aggregateId);
+      // Set before anything is awaited: the report may be handled while the rows are removed. A
+      // failed removal is reported below; the report then just has no earlier time.
+      removedProfileRows.set(event.aggregateId, { requestId, rows: rows.catch(() => []) });
+      await rows;
     } else {
       return;
     }
+    const stationUuid = await stationId;
+    if (stationUuid == null) return;
     const siteId = await lookups.resolveSiteId(stationUuid);
     await notify.notifyChange('station.chargingProfiles', stationUuid, siteId);
   });
@@ -4179,10 +4389,19 @@ export function registerProjections(
         await markFirmwareUpdateTimedOut(sql, { stationUuid, requestId });
         return;
       }
-      if (requestId == null) return;
       const response = event.payload.response as Record<string, unknown> | undefined;
       const commandError = event.payload.error as string | undefined;
       const responseStatus = typeof response?.status === 'string' ? response.status : null;
+      const refused =
+        responseStatus != null &&
+        (FIRMWARE_UPDATE_REFUSED_RESPONSES as readonly string[]).includes(responseStatus);
+      // Accepted, also by the empty answer of plain OCPP 1.6: the clock never ends this update.
+      if (response != null && !refused && commandError == null) {
+        const campaignId = await markFirmwareUpdateAccepted(sql, { stationUuid, requestId });
+        // The progress page says since when the station is silent.
+        if (campaignId != null) await notifyFirmwareCampaignChange(stationUuid, campaignId, false);
+      }
+      if (requestId == null) return;
       if (responseStatus === 'AcceptedCanceled') {
         const canceled = await failCanceledFirmwareCampaignUpdates(sql, {
           stationUuid,
@@ -4195,9 +4414,6 @@ export function registerProjections(
         }
         return;
       }
-      const refused =
-        responseStatus != null &&
-        (FIRMWARE_UPDATE_REFUSED_RESPONSES as readonly string[]).includes(responseStatus);
       if (!refused && commandError == null) return;
       const statusInfo = response?.statusInfo as
         | { reasonCode?: unknown; additionalInfo?: unknown }
@@ -4333,31 +4549,25 @@ export function registerProjections(
     if (transactionId == null) {
       // On a load-managed station load management's own TxProfile or connector default
       // carries the EV's limit: the next cycle reads the new needs.
-      try {
-        await requestLoadManagementRecompute(
-          sql,
-          { stationOcppId: event.aggregateId },
-          'iso15118_needs',
-        );
-      } catch (err: unknown) {
-        logger.warn(
-          { err, stationId: event.aggregateId },
-          'Load management recompute after the charging needs failed',
-        );
-      }
+      recomputeLoadManagement(event.aggregateId, 'iso15118_needs');
       return;
     }
     try {
       const { computeAndSendChargingProfile } =
         await import('../services/charging-profile-computer.js');
-      await computeAndSendChargingProfile(sql, pubsub, {
-        stationUuid,
-        stationOcppId: event.aggregateId,
-        evseId,
-        transactionId,
-        chargingNeeds,
-        maxScheduleTuples,
-      });
+      await computeAndSendChargingProfile(
+        sql,
+        pubsub,
+        {
+          stationUuid,
+          stationOcppId: event.aggregateId,
+          evseId,
+          transactionId,
+          chargingNeeds,
+          maxScheduleTuples,
+        },
+        siteRows,
+      );
     } catch (err) {
       logger.error(
         { err, stationId: event.aggregateId, evseId },
@@ -4555,28 +4765,22 @@ export function registerProjections(
   safeSubscribe('station.Connected', async (event: DomainEvent) => {
     // A reconnected station may answer reading requests again.
     forgetFollowReadingStation(followReadingDeps, event.aggregateId);
-    try {
-      await markLoadManagementStale(sql, event.aggregateId);
-    } catch (err) {
-      // fail-open: the cycle sends the limit again at the refresh interval.
-      logger.warn(
-        { err, stationId: event.aggregateId },
-        'Marking load management for a resend after a reconnect failed',
-      );
-    }
-    await recomputeLoadManagement(event.aggregateId, 'station_connected');
+    await markLimitsForResend(event.aggregateId, 'reconnect');
+    recomputeLoadManagement(event.aggregateId, 'station_connected');
   });
 
-  safeSubscribe('station.Disconnected', async (event: DomainEvent) => {
+  safeSubscribe('station.Disconnected', (event: DomainEvent) => {
     // A second reading request is never sent to a station that went away.
     forgetFollowReadingStation(followReadingDeps, event.aggregateId);
-    await recomputeLoadManagement(event.aggregateId, 'station_disconnected');
+    recomputeLoadManagement(event.aggregateId, 'station_disconnected');
+    return Promise.resolve();
   });
 
   // A connector that starts, pauses or stops charging, or is freed, changes
   // what its site needs; the cycle is debounced per site.
-  safeSubscribe('ocpp.StatusNotification', async (event: DomainEvent) => {
-    await recomputeLoadManagement(event.aggregateId, 'status_changed');
+  safeSubscribe('ocpp.StatusNotification', (event: DomainEvent) => {
+    recomputeLoadManagement(event.aggregateId, 'status_changed');
+    return Promise.resolve();
   });
 
   // Started and Ended of both versions (1.6 Start and StopTransaction map to them).
@@ -4599,7 +4803,7 @@ export function registerProjections(
         );
       }
     }
-    await recomputeLoadManagement(
+    recomputeLoadManagement(
       stationId,
       eventType === 'Started' ? 'session_started' : 'session_ended',
     );

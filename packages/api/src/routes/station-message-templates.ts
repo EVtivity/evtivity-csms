@@ -219,6 +219,10 @@ async function sampleContext(language: StationMessageLanguage): Promise<Record<s
     supportPhone: '+1-555-0100',
     driverFirstName: 'Alex',
     reservationExpiresAt: formatStationTime(new Date(2026, 0, 1, 15, 45), language),
+    terminalAmount: formatCurrencyAmount(2500, currency, language),
+    paymentApproved: true,
+    plugInAnyConnector: true,
+    receiptUrl: 'https://example.com/receipt',
   };
 }
 

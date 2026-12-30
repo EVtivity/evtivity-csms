@@ -363,7 +363,7 @@ describe('runLoadManagementCycle', () => {
     expect(ocppPublishes().length).toBeGreaterThan(0);
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ siteId: 'site-1' }),
-      'Load allocation log write failed, the limits go out unlogged',
+      'Load allocation log write failed, the load management cycle goes on',
     );
   });
 

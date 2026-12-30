@@ -20,11 +20,12 @@ import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { PasswordInput } from '@/components/ui/password-input';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { AI_STATUS_KEY } from './use-ai-status';
+import { StoredSecretInput } from '@/components/settings/StoredSecretInput';
+import { secretChange, secretField, type StoredSecret } from '@/components/settings/stored-secret';
 import { AiModelField } from './AiModelField';
 import { AiSystemPromptField } from './AiSystemPromptField';
 import { SavedMessage } from '@/components/saved-message';
@@ -137,11 +138,21 @@ export function AiToneSelect({
 interface PersonalAiConfig {
   configured: boolean;
   provider: string | null;
-  apiKey: string | null;
+  /** Always null: a stored key is never returned (security case 759). */
+  apiKey: null;
+  apiKeyConfigured: boolean;
   model: string | null;
   effort: string | null;
   systemPrompt: string | null;
   tone?: string | null;
+}
+
+interface PersonalAiValues {
+  provider: AiProviderId;
+  model: string;
+  effort: AiEffort;
+  tone: AiSupportTone;
+  systemPrompt: string;
 }
 
 interface PersonalAiConfigCardProps {
@@ -179,31 +190,56 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
     queryFn: () => api.get<PersonalAiConfig>(endpoint),
   });
 
+  const isLoaded = config != null;
+  const stored = {
+    provider: isAiProviderId(config?.provider) ? config.provider : 'anthropic',
+    model: config?.model ?? '',
+    effort: isAiEffort(config?.effort) ? config.effort : DEFAULT_AI_EFFORT,
+    tone: isAiSupportTone(config?.tone) ? config.tone : DEFAULT_AI_SUPPORT_TONE,
+    systemPrompt: config?.systemPrompt ?? '',
+  } as const;
+
   useEffect(() => {
-    if (config == null) return;
-    setProvider(isAiProviderId(config.provider) ? config.provider : 'anthropic');
-    setApiKey(config.apiKey ?? '');
-    setModel(config.model ?? '');
-    setEffort(isAiEffort(config.effort) ? config.effort : DEFAULT_AI_EFFORT);
-    setTone(isAiSupportTone(config.tone) ? config.tone : DEFAULT_AI_SUPPORT_TONE);
-    setSystemPrompt(config.systemPrompt ?? '');
-  }, [config]);
+    if (!isLoaded) return;
+    setProvider(stored.provider);
+    setApiKey('');
+    setModel(stored.model);
+    setEffort(stored.effort);
+    setTone(stored.tone);
+  }, [isLoaded, stored.provider, stored.model, stored.effort, stored.tone]);
+
+  // On its own: Reset to default changes only the prompt, so the load after it leaves the key
+  // and the other fields as typed.
+  useEffect(() => {
+    if (isLoaded) setSystemPrompt(stored.systemPrompt);
+  }, [isLoaded, stored.systemPrompt]);
+
+  // The stored key belongs to the provider it was saved for: another provider
+  // needs its own key, so the field then says so and Save waits for one.
+  const savedForProvider = config?.provider === provider;
+  const secret: StoredSecret = {
+    value: null,
+    configured: config?.apiKeyConfigured === true && savedForProvider,
+  };
+  const needsNewKey = config?.apiKeyConfigured === true && !savedForProvider;
 
   const save = useMutation({
-    // `prompt` is the field, or empty for Reset to default.
-    // An unchanged built-in prompt is not stored, so later defaults apply.
-    mutationFn: (prompt: string) =>
+    mutationFn: ({ values, key }: { values: PersonalAiValues; key: string }) =>
       api.put(endpoint, {
-        provider,
-        apiKey: apiKey.trim(),
-        effort,
-        ...(model.trim() !== '' ? { model: model.trim() } : {}),
-        ...(prompt.trim() !== '' && !isDefaultPrompt(prompt, surfaceDefaults)
-          ? { systemPrompt: prompt }
+        provider: values.provider,
+        ...secretField('apiKey', secretChange(key, secret, false, '')),
+        effort: values.effort,
+        ...(values.model.trim() !== '' ? { model: values.model.trim() } : {}),
+        // An unchanged built-in prompt is not stored, so later defaults apply.
+        ...(values.systemPrompt.trim() !== '' &&
+        !isDefaultPrompt(values.systemPrompt, surfaceDefaults)
+          ? { systemPrompt: values.systemPrompt }
           : {}),
-        ...(surface === 'support' ? { tone } : {}),
+        ...(surface === 'support' ? { tone: values.tone } : {}),
       }),
-    onSuccess: () => {
+    onSuccess: (_result, { key }) => {
+      // The reload never returns the key: clear the one that was saved.
+      setApiKey((typed) => (typed === key ? '' : typed));
       void queryClient.invalidateQueries({ queryKey });
       void queryClient.invalidateQueries({ queryKey: AI_STATUS_KEY });
     },
@@ -244,13 +280,17 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
             />
           </FormField>
           <FormField id={`${idPrefix}-api-key`} label={t('settings.aiApiKey')}>
-            <PasswordInput
+            <StoredSecretInput
               id={`${idPrefix}-api-key`}
-              autoComplete="off"
+              canWrite
               value={apiKey}
-              onChange={(e) => {
-                setApiKey(e.target.value);
-              }}
+              onChange={setApiKey}
+              secret={secret}
+              // The route has no clear for the key alone: Remove configuration does it.
+              removable={false}
+              removing={false}
+              onRemovingChange={() => undefined}
+              hint={needsNewKey ? t('profile.aiKeyNeededForProvider') : undefined}
             />
           </FormField>
           <FormField id={`${idPrefix}-model`} label={t('settings.aiModel')}>
@@ -258,6 +298,7 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
               key={provider}
               id={`${idPrefix}-model`}
               provider={provider}
+              surface={surface}
               defaults={aiDefaults}
               value={model}
               onChange={setModel}
@@ -292,7 +333,8 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
           onChange={setSystemPrompt}
           resetPending={save.isPending}
           onReset={() => {
-            save.mutate('');
+            // The stored configuration without its prompt: nothing typed goes with it.
+            save.mutate({ values: { ...stored, systemPrompt: '' }, key: '' });
           }}
         />
         {save.isError && (
@@ -313,9 +355,9 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
           <SaveButton
             access="self"
             isPending={save.isPending}
-            disabled={apiKey.trim() === ''}
+            disabled={apiKey.trim() === '' && !secret.configured}
             onClick={() => {
-              save.mutate(systemPrompt);
+              save.mutate({ values: { provider, model, effort, tone, systemPrompt }, key: apiKey });
             }}
           />
         </div>

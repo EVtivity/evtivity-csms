@@ -317,6 +317,30 @@ describe('Charger plate color settings', () => {
     expect(response.json().chargerColorDc).toBe('#112233');
   });
 
+  it.each(['blue', '#abc', 123])('PUT refuses %j as brand color', async (value) => {
+    vi.mocked(db.insert).mockClear();
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/settings/company.themeColor',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toBe('company.themeColor must be empty or a #rrggbb hex color');
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not a color', '#2563eb'],
+    ['', '#2563eb'],
+    ['#AABBCC', '#aabbcc'],
+  ])('GET /v1/portal/branding gives the stored brand color %j as %s', async (value, color) => {
+    setupDbResults([{ key: 'company.themeColor', value }]);
+    const response = await app.inject({ method: 'GET', url: '/portal/branding' });
+    expect(response.json().themeColor).toBe(color);
+    expect(response.json().chargerColorAc).toBe(color);
+  });
+
   it('GET /v1/portal/branding returns a set plate color as stored', async () => {
     setupDbResults([
       { key: 'company.themeColor', value: '#112233' },

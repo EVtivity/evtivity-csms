@@ -3,7 +3,6 @@
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, AlertTriangle, CheckCircle2, Clock, MinusCircle } from 'lucide-react';
 import { formatCurrencyAmount } from '@evtivity/lib/currency';
 import { invoiceRulesChecklist, resolveInvoiceRulesProfile } from '@evtivity/lib/invoice-rules';
 import type {
@@ -13,6 +12,7 @@ import type {
 } from '@evtivity/lib/invoice-rules';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { Badge } from '@/components/ui/badge';
+import { CheckList, type CheckListState } from '@/components/ui/check-list';
 import { uiLocale } from '@/lib/formatting';
 
 interface Props {
@@ -29,20 +29,16 @@ function conditionKey(condition: InvoiceRuleCondition): string {
   return condition.kind;
 }
 
-function StatusIcon({ result }: { result: InvoiceRuleResult }): React.JSX.Element {
+function checkState(result: InvoiceRuleResult): CheckListState {
   switch (result.status) {
     case 'shown':
-      return <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />;
+      return 'ok';
     case 'missing':
-      return result.blocking ? (
-        <AlertCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-      ) : (
-        <AlertTriangle className="h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
-      );
+      return result.blocking ? 'problem' : 'warning';
     case 'conditional':
-      return <Clock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+      return 'conditional';
     case 'notRequired':
-      return <MinusCircle className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+      return 'not_needed';
   }
 }
 
@@ -73,39 +69,32 @@ export function RulesChecklist({ document, companyCountry, facts }: Props): Reac
           profile: t(`invoiceTemplates.rules.profiles.${profile.id}`),
         })}
       </p>
-      <ul className="divide-y rounded-md border" aria-label={t('invoiceTemplates.rules.checklist')}>
-        {results.map((result) => (
-          <li
-            key={result.key}
-            className="flex items-start gap-3 p-3"
-            data-testid={`rules-item-${result.key}`}
-            data-status={result.status}
-          >
-            <StatusIcon result={result} />
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">
-                  {t(`invoiceTemplates.rules.items.${result.key}`)}
-                </span>
-                <Badge variant={result.severity === 'refuse' ? 'secondary' : 'outline'}>
-                  {t(`invoiceTemplates.rules.severity.${result.severity}`)}
-                </Badge>
-                <span
-                  className={
-                    result.blocking ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'
-                  }
-                >
-                  {t(`invoiceTemplates.rules.status.${result.status}`)}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">{condition(result.condition)}</p>
-              <p className="text-xs text-muted-foreground wrap-anywhere">
-                {t('invoiceTemplates.rules.source', { source: result.source })}
-              </p>
+      <CheckList
+        divided
+        aria-label={t('invoiceTemplates.rules.checklist')}
+        items={results.map((result) => ({
+          id: result.key,
+          state: checkState(result),
+          testId: `rules-item-${result.key}`,
+          text: (
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{t(`invoiceTemplates.rules.items.${result.key}`)}</span>
+              <Badge variant={result.severity === 'refuse' ? 'secondary' : 'outline'}>
+                {t(`invoiceTemplates.rules.severity.${result.severity}`)}
+              </Badge>
+              <span className={result.blocking ? 'text-destructive' : 'text-muted-foreground'}>
+                {t(`invoiceTemplates.rules.status.${result.status}`)}
+              </span>
+            </span>
+          ),
+          detail: (
+            <div className="space-y-1">
+              <p>{condition(result.condition)}</p>
+              <p>{t('invoiceTemplates.rules.source', { source: result.source })}</p>
             </div>
-          </li>
-        ))}
-      </ul>
+          ),
+        }))}
+      />
     </div>
   );
 }

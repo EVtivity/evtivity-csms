@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ServiceLogger } from '@evtivity/lib';
+import type { DepartureReadinessWrite } from '@evtivity/database';
 
 const dbMock = vi.hoisted(() => ({
   bindDepartureSessions: vi.fn(),
@@ -23,6 +24,9 @@ vi.mock('@evtivity/database', () => ({
   isOperatorStation: vi.fn(),
 }));
 
+const { afterSitePlanWrite } = vi.hoisted(() => ({ afterSitePlanWrite: vi.fn() }));
+vi.mock('../departure-notice.service.js', () => ({ afterSitePlanWrite }));
+
 import {
   PLAN_CAPACITY_RETURN_KW,
   PLAN_SITE_NODE,
@@ -38,7 +42,12 @@ import {
 import { bindDepartures } from '../charging-plan-binding.js';
 import { buildPlanInput, readinessWrites } from '../charging-plan-input.js';
 import { planDepotCharging } from '@evtivity/lib/charging-plan';
-import { departureAwareAllocation, departureAwarePlan } from '../charging-plan.service.js';
+import {
+  departureAwareAllocation,
+  departureAwarePlan,
+  PROVISIONAL_WARNING_HOLD_MS,
+  withoutProvisionalWarnings,
+} from '../charging-plan.service.js';
 import {
   planNeedsRun,
   plannedStationCut,
@@ -396,6 +405,9 @@ describe('plan staleness', () => {
     expect(planNeedsRun({ ...fresh, staleAt: new Date(later) }, later)).toBe(true);
     expect(planNeedsRun(fresh, later)).toBe(false);
     expect(planNeedsRun(fresh, NOW + 15 * 60_000)).toBe(true);
+    // A provisional plan runs again whether its stale mark was stored or not.
+    expect(planNeedsRun({ ...fresh, provisionalSince: {} }, later)).toBe(true);
+    expect(planNeedsRun({ ...fresh, provisionalSince: null }, later)).toBe(false);
   });
 
   it('reads the plan time from its first slot, the worker clock, not the database time', () => {
@@ -938,6 +950,7 @@ describe('readinessWrites', () => {
           readinessReason: null,
           extraPlannedKwh: 0,
           predictedMaxReadyMs: null,
+          readyAtOwnPower: true,
         },
       ],
       nodeLoadKw: {},
@@ -1165,6 +1178,330 @@ describe('departureAwareAllocation', () => {
       });
       expect(dbMock.markSitePlanStale).not.toHaveBeenCalled();
     }
+  });
+
+  it('warns of missing power only once the plan is made on confirmed limits', async () => {
+    dbMock.getSitePlan.mockResolvedValue(null);
+    dbMock.listPlanDepartures.mockResolvedValue([
+      departure({ id: 'vdp_2', vehicleId: 'veh_2', targetEnergyKwh: 150, maxChargePowerKw: 50 }),
+    ]);
+    dbMock.listPlanSessions.mockResolvedValue([
+      session({
+        id: 'ses_2',
+        stationDbId: 'sta_b',
+        evseDbId: 'evs_b1',
+        vehicleId: 'veh_2',
+        evseMaxKw: 50,
+      }),
+    ]);
+    const readinessWith = async (state: string | null) => {
+      const previous =
+        state == null
+          ? null
+          : [{ stationId: 'STA_B', stationDbId: 'sta_b', allocatedKw: 20, limit: { state } }];
+      await departureAwareAllocation({
+        ...ctx,
+        stations: [other],
+        reservedKw: new Map([['sta_b', 20]]),
+        hierarchy: [
+          panel('pnl_root', [circuit('cir_a', [other], { maxContinuousKw: 40 })], {
+            maxContinuousKw: 40,
+          }),
+        ],
+        previous: previous as never,
+      });
+      const [write] = dbMock.writeSitePlan.mock.calls.at(-1)?.[2] as DepartureReadinessWrite[];
+      return [write?.readiness, write?.readinessReason];
+    };
+    // The station's own reservation holds the power until it answers: no warning yet.
+    expect(await readinessWith(null)).toEqual([null, null]);
+    expect(await readinessWith('awaiting')).toEqual([null, null]);
+    // A refused limit lasts, so the warning is true.
+    expect(await readinessWith('refused')).toEqual(['cannot_meet', 'site_capacity']);
+  });
+
+  it('holds back only warnings for lack of power, and only for a time', () => {
+    const write = (readiness: string, readinessReason: string | null) =>
+      ({ departureId: 'vdp_1', readiness, readinessReason }) as DepartureReadinessWrite;
+    const none = new Set<string>();
+    const site = new Set(['vdp_1']);
+    const kept = [
+      write('on_track', null),
+      write('ready', null),
+      write('at_risk', 'station_offline'),
+      write('at_risk', 'charger_not_following'),
+      write('at_risk', 'profile_rejected'),
+      write('cannot_meet', 'vehicle_power'),
+    ];
+    const first = { readyAtOwnPower: site, heldBack: () => true };
+    expect(withoutProvisionalWarnings(kept, first)).toEqual(kept);
+    // Of the vehicle's own making: written at once.
+    const arrival = [write('at_risk', 'not_plugged_in'), write('at_risk', 'late_arrival')];
+    expect(withoutProvisionalWarnings(arrival, { ...first, readyAtOwnPower: none })).toEqual(
+      arrival,
+    );
+    const power = [
+      write('at_risk', null),
+      write('at_risk', 'unknown_soc'),
+      write('cannot_meet', 'site_capacity'),
+      ...arrival,
+    ];
+    expect(withoutProvisionalWarnings(power, first)).toEqual(
+      power.map((w) => ({
+        ...w,
+        readiness: null,
+        readinessReason: null,
+        warningHeldBack: true,
+      })),
+    );
+    // The time of the departure is over.
+    expect(withoutProvisionalWarnings(power, { ...first, heldBack: () => false })).toEqual(power);
+  });
+
+  describe('a site whose limits are not confirmed', () => {
+    const refused = { state: 'refused' };
+    const lost = { state: 'lost' };
+    const unknown = { state: 'unknown' };
+    const onDefaults = (...limits: object[]) => ({
+      limit: unknown,
+      method: 'evse_defaults',
+      evseDefaults: limits.map((limit, i) => ({ evseNumber: i + 1, limit })),
+    });
+    /** One cycle of sta_b, whose vehicle needs more than the 20 kW its reservation leaves. */
+    const cycle = async (
+      record: object,
+      over: Partial<StationPowerInfo> = {},
+      reservedKw = 20,
+      atMs = NOW,
+    ): Promise<DepartureReadinessWrite[]> => {
+      const held = { ...other, ...over };
+      dbMock.writeSitePlan.mockClear();
+      dbMock.markSitePlanStale.mockClear();
+      await departureAwareAllocation({
+        ...ctx,
+        nowMs: atMs,
+        stations: [held],
+        reservedKw: new Map([['sta_b', reservedKw]]),
+        hierarchy: [
+          panel('pnl_root', [circuit('cir_a', [held], { maxContinuousKw: 40 })], {
+            maxContinuousKw: 40,
+          }),
+        ],
+        previous: [
+          { stationId: 'STA_B', stationDbId: 'sta_b', allocatedKw: 20, ...record },
+        ] as never,
+      });
+      return dbMock.writeSitePlan.mock.calls.at(-1)?.[2] as DepartureReadinessWrite[];
+    };
+    const states = (writes: DepartureReadinessWrite[]) =>
+      Object.fromEntries(writes.map((w) => [w.departureId, w.readiness]));
+    const short = (id: string, vehicleId: string) =>
+      departure({ id, vehicleId, targetEnergyKwh: 150, maxChargePowerKw: 50 });
+
+    beforeEach(() => {
+      dbMock.getSitePlan.mockResolvedValue(null);
+      dbMock.listPlanDepartures.mockResolvedValue([short('vdp_2', 'veh_2')]);
+      dbMock.listPlanSessions.mockResolvedValue([
+        session({
+          id: 'ses_2',
+          stationDbId: 'sta_b',
+          evseDbId: 'evs_b1',
+          vehicleId: 'veh_2',
+          evseMaxKw: 50,
+        }),
+      ]);
+    });
+
+    it('warns at once at a refused or lost EVSE default, though the station record is unknown', async () => {
+      for (const lasting of [refused, lost]) {
+        expect(states(await cycle(onDefaults(lasting, unknown)))).toEqual({ vdp_2: 'cannot_meet' });
+        expect(dbMock.markSitePlanStale).not.toHaveBeenCalled();
+      }
+      // A default without an answer yet is worth waiting for.
+      expect(states(await cycle(onDefaults({ state: 'awaiting' }, unknown)))).toEqual({
+        vdp_2: null,
+      });
+      expect(dbMock.markSitePlanStale).toHaveBeenCalledOnce();
+    });
+
+    it('warns at once at a station a Charging Limit Check holds', async () => {
+      const limitCheck = { open: true, pendingTestProfiles: 0 };
+      expect(states(await cycle({ limit: unknown }, { limitCheck }))).toEqual({
+        vdp_2: 'cannot_meet',
+      });
+      expect(dbMock.markSitePlanStale).not.toHaveBeenCalled();
+    });
+
+    it('holds back the at-risk state of a vehicle still to come while the site lacks the power', async () => {
+      dbMock.listPlanDepartures.mockResolvedValue([
+        departure({ id: 'vdp_2', vehicleId: 'veh_2', targetEnergyKwh: 5, maxChargePowerKw: 50 }),
+        short('vdp_3', 'veh_3'),
+      ]);
+      const reason = (writes: DepartureReadinessWrite[]) => {
+        const write = writes.find((w) => w.departureId === 'vdp_3');
+        return [write?.readiness, write?.readinessReason, write?.warningHeldBack];
+      };
+      // 26 kW for 5.5 hours are 143 of 150 kWh, enough by the departure itself.
+      expect(reason(await cycle({ limit: refused }, {}, 14))).toEqual([
+        'at_risk',
+        'not_plugged_in',
+        undefined,
+      ]);
+      expect(reason(await cycle({ limit: unknown }, {}, 14))).toEqual([null, null, true]);
+    });
+
+    describe('over time', () => {
+      let row: string | null;
+      let writtenAt: number;
+      let markStored: boolean;
+      let readiness: Map<string, string | null>;
+      const stored = (): StoredSitePlan | null => {
+        if (row == null) return null;
+        const plan = JSON.parse(row) as StoredSitePlan;
+        return { ...plan, computedAt: new Date(writtenAt), staleAt: null };
+      };
+      /** The departures a notice goes out for: the plan writer moved them into a warning. */
+      const notified = () =>
+        afterSitePlanWrite.mock.calls.flatMap(([, written]) =>
+          (written as { changed: DepartureReadinessWrite[] }).changed.map((c) => c.departureId),
+        );
+      const at = async (seconds: number, record: object = { limit: unknown }) => {
+        const writes = await cycle(record, {}, 20, NOW + seconds * 1000);
+        writtenAt = NOW + seconds * 1000;
+        return writes;
+      };
+
+      beforeEach(() => {
+        row = null;
+        writtenAt = NOW;
+        markStored = true;
+        readiness = new Map();
+        afterSitePlanWrite.mockClear();
+        // The plan row, read back from its stored JSON by every cycle: nothing is kept in the
+        // process, so each cycle here is as good as one after a restart or on another worker.
+        dbMock.getSitePlan.mockImplementation(() => {
+          const plan = stored();
+          return Promise.resolve(plan && markStored ? { ...plan, staleAt: new Date(NOW) } : plan);
+        });
+        dbMock.writeSitePlan.mockImplementation(
+          (_site: string, plan: object, writes: DepartureReadinessWrite[]) => {
+            row = JSON.stringify(plan);
+            const changed = writes.filter(
+              (w) => w.readiness != null && readiness.get(w.departureId) !== w.readiness,
+            );
+            for (const w of changed) readiness.set(w.departureId, w.readiness);
+            return Promise.resolve({ changed });
+          },
+        );
+      });
+
+      it('leaves the slowest answer its time: the reply timeout and one cycle', () => {
+        expect(PROVISIONAL_WARNING_HOLD_MS).toBe(40_000);
+      });
+
+      it('holds the warning back for 40 s, then writes and notifies once', async () => {
+        // Several replies in a second start several plans: none of them is the last word.
+        for (const seconds of [0, 0.6, 1.2, 10, 20, 30, 39.999]) {
+          expect(states(await at(seconds))).toEqual({ vdp_2: null });
+        }
+        expect(notified()).toEqual([]);
+        expect(states(await at(40))).toEqual({ vdp_2: 'cannot_meet' });
+        await at(50);
+        await at(60);
+        expect(notified()).toEqual(['vdp_2']);
+      });
+
+      it('plans at the end of the time without a reply and without the stale mark', async () => {
+        await at(0);
+        markStored = false;
+        // The regular cycle, the plan row neither stale nor of an earlier slot.
+        expect(states(await at(40))).toEqual({ vdp_2: 'cannot_meet' });
+      });
+
+      it('gives a departure that joins later its own time', async () => {
+        await at(0);
+        dbMock.listPlanDepartures.mockResolvedValue([
+          short('vdp_2', 'veh_2'),
+          short('vdp_3', 'veh_3'),
+        ]);
+        await at(30);
+        expect(states(await at(40))).toEqual({ vdp_2: 'cannot_meet', vdp_3: null });
+        expect(states(await at(69))).toMatchObject({ vdp_3: null });
+        expect(states(await at(70))).toMatchObject({ vdp_3: 'cannot_meet' });
+        expect(notified()).toEqual(['vdp_2', 'vdp_3']);
+      });
+
+      it('starts the time again after a plan on confirmed limits, and after a clock set back', async () => {
+        const confirmed = { limit: { state: 'accepted', sentKw: 20, mightKw: null } };
+        await at(0);
+        await at(20, confirmed);
+        expect(stored()?.provisionalSince).toBeNull();
+        expect(states(await at(41))).toEqual({ vdp_2: null });
+        expect(states(await at(80))).toEqual({ vdp_2: null });
+        // An hour back: the time starts at the clock of now, it does not last an hour.
+        const back = -3600;
+        await at(back);
+        expect(states(await at(back + 40))).toEqual({ vdp_2: 'cannot_meet' });
+      });
+
+      it('starts the time again when no cycle planned the site for a while', async () => {
+        await at(0);
+        // The longest wait of a cycle for a cut, and the cycle after it: still one time.
+        expect(states(await at(135))).toEqual({ vdp_2: 'cannot_meet' });
+        await at(200, { limit: { state: 'accepted', sentKw: 20, mightKw: null } });
+        await at(210);
+        // Load management was off for ten minutes.
+        expect(states(await at(810))).toEqual({ vdp_2: null });
+        expect(states(await at(850))).toEqual({ vdp_2: 'cannot_meet' });
+      });
+
+      it('sends no notice when two stations answer in different cycles', async () => {
+        dbMock.listPlanDepartures.mockResolvedValue([
+          departure({ id: 'vdp_1', vehicleId: 'veh_1', targetEnergyKwh: 80, maxChargePowerKw: 50 }),
+          departure({ id: 'vdp_2', vehicleId: 'veh_2', targetEnergyKwh: 80, maxChargePowerKw: 50 }),
+        ]);
+        dbMock.listPlanSessions.mockResolvedValue([
+          session({ id: 'ses_1', evseMaxKw: 50 }),
+          session({
+            id: 'ses_2',
+            stationDbId: 'sta_b',
+            evseDbId: 'evs_b1',
+            vehicleId: 'veh_2',
+            evseMaxKw: 50,
+          }),
+        ]);
+        const both = async (seconds: number, a: object, b: object, reserved: string[]) => {
+          await departureAwareAllocation({
+            ...ctx,
+            nowMs: NOW + seconds * 1000,
+            stations: [planned, other],
+            reservedKw: new Map(reserved.map((id) => [id, 20])),
+            hierarchy: [
+              panel('pnl_root', [circuit('cir_a', [planned, other], { maxContinuousKw: 40 })], {
+                maxContinuousKw: 40,
+              }),
+            ],
+            previous: [
+              { stationId: 'STA_A', stationDbId: 'sta_a', allocatedKw: 20, limit: a },
+              { stationId: 'STA_B', stationDbId: 'sta_b', allocatedKw: 20, limit: b },
+            ] as never,
+          });
+          return dbMock.writeSitePlan.mock.calls.at(-1)?.[2] as DepartureReadinessWrite[];
+        };
+        const awaiting = { state: 'awaiting', mightKw: null };
+        const accepted = { state: 'accepted', sentKw: 20, mightKw: null };
+        const held = (writes: DepartureReadinessWrite[]) =>
+          writes.some((w) => w.warningHeldBack === true);
+        expect(held(await both(0, unknown, unknown, ['sta_a', 'sta_b']))).toBe(true);
+        expect(held(await both(1, accepted, awaiting, ['sta_b']))).toBe(true);
+        expect(states(await both(2, accepted, accepted, []))).toEqual({
+          vdp_1: 'on_track',
+          vdp_2: 'on_track',
+        });
+        expect([...readiness.values()]).toEqual(['on_track', 'on_track']);
+        expect(notified().sort()).toEqual(['vdp_1', 'vdp_2']);
+      });
+    });
   });
 
   it('never replans every cycle for a planned session on a reserved station', async () => {

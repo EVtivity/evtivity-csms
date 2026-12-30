@@ -1,0 +1,36 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>更換憑證後充電樁未恢復上線</h2>
+{{#if chargers}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>您有 {{chargerCount}} 個充電樁在切換到新憑證後未恢復上線：</p>
+<p
+  style="color:#1a1a1a;line-height:1.8;margin:0 0 16px 0;font-size:15px;white-space:pre-line;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{chargers}}</p>
+{{#if moreCount}}
+<p
+  style="color:#1a1a1a;line-height:1.6;margin:0 0 16px 0;font-size:15px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>另有 {{moreCount}} 個</p>
+{{/if}}
+{{else}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>在您無權檢視的充電站，有充電樁在切換到新憑證後未恢復上線。需要由能檢視該充電站的人檢查。</p>
+{{/if}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if onlyControllers}}在有人檢查之前，其他本地控制器不會更換憑證。即將到期的續期會繼續進行。{{else}}在有人檢查之前，批次不會變更其他充電樁。自動續期也會等待，最多 3 天；如果有憑證即將到期，等待時間更短。之後先續期一個充電樁，只要每個充電樁都恢復上線，就會逐步同時續期更多。{{/if}}</p>
+{{#if chargers}}
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>請到現場檢查該充電樁。如果只有它出現問題，請選擇「仍要繼續」。</p>
+{{/if}}
+<p style="margin:0 0 24px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+><a
+    href="{{chargersUrl}}"
+    style="display:inline-block;background-color:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:16px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+  >顯示憑證</a></p>

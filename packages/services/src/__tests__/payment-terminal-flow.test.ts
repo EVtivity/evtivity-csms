@@ -157,6 +157,7 @@ beforeEach(() => {
   setClaims([]);
   h.renderStationMessage.mockResolvedValue('Rendered');
   h.getProvider.mockResolvedValue(displayProvider());
+  h.voidTerminalTransaction.mockResolvedValue({ transition: 'voided', transaction: null });
 });
 
 describe('showTerminalPrompt', () => {
@@ -307,11 +308,12 @@ describe('startTerminalPaymentFlow', () => {
     expect(h.renderStationMessage).not.toHaveBeenCalled();
   });
 
-  it('shows a decline on the terminal', async () => {
+  // Approved and given back at once (`terminalConnectorRefusal`) is not approved for the driver.
+  it.each(['declined', 'void_requested', 'voided'])('shows %s as not approved', async (state) => {
     queuePlace();
     h.startTerminalPayment.mockResolvedValue({
       kind: 'started',
-      transaction: txn({ state: 'declined' }),
+      transaction: txn({ state }),
     });
     await flow.startTerminalPaymentFlow('ptm_1', {}, deps);
     expect(h.renderStationMessage).toHaveBeenCalledWith(
@@ -324,7 +326,7 @@ describe('startTerminalPaymentFlow', () => {
     queuePlace();
     h.startTerminalPayment.mockResolvedValue({
       kind: 'started',
-      transaction: txn({ state: 'voided' }),
+      transaction: txn({ state: 'expired' }),
     });
     await flow.startTerminalPaymentFlow('ptm_1', {}, deps);
     expect(h.renderStationMessage).not.toHaveBeenCalled();
@@ -414,7 +416,7 @@ describe('startChargingForTerminal', () => {
 
   it('starts station-wide (EVSE 0) without card fields and says plug in any connector', async () => {
     h.claimTerminalStart.mockResolvedValue(
-      txn({ cardLast4: null, cardBin: null, receiptEmail: null, evseNumber: 9 }),
+      txn({ cardLast4: null, cardBin: null, receiptEmail: null, evseNumber: null }),
     );
     queuePlace();
     h.startAdHocPayment.mockResolvedValue({ ok: true, guestSessionId: 'gst_2' });
@@ -431,12 +433,39 @@ describe('startChargingForTerminal', () => {
     );
   });
 
+  it('releases the hold when the connector of the payment is out of service', async () => {
+    h.claimTerminalStart.mockResolvedValue(txn({ evseNumber: 7 }));
+    queuePlace();
+    const out = await flow.startChargingForTerminal(txn() as never, deps);
+    expect(out).toMatchObject({ kind: 'charging_not_started', code: 'CONNECTOR_NOT_AVAILABLE' });
+    expect(h.voidTerminalTransaction).toHaveBeenCalledWith(
+      'ptx_1',
+      'connector_not_available',
+      deps.payments,
+    );
+    // Never on connector 0: the car of another payment could be plugged in there.
+    expect(h.startAdHocPayment).not.toHaveBeenCalled();
+    expect(h.renderStationMessage).toHaveBeenCalledWith(
+      'terminal_result',
+      expect.objectContaining({ paymentApproved: false }),
+    );
+  });
+
   it('releases the hold and shows a decline when the start fails', async () => {
     h.claimTerminalStart.mockResolvedValue(txn());
     queuePlace();
     h.startAdHocPayment.mockResolvedValue({ ok: false, code: 'STATION_OFFLINE' });
+    h.voidTerminalTransaction.mockResolvedValue({
+      transition: 'none',
+      transaction: txn({ state: 'void_requested' }),
+    });
     const out = await flow.startChargingForTerminal(txn() as never, deps);
-    expect(out).toMatchObject({ kind: 'charging_not_started', code: 'STATION_OFFLINE' });
+    // The payment after the void, so the caller sees a release nobody confirmed.
+    expect(out).toMatchObject({
+      kind: 'charging_not_started',
+      code: 'STATION_OFFLINE',
+      transaction: { state: 'void_requested' },
+    });
     expect(h.voidTerminalTransaction).toHaveBeenCalledWith(
       'ptx_1',
       'start_station_offline',

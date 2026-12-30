@@ -23,7 +23,7 @@ import {
   spanInWindows,
   type SimInterval,
 } from '@evtivity/services/station-sim.service';
-import { fetchedInSiteWindowsSql, simVisibleWhere } from './sim-site-scope.js';
+import { attachmentSiteSql, fetchedInSiteWindowsSql, simVisibleWhere } from './sim-site-scope.js';
 import { visibleUserIds } from './user-management-scope.js';
 import type { ListSortParams } from './list-sort.js';
 import {
@@ -39,6 +39,15 @@ import {
 // site named, by id or name (`visibleUserIds`), and sees the SIM's history only
 // inside the periods it was confirmed-attached to stations of their sites
 // (`simSiteWindows`).
+
+/** `attachmentSiteSql` for a query that joins `charging_stations`. */
+function attachmentSiteId(attachment: typeof simAttachments): SQL<string | null> {
+  return attachmentSiteSql({
+    siteFixed: attachment.siteFixed,
+    siteId: attachment.siteId,
+    stationSiteId: chargingStations.siteId,
+  });
+}
 
 /** Who reads a SIM reply: the person and their sites (null: every site). */
 export interface SimViewer {
@@ -72,9 +81,6 @@ export async function simSiteWindows(
 ): Promise<SimInterval[] | null> {
   if (siteIds == null) return null;
   if (siteIds.length === 0) return [];
-  // An attachment counts by the site stored on it (a payment terminal's at
-  // attach time, security case 276; a moved station's old site, release
-  // review AZ-M2), else by its station's current site.
   const spans = await db
     .select({ from: simAttachments.attachedAt, to: simAttachments.detachedAt })
     .from(simAttachments)
@@ -83,7 +89,7 @@ export async function simSiteWindows(
       and(
         eq(simAttachments.simId, simId),
         isNotNull(simAttachments.confirmedAt),
-        inArray(sql`COALESCE(${simAttachments.siteId}, ${chargingStations.siteId})`, siteIds),
+        inArray(attachmentSiteId(simAttachments), siteIds),
       ),
     );
   return mergeIntervals(spans.map((s) => ({ from: s.from, to: s.to ?? OPEN_WINDOW_END })));
@@ -160,7 +166,7 @@ const listColumns = {
   attachedAt: openAttachments.attachedAt,
   confirmedAt: openAttachments.confirmedAt,
   stationOcppId: chargingStations.stationId,
-  siteId: chargingStations.siteId,
+  siteId: attachmentSiteId(openAttachments),
   siteName: sites.name,
 };
 
@@ -243,7 +249,7 @@ const openAttachmentOn = and(
   isNull(openAttachments.detachedAt),
 );
 const stationOn = eq(chargingStations.id, openAttachments.stationId);
-const siteOn = eq(sites.id, chargingStations.siteId);
+const siteOn = eq(sites.id, attachmentSiteId(openAttachments));
 
 function listConditions(filters: SimListFilters, siteIds: string[] | null): SQL | undefined {
   const conditions: Array<SQL | undefined> = [];
@@ -352,7 +358,7 @@ export async function visibleSim(simId: string, siteIds: string[] | null): Promi
 export interface SimDetailView extends SimView {
   deactivatedByUser: UserRef | null;
   attachedBy: UserRef | null;
-  /** The time zone of the attached station's site, else null. */
+  /** The time zone of the site of the open attachment, else null. */
   siteTimezone: string | null;
   network: {
     name: string | null;
@@ -472,8 +478,10 @@ export interface AttachmentHistoryItem {
 
 /**
  * The attachment history of a SIM, newest first. A site-restricted user sees
- * only the attachments to stations of their sites: where the SIM sat before
- * belongs to another site's history.
+ * only the attachments of their sites, by the site the station had then
+ * (`attachmentSiteId`): the time of a moved station at its old site stays with
+ * the old site. An unconfirmed attachment of their sites is listed, as in the
+ * SIM history of the station page.
  */
 export async function simAttachmentHistory(
   simId: string,
@@ -485,21 +493,21 @@ export async function simAttachmentHistory(
   const { siteIds } = viewer;
   const where = and(
     eq(simAttachments.simId, simId),
-    siteIds == null ? undefined : inArray(chargingStations.siteId, siteIds),
+    siteIds == null ? undefined : inArray(attachmentSiteId(simAttachments), siteIds),
   );
   const [rows, [totalRow]] = await Promise.all([
     db
       .select({
         attachment: simAttachments,
         stationOcppId: chargingStations.stationId,
-        siteId: chargingStations.siteId,
+        siteId: attachmentSiteId(simAttachments),
         siteName: sites.name,
         firstName: users.firstName,
         lastName: users.lastName,
       })
       .from(simAttachments)
       .leftJoin(chargingStations, eq(chargingStations.id, simAttachments.stationId))
-      .leftJoin(sites, eq(sites.id, chargingStations.siteId))
+      .leftJoin(sites, eq(sites.id, attachmentSiteId(simAttachments)))
       .leftJoin(users, eq(users.id, simAttachments.attachedBy))
       .where(where)
       .orderBy(...simAttachmentListSort.orderBy(sort))
@@ -578,14 +586,14 @@ export async function attachmentViewById(
     .select({
       attachment: simAttachments,
       stationOcppId: chargingStations.stationId,
-      siteId: chargingStations.siteId,
+      siteId: attachmentSiteId(simAttachments),
       siteName: sites.name,
       firstName: users.firstName,
       lastName: users.lastName,
     })
     .from(simAttachments)
     .leftJoin(chargingStations, eq(chargingStations.id, simAttachments.stationId))
-    .leftJoin(sites, eq(sites.id, chargingStations.siteId))
+    .leftJoin(sites, eq(sites.id, attachmentSiteId(simAttachments)))
     .leftJoin(users, eq(users.id, simAttachments.attachedBy))
     .where(eq(simAttachments.id, id));
   if (row == null) return null;

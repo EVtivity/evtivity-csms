@@ -96,6 +96,7 @@ describe('SiteCarbonRegionTab', () => {
   ];
 
   it('is locked without sites:write', async () => {
+    perms.add('sustainability:read');
     apiMock.get.mockResolvedValue(factors);
     renderIn(
       'carbon-region',
@@ -106,6 +107,7 @@ describe('SiteCarbonRegionTab', () => {
   });
 
   it('saves the region with sites:write', async () => {
+    perms.add('sustainability:read');
     perms.add('sites:write');
     apiMock.get.mockResolvedValue(factors);
     apiMock.put.mockResolvedValue({});

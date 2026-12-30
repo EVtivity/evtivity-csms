@@ -18,5 +18,6 @@ export const localControllerListSort = defineListSort(
   {
     tieBreaker: chargingStations.id,
     defaultOrder: [desc(chargingStations.createdAt), desc(chargingStations.id)],
+    worded: ['online'],
   },
 );

@@ -16,12 +16,22 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/components/ui/language-select', () => ({
-  LanguageSelect: (): null => null,
+  LanguageSelect: ({ value, onChange }: { value: string; onChange: (next: string) => void }) => (
+    <button
+      data-testid="to-german"
+      onClick={() => {
+        onChange('de');
+      }}
+    >
+      {value}
+    </button>
+  ),
 }));
 
 vi.mock('@/lib/auth', () => ({ useHasCompanyWidePermission: () => true }));
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: getMock, put: putMock, delete: deleteMock, post: vi.fn() },
 }));
 
@@ -51,6 +61,7 @@ const WARNING = 'common.unsavedChangesTitle';
 interface RenderOptions {
   withToggle?: boolean;
   isSettingsExtraDirty?: () => boolean;
+  onSave?: React.ComponentProps<typeof EventSettingsLayout>['onSave'];
 }
 
 function renderLayout(options: RenderOptions = {}): void {
@@ -68,7 +79,7 @@ function renderLayout(options: RenderOptions = {}): void {
               toggleQueryKey: ['ocpp-event-settings'],
               enabledMap: new Map([['event.A:email', true]]),
               defaultEnabled: false,
-              onSave: vi.fn().mockResolvedValue(undefined),
+              onSave: options.onSave ?? vi.fn().mockResolvedValue(null),
             }
           : {})}
         {...(options.isSettingsExtraDirty != null
@@ -153,6 +164,54 @@ describe('EventSettingsLayout unsaved changes', () => {
     expect(screen.getByText(WARNING)).toBeTruthy();
   });
 
+  const switches: [string, () => HTMLElement, () => boolean][] = [
+    [
+      'channel',
+      () => screen.getByRole('radio', { name: 'SMS' }),
+      () => document.getElementById('tpl-subject') == null,
+    ],
+    [
+      'language',
+      () => screen.getByTestId('to-german'),
+      () => screen.getByTestId('to-german').textContent === 'de',
+    ],
+  ];
+  it.each(switches)(
+    'asks before another %s drops an unsaved text',
+    async (_, control, switched) => {
+      renderLayout();
+      await openEvent('event.A');
+      const subject = () => document.getElementById('tpl-subject') as HTMLInputElement;
+      fireEvent.change(subject(), { target: { value: 'Changed' } });
+
+      fireEvent.click(control());
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'common.keepEditing' }));
+      expect(switched()).toBe(false);
+      expect(subject().value).toBe('Changed');
+
+      fireEvent.click(control());
+      fireEvent.click(screen.getByRole('button', { name: 'common.leaveWithoutSaving' }));
+      await waitFor(() => {
+        expect(switched()).toBe(true);
+      });
+      await waitFor(() => {
+        expect(saveButton().disabled).toBe(true);
+      });
+    },
+  );
+
+  it.each(switches)(
+    'opens another %s without a question when nothing changed',
+    async (_, control, switched) => {
+      renderLayout();
+      await openEvent('event.A');
+      fireEvent.click(control());
+      expect(switched()).toBe(true);
+      expect(screen.queryByText(WARNING)).toBeNull();
+    },
+  );
+
   it('does not warn after viewing the HTML source without editing it', async () => {
     renderLayout();
     await openEvent('event.A');
@@ -208,5 +267,75 @@ describe('EventSettingsLayout unsaved changes', () => {
     });
     fireEvent.click(screen.getByText('event.B'));
     expect(screen.getByText(WARNING)).toBeTruthy();
+  });
+});
+
+describe('EventSettingsLayout save', () => {
+  function editSubject(value: string): void {
+    fireEvent.change(document.getElementById('tpl-subject') as HTMLInputElement, {
+      target: { value },
+    });
+  }
+
+  it('hands the changed template to the page and sends no request of its own', async () => {
+    const onSave = vi.fn().mockResolvedValue({ subject: 'Stored', bodyHtml: EMAIL_BODY });
+    renderLayout({ withToggle: true, onSave });
+    await openEvent('event.A');
+    editSubject('Mine');
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+    expect(onSave).toHaveBeenCalledWith({
+      eventType: 'event.A',
+      channel: 'email',
+      language: 'en',
+      template: {
+        subject: 'Mine',
+        bodyHtml: EMAIL_BODY,
+        base: { subject: 'Subject of event.A', bodyHtml: EMAIL_BODY },
+      },
+    });
+    expect(putMock).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect((document.getElementById('tpl-subject') as HTMLInputElement).value).toBe('Stored');
+    });
+  });
+
+  it('hands over no template when its text did not change', async () => {
+    const onSave = vi.fn().mockResolvedValue(null);
+    renderLayout({ withToggle: true, onSave, isSettingsExtraDirty: () => true });
+    await openEvent('event.A');
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ template: null }));
+    });
+  });
+
+  it('keeps the event on when the edited template is refused while turning it off', async () => {
+    putMock.mockRejectedValue(new Error('refused'));
+    renderLayout({ withToggle: true });
+    await openEvent('event.A');
+    editSubject('Mine');
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith(
+        '/v1/notification-templates',
+        expect.objectContaining({ subject: 'Mine' }),
+      );
+    });
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a subject over the limit at the field, before a request', async () => {
+    renderLayout();
+    await openEvent('event.A');
+    editSubject('x'.repeat(501));
+    expect(screen.getByText('notifications.templateTooLong')).toBeTruthy();
+    fireEvent.click(saveButton());
+    expect(putMock).not.toHaveBeenCalled();
+    editSubject('x'.repeat(500));
+    expect(screen.queryByText('notifications.templateTooLong')).toBeNull();
   });
 });

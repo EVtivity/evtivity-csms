@@ -20,14 +20,18 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AttachButton } from '@/components/attach-button';
+import { SecurityProfileBadge } from '@/components/SecurityProfileBadge';
 import { useToast } from '@/components/ui/toast';
 import { useCanOpenPath } from '@/navigation/route-access';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { NetworkInterfaceField } from './NetworkInterfaceField';
 import {
   LOCAL_CONTROLLERS_KEY,
+  memberListProblemKey,
   type LocalControllerDetail,
   type LocalControllerMember,
+  type MemberListDelivery,
 } from './local-controller-types';
 
 /**
@@ -45,9 +49,12 @@ export function LocalControllerMembersTab({
   const canOpen = useCanOpenPath();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const canJoin =
-    useHasPermission('stations:write') && useHasPermission('settings.stationConfig:write');
+  const canWriteStations = useHasPermission('stations:write');
+  const canWriteStationConfig = useHasPermission('settings.stationConfig:write');
+  const canJoin = canWriteStations && canWriteStationConfig;
   const [stationId, setStationId] = useState('');
+  const [ocppInterface, setOcppInterface] = useState('');
+  const [submitted, setSubmitted] = useState(false);
 
   const eligible = useQuery({
     queryKey: [...LOCAL_CONTROLLERS_KEY, controller.id, 'eligible'],
@@ -55,15 +62,24 @@ export function LocalControllerMembersTab({
       api.get<LocalControllerMember[]>(`/v1/local-controllers/${controller.id}/eligible-stations`),
     enabled: canJoin,
   });
+  const chosen = eligible.data?.find((s) => s.id === stationId);
+  // Only a connected station gets its new address from the CSMS.
+  const needsInterface = chosen?.isOnline === true && chosen.ocppProtocol === 'ocpp2.0.1';
 
   const join = useMutation({
     mutationFn: () =>
-      api.post<{ endpoint: 'sent' | 'manual'; lcUrl: string | null }>(
-        `/v1/local-controllers/${controller.id}/members`,
-        { stationId },
-      ),
+      api.post<{
+        endpoint: 'sent' | 'manual';
+        lcUrl: string | null;
+        memberList: MemberListDelivery;
+      }>(`/v1/local-controllers/${controller.id}/members`, {
+        stationId,
+        ...(needsInterface ? { ocppInterface } : {}),
+      }),
     onSuccess: (result) => {
       setStationId('');
+      setOcppInterface('');
+      setSubmitted(false);
       void queryClient.invalidateQueries({ queryKey: LOCAL_CONTROLLERS_KEY });
       toast({
         title:
@@ -74,6 +90,8 @@ export function LocalControllerMembersTab({
               : t('localControllers.station.noAddressYet'),
         variant: 'success',
       });
+      const listProblem = memberListProblemKey(result.memberList);
+      if (listProblem != null) toast({ title: t(listProblem), variant: 'warning' });
     },
   });
 
@@ -85,46 +103,67 @@ export function LocalControllerMembersTab({
       {canJoin && (
         <form
           noValidate
-          className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end"
+          className="mb-4 space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (stationId !== '') join.mutate();
+            setSubmitted(true);
+            if (stationId === '' || (needsInterface && ocppInterface === '')) return;
+            join.mutate();
           }}
         >
-          <FormField
-            id="lc-add-member"
-            label={t('localControllers.members.station')}
-            help={t('localControllers.members.listedHint')}
-            className="min-w-0 sm:w-80"
-          >
-            <Select
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+            <FormField
               id="lc-add-member"
-              value={stationId}
-              onChange={(e) => {
-                setStationId(e.target.value);
-                join.reset();
-              }}
+              label={t('localControllers.members.station')}
+              className="max-w-full min-w-0 sm:min-w-80"
             >
-              <option value="">
-                {eligible.data?.length === 0
-                  ? t('localControllers.members.noEligible')
-                  : t('localControllers.members.selectStation')}
-              </option>
-              {eligible.data?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.stationId}
+              <Select
+                id="lc-add-member"
+                aria-describedby="lc-add-member-help"
+                value={stationId}
+                onChange={(e) => {
+                  setStationId(e.target.value);
+                  setOcppInterface('');
+                  setSubmitted(false);
+                  join.reset();
+                }}
+              >
+                <option value="">
+                  {eligible.data?.length === 0
+                    ? t('localControllers.members.noEligible')
+                    : t('localControllers.members.selectStation')}
                 </option>
-              ))}
-            </Select>
-          </FormField>
-          <AttachButton
-            access={['stations:write', 'settings.stationConfig:write']}
-            type="submit"
-            variant="default"
-            label={t('localControllers.members.add')}
-            disabled={stationId === '' || join.isPending}
-            onClick={() => undefined}
-          />
+                {eligible.data?.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.stationId}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            {needsInterface && (
+              <NetworkInterfaceField
+                id="lc-add-member-interface"
+                value={ocppInterface}
+                onChange={(value) => {
+                  setOcppInterface(value);
+                  join.reset();
+                }}
+                submitted={submitted}
+                className="min-w-0 sm:w-56"
+              />
+            )}
+            <AttachButton
+              access={['stations:write', 'settings.stationConfig:write']}
+              type="submit"
+              variant="default"
+              label={t('localControllers.members.add')}
+              disabled={stationId === '' || join.isPending}
+              onClick={() => undefined}
+            />
+          </div>
+          <p id="lc-add-member-help" className="text-xs text-muted-foreground">
+            {t('localControllers.members.listedHint')}
+          </p>
         </form>
       )}
       {join.isError && <SaveError error={join.error} />}
@@ -173,7 +212,12 @@ export function LocalControllerMembersTab({
                       </span>
                     </TableCell>
                     <TableCell>{ocppVersionLabel(member.ocppProtocol) ?? t('common.na')}</TableCell>
-                    <TableCell>{member.securityProfile}</TableCell>
+                    <TableCell>
+                      <SecurityProfileBadge
+                        profile={member.securityProfile}
+                        ocppProtocol={member.ocppProtocol}
+                      />
+                    </TableCell>
                   </TableRow>
                 );
               })}

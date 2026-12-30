@@ -81,7 +81,15 @@ function BudgetCell({
   );
 }
 
-/** Budget banners from the loaded usage: a scope at or past the warning level. */
+/** The used share in whole percent, rounded down like the budget alerts of the API. */
+function usedPercent({ usedTokens, limitTokens }: AiUsageBudget): number | null {
+  return limitTokens == null ? null : Math.floor((usedTokens * 100) / limitTokens);
+}
+
+/**
+ * Budget banners from the loaded usage: a scope at or past the warning level, with the used
+ * share like the alert at the top of every page (`AiAlertsBanner`).
+ */
 function UsageWarnings({
   usage,
   warnPercent,
@@ -91,7 +99,7 @@ function UsageWarnings({
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const lines: { key: string; text: string; exceeded: boolean }[] = [];
-  const company = usage.company?.budget.percent;
+  const company = usage.company != null ? usedPercent(usage.company.budget) : null;
   if (company != null && company >= warnPercent) {
     lines.push({
       key: 'company',
@@ -99,11 +107,11 @@ function UsageWarnings({
       text:
         company >= 100
           ? t('aiUsage.thresholdExceededCompany')
-          : t('aiUsage.thresholdWarningCompany', { percent: warnPercent }),
+          : t('aiUsage.thresholdWarningCompany', { percent: company }),
     });
   }
   for (const site of usage.sites) {
-    const p = site.budget.percent;
+    const p = usedPercent(site.budget);
     if (p == null || p < warnPercent) continue;
     lines.push({
       key: site.siteId,
@@ -111,7 +119,10 @@ function UsageWarnings({
       text:
         p >= 100
           ? t('aiUsage.thresholdExceededSite', { site: site.siteName })
-          : t('aiUsage.thresholdWarningSite', { site: site.siteName, percent: warnPercent }),
+          : t('aiUsage.thresholdWarningSite', {
+              site: site.siteName,
+              percent: p,
+            }),
     });
   }
   if (lines.length === 0) return null;
@@ -188,7 +199,7 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const [month, setMonth] = useState('');
-  const { data, isLoading, isError } = useCompanyAiUsage(month !== '' ? month : null);
+  const { data, isLoading, isError, refetch } = useCompanyAiUsage(month !== '' ? month : null);
   const formatCost = useAiCostFormatter();
   const userIds = (data?.topUsers ?? []).map((u) => u.userId);
   const names = useUserNames(userIds);
@@ -224,7 +235,7 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
       {isLoading ? (
         <LoadingLogo size="inline" />
       ) : isError || data == null ? (
-        <ErrorState />
+        <ErrorState onRetry={refetch} />
       ) : (
         <>
           <UsageWarnings usage={data} warnPercent={warnPercent} />

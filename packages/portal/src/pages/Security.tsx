@@ -10,7 +10,7 @@ export function Security(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('account.security')} />
+      <PageHeader title={t('account.security')} fallbackTo="/account" />
       <AccountSecurity />
     </div>
   );

@@ -75,6 +75,8 @@ export interface SiteFixture {
   attachment: number;
   configTemplate: string;
   configPush: string;
+  /** A running certificate batch with one charger of the site, which is done. */
+  certificateBatch: string;
   /** A draft firmware campaign at the site. */
   campaign: string;
   /** An active firmware campaign at the site, for the cancel route. */
@@ -211,6 +213,7 @@ export interface ControlSetupTools {
   extraStation(siteId: string, label: string): Promise<{ id: string; ocpp: string }>;
   /** A pending, unexpired invitation of the fleet with this id (reopened when it exists). */
   pendingFleetInvitation(fleetId: string, invitationId: string): Promise<void>;
+  removeFleetDrivers(fleetId: string): Promise<void>;
 }
 
 /**
@@ -1095,11 +1098,19 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'STATION_NOT_FOUND',
     { unsited: true, body: () => ({}) },
   ),
-  s('POST', '/css/actions/*', 'stations:write', () => '/css/actions/plugIn', 'STATION_NOT_FOUND', {
-    unsited: true,
-    body: (f) => ({ stationId: f.ocpp, evseId: 1 }),
-    control: ctl(504, 'CSS_ACTION_TIMEOUT', 'no simulator answers in the test database'),
-  }),
+  s(
+    'POST',
+    '/css/actions/*',
+    'stations:write',
+    () => '/css/actions/startCharging',
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: (f) => ({ stationId: f.ocpp, evseId: 99, idToken: 'ISOLATION', tokenType: 'ISO14443' }),
+      // Refused after the site check and before a simulator is asked, which would wait 30 s.
+      control: ctl(404, 'EVSE_NOT_FOUND', 'the station has no EVSE 99'),
+    },
+  ),
 
   // dashboard (aggregates)
   l('/dashboard/stats', 'dashboard:read', undefined, {
@@ -3095,6 +3106,49 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     { unsited: true, body: () => ({}) },
   ),
   l('/pnc/station-certificates', 'certificates:read', undefined, { unsited: true }),
+  l('/certificates/devices', 'certificates:read', undefined, { unsited: true }),
+  l('/certificates/summary', 'certificates:read', undefined, {
+    counts: [{ path: 'none', all: 5, a: 2 }],
+  }),
+  l('/certificate-batches', 'certificates:read'),
+  s(
+    'GET',
+    '/certificate-batches/:id',
+    'certificates:read',
+    (f) => `/certificate-batches/${f.certificateBatch}`,
+    'CERTIFICATE_BATCH_NOT_FOUND',
+  ),
+  s(
+    'GET',
+    '/certificate-batches/:id/chargers',
+    'certificates:read',
+    (f) => `/certificate-batches/${f.certificateBatch}/chargers`,
+    'CERTIFICATE_BATCH_NOT_FOUND',
+  ),
+  s(
+    'POST',
+    '/certificate-batches/:id/pause',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `/certificate-batches/${f.certificateBatch}/pause`,
+    'CERTIFICATE_BATCH_NOT_FOUND',
+    { body: () => ({}) },
+  ),
+  s(
+    'POST',
+    '/certificate-batches/:id/resume',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `/certificate-batches/${f.certificateBatch}/resume`,
+    'CERTIFICATE_BATCH_NOT_FOUND',
+    { body: () => ({}) },
+  ),
+  s(
+    'POST',
+    '/certificate-batches/:id/cancel',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `/certificate-batches/${f.certificateBatch}/cancel`,
+    'CERTIFICATE_BATCH_NOT_FOUND',
+    { body: () => ({}) },
+  ),
 
   // pricing (writes and audit are company-wide)
   c(
@@ -3123,6 +3177,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'pricing:write',
     (_f, w) => `/pricing-groups/${w.pricingGroup}`,
     'PRICING_GROUP_NOT_FOUND',
+    {
+      control: {
+        // A group in use is deleted only with its users confirmed.
+        url: (_f, w) =>
+          `/pricing-groups/${w.pricingGroup}?confirmedStations=9&confirmedSites=9&confirmedDrivers=9&confirmedFleets=9&confirmedRoamingTariffs=9`,
+      },
+    },
   ),
   c(
     'POST',
@@ -3261,13 +3322,9 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     {
       unsited: true,
       // Inside reservation.maxHours (3) from the seeded start: an edit
-      // follows the create window rules.
+      // follows the create window rules. An active reservation needs its station online.
       body: () => ({ expiresAt: iso(2.5) }),
-      control: ctl(
-        409,
-        'RESERVATION_CONFLICT',
-        'station A also holds the seeded fleet reservation',
-      ),
+      control: ctl(400, 'STATION_OFFLINE', OFFLINE),
     },
   ),
   s(
@@ -3451,7 +3508,9 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     unsited: true,
     status: 200,
     body: (f, w) => ({
-      rows: [{ siteName: w.A.siteName, stationId: f.ocpp, evseId: 2, connectorId: 1 }],
+      rows: [
+        { siteName: w.A.siteName, stationId: f.ocpp, evseId: 2, connectorId: 1, maxPowerKw: 22 },
+      ],
       updateExisting: true,
     }),
     expectText: (f) => `station "${f.ocpp}" cannot be imported`,
@@ -4437,7 +4496,8 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'DELETE',
     '/legal-documents/:key/draft',
     'legalDocuments:write',
-    () => '/legal-documents/privacy_policy/draft',
+    // Not the document of the PUT above: a stored draft is removed only by its time.
+    () => '/legal-documents/terms_of_service/draft',
     'NOT_FOUND',
     { control: { order: 1 } },
   ),
@@ -5225,12 +5285,84 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     },
   ),
   s(
+    'DELETE',
+    '/stations/:id/unconfirmed-passwords',
+    'stations:write',
+    (f) => `${st(f)}/unconfirmed-passwords`,
+    'STATION_NOT_FOUND',
+    { unsited: true },
+  ),
+  s(
     'POST',
     '/stations/:id/rotate-credentials',
     'stations:write',
     (f) => `${st(f)}/rotate-credentials`,
     'STATION_NOT_FOUND',
     { unsited: true, body: () => ({}), control: ctl(409, 'STATION_OFFLINE', OFFLINE) },
+  ),
+  s(
+    'GET',
+    '/stations/:id/certificate-install',
+    'certificates:read',
+    (f) => `${st(f)}/certificate-install`,
+    'STATION_NOT_FOUND',
+    { unsited: true },
+  ),
+  s(
+    'POST',
+    '/stations/:id/certificate-install',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `${st(f)}/certificate-install`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({}),
+      control: ctl(409, 'CHARGER_CA_NOT_CONFIGURED', 'the test database has no authority'),
+    },
+  ),
+  s(
+    'POST',
+    '/stations/:id/certificate-install/cancel',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `${st(f)}/certificate-install/cancel`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({}),
+      control: ctl(404, 'CERTIFICATE_INSTALL_NOT_FOUND', 'no certificate is being installed'),
+    },
+  ),
+  s(
+    'POST',
+    '/stations/:id/certificate-install/check',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `${st(f)}/certificate-install/check`,
+    'STATION_NOT_FOUND',
+    { unsited: true, body: () => ({}), control: ctl(409, 'STATION_OFFLINE', OFFLINE) },
+  ),
+  s(
+    'POST',
+    '/stations/:id/certificate/allow-expired',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `${st(f)}/certificate/allow-expired`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({}),
+      control: ctl(409, 'CHARGER_CA_NOT_CONFIGURED', 'the test database has no authority'),
+    },
+  ),
+  s(
+    'POST',
+    '/stations/:id/certificate/revoke',
+    'certificates:write, stations:write, settings.stationConfig:write',
+    (f) => `${st(f)}/certificate/revoke`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({}),
+      control: ctl(404, 'STATION_CERTIFICATE_NOT_FOUND', 'the station has no certificate'),
+    },
   ),
   s(
     'POST',
@@ -5253,7 +5385,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'GET',
     '/stations/:id/certificates',
-    'stations:read',
+    'stations:read, certificates:read',
     (f) => `${st(f)}/certificates`,
     'STATION_NOT_FOUND',
     {
@@ -5510,7 +5642,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'POST',
     '/stations/:id/sim/network-reset',
-    'stations:write',
+    'stations:write, sims:write',
     (f) => `${st(f)}/sim/network-reset`,
     'STATION_NOT_FOUND',
     {
@@ -5526,7 +5658,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'DELETE',
     '/stations/:id/sim/attachment',
-    'stations:write',
+    'stations:write, sims:write',
     (f) => `${st(f)}/sim/attachment`,
     'STATION_NOT_FOUND',
     {
@@ -5543,7 +5675,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'POST',
     '/stations/:id/sim/attachment/confirm',
-    'stations:write',
+    'stations:write, sims:write',
     (f) => `${st(f)}/sim/attachment/confirm`,
     'STATION_NOT_FOUND',
     {
@@ -6145,6 +6277,14 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     // Last of all: S3 stays unconfigured for the storage controls before it.
     control: { order: 2000 },
   }),
+  c(
+    'PUT',
+    '/settings/einvoice-endpoint',
+    'settings.system:write',
+    () => '/settings/einvoice-endpoint',
+    'SETTING_NOT_FOUND',
+    { body: () => ({ scheme: '0204', id: '991-12345-67' }) },
+  ),
   // The host and port stay empty and 587, so the save needs no fresh proof.
   c('PUT', '/settings/smtp', 'settings.system:write', () => '/settings/smtp', 'SETTING_NOT_FOUND', {
     body: () => ({ host: '', port: 587, username: 'matrix', from: 'matrix@example.com' }),
@@ -6300,6 +6440,116 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
         'PKI_ROOT_REFRESH_FAILED',
         'no PKI provider is configured in the test database',
       ),
+    },
+  ),
+  // The authority of the charger certificates: company-wide, its private key never leaves the CSMS.
+  c(
+    'GET',
+    '/settings/charger-certificate-authority',
+    'settings.system:read',
+    () => '/settings/charger-certificate-authority',
+    'SETTING_NOT_FOUND',
+  ),
+  c(
+    'POST',
+    '/settings/charger-certificate-authority',
+    'settings.system:write',
+    () => '/settings/charger-certificate-authority',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ organizationName: 'Example' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
+    'POST',
+    '/settings/charger-certificate-authority/check',
+    'settings.system:write',
+    () => '/settings/charger-certificate-authority/check',
+    'SETTING_NOT_FOUND',
+    { body: () => ({ organizationName: 'Example', certificate: 'x', privateKey: 'x' }) },
+  ),
+  c(
+    'PUT',
+    '/settings/charger-certificate-authority',
+    'settings.system:write',
+    () => '/settings/charger-certificate-authority',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ organizationName: 'Example', certificate: 'x', privateKey: 'x' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
+    'POST',
+    '/settings/charger-certificate-authority/:id/stop-trusting',
+    'settings.system:write',
+    () => '/settings/charger-certificate-authority/cca_000000000001/stop-trusting',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ onlyWayIn: 0, mayStillSwitch: 0 }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  // The roots the CSMS brings to the chargers: company-wide, as the authority.
+  c(
+    'GET',
+    '/settings/charger-server-roots',
+    'settings.system:read',
+    () => '/settings/charger-server-roots',
+    'SETTING_NOT_FOUND',
+  ),
+  c(
+    'POST',
+    '/settings/charger-server-roots',
+    'settings.system:write',
+    () => '/settings/charger-server-roots',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ rootFor: 'server', certificate: 'x' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
+    'GET',
+    '/settings/charger-server-roots/:id/chargers',
+    'settings.system:read',
+    () => '/settings/charger-server-roots/srt_000000000001/chargers',
+    'SETTING_NOT_FOUND',
+    // The database of the matrix holds no root.
+    { adminStatus: 404 },
+  ),
+  c(
+    'POST',
+    '/settings/charger-server-roots/:id/chargers/:stationId/check',
+    'settings.system:write',
+    (f) => `/settings/charger-server-roots/srt_000000000001/chargers/${f.station}/check`,
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ checked: true }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
+    'POST',
+    '/settings/charger-server-roots/:id/server-certificate',
+    'settings.system:write',
+    () => '/settings/charger-server-roots/srt_000000000001/server-certificate',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ serverCertificate: 'x' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
+    'POST',
+    '/settings/charger-server-roots/:id/remove',
+    'settings.system:write',
+    () => '/settings/charger-server-roots/srt_000000000001/remove',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({}),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
     },
   ),
   // The Local Controller CA: company-wide, the key never leaves the CSMS.
@@ -6460,7 +6710,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   // REVIEW2 #12: fleet delete, members of a fleet with a pricing group or account
   // billing, and accountBillingOptOut need all-site access.
   c('DELETE', '/fleets/:id', 'fleets:write', (_f, w) => `/fleets/${w.fleet}`, 'FLEET_NOT_FOUND', {
-    control: { url: (_f, w) => `/fleets/${w.pricedFleet}` },
+    control: {
+      url: (_f, w) => `/fleets/${w.pricedFleet}`,
+      // Only an empty fleet can be deleted.
+      setup: async (_f, w, tools) => {
+        await tools.removeFleetDrivers(w.pricedFleet);
+      },
+    },
   }),
   c(
     'POST',
@@ -6533,6 +6789,35 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
     reason:
       'a list without a record id: 251-held-roaming-credits checks that it holds sessions of the own sites only',
   },
+  {
+    method: 'GET',
+    path: '/certificates/readiness',
+    reason: 'the setup of the OCPP servers and the authority, no data of a site or a station',
+  },
+  {
+    method: 'GET',
+    path: '/certificates/lost-chargers',
+    reason:
+      'two counts, no station: 264-certificate-batches checks that chargers of other sites count apart',
+  },
+  {
+    method: 'GET',
+    path: '/certificates/not-renewed',
+    reason:
+      'counts, no station: 262-certificate-devices checks that it counts chargers of the own sites only',
+  },
+  {
+    method: 'POST',
+    path: '/certificates/continue-without-lost',
+    reason:
+      'takes a number, not a record: 264-certificate-batches checks that it counts and excuses chargers of the own sites only',
+  },
+  ...['/certificate-batches/preview', '/certificate-batches'].map((path) => ({
+    method: 'POST' as const,
+    path,
+    reason:
+      'works on a selection, not one record: 264-certificate-batches checks that it counts and starts chargers of the own sites only',
+  })),
   ...(['GET', 'POST'] as const).map((method) => ({
     method,
     path: '/ocpi/cdrs/held-credits',

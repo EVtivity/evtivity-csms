@@ -11,7 +11,10 @@ export type InvoiceRulesProfileId = (typeof INVOICE_RULES_PROFILES)[number];
 export const INVOICE_RULES_CHOICES = ['auto', ...INVOICE_RULES_PROFILES] as const;
 export type InvoiceRulesChoice = (typeof INVOICE_RULES_CHOICES)[number];
 
-/** `refuse` blocks the save and the issue; `warn` only tells the operator. */
+/**
+ * `refuse` blocks the save and the issue; `warn` only tells the operator. The issue lets one
+ * `refuse` item pass with an operator alert: `exemptionNote` (`assertInvoiceRulesMet`).
+ */
 export type InvoiceRuleSeverity = 'refuse' | 'warn';
 
 /** The things an invoice must show. */

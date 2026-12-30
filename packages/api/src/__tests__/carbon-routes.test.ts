@@ -299,6 +299,15 @@ describe('Carbon routes', () => {
     expect(response.statusCode).toBe(400);
   });
 
+  it('GET /carbon/report/export rejects from > to with 400', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/carbon/report/export?from=2026-03-01&to=2026-01-01',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
   it('GET /dashboard/carbon-stats rejects from > to with 400', async () => {
     const response = await app.inject({
       method: 'GET',

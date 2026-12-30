@@ -82,7 +82,7 @@ export function formatDate(
 }
 
 /**
- * Formats a past timestamp relative to now, e.g. "5m ago" (en) or "vor 5 m" (de),
+ * Formats a past timestamp relative to now, e.g. "5m ago" (en) or "vor 5 Min." (de),
  * and as date and time once it is 24 hours or older.
  */
 export function formatRelativeTime(
@@ -94,7 +94,11 @@ export function formatRelativeTime(
   const now = Date.now();
   const diffMs = now - date.getTime();
   const diffSec = Math.floor(diffMs / 1000);
-  const formatter = new Intl.RelativeTimeFormat(resolveLocale(locale), { style: 'narrow' });
+  const language = resolveLocale(locale);
+  // Narrow German writes minutes as "m", which reads as metres.
+  const formatter = new Intl.RelativeTimeFormat(language, {
+    style: language.startsWith('de') ? 'short' : 'narrow',
+  });
 
   if (diffSec < 60) return formatter.format(-diffSec, 'second');
   const diffMin = Math.floor(diffSec / 60);

@@ -6,7 +6,8 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
-const { getMock, postMock, patchMock, canWrite } = vi.hoisted(() => ({
+const { getMock, postMock, patchMock, canWrite, syncs } = vi.hoisted(() => ({
+  syncs: { rows: [] as object[] },
   getMock: vi.fn(),
   postMock: vi.fn(),
   patchMock: vi.fn(),
@@ -14,11 +15,14 @@ const { getMock, postMock, patchMock, canWrite } = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, values?: { reason?: string }) =>
+      values?.reason == null ? key : `${key} ${values.reason}`,
+  }),
 }));
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<typeof import('@/lib/api')>()),
   api: { get: getMock, post: postMock, patch: patchMock, delete: vi.fn() },
-  getApiErrorFieldDetails: () => ({}),
 }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -29,11 +33,12 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 vi.mock('@/hooks/use-paginated-query', () => ({
-  usePaginatedQuery: () => ({ data: [], page: 1, totalPages: 1, setPage: vi.fn() }),
+  usePaginatedQuery: () => ({ data: syncs.rows, page: 1, totalPages: 1, setPage: vi.fn() }),
 }));
 vi.mock('@/components/EntityHistoryTab', () => ({ EntityHistoryTab: () => null }));
 vi.mock('@/components/entity-nav-buttons', () => ({ EntityNavButtons: () => null }));
 
+import { ApiError } from '@/lib/api';
 import { RoamingPartnerCreate } from '../RoamingPartnerCreate';
 import { RoamingPartnerDetail } from '../RoamingPartnerDetail';
 
@@ -72,6 +77,45 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   canWrite.value = true;
+  syncs.rows = [];
+});
+
+describe('Roaming partner create checks', () => {
+  function fill(country: string, url: string): void {
+    fireEvent.change(screen.getByLabelText('common.name'), { target: { value: ' Peer ' } });
+    fireEvent.change(screen.getByLabelText('roaming.partners.countryCode'), {
+      target: { value: country },
+    });
+    fireEvent.change(screen.getByLabelText('roaming.partners.partyIdLabel'), {
+      target: { value: 'SIM' },
+    });
+    fireEvent.change(screen.getByLabelText('roaming.partners.versionsUrl'), {
+      target: { value: url },
+    });
+    fireEvent.click(screen.getByText('common.create'));
+  }
+
+  it.each([
+    ['N1', '', 'roaming.partners.countryCodeLength'],
+    ['NL', 'peer.example', 'validation.invalidUrl'],
+  ])('refuses country %j with versions URL %j', async (country, url, message) => {
+    renderAt('/new', <RoamingPartnerCreate />, '/new');
+    fill(country, url);
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('trims the name and the versions URL', async () => {
+    postMock.mockResolvedValue({ partner: { id: 'opr_1' }, registrationToken: 'tok' });
+    renderAt('/new', <RoamingPartnerCreate />, '/new');
+    fill('NL', ' https://peer.example/versions ');
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        '/v1/ocpi/partners',
+        expect.objectContaining({ name: 'Peer', versionUrl: 'https://peer.example/versions' }),
+      );
+    });
+  });
 });
 
 describe('Roaming partner private network flag', () => {
@@ -131,6 +175,21 @@ describe('registering with a partner', () => {
     errorMessage: 'HTTP 401',
   };
 
+  it('forgets the token when the window closes without a registration', async () => {
+    getMock.mockResolvedValue(PARTNER);
+    renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
+    const open = await screen.findByRole('button', { name: 'roaming.partners.register' });
+    const field = (): HTMLInputElement =>
+      screen.getByLabelText<HTMLInputElement>('roaming.partners.partnerTokenLabel');
+    fireEvent.click(open);
+    fireEvent.change(field(), { target: { value: 'token-c' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    fireEvent.click(open);
+    expect(field().value).toBe('');
+    expect(patchMock).not.toHaveBeenCalled();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
   it('asks for the token of the partner, then shows why the registration failed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let registered = false;
@@ -158,12 +217,80 @@ describe('registering with a partner', () => {
     });
     fireEvent.submit(screen.getByLabelText('roaming.partners.partnerTokenLabel'));
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(await screen.findByText('roaming.partners.registerFailed')).toBeTruthy();
+    expect(
+      await screen.findByText('roaming.partners.registerFailed roaming.partners.registerUnknown'),
+    ).toBeTruthy();
     expect(patchMock).toHaveBeenCalledWith('/v1/ocpi/partners/opr_1', {
       partnerRegistrationToken: 'token-c',
     });
     expect(postMock).toHaveBeenCalledWith('/v1/ocpi/partners/opr_1/register', {});
     vi.useRealTimers();
+  });
+});
+
+describe('the reason of a failed registration', () => {
+  async function fail(errorMessage: string): Promise<void> {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let registered = false;
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith('/v1/ocpi/sync-log')
+          ? {
+              data: registered
+                ? [
+                    {
+                      id: 9,
+                      module: 'credentials',
+                      action: 'register',
+                      status: 'failed',
+                      errorMessage,
+                    },
+                  ]
+                : [],
+            }
+          : { ...PARTNER, hasPartnerRegistrationToken: true },
+      ),
+    );
+    postMock.mockImplementation(() => {
+      registered = true;
+      return Promise.resolve({ success: true });
+    });
+    renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
+    fireEvent.click(await screen.findByRole('button', { name: 'roaming.partners.register' }));
+    await vi.advanceTimersByTimeAsync(2_000);
+    vi.useRealTimers();
+  }
+  const enterToken = () =>
+    screen.queryByRole('button', { name: 'roaming.partners.enterPartnerToken' });
+
+  it('asks for no other token when the partner was never reached', async () => {
+    await fail('PARTNER_NOT_REACHED');
+    expect(
+      await screen.findByText('roaming.partners.registerFailed roaming.partners.notReached'),
+    ).toBeTruthy();
+    expect(enterToken()).toBeNull();
+  });
+
+  it('opens the window for the token when the stored one was used meanwhile', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith('/v1/ocpi/sync-log')
+          ? { data: [] }
+          : { ...PARTNER, hasPartnerRegistrationToken: true },
+      ),
+    );
+    postMock.mockRejectedValue(new ApiError(400, { code: 'PARTNER_REGISTRATION_TOKEN_REQUIRED' }));
+    renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
+    fireEvent.click(await screen.findByRole('button', { name: 'roaming.partners.register' }));
+    expect(await screen.findByLabelText('roaming.partners.partnerTokenLabel')).toBeTruthy();
+  });
+
+  it('offers another token when the partner refused the stored one', async () => {
+    await fail('PARTNER_REFUSED_TOKEN');
+    expect(
+      await screen.findByText('roaming.partners.registerFailed roaming.partners.refusedToken'),
+    ).toBeTruthy();
+    expect(enterToken()).not.toBeNull();
   });
 });
 
@@ -212,6 +339,29 @@ describe('a connected partner without an approved role', () => {
   });
 });
 
+describe('the syncs of a partner', () => {
+  it('words the action, and a push left out on purpose is skipped, not failed', async () => {
+    getMock.mockResolvedValue({ ...PARTNER, status: 'connected', approvedRoles: ['EMSP'] });
+    syncs.rows = [
+      {
+        id: 1,
+        module: 'credentials',
+        direction: 'push',
+        action: 'push_skipped',
+        status: 'failed',
+        objectsCount: '0',
+        errorMessage: 'PARTNER_WITHOUT_APPROVED_ROLE',
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ];
+    renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
+    expect(await screen.findByText('roaming.syncActions.push_skipped')).toBeTruthy();
+    expect(screen.getByText('roaming.syncStatuses.skipped')).toBeTruthy();
+    expect(screen.queryByText('roaming.syncStatuses.failed')).toBeNull();
+    expect(screen.getByText('roaming.partners.noApprovedRole')).toBeTruthy();
+  });
+});
+
 describe('suspending and resuming a partner', () => {
   const button = (name: string): HTMLElement | null =>
     screen.queryByRole('button', { name: `roaming.partners.${name}` });
@@ -219,7 +369,7 @@ describe('suspending and resuming a partner', () => {
     getMock.mockResolvedValue({ ...PARTNER, status });
     patchMock.mockResolvedValue({});
     renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
-    await screen.findByText('Peer');
+    await screen.findByRole('heading', { name: 'Peer' });
   }
 
   it.each([

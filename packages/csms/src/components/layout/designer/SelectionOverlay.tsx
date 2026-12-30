@@ -12,6 +12,7 @@ import { formatNumberUpTo } from '@/lib/formatting';
 import {
   HANDLE_CLASS,
   MeasureLabel,
+  OVERLAY_CLASS,
   handleRects,
   useFrameTick,
   useMeasurePlaces,
@@ -198,7 +199,7 @@ export function SelectionOverlay({
   ];
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden" {...ownPress}>
+    <div className={OVERLAY_CLASS} {...ownPress}>
       <svg className="absolute inset-0 h-full w-full" aria-hidden="true">
         {view?.outlines.map((o) => {
           const pts = shape(o.outline);

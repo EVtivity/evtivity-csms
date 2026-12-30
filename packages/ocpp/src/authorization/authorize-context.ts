@@ -130,6 +130,8 @@ export interface AuthorizeDecision {
   cardMonthlyLimited?: boolean;
   /** The money limit that refused the start, and the fleet it was asked for. */
   startRefusal?: StartRefusal & { fleetId: string };
+  /** The fleet whose used up usage limit refused the token, for the notice to it. */
+  usageLimitFleetId?: string;
   /**
    * The accepted card's own sessions-at-once value (`concurrent_session_limit`),
    * absent when the card has none. ConcurrentTx reads it through `sessionsAtOnce`.

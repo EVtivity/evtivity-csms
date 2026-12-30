@@ -64,6 +64,8 @@ const ALLOWED: Record<string, string> = {
  * listed here.
  */
 const OUTLINE: Record<string, string> = {
+  'components/charger-certificates/ServerRoots.tsx|chargerCertificates.roots.addServerCertificate':
+    'inside the notice about one root, next to the blue Add Root Certificate of the card',
   'components/SchemaForm.tsx|commands.addItem': 'adds an array item inside the command form',
   'components/smart-charging/TimeSlotEditor.tsx|smartCharging.addTimeSlot':
     'adds a time slot row inside the charging profile form',

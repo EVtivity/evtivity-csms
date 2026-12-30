@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // site load_management_changed audit row in the caller's name, and writes
 // nothing more when no row was written.
 
-const { state, writeAuditMock, assertDeleteMock } = vi.hoisted(() => ({
+const { state, writeAuditMock, insertAuditsMock, assertDeleteMock } = vi.hoisted(() => ({
   assertDeleteMock: vi.fn(async (..._args: unknown[]) => {}),
   state: {
     results: [] as unknown[][],
@@ -21,6 +21,7 @@ const { state, writeAuditMock, assertDeleteMock } = vi.hoisted(() => ({
     stepDowns: [] as Array<{ id: string }>,
   },
   writeAuditMock: vi.fn(),
+  insertAuditsMock: vi.fn(),
 }));
 
 function chainFor(op: string, table: unknown): Record<string, unknown> {
@@ -83,7 +84,10 @@ vi.mock('../config.js', () => {
   return { client: { begin: (fn: (tx: typeof rawTx) => Promise<unknown>) => fn(rawTx) }, db };
 });
 
-vi.mock('../lib/audit.js', () => ({ writeAudit: writeAuditMock }));
+vi.mock('../lib/audit.js', () => ({
+  writeAudit: writeAuditMock,
+  insertAudits: insertAuditsMock,
+}));
 
 vi.mock('../lib/local-controller-placement.js', () => ({
   assertTreeDeleteKeepsDelegation: assertDeleteMock,
@@ -170,6 +174,7 @@ beforeEach(() => {
   state.subtreeCircuits = [];
   state.stepDowns = [];
   writeAuditMock.mockReset();
+  insertAuditsMock.mockReset();
   assertDeleteMock.mockClear();
   vi.mocked(db.insert).mockClear();
 });
@@ -471,7 +476,14 @@ describe('Continuous Load (%) (R11)', () => {
     expect(sets).toHaveLength(2);
     expect(Number((sets[0]?.[1] as Record<string, unknown>)['maxContinuousKw'])).toBeCloseTo(48);
     expect(Number((sets[1]?.[1] as Record<string, unknown>)['maxContinuousKw'])).toBeCloseTo(9.6);
-    expect(auditArgs()).toMatchObject({
+    // In the transaction of the country change: an error undoes both.
+    expect(writeAuditMock).not.toHaveBeenCalled();
+    expect(insertAuditsMock).toHaveBeenCalledTimes(1);
+    const [tx, config, rows] = insertAuditsMock.mock.calls[0] as [unknown, unknown, unknown[]];
+    expect(tx).toBe(db);
+    expect(config).toEqual({ table: siteAuditLog, idColumn: 'site_id' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
       action: 'load_management_changed',
       before: {
         country: 'US',
@@ -488,6 +500,7 @@ describe('Continuous Load (%) (R11)', () => {
     const changed = await recomputeSiteContinuousCapacity(db, SITE, CTX);
     expect(changed).toEqual({ panelIds: [], circuitIds: [], unitIds: [] });
     expect(state.ops.some((o) => o.op === 'update')).toBe(false);
+    expect(insertAuditsMock).not.toHaveBeenCalled();
     expect(writeAuditMock).not.toHaveBeenCalled();
   });
 });

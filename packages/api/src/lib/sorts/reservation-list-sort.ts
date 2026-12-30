@@ -1,13 +1,17 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { desc } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import { chargingStations, drivers, reservations } from '@evtivity/database';
 import { defineListSort, sortablePersonName } from '../list-sort.js';
+
+// Without a start time a reservation starts when it is made (`reservationStart`).
+const shownStart = sql`coalesce(${reservations.startsAt}, ${reservations.createdAt})`;
 
 const reservationSortOptions = {
   tieBreaker: reservations.id,
   defaultOrder: [desc(reservations.createdAt), desc(reservations.id)],
+  worded: ['status' as const],
 };
 
 /**
@@ -20,7 +24,7 @@ export const reservationListSort = defineListSort(
     station: chargingStations.stationId,
     driver: sortablePersonName(drivers.firstName, drivers.lastName),
     status: reservations.status,
-    startsAt: reservations.startsAt,
+    startsAt: shownStart,
     expiresAt: reservations.expiresAt,
     createdAt: reservations.createdAt,
   },
@@ -33,7 +37,7 @@ export const driverReservationListSort = defineListSort(
     reservationId: reservations.reservationId,
     station: chargingStations.stationId,
     status: reservations.status,
-    startsAt: reservations.startsAt,
+    startsAt: shownStart,
     expiresAt: reservations.expiresAt,
     cancellationFee: reservations.cancellationFeeCents,
   },

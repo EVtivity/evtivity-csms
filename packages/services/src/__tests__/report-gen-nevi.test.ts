@@ -10,6 +10,8 @@
 import ExcelJS from 'exceljs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbCall, FakeDb } from './helpers/fake-db.js';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { opArgs, sqlString } from './helpers/fake-db.js';
 
 /** The named worksheet of a loaded workbook; exceljs answers undefined for a missing one. */
@@ -159,53 +161,29 @@ describe('generateNeviReport', () => {
         peakPowerW: '7000',
       },
     ]);
-    h.fake.queue('execute:minutes_in_service', [
+    const minute = 60_000;
+    const april = Date.parse('2026-04-10T00:00:00Z');
+    const port = {
+      evse_id: 1,
+      // In the second month of the quarter: June has not begun.
+      now_ms: String(Date.parse('2026-05-20T00:00:00Z')),
+      in_service_since: String(Date.parse('2024-01-01T00:00:00Z')),
+      recorded_from: String(Date.parse('2024-01-01T00:00:00Z')),
+      retired_at: null,
+      outages: [],
+      excluded: [],
+    };
+    h.fake.queue('execute:now_ms', [
       {
+        ...port,
         station_id: 'CS-1',
-        evse_id: 1,
-        month_number: 4,
-        outage_minutes: '120',
-        excluded_minutes: '500',
-        minutes_in_service: '43200',
-        recorded: true,
+        outages: [[april, april + 120 * minute]],
+        // Longer than the outage, and without an end.
+        excluded: [[april - 500 * minute, null]],
       },
-      {
-        station_id: 'CS-2',
-        evse_id: 1,
-        month_number: 4,
-        outage_minutes: '432',
-        excluded_minutes: '0',
-        minutes_in_service: '43200',
-        recorded: true,
-      },
-      {
-        station_id: 'CS-3',
-        evse_id: 1,
-        month_number: 4,
-        outage_minutes: '0',
-        excluded_minutes: '0',
-        minutes_in_service: null,
-        month_started: true,
-      },
-      {
-        station_id: 'CS-4',
-        evse_id: 1,
-        month_number: 4,
-        outage_minutes: '0',
-        excluded_minutes: '0',
-        minutes_in_service: null,
-        month_started: false,
-      },
-      {
-        station_id: 'CS-5',
-        evse_id: 1,
-        month_number: 4,
-        outage_minutes: '0',
-        excluded_minutes: '0',
-        minutes_in_service: '43200',
-        month_started: true,
-        recorded: false,
-      },
+      { ...port, station_id: 'CS-2', outages: [[april, april + 5256 * minute]] },
+      { ...port, station_id: 'CS-3', in_service_since: null, recorded_from: null },
+      { ...port, station_id: 'CS-4', recorded_from: port.now_ms },
     ]);
     h.fake.queue('execute:duration_minutes', [
       {
@@ -298,13 +276,18 @@ describe('generateNeviReport', () => {
     expect(uptime.slice(1)).toEqual([
       // The excluded minutes never exceed the outage.
       ['CS-1', 1, '2026-04', 100, 120, 120],
-      ['CS-2', 1, '2026-04', 99, 432, 0],
-      // A month before the port was put into service has no uptime, never 100.
+      ['CS-2', 1, '2026-04', 99, 5256, 0],
+      // A port that was never put into service has no uptime, never 100.
       ['CS-3', 1, '2026-04', 'Not in Service'],
-      // A month that has not begun stays empty.
-      ['CS-4', 1, '2026-04', ''],
       // The status log begins later: no figure, never 100.
-      ['CS-5', 1, '2026-04', 'Not Recorded'],
+      ['CS-4', 1, '2026-04', 'Not Recorded'],
+      // May has not ended: the totals of its twelve months so far, no uptime.
+      ['CS-1', 1, '2026-05', '', 120, 120],
+      ['CS-2', 1, '2026-05', '', 5256, 0],
+      ['CS-3', 1, '2026-05', 'Not in Service'],
+      ['CS-4', 1, '2026-05', 'Not Recorded'],
+      // A month that has not begun stays empty.
+      ...[1, 2, 3, 4].map((n) => [`CS-${String(n)}`, 1, '2026-06', '']),
     ]);
 
     const outage = await sheetRows(data, 'Outage');
@@ -335,17 +318,68 @@ describe('generateNeviReport', () => {
     ]);
   });
 
-  it('runs one uptime query per month with the local month bounds', async () => {
+  /** The times a query got as parameters. */
+  const sqlDates = (op: Parameters<typeof opArgs>[0]): Set<unknown> =>
+    new Set(
+      new PgDialect()
+        .sqlToQuery(opArgs(op, 'execute')?.[0] as SQL)
+        .params.filter((value) => typeof value === 'string' && value.endsWith('Z')),
+    );
+
+  it('reads the outages of the three windows in one query, in UTC', async () => {
     await generateNeviReport({ quarter: 1, year: 2024 }, 'xlsx', 'en', null);
-    const uptime = h.fake.find('execute', 'minutes_in_service');
-    expect(uptime).toHaveLength(3);
+    const uptime = h.fake.find('execute', 'now_ms');
+    expect(uptime).toHaveLength(1);
+    // From twelve months before the end of January. The company time zone (New York) has no part.
+    expect(await sqlString(opArgs(uptime[0], 'execute')?.[0])).not.toContain('AT TIME ZONE');
+    expect(sqlDates(uptime[0])).toEqual(
+      new Set(['2023-02-01T00:00:00.000Z', '2024-04-01T00:00:00.000Z']),
+    );
     const outage = h.fake.find('execute', 'duration_minutes');
     expect(outage).toHaveLength(1);
     // The scope condition is the operator station check alone for an all-site scope.
     const text = await sqlString(opArgs(outage[0], 'execute')?.[0]);
     expect(text).toContain('AND cs.is_operator');
     expect(text).not.toContain('ANY(');
+    expect(sqlDates(outage[0])).toEqual(
+      new Set(['2024-01-01T00:00:00.000Z', '2024-04-01T00:00:00.000Z']),
+    );
     expect(h.fake.find('select')).toHaveLength(7);
+  });
+
+  it('reads the faults of the whole station for each of its EVSEs', async () => {
+    await generateNeviReport({ quarter: 1, year: 2024 }, 'xlsx', 'en', null);
+    const [uptime] = h.fake.find('execute', 'now_ms');
+    const text = await sqlString(opArgs(uptime, 'execute')?.[0]);
+    // EVSE 0 is the station; its outages join every port by the station alone.
+    expect(text).toContain(
+      'WHERE psl.evse_id = 0 AND psl.station_id IN (SELECT station_id FROM ports)',
+    );
+  });
+
+  it('lists an outage that began before the quarter with its own start and length', async () => {
+    h.fake.queue('execute:duration_minutes', [
+      {
+        station_id: 'CS-1',
+        evse_id: 1,
+        start_time: '2023-12-31T12:00:00Z',
+        end_time: '2024-01-01T12:00:00Z',
+        duration_minutes: '1440',
+        new_status: 'faulted',
+      },
+    ]);
+    const { data } = await generateNeviReport({ quarter: 1, year: 2024 }, 'xlsx', 'en', null);
+    expect((await sheetRows(data, 'Outage'))[1]).toEqual([
+      'CS-1',
+      1,
+      '2023-12-31T12:00:00Z',
+      '2024-01-01T12:00:00Z',
+      1440,
+      'faulted',
+    ]);
+    const [outage] = h.fake.find('execute', 'duration_minutes');
+    const text = await sqlString(opArgs(outage, 'execute')?.[0]);
+    expect(text).toMatch(/WHERE o\.started_at < [\s\S]* AND o\.ended_at > /);
   });
 
   it('gives a quarter 4 workbook its file name', async () => {

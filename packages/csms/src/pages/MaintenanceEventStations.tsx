@@ -7,6 +7,7 @@ import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
+import { stateTexts, textsOf } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CopyableId } from '@/components/copyable-id';
@@ -97,7 +98,11 @@ export function MaintenanceEventStations(): React.JSX.Element {
   const { siteId, eventId } = useParams<{ siteId: string; eventId: string }>();
   const { t } = useTranslation();
   const { page, setPage, pageSize, pageCount } = useListPage();
-  const listSort = useListSort(FANOUT_STATION_SORT_KEYS);
+  const listSort = useListSort(FANOUT_STATION_SORT_KEYS, {
+    phase: textsOf(Object.keys(PHASE_I18N_KEY), (phase) => t(phaseI18nKey(phase))),
+    command: null,
+    commandStatus: stateTexts(t, ['accepted', 'rejected', 'scheduled', 'failed', 'offline']),
+  });
   // A new sort starts again at page 1.
   const sort = {
     ...listSort,

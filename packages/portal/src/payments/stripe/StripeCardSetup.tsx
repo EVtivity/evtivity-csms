@@ -10,7 +10,7 @@ import type { CardSetupProps } from '../types';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { cardElementOptions, getStripe, stringField } from './load';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 
 function CardSetupForm({
   clientSecret,
@@ -90,7 +90,7 @@ export function StripeCardSetup({
 
   // The API validates both before answering; a broken session must not mount a blank form.
   if (publishableKey == null || clientSecret == null) {
-    return <FieldError>{t('payments.cardSetupFailed')}</FieldError>;
+    return <SaveError>{t('payments.cardSetupFailed')}</SaveError>;
   }
 
   return (

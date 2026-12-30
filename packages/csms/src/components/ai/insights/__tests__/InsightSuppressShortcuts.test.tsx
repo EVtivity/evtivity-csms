@@ -70,6 +70,23 @@ afterEach(() => {
 });
 
 describe('InsightSuppressShortcuts', () => {
+  it('stands under its label over the full card, and long labels wrap instead of leaving it', async () => {
+    for (const p of [...READ, 'stations:write', 'sites:write']) perms.add(p);
+    mockRecords({
+      station: { siteId: 'sit_1', aiInsightsSuppressedSources: [] },
+      site: { aiInsightsSuppressedAt: null },
+    });
+    renderShortcuts('sta_1', 'sit_1');
+    for (const name of ['suppressStation', 'suppressSite']) {
+      const button = await screen.findByRole('button', { name: `aiInsights.detail.${name}` });
+      expect(button.className).toContain('whitespace-normal');
+      expect(button.className).not.toContain('whitespace-nowrap');
+    }
+    const item = screen.getByTestId('insight-suppress-shortcuts').parentElement;
+    expect(item?.className).toContain('sm:col-span-2');
+    expect(item?.className.split(' ')).not.toContain('contents');
+  });
+
   it('offers both buttons for a station insight, the site taken from the station', async () => {
     for (const p of [...READ, 'stations:write', 'sites:write']) perms.add(p);
     mockRecords({

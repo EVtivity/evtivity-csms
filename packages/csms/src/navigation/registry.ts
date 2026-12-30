@@ -29,9 +29,10 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ParseKeys } from 'i18next';
-import { permissionCatalog } from '@evtivity/lib/permissions';
 import { hasPermissionCheck } from '@/lib/auth';
 import type { NavFeatureFlags } from '@/hooks/use-feature-flags';
+import type { ViewerAccess } from './route-access';
+import { SETTINGS_TAB_PERMISSIONS, settingsRefusal } from './settings-tabs';
 
 /**
  * The flags the nav entries read: the public feature toggles, plus whether the
@@ -42,6 +43,8 @@ import type { NavFeatureFlags } from '@/hooks/use-feature-flags';
 export interface NavFlags extends NavFeatureFlags {
   paymentTerminalsEnabled: boolean;
   simsExist: boolean;
+  /** Reservations are on, or the caller may see an open one (`useReservationsShown`). */
+  reservationsShown: boolean;
 }
 
 /** The Payment Terminals menu entry is hidden while the feature is under development. */
@@ -78,13 +81,11 @@ export interface NavEntry {
    * dashboard:read).
    */
   fleetScopePermission?: string;
+  /** A page that decides by more than one permission and the site access together (Settings). */
+  isAllowed?: (
+    viewer: Pick<ViewerAccess, 'permissions' | 'hasAllSiteAccess' | 'isFleetUser'>,
+  ) => boolean;
 }
-
-/** Every settings tab's read permission: the Settings entry shows when the user holds any. */
-const SETTINGS_NAV_PERMISSIONS = permissionCatalog
-  .groups()
-  .filter((g) => g.kind === 'settings')
-  .map((g) => `${g.resource}:read`);
 
 /**
  * The CSMS sidebar. A new page adds one entry here; its route guard in
@@ -150,7 +151,7 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     icon: CalendarClock,
     order: 50,
     requiredPermission: 'reservations:read',
-    isVisible: (flags) => flags.reservationEnabled,
+    isVisible: (flags) => flags.reservationsShown,
   },
   // Customers
   {
@@ -232,7 +233,6 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     icon: Shield,
     order: 120,
     requiredPermission: 'certificates:read',
-    isVisible: (flags) => flags.pncEnabled,
   },
   // Administration
   {
@@ -288,7 +288,8 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     labelKey: 'nav.settings',
     icon: Settings,
     order: 180,
-    requiredPermission: SETTINGS_NAV_PERMISSIONS,
+    requiredPermission: SETTINGS_TAB_PERMISSIONS,
+    isAllowed: (viewer) => settingsRefusal(viewer) == null,
     // A fleet user reaches its API Keys tab here (settings.apiKeys:read).
     fleetScope: true,
   },
@@ -314,6 +315,11 @@ export function visibleNavEntries(
       if (isFleetUser && entry.fleetScope !== true) return false;
       if (entry.isVisible != null && !entry.isVisible(flags)) return false;
       if (entry.requiresAllSiteAccess === true && !hasAllSiteAccess) return false;
+      if (
+        entry.isAllowed != null &&
+        !entry.isAllowed({ permissions, hasAllSiteAccess, isFleetUser })
+      )
+        return false;
       const required =
         isFleetUser && entry.fleetScopePermission != null
           ? [entry.fleetScopePermission]

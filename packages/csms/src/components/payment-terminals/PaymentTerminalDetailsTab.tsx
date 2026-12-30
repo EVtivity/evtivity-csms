@@ -34,9 +34,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isStateConflict } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { PairingFields, type PairingValue } from './PairingFields';
 import { TerminalOnlineStatus } from './PaymentTerminalsTable';
@@ -83,7 +83,9 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('paymentTerminals:write');
+  // What the window asks for: it stays the same when somebody else changes the terminal meanwhile.
   const [statusOpen, setStatusOpen] = useState(false);
+  const [deactivating, setDeactivating] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const active = terminal.status === 'active';
@@ -92,13 +94,13 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
   const setStatus = useMutation({
     mutationFn: () =>
       api.post(`/v1/payment-terminals/${terminal.id}/status`, {
-        status: active ? 'inactive' : 'active',
+        status: deactivating ? 'inactive' : 'active',
       }),
     onSuccess: () => {
       setStatusOpen(false);
       toast({
         variant: 'success',
-        title: active
+        title: deactivating
           ? t('paymentTerminals.detail.deactivateSuccess')
           : t('paymentTerminals.detail.reactivateSuccess'),
       });
@@ -106,6 +108,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
       void queryClient.invalidateQueries({ queryKey: ['audit', 'payment_terminal'] });
     },
     onError: (err) => {
+      if (isStateConflict(err)) setStatusOpen(false);
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
@@ -120,9 +123,13 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
     },
   });
 
-  const statusLabel = active
-    ? t('paymentTerminals.detail.deactivate')
-    : t('paymentTerminals.detail.reactivate');
+  const statusLabel = (deactivate: boolean): string =>
+    deactivate ? t('paymentTerminals.detail.deactivate') : t('paymentTerminals.detail.reactivate');
+
+  function askStatus(): void {
+    setDeactivating(active);
+    setStatusOpen(true);
+  }
 
   return (
     <TabPanel
@@ -138,21 +145,9 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
               }}
             />
             {active ? (
-              <DisableButton
-                access={canWrite}
-                label={statusLabel}
-                onClick={() => {
-                  setStatusOpen(true);
-                }}
-              />
+              <DisableButton access={canWrite} label={statusLabel(active)} onClick={askStatus} />
             ) : (
-              <EnableButton
-                access={canWrite}
-                label={statusLabel}
-                onClick={() => {
-                  setStatusOpen(true);
-                }}
-              />
+              <EnableButton access={canWrite} label={statusLabel(active)} onClick={askStatus} />
             )}
             <RemoveButton
               access={canWrite}
@@ -219,14 +214,14 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
       <ConfirmDialog
         open={statusOpen}
         onOpenChange={setStatusOpen}
-        variant={active ? 'destructive' : 'default'}
-        title={statusLabel}
+        variant={deactivating ? 'destructive' : 'default'}
+        title={statusLabel(deactivating)}
         description={
-          active
+          deactivating
             ? t('paymentTerminals.detail.deactivateDescription')
             : t('paymentTerminals.detail.reactivateDescription')
         }
-        confirmLabel={statusLabel}
+        confirmLabel={statusLabel(deactivating)}
         isPending={setStatus.isPending}
         onConfirm={() => {
           setStatus.mutate();
@@ -266,6 +261,8 @@ function TerminalPairingPanel({
   const queryClient = useQueryClient();
   const [pairOpen, setPairOpen] = useState(false);
   const [unpairOpen, setUnpairOpen] = useState(false);
+  // What the window names when somebody else unpairs the terminal while it is open.
+  const [unpairLabel, setUnpairLabel] = useState('');
   const [pairing, setPairing] = useState<PairingValue>({ stationId: '', evseId: '' });
   const [pairSubmitted, setPairSubmitted] = useState(false);
   const pairingLabel = terminalPairingLabel(t, terminal);
@@ -296,6 +293,7 @@ function TerminalPairingPanel({
       onPairingChanged();
     },
     onError: (err) => {
+      if (isStateConflict(err)) setUnpairOpen(false);
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
@@ -333,6 +331,7 @@ function TerminalPairingPanel({
                 access={canPair}
                 label={t('paymentTerminals.pairing.unpair')}
                 onClick={() => {
+                  setUnpairLabel(pairingLabel);
                   setUnpairOpen(true);
                 }}
               />
@@ -392,7 +391,7 @@ function TerminalPairingPanel({
         onOpenChange={setUnpairOpen}
         title={t('paymentTerminals.pairing.unpair')}
         description={t('paymentTerminals.pairing.unpairDescription', {
-          station: pairingLabel ?? '',
+          station: pairingLabel ?? unpairLabel,
         })}
         confirmLabel={t('paymentTerminals.pairing.unpair')}
         isPending={unpair.isPending}
@@ -466,6 +465,12 @@ function TerminalEditFields({
       void queryClient.invalidateQueries({ queryKey: PAYMENT_TERMINALS_KEY });
       void queryClient.invalidateQueries({ queryKey: ['audit', 'payment_terminal'] });
       onClose();
+    },
+    onError: (err) => {
+      // The chosen site is gone: the picker reads it again and holds back the next Save.
+      if (getApiErrorCode(err) !== 'SITE_NOT_FOUND') return;
+      void queryClient.invalidateQueries({ queryKey: ['sites'] });
+      void queryClient.invalidateQueries({ queryKey: ['sites-lookup'] });
     },
   });
 

@@ -34,6 +34,7 @@ export const configTemplatePushListSort = defineListSort(
   {
     tieBreaker: configTemplatePushes.id,
     defaultOrder: [desc(configTemplatePushes.createdAt), desc(configTemplatePushes.id)],
+    worded: ['status'],
   },
 );
 
@@ -47,5 +48,6 @@ export const configTemplatePushStationListSort = defineListSort(
   {
     tieBreaker: configTemplatePushStations.id,
     defaultOrder: [asc(chargingStations.stationId)],
+    worded: ['status'],
   },
 );

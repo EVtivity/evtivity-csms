@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Info } from 'lucide-react';
@@ -26,7 +27,7 @@ import {
   webhookSetupPath,
   type WebhookEndpoint,
 } from './PaymentWebhookSetup';
-import { providerErrorMessage } from './payment-provider-errors';
+import { notConfiguredText, providerErrorMessage } from './payment-provider-errors';
 import { StoredSecretInput } from './StoredSecretInput';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
@@ -139,8 +140,20 @@ function formFrom(data: AdyenSettingsResponse): AdyenForm {
   };
 }
 
+/** What the provider needs (adyenProviderFactory) and is not stored, by the labels of the form. */
+function missingFields(data: AdyenSettingsResponse, t: TFunction): string[] {
+  const missing: string[] = [];
+  if (!data.apiKeyConfigured) missing.push(t('settings.adyenApiKey'));
+  if ((data.merchantAccount ?? '') === '') missing.push(t('settings.adyenMerchantAccount'));
+  if ((data.clientKey ?? '') === '') missing.push(t('settings.adyenClientKey'));
+  if (data.environment === 'live' && (data.liveUrlPrefix ?? '') === '') {
+    missing.push(t('settings.adyenLiveUrlPrefix'));
+  }
+  return missing;
+}
+
 /** The line under the Adyen title, driven by the provider catalog of the API. */
-function AdyenAvailability(): React.JSX.Element | null {
+function AdyenAvailability({ missing }: { missing: readonly string[] }): React.JSX.Element | null {
   const { t } = useTranslation();
   const { data } = useQuery({
     queryKey: ['payment-settings'],
@@ -154,7 +167,7 @@ function AdyenAvailability(): React.JSX.Element | null {
       <Info className="h-4 w-4" />
       <AlertDescription>
         {adyen.reason === 'not_configured'
-          ? t('settings.adyenNotConfiguredForPayments')
+          ? notConfiguredText(t, 'settings.adyenNotConfiguredForPayments', missing)
           : t('settings.adyenNotSelectable')}
       </AlertDescription>
     </Alert>
@@ -163,11 +176,11 @@ function AdyenAvailability(): React.JSX.Element | null {
 
 function AdyenWebhookCard({
   canWrite,
-  apiKeyConfigured,
+  missing,
 }: {
   canWrite: boolean;
-  /** From GET /v1/settings/adyen. */
-  apiKeyConfigured: boolean;
+  /** The labels of the fields that are not stored, from GET /v1/settings/adyen. */
+  missing: readonly string[];
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -182,15 +195,15 @@ function AdyenWebhookCard({
       api.get<AdyenWebhookResponse>(
         webhookSetupPath('/v1/settings/adyen/webhook', urlState.queryUrl),
       ),
-    // Without an API key the API answers 400 PAYMENT_PROVIDER_NOT_CONFIGURED,
+    // Without these fields the API answers 400 PAYMENT_PROVIDER_NOT_CONFIGURED,
     // so the card shows the not-configured state without asking.
-    enabled: apiKeyConfigured,
+    enabled: missing.length === 0,
     staleTime: 30_000,
     retry: false,
     placeholderData: keepPreviousData,
   });
   const notConfigured =
-    !apiKeyConfigured || getApiErrorCode(webhook.error) === 'PAYMENT_PROVIDER_NOT_CONFIGURED';
+    missing.length > 0 || getApiErrorCode(webhook.error) === 'PAYMENT_PROVIDER_NOT_CONFIGURED';
 
   return (
     <Card>
@@ -233,12 +246,11 @@ function AdyenWebhookCard({
             <LoadingLogo size="inline" />
           ) : notConfigured ? (
             <p className="text-sm text-muted-foreground">
-              {t('settings.adyenWebhookNotConfigured')}
+              {notConfiguredText(t, 'settings.adyenWebhookNotConfigured', missing)}
             </p>
           ) : webhook.isLoadingError ? (
             <FieldError>
-              {t('settings.adyenWebhookLoadFailed')}
-              {providerErrorMessage(webhook.error, t)}
+              {t('settings.adyenWebhookLoadFailed')} {providerErrorMessage(webhook.error, t)}
             </FieldError>
           ) : webhook.data != null ? (
             <>
@@ -330,11 +342,10 @@ export function AdyenSettings(): React.JSX.Element {
       else if (!LIVE_URL_PREFIX.test(values.liveUrlPrefix.trim())) {
         errors.liveUrlPrefix = t('settings.adyenLiveUrlPrefixInvalid');
       }
-    } else if (
-      values.liveUrlPrefix.trim() !== '' &&
-      !LIVE_URL_PREFIX.test(values.liveUrlPrefix.trim())
-    ) {
-      errors.liveUrlPrefix = t('settings.adyenLiveUrlPrefixInvalid');
+    }
+    // The API takes no empty merchant account, so a stored one can only be replaced.
+    if (values.merchantAccount.trim() === '' && (taken.form?.merchantAccount ?? '') !== '') {
+      errors.merchantAccount = t('settings.adyenMerchantAccountRequired');
     }
     if (values.hmacKey.trim() !== '' && !HEX.test(values.hmacKey.trim())) {
       errors.hmacKey = t('settings.adyenHmacKeyInvalid');
@@ -350,13 +361,8 @@ export function AdyenSettings(): React.JSX.Element {
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
     // The edited fields only: the API keeps the others.
-    const { merchantAccount, ...edited } = changedFields(
-      adyenBody(current),
-      adyenBody(taken.form ?? current),
-    );
     const body: Record<string, unknown> = {
-      ...edited,
-      ...(merchantAccount != null && merchantAccount !== '' ? { merchantAccount } : {}),
+      ...changedFields(adyenBody(current), adyenBody(taken.form ?? current)),
     };
     // Send only the secrets that changed, so an unchanged secret is not
     // re-encrypted and audited. A shown secret emptied by the user clears; a
@@ -382,6 +388,7 @@ export function AdyenSettings(): React.JSX.Element {
   }
 
   const dirty = hasUnsavedChanges;
+  const missing = missingFields(data, t);
 
   return (
     <div className="space-y-6">
@@ -392,10 +399,14 @@ export function AdyenSettings(): React.JSX.Element {
         <CardContent>
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.adyenDescription')}</p>
-            <AdyenAvailability />
+            <AdyenAvailability missing={missing} />
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <FormField id="adyen-merchant-account" label={t('settings.adyenMerchantAccount')}>
+              <FormField
+                id="adyen-merchant-account"
+                label={t('settings.adyenMerchantAccount')}
+                error={hasSubmitted && errors.merchantAccount}
+              >
                 <Input
                   id="adyen-merchant-account"
                   value={current.merchantAccount}
@@ -412,7 +423,18 @@ export function AdyenSettings(): React.JSX.Element {
                   value={current.environment}
                   disabled={!canWrite}
                   onChange={(e) => {
-                    update({ environment: e.target.value === 'live' ? 'live' : 'test' });
+                    if (e.target.value === 'live') {
+                      update({ environment: 'live' });
+                      return;
+                    }
+                    // Test hides the prefix: a mistyped one goes back to the
+                    // stored one instead of blocking the save out of sight.
+                    update({
+                      environment: 'test',
+                      ...(LIVE_URL_PREFIX.test(current.liveUrlPrefix.trim())
+                        ? {}
+                        : { liveUrlPrefix: taken.form?.liveUrlPrefix ?? '' }),
+                    });
                   }}
                 >
                   <option value="test">{t('settings.adyenEnvironmentTest')}</option>
@@ -603,8 +625,7 @@ export function AdyenSettings(): React.JSX.Element {
             )}
             {saveMutation.isError && (
               <SaveError>
-                {t('settings.adyenSaveFailed')}
-                {providerErrorMessage(saveMutation.error, t)}
+                {t('settings.adyenSaveFailed')} {providerErrorMessage(saveMutation.error, t)}
               </SaveError>
             )}
             {testMutation.isError && (
@@ -628,7 +649,7 @@ export function AdyenSettings(): React.JSX.Element {
         </CardContent>
       </Card>
 
-      <AdyenWebhookCard canWrite={canWrite} apiKeyConfigured={data.apiKeyConfigured} />
+      <AdyenWebhookCard canWrite={canWrite} missing={missing} />
     </div>
   );
 }

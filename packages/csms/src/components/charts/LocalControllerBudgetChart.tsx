@@ -8,12 +8,15 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
   CHART_COLORS,
-  categoryChartResponsive,
   escapeChartText,
   getGridColor,
+  unitAxisLabel,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import type { LocalControllerDashboardData } from './local-controller-dashboard-data';
 
@@ -37,6 +40,14 @@ export function LocalControllerBudgetChart({
   const zones = useMemo(() => (data?.controllers ?? []).filter((c) => c.delegatedPanel), [data]);
   const labels = useMemo(() => zones.map((c) => escapeChartText(c.stationId)), [zones]);
 
+  const series = useMemo(
+    () => [
+      { name: t('dashboard.localControllers.budget'), data: zones.map((c) => c.budgetKw) },
+      { name: t('dashboard.localControllers.draw'), data: zones.map((c) => c.drawKw) },
+    ],
+    [t, zones],
+  );
+
   const options = useMemo<ApexOptions>(() => {
     const kw = (val: number): string => `${formatNumber(val, 1)} kW`;
     return {
@@ -48,11 +59,20 @@ export function LocalControllerBudgetChart({
       },
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
-      plotOptions: { bar: { borderRadius: 4, columnWidth: '60%' } },
+      // The names stand beside their bars: under them long names were cut off.
+      plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '70%' } },
       dataLabels: { enabled: false },
       legend: { show: true, position: 'top', horizontalAlign: 'left' },
-      xaxis: { type: 'category', categories: labels },
-      yaxis: { labels: { formatter: kw } },
+      xaxis: {
+        type: 'category',
+        ...valueAxis(
+          series.flatMap((s) => s.data),
+          { smallestStep: 0.1 },
+        ),
+        categories: labels,
+        labels: { formatter: unitAxisLabel(kw) },
+      },
+      yaxis: { labels: { maxWidth: 200 } },
       tooltip: {
         y: {
           formatter: (
@@ -69,17 +89,13 @@ export function LocalControllerBudgetChart({
         },
       },
       colors: [CHART_COLORS.primary, CHART_COLORS.accent],
-      responsive: categoryChartResponsive(labels.length),
+      responsive: barRowsResponsive(
+        labels.length,
+        series.flatMap((s) => s.data),
+        { smallestStep: 0.1, rowHeight: 40, label: kw },
+      ),
     };
-  }, [isDark, labels, zones, t, i18n.language]);
-
-  const series = useMemo(
-    () => [
-      { name: t('dashboard.localControllers.budget'), data: zones.map((c) => c.budgetKw) },
-      { name: t('dashboard.localControllers.draw'), data: zones.map((c) => c.drawKw) },
-    ],
-    [t, zones],
-  );
+  }, [isDark, labels, zones, series, t, i18n.language]);
 
   return (
     <ChartCard
@@ -97,7 +113,7 @@ export function LocalControllerBudgetChart({
           options={options}
           series={series}
           type="bar"
-          height={CHART_HEIGHT}
+          height={barRowsHeight(labels.length, 40)}
         />
       </ChartBody>
     </ChartCard>

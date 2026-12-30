@@ -7,7 +7,15 @@ import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { ChartBody, type QueryState } from './ChartBody';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  getGridColor,
+  CHART_SURFACE_COLOR,
+  heatmapRanges,
+  phoneCategoryAxis,
+} from '@/lib/chart-theme';
+import { formatNumber, uiLocale } from '@/lib/formatting';
+import { hourOfDayLabel } from '@evtivity/lib/calendar-date';
 import { ChartCard } from '@/components/charts/ChartCard';
 
 interface PeakUsageChartProps {
@@ -24,7 +32,8 @@ export function PeakUsageChart({
   info,
   state,
 }: PeakUsageChartProps): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = uiLocale();
   const isDark = useAuth((s) => s.theme) === 'dark';
   const dayNames = useMemo(
     () => [
@@ -44,12 +53,16 @@ export function PeakUsageChart({
         name: day,
         data: Array.from({ length: 24 }, (_, hour) => {
           const match = data.find((d) => d.dayOfWeek === dayIdx + 1 && d.hour === hour);
-          return { x: `${String(hour).padStart(2, '0')}:00`, y: match?.count ?? 0 };
+          return { x: hourOfDayLabel(hour, locale), y: match?.count ?? 0 };
         }),
       })),
-    [dayNames, data],
+    [dayNames, data, locale],
   );
 
+  const ranges = useMemo(
+    () => heatmapRanges(Math.max(0, ...data.map((d) => d.count)), isDark),
+    [data, isDark],
+  );
   const options = useMemo<ApexOptions>(
     () => ({
       chart: {
@@ -60,9 +73,14 @@ export function PeakUsageChart({
       },
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
-      stroke: { show: true, colors: [isDark ? '#0f172a' : '#ffffff'], width: 1 },
+      stroke: { show: true, colors: [CHART_SURFACE_COLOR[isDark ? 'dark' : 'light']], width: 1 },
+      plotOptions: { heatmap: { enableShades: false, colorScale: { ranges } } },
+      legend: { show: false },
       dataLabels: { enabled: false },
       colors: [CHART_COLORS.primary],
+      // Monday on top: ApexCharts draws the first row at the foot.
+      yaxis: { reversed: true },
+      tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
       xaxis: {
         labels: {
           rotate: -45,
@@ -74,14 +92,12 @@ export function PeakUsageChart({
           breakpoint: 768,
           options: {
             chart: { height: 250 },
-            xaxis: {
-              labels: { show: false },
-            },
+            xaxis: phoneCategoryAxis(24),
           },
         },
       ],
     }),
-    [isDark],
+    [isDark, ranges, i18n.language],
   );
 
   return (

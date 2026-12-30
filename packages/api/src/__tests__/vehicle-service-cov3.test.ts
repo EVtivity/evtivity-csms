@@ -198,6 +198,26 @@ describe('createVehicle', () => {
     expect(q.inserts[0]).not.toHaveProperty('preconditioningMinutes');
   });
 
+  it('refuses a MAC address with a wrong letter on create and update, never a stored value', async () => {
+    const wrong = '00:1A:2B:3C:4D:5G';
+    await expect(
+      createVehicle('drv_1', { make: 'A', model: 'B', evccid: wrong }, operatorActor, log),
+    ).rejects.toMatchObject({ field: 'evccid' });
+    expect(q.inserts).toEqual([]);
+
+    q.selects.push([vehicle({ evccid: MAC })]);
+    await expect(
+      updateVehicle('drv_1', 'veh_1', { evccid: wrong }, driverActor, log),
+    ).rejects.toMatchObject({ field: 'evccid' });
+    expect(q.sets).toEqual([]);
+
+    // A station sent this one: the form sends it back with another change.
+    q.selects.push([vehicle({ evccid: 'ODD-ID' })]);
+    q.returns.push([vehicle({ evccid: 'ODD-ID', make: 'C' })]);
+    await updateVehicle('drv_1', 'veh_1', { make: 'C', evccid: 'odd-id' }, operatorActor, log);
+    expect(q.sets[0]).toMatchObject({ make: 'C', evccid: 'ODD-ID' });
+  });
+
   it('refuses an invalid VIN or EVCCID', async () => {
     await expect(
       createVehicle('drv_1', { make: 'A', model: 'B', vin: 'short' }, operatorActor, log),

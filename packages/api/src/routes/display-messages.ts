@@ -3,9 +3,14 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, sql, count } from 'drizzle-orm';
+import { eq, and, sql, count, notBetween } from 'drizzle-orm';
 import { db } from '@evtivity/database';
-import { displayMessages, chargingStations } from '@evtivity/database';
+import { chargingSessions, displayMessages, chargingStations } from '@evtivity/database';
+import {
+  FIRST_STATION_MESSAGE_SLOT,
+  LAST_STATION_MESSAGE_SLOT,
+  nextDisplayMessageId,
+} from '@evtivity/lib';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -126,9 +131,19 @@ const createMessageBody = z.object({
   transactionId: z.string().max(36).optional().describe('Limit display to this transaction'),
   evseId: z.coerce.number().int().min(0).optional().describe('OCPP EVSE ID to target'),
   messageExtra: z
-    .array(z.record(z.string(), z.unknown()))
+    .array(
+      z.object({
+        format: z
+          .enum(['ASCII', 'HTML', 'URI', 'UTF8', 'QRCODE'])
+          .describe('Content encoding format'),
+        content: z.string().min(1).max(1024).describe('Message body to display on the station'),
+        language: z.string().max(8).optional().describe('ISO 639-1 language code'),
+      }),
+    )
+    .min(1)
+    .max(4)
     .optional()
-    .describe('Additional OCPP message components'),
+    .describe('The same message in up to four more languages (OCPP 2.1 only)'),
 });
 
 export function displayMessageRoutes(app: FastifyInstance): void {
@@ -197,7 +212,7 @@ export function displayMessageRoutes(app: FastifyInstance): void {
         tags: ['Display Messages'],
         summary: 'Create and send a display message to a station',
         description:
-          'Inserts a display_messages row with a freshly allocated ocppMessageId, then dispatches SetDisplayMessage and waits synchronously for the station response. The row status flips to accepted or rejected based on the station reply. Returns 504 on timeout, 502 on station rejection, and 400 if the station is offline. Returns 202 with status queued when the station disconnected before the command reached it: the OCPP server sends it on reconnect and the row stays pending.',
+          'Inserts a display_messages row with a freshly allocated ocppMessageId, then dispatches SetDisplayMessage and waits synchronously for the station response. The row status flips to accepted or rejected based on the station reply. Returns 504 on timeout, 502 on station rejection, and 400 if the station is offline or has no running session with the given transactionId. Returns 202 with status queued when the station disconnected before the command reached it: the OCPP server sends it on reconnect and the row stays pending.',
         operationId: 'createDisplayMessage',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationIdParams),
@@ -207,6 +222,7 @@ export function displayMessageRoutes(app: FastifyInstance): void {
           202: itemResponse(ocppCommandQueued),
           400: errorWith('Bad request', [
             ERROR_CODES.STATION_OFFLINE,
+            ERROR_CODES.MESSAGE_TRANSACTION_NOT_RUNNING,
             ERROR_CODES.NOT_SUPPORTED,
             ERROR_CODES.VALIDATION_ERROR,
             ERROR_CODES.OCPP_VERSION_MISMATCH,
@@ -274,12 +290,45 @@ export function displayMessageRoutes(app: FastifyInstance): void {
         return;
       }
 
+      // A station refuses a message for a transaction it does not know (O02.FR.01): only one that
+      // runs there is accepted.
+      if (body.transactionId != null) {
+        const [running] = await db
+          .select({ id: chargingSessions.id })
+          .from(chargingSessions)
+          .where(
+            and(
+              eq(chargingSessions.stationId, stationId),
+              eq(chargingSessions.transactionId, body.transactionId),
+              eq(chargingSessions.status, 'active'),
+            ),
+          )
+          .limit(1);
+        if (running == null) {
+          await reply.status(400).send({
+            error: 'The station has no running session with this transaction ID',
+            code: 'MESSAGE_TRANSACTION_NOT_RUNNING',
+          });
+          return;
+        }
+      }
+
       // Generate next ocppMessageId for this station
       const maxResult = await db
         .select({ maxId: sql<number>`COALESCE(MAX(${displayMessages.ocppMessageId}), 0)` })
         .from(displayMessages)
-        .where(eq(displayMessages.stationId, stationId));
-      const ocppMessageId = (maxResult[0]?.maxId ?? 0) + 1;
+        .where(
+          and(
+            eq(displayMessages.stationId, stationId),
+            // Rows an earlier refresh stored for the automatic station messages.
+            notBetween(
+              displayMessages.ocppMessageId,
+              FIRST_STATION_MESSAGE_SLOT,
+              LAST_STATION_MESSAGE_SLOT,
+            ),
+          ),
+        );
+      const ocppMessageId = nextDisplayMessageId(maxResult[0]?.maxId ?? 0);
 
       // Insert row with pending status
       const [message] = await db
@@ -320,12 +369,14 @@ export function displayMessageRoutes(app: FastifyInstance): void {
         priority: body.priority,
         message: messageContent,
       };
+      if (body.messageExtra != null) messageInfo['messageExtra'] = body.messageExtra;
       if (body.state != null) messageInfo['state'] = body.state;
       if (body.startDateTime != null) messageInfo['startDateTime'] = body.startDateTime;
       if (body.endDateTime != null) messageInfo['endDateTime'] = body.endDateTime;
       if (body.transactionId != null) messageInfo['transactionId'] = body.transactionId;
       if (body.evseId != null) {
-        messageInfo['display'] = { evse: { id: body.evseId } };
+        // OCPP names the component of the display: Display (2.1 Part 2 appendix, components).
+        messageInfo['display'] = { name: 'Display', evse: { id: body.evseId } };
       }
 
       const result = await sendOcppCommandAndWait(station.stationId, 'SetDisplayMessage', {
@@ -342,6 +393,7 @@ export function displayMessageRoutes(app: FastifyInstance): void {
             format: body.format,
             content: body.content,
             language: body.language ?? null,
+            messageExtra: body.messageExtra ?? null,
             state: body.state ?? null,
             startDateTime: body.startDateTime ?? null,
             endDateTime: body.endDateTime ?? null,
@@ -502,6 +554,7 @@ export function displayMessageRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: `Station rejected clear: ${responseStatus ?? 'Unknown'}`,
           code: 'MESSAGE_CLEAR_REJECTED',
+          details: { stationAnswer: responseStatus ?? 'Unknown' },
         });
         return;
       }

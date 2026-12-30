@@ -7,11 +7,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, values?: { name?: string }) =>
+      values?.name == null ? key : `${key} ${values.name}`,
+    i18n: { language: 'en' },
+  }),
 }));
-vi.mock('@/lib/api', () => ({
-  api: { get: vi.fn().mockResolvedValue({ data: [], total: 0 }) },
+const { getMock } = vi.hoisted(() => ({
+  getMock: vi.fn().mockResolvedValue({ data: [], total: 0 }),
 }));
+vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
 
 import { DepotSystemFields, emptyDepotSystemForm } from '../DepotSystemFields';
 
@@ -28,6 +33,29 @@ function rowOf(labelText: string): HTMLElement {
 }
 
 describe('DepotSystemFields', () => {
+  it('names a stored site that is no depot any more, never by its id', async () => {
+    getMock.mockResolvedValue({
+      data: [{ id: 'sit_1', name: 'North Yard', siteType: 'public' }],
+      total: 1,
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DepotSystemFields
+          idPrefix="t"
+          values={{ ...emptyDepotSystemForm(), siteIds: ['sit_1', 'sit_2'] }}
+          onChange={vi.fn()}
+          errors={{}}
+          creating={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByLabelText('depotSystems.noLongerDepot North Yard')).toBeTruthy();
+    expect(
+      screen.getByLabelText('depotSystems.noLongerDepot depotSystems.unknownSite'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/sit_/)).toBeNull();
+  });
+
   it('keeps the fields of each row top aligned, also when only one has helper text', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>

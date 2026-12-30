@@ -17,6 +17,7 @@ import {
 } from '@/components/VehiclesTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
 import { api } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { useCanAddFleetMemberDirectly } from '@/components/fleet/use-fleet-member-add';
@@ -48,7 +49,7 @@ export function FleetVehiclesTab({
   const canAddDirectly = useCanAddFleetMemberDirectly(canManageMembers, accountBillingEnabled);
 
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const [removeDriverId, setRemoveDriverId] = useState<string | null>(null);
+  const [removal, setRemoval] = useState<Vehicle | null>(null);
   const urlSort = useListSort(VEHICLE_SORT_KEYS);
   // A new sort starts again at page 1.
   const listSort: ListSort<VehicleSortKey> = {
@@ -78,9 +79,9 @@ export function FleetVehiclesTab({
   const totalPages = pageCount(response?.total ?? 0);
 
   const removeDriverMutation = useMutation({
-    meta: { errorToast: true },
     mutationFn: (driverId: string) => api.delete(`/v1/fleets/${fleetId}/drivers/${driverId}`),
     onSuccess: () => {
+      setRemoval(null);
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'drivers'] });
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'vehicles'] });
     },
@@ -127,31 +128,32 @@ export function FleetVehiclesTab({
           {...(canWriteMembers
             ? {
                 actionAccess: 'fleets:write' as const,
-                onDelete: (vehicle: { driverId: string }): void => {
-                  setRemoveDriverId(vehicle.driverId);
-                },
+                removeLabel: t('fleets.removeDriver'),
+                onRemove: setRemoval,
               }
             : {})}
         />
       </TabPanel>
 
       <ConfirmDialog
-        open={removeDriverId != null}
+        open={removal != null}
         onOpenChange={(open) => {
-          if (!open) setRemoveDriverId(null);
+          if (open) return;
+          setRemoval(null);
+          removeDriverMutation.reset();
         }}
-        title={t('fleets.removeVehicle')}
-        description={t('fleets.confirmRemoveVehicle')}
-        confirmLabel={t('common.delete')}
+        title={t('fleets.removeDriverTitle')}
+        description={t('fleets.confirmRemoveDriver', { name: removal?.driverName ?? '' })}
+        confirmLabel={t('fleets.removeDriver')}
         confirmIcon={<Trash2 className="h-4 w-4" />}
         isPending={removeDriverMutation.isPending}
         onConfirm={() => {
-          if (removeDriverId != null) {
-            removeDriverMutation.mutate(removeDriverId);
-            setRemoveDriverId(null);
-          }
+          if (removal != null) removeDriverMutation.mutate(removal.driverId);
+          return false;
         }}
-      />
+      >
+        {removeDriverMutation.isError && <SaveError error={removeDriverMutation.error} />}
+      </ConfirmDialog>
     </>
   );
 }

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { QueryClient } from '@tanstack/react-query';
-import { ApiError } from '@/lib/api';
+import {
+  invoicePaymentState,
+  type InvoicePaymentStateInput,
+} from '@evtivity/lib/invoice-payment-state';
+import { api, ApiError } from '@/lib/api';
 
 /**
  * True when the API refused an allocation because the invoice is billed to another payer
@@ -12,6 +16,29 @@ export function isPayerMismatch(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   const body = error.body as { code?: unknown } | null;
   return body != null && typeof body === 'object' && body.code === 'PAYMENT_PAYER_MISMATCH';
+}
+
+/**
+ * True when the API refused the change because of what the payment or the invoice is now (409).
+ * What the dialog shows is old then, so it reads both again. Not after a lost answer: the retry
+ * has to send the same request, which is then recorded once.
+ */
+export function isLedgerConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409;
+}
+
+/** What an invoice owes now; null when it cannot be read. */
+export async function readOutstandingCents(invoiceId: string): Promise<number | null> {
+  try {
+    const { invoice } = await api.get<{
+      invoice: Omit<InvoicePaymentStateInput, 'amountPaidCents'> & { amountPaidCents?: number };
+    }>(`/v1/invoices/${encodeURIComponent(invoiceId)}`);
+    return invoicePaymentState({ ...invoice, amountPaidCents: invoice.amountPaidCents ?? 0 })
+      .outstandingCents;
+  } catch {
+    // fail-open: the refusal is shown already; the dialog keeps the amount it had.
+    return null;
+  }
 }
 
 /** One allocation of a received payment to an invoice. */

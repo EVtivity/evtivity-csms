@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -66,6 +66,63 @@ describe('StationLocalAuthList', () => {
     expect(push.className).toContain('h-10');
     expect(add.className).toContain('h-10');
     expect(push.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('says that Add Tokens shows only a part of the tokens', async () => {
+    renderList(true);
+    getMock.mockResolvedValue({
+      data: [{ id: 'dtk_1', idToken: 'QA-1', tokenType: 'ISO14443', driverName: null }],
+      total: 60,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'stations.addTokens' }));
+    expect(await screen.findByText('stations.moreTokensHint')).toBeTruthy();
+  });
+
+  const ENTRY = {
+    id: 5,
+    driverTokenId: 'dtk_1',
+    idToken: 'QA-1',
+    tokenType: 'ISO14443',
+    authStatus: 'Accepted',
+    addedAt: '2026-10-01T10:00:00.000Z',
+    pushedAt: null,
+    driverName: null,
+  };
+
+  it('keeps the question open until the entry is removed, then reads the list again, also after a refusal', async () => {
+    getMock.mockResolvedValue({ entries: [ENTRY], total: 1, localVersion: 1 });
+    let refuse: (err: Error) => void = () => undefined;
+    postMock.mockReturnValue(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <StationLocalAuthList stationId="sta_1" isOnline timezone="UTC" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'stations.removeEntry' }));
+    const dialog = screen.getByRole('dialog', { name: 'stations.removeEntry' });
+    const confirm = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent === 'stations.removeEntry',
+    );
+    if (confirm == null) throw new Error('confirm button not found');
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(confirm.disabled).toBe(true);
+    });
+    const reads = getMock.mock.calls.length;
+    refuse(new Error('gone'));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'stations.removeEntry' })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(getMock.mock.calls.length).toBeGreaterThan(reads);
+    });
   });
 
   it('disables Push to Station while the station is offline', () => {

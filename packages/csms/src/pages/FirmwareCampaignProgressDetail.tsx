@@ -5,8 +5,10 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { AlertTriangle, OctagonX } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -24,13 +26,15 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
+import { isMissingRecord, isStateConflict } from '@/lib/error-message';
+import { CampaignStatusBadge } from '@/components/firmware-campaign/CampaignStatusBadge';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState } from '@/components/ui/content-state';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Progress } from '@/components/ui/progress';
-import { FieldError } from '@/components/ui/field-error';
 import { useListPage } from '@/hooks/use-list-page';
+import { useWriteAllowed } from '@/lib/write-access';
 import {
   CampaignPublicationsCard,
   type CampaignPublication,
@@ -45,6 +49,8 @@ interface CampaignStation {
   stationName: string;
   status: string;
   errorInfo: string | null;
+  /** When the station accepted the update, while it has not reported on it. */
+  acceptedAt?: string | null;
   updatedAt: string;
 }
 
@@ -73,6 +79,8 @@ const STATION_STATUS_VARIANT: Record<
   failed: 'destructive',
 };
 
+const abortAccess = 'settings.firmware:write';
+
 export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -80,7 +88,9 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const campaignId = id ?? '';
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const listSort = useListSort(CAMPAIGN_STATION_SORT_KEYS);
+  const listSort = useListSort(CAMPAIGN_STATION_SORT_KEYS, {
+    status: textsAt(t, 'firmwareCampaigns.stationStatuses'),
+  });
   // A new sort starts again at page 1.
   const sort = {
     ...listSort,
@@ -103,10 +113,20 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
       setCancelOpen(false);
     },
+    // Over or deleted meanwhile: the page reads the campaign again and shows it.
+    onError: (err) => {
+      if (!isStateConflict(err) && !isMissingRecord(err)) return;
+      void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
+    },
   });
 
   // No refetchInterval: SSE invalidates this query when stations report status.
-  const { data: campaign, isLoading } = useQuery({
+  const {
+    data: campaign,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['firmware-campaigns', campaignId, 'progress', page, limit, listSort.params],
     queryFn: () =>
       api.get<CampaignProgressData>(
@@ -115,12 +135,21 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
     enabled: campaignId !== '',
   });
 
+  const canAbort = useWriteAllowed(abortAccess);
+
   if (isLoading) {
     return <LoadingLogo />;
   }
 
-  if (campaign == null) {
-    return <FieldError>{t('firmwareCampaigns.notFound')}</FieldError>;
+  if (campaign == null || isMissingRecord(error)) {
+    return (
+      <DetailLoadError
+        backForceTo={`/firmware-campaigns/${campaignId}?tab=history`}
+        title={t('settings.firmware')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const stations = campaign.stations;
@@ -136,6 +165,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
     <DetailPage
       backForceTo={`/firmware-campaigns/${campaignId}?tab=history`}
       title={`${campaign.name}: ${t('firmwareCampaigns.progress')}`}
+      badges={<CampaignStatusBadge status={campaign.status} />}
       subtitle={
         <p className="text-sm text-muted-foreground">
           {formatDateTime(campaign.updatedAt, timezone)}
@@ -147,7 +177,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
           <CardTitle>{t('firmwareCampaigns.progress')}</CardTitle>
         </CardHeader>
         <CardContent>
-          {campaign.status === 'active' && (
+          {campaign.status === 'active' && canAbort && (
             <Alert variant="warning" className="mb-4 justify-between gap-4">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -155,7 +185,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
               </div>
               <div className="shrink-0">
                 <AbortButton
-                  access="settings.firmware:write"
+                  access={abortAccess}
                   onClick={() => {
                     setCancelOpen(true);
                   }}
@@ -222,7 +252,11 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
                             ? t(`firmwareCampaigns.stationErrors.${station.errorInfo}`, {
                                 defaultValue: station.errorInfo,
                               })
-                            : '-'}
+                            : station.status === 'pending' && station.acceptedAt != null
+                              ? t('firmwareCampaigns.acceptedNoReport', {
+                                  time: formatDateTime(station.acceptedAt, timezone),
+                                })
+                              : '-'}
                         </TableCell>
                         <TableCell className="text-xs">
                           {formatDateTime(station.updatedAt, timezone)}
@@ -246,6 +280,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
         title={t('firmwareCampaigns.confirmCancel')}
         description={t('firmwareCampaigns.confirmCancelDescription')}
         confirmLabel={t('common.abort')}
+        cancelLabel={t('firmwareCampaigns.keep')}
         confirmIcon={<OctagonX className="h-4 w-4" />}
         variant="destructive"
         isPending={cancelMutation.isPending}

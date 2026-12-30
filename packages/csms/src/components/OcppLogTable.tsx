@@ -173,14 +173,19 @@ export function OcppLogTable({
                       </TableCell>
                       {showStationColumn && <TableCell>{log.stationOcppId ?? '-'}</TableCell>}
                       <TableCell>
-                        <span className="flex items-center gap-1">
+                        <span className="sr-only">
+                          {isCsms
+                            ? t('sites.layoutView.liveOcpp.toStation')
+                            : t('sites.layoutView.liveOcpp.fromStation')}
+                        </span>
+                        <span aria-hidden="true" className="flex items-center gap-1">
                           <span className="font-medium text-link">CSMS</span>
                           {isCsms ? (
                             <ArrowRight className="h-3 w-3" />
                           ) : (
                             <ArrowLeft className="h-3 w-3" />
                           )}
-                          <span>Station</span>
+                          <span>{t('reservations.stationLabel')}</span>
                         </span>
                       </TableCell>
                       <TableCell className="font-medium">{log.action ?? '-'}</TableCell>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useLayoutEffect } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { useEscapeLayer } from '@/components/ui/escape-layer';
 
@@ -26,5 +26,18 @@ describe('useEscapeLayer', () => {
     const view = render(<Panel state="idle" />);
     view.rerender(<Panel state="answering" />);
     expect(calls).toEqual(['answering']);
+  });
+
+  it('hears Escape before the first paint', () => {
+    const onEscape = vi.fn();
+    function Panel(): null {
+      useEscapeLayer(onEscape);
+      useLayoutEffect(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      }, []);
+      return null;
+    }
+    render(<Panel />);
+    expect(onEscape).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,14 +1,14 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { DrizzleQueryError } from 'drizzle-orm/errors';
 import type { Redis } from 'ioredis';
 import { createInFlightTracker, createLogger, tryParseJson, withLock } from '@evtivity/lib';
 import type { PubSubClient, Subscription } from '@evtivity/lib';
 import { drainListener, trackListenerWork } from '../lib/listener-drain.js';
 import { db, ocpiSyncLog } from '@evtivity/database';
 import { announceSyncLogChange } from '../lib/pubsub.js';
-import { REGISTRATION_NOT_STORED, initiateRegistration } from './credentials.service.js';
+import { registrationFailureCode } from '../lib/registration-failure.js';
+import { initiateRegistration } from './credentials.service.js';
 import type { OcpiVersion } from '../types/ocpi.js';
 
 const logger = createLogger('ocpi-register-listener');
@@ -100,13 +100,6 @@ async function handleRegisterNotification(
   await runOnce(lockRedis, parsed, () => register(parsed));
 }
 
-/** Why a registration failed, for the partner page: a database error never shows its statement. */
-function failureReason(err: unknown): string {
-  if (err instanceof DrizzleQueryError) return REGISTRATION_NOT_STORED;
-  if (!(err instanceof Error) || err.name === 'PostgresError') return REGISTRATION_NOT_STORED;
-  return err.message;
-}
-
 async function register({ partnerId, preferredVersion }: RegisterNotification): Promise<void> {
   try {
     logger.info({ partnerId, preferredVersion }, 'Starting outbound OCPI registration');
@@ -118,7 +111,7 @@ async function register({ partnerId, preferredVersion }: RegisterNotification): 
     // is fire-and-forget and the partner keeps the status it had, so the
     // operator can retry from the UI after fixing the underlying problem.
     logger.error({ partnerId, err }, 'Outbound OCPI registration failed');
-    await recordResult(partnerId, failureReason(err));
+    await recordResult(partnerId, registrationFailureCode(err));
   }
 }
 

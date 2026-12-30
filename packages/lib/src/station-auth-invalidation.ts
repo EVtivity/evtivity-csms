@@ -86,3 +86,33 @@ export async function publishStationDisconnect(
     log.warn({ err, stationOcppId }, 'Failed to publish the station disconnect');
   }
 }
+
+/**
+ * Message kind after the charger certificate authorities changed (created, imported, replaced or
+ * no longer trusted): every OCPP process reads them again.
+ */
+export const CHARGER_TRUST_KIND = 'charger_trust';
+
+export function chargerTrustPayload(): string {
+  return JSON.stringify({ kind: CHARGER_TRUST_KIND });
+}
+
+export function isChargerTrustMessage(msg: unknown): boolean {
+  return (
+    typeof msg === 'object' &&
+    msg != null &&
+    (msg as { kind?: unknown }).kind === CHARGER_TRUST_KIND
+  );
+}
+
+/** Fail-open: every OCPP process also reads the authorities each minute. */
+export async function publishChargerTrustChanged(
+  pubsub: PubSubClient,
+  log: WarnLogger,
+): Promise<void> {
+  try {
+    await pubsub.publish(CACHE_INVALIDATE_CHANNEL, chargerTrustPayload());
+  } catch (err: unknown) {
+    log.warn({ err }, 'Failed to publish the charger certificate authority change');
+  }
+}

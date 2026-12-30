@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 interface Call {
   kind: 'insert' | 'update' | 'select';
@@ -173,7 +173,10 @@ import {
   failPendingCapture,
   markAuthorisationEnded,
   recordsAwaitingConfirmation,
+  countRefunds,
+  inPaymentTransaction,
   recordRefunds,
+  recordTerminalCapture,
   recordsRefundedSince,
   findByChargePaymentId,
   findByPaymentId,
@@ -228,6 +231,8 @@ const AUDIT = {
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   actor: { actor: 'operator' as const, actorUserId: 'u1' },
 };
+/** The context of a write inside an open transaction whose notes nobody reads here. */
+const IN_TX = { ...AUDIT, notes: [] };
 
 beforeEach(() => {
   h.calls.length = 0;
@@ -1388,7 +1393,7 @@ describe('async operations (P10a)', () => {
           actorUserId: 'u1',
           actionReason: 'Goodwill',
         },
-        AUDIT,
+        IN_TX,
       );
       expect(changes).toMatchObject([{ from: 'pending' }, { from: null }]);
       expect(h.calls.filter((c) => c.kind === 'update')).toHaveLength(1);
@@ -1420,7 +1425,7 @@ describe('async operations (P10a)', () => {
         tx,
         record as never,
         { refunds: [{ ...settled, state: 'pending' }] },
-        AUDIT,
+        IN_TX,
       );
       expect(recorded).toEqual({ record, changes: [] });
       expect(h.calls).toHaveLength(0);
@@ -1432,7 +1437,7 @@ describe('async operations (P10a)', () => {
         tx,
         row({ metadata: { refundRefusals: 1 } }) as never,
         { refunds: [], refused: true },
-        AUDIT,
+        IN_TX,
       );
       const metadata = last().set?.['metadata'] as { values: unknown[] };
       expect(metadata.values).toContain(JSON.stringify({ refundRefusals: 2 }));
@@ -1441,7 +1446,7 @@ describe('async operations (P10a)', () => {
     it('fails when the locked record is gone', async () => {
       h.results.push([]);
       await expect(
-        recordRefunds(tx, row() as never, { refunds: [{ ...settled, state: 'failed' }] }, AUDIT),
+        recordRefunds(tx, row() as never, { refunds: [{ ...settled, state: 'failed' }] }, IN_TX),
       ).rejects.toThrow('Payment record 9 is gone');
     });
 
@@ -2101,14 +2106,16 @@ describe('payment audit rows', () => {
     ],
   ])('recordRefunds audits %s', async (_name, row, { state, reason }, after, notes) => {
     h.results.push([{ id: 9, currency: 'EUR', ...after }]);
-    await recordRefunds(
-      { update: (table: unknown) => h.builder('update', table) } as never,
-      row as never,
-      {
-        refunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state }],
-        actionReason: reason,
-      },
-      AUDIT,
+    await inPaymentTransaction(AUDIT, (tx, audit) =>
+      recordRefunds(
+        tx,
+        row as never,
+        {
+          refunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state }],
+          actionReason: reason,
+        },
+        audit,
+      ),
     );
     const { status, refundedAmountCents } = row;
     expect(auditRow()).toMatchObject({
@@ -2122,11 +2129,13 @@ describe('payment audit rows', () => {
 
   it('recordRefunds of a failed refund writes no audit row', async () => {
     h.results.push([{ id: 9, status: 'captured', refundedAmountCents: 0 }]);
-    await recordRefunds(
-      { update: (table: unknown) => h.builder('update', table) } as never,
-      lockedRow as never,
-      { refunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state: 'failed' }] },
-      AUDIT,
+    await inPaymentTransaction(AUDIT, (tx, audit) =>
+      recordRefunds(
+        tx,
+        lockedRow as never,
+        { refunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state: 'failed' }] },
+        audit,
+      ),
     );
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
@@ -2191,5 +2200,167 @@ describe('payment audit rows', () => {
       expect(await claimRebillRecord(input, AUDIT)).toMatchObject({ resumed: true });
       expect(h.writeAudit).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('inPaymentTransaction: the notes follow the commit', () => {
+  const pending = {
+    id: 9,
+    status: 'captured',
+    capturedAmountCents: 1500,
+    refundedAmountCents: 0,
+    currency: 'EUR',
+    providerPaymentId: 'PSP1',
+    pendingOperation: 'capture',
+    pendingOperationRef: 'CAP1',
+    providerRefunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state: 'succeeded' }],
+    openCall: null,
+    metadata: null,
+    updatedAt: new Date('2026-12-01T00:00:00Z'),
+  };
+  let events: string[] = [];
+
+  /** The next transaction, which ends with `end`; the notes and the end are listed in order. */
+  function nextTransaction(end: 'commit' | 'rollback'): void {
+    h.transaction.mockImplementationOnce(async (fn) => {
+      const result = await fn(h.db);
+      events.push(end);
+      if (end === 'rollback') throw new Error('connection lost');
+      return result;
+    });
+  }
+
+  beforeEach(() => {
+    events = [];
+    h.writeAudit.mockReset().mockImplementation((_table: unknown, row: { action: string }) => {
+      events.push(row.action);
+      return Promise.resolve();
+    });
+  });
+  afterEach(() => {
+    h.writeAudit.mockReset();
+  });
+
+  const captured = {
+    sessionId: 's1',
+    driverId: null,
+    provider: 'viva',
+    providerTxnRef: 'T1',
+    currency: 'EUR',
+    authorizedCents: 2000,
+    capturedCents: 1500,
+    status: 'captured' as const,
+  };
+
+  it('writes the notes in the order of the changes, after the commit, with the calling actor', async () => {
+    h.results.push(
+      [{ id: 4 }],
+      [{ id: 9, status: 'partially_refunded', refundedAmountCents: 500 }],
+    );
+    nextTransaction('commit');
+    const id = await inPaymentTransaction(AUDIT, async (tx, audit) => {
+      const record = await recordTerminalCapture(captured, audit, tx);
+      await recordRefunds(tx, pending as never, { refunds: [] }, audit);
+      expect(events).toEqual([]);
+      return record.id;
+    });
+    expect(id).toBe(4);
+    expect(events).toEqual(['commit', 'captured', 'partially_refunded']);
+    expect(h.writeAudit.mock.calls[0]?.[1]).toMatchObject({ entityId: '4', actorUserId: 'u1' });
+  });
+
+  it('writes no note when the transaction rolls back, and logs what it dropped', async () => {
+    h.results.push([{ id: 4 }]);
+    nextTransaction('rollback');
+    const warn = vi.fn();
+    const audit = { ...AUDIT, logger: { ...AUDIT.logger, warn } };
+    await expect(
+      inPaymentTransaction(audit, (tx, audit) => recordTerminalCapture(captured, audit, tx)),
+    ).rejects.toThrow('connection lost');
+    expect(events).toEqual(['rollback']);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      {
+        err: expect.objectContaining({ message: 'connection lost' }),
+        notes: [{ recordId: 4, action: 'captured', at: expect.any(Date) }],
+      },
+      'Payment transaction failed, its audit notes are dropped',
+    );
+  });
+
+  it('keeps the time of the change: the note of a later one may be stored first', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-29T10:00:00Z'), toFake: ['Date'] });
+    try {
+      h.results.push([{ id: 4 }]);
+      let commit = (): void => undefined;
+      let answer = (): void => undefined;
+      const committed = new Promise<void>((resolve) => (commit = resolve));
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      h.transaction.mockImplementationOnce(async (fn) => {
+        const result = await fn(h.db);
+        // The lock is free, the answer to the commit is on its way.
+        commit();
+        await answered;
+        return result;
+      });
+      const first = inPaymentTransaction(AUDIT, (tx, audit) =>
+        recordTerminalCapture(captured, audit, tx),
+      );
+      await committed;
+
+      vi.setSystemTime(new Date('2026-12-29T10:00:01Z'));
+      h.results.push([{ id: 9, status: 'partially_refunded', refundedAmountCents: 500 }]);
+      nextTransaction('commit');
+      await inPaymentTransaction(AUDIT, (tx, audit) =>
+        recordRefunds(tx, pending as never, { refunds: [] }, audit),
+      );
+      vi.setSystemTime(new Date('2026-12-29T10:00:02Z'));
+      answer();
+      await first;
+
+      const stored = h.writeAudit.mock.calls.map((call) => call[1] as { action: string; at: Date });
+      expect(stored.map(({ action, at }) => [action, at.toISOString()])).toEqual([
+        ['partially_refunded', '2026-12-29T10:00:01.000Z'],
+        ['captured', '2026-12-29T10:00:00.000Z'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [
+      'countRefunds',
+      () => countRefunds(9, AUDIT),
+      [[pending], [{ ...pending, status: 'partially_refunded', refundedAmountCents: 500 }]],
+      'partially_refunded',
+    ],
+    [
+      'failPendingCapture',
+      () => failPendingCapture(9, 'CAP1', 'REFUSED', AUDIT),
+      [[{ ...pending, providerRefunds: [] }], [{ ...pending, status: 'failed' }]],
+      'failed',
+    ],
+  ])('%s writes its note after its own commit, and none on a rollback', async (...row) => {
+    const [, run, results, action] = row;
+    h.results.push(...results);
+    nextTransaction('commit');
+    await run();
+    expect(events).toEqual(['commit', action]);
+
+    events = [];
+    h.results.push(...results);
+    nextTransaction('rollback');
+    await expect(run()).rejects.toThrow('connection lost');
+    expect(events).toEqual(['rollback']);
+  });
+
+  it('refuses at compile time a writer in a transaction without the notes of that transaction', () => {
+    const inside = (tx: never): void => {
+      // @ts-expect-error the context must come from inPaymentTransaction
+      void recordTerminalCapture(captured, AUDIT, tx);
+      // @ts-expect-error the context must come from inPaymentTransaction
+      void recordRefunds(tx, pending as never, { refunds: [] }, AUDIT);
+    };
+    expect(inside).toBeTypeOf('function');
   });
 });

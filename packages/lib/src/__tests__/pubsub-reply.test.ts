@@ -63,6 +63,27 @@ describe('awaitPubSubReply', () => {
     expect(h.unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  // Two OCPP server processes: the one without the station is not sure, the other one sends.
+  it('ignores an overruled reply only after the sent marker', async () => {
+    for (const marked of [true, false]) {
+      const h = makeHarness();
+      const reply = await awaitPubSubReply<{ commandId: string; offline?: boolean }>(h.pubsub, {
+        replyChannel: 'replies',
+        commandId: 'cmd-o',
+        timeoutMs: 1000,
+        overruledBySent: (r) => r['offline'] === true,
+        send: async () => {
+          if (marked) h.deliver(JSON.stringify({ commandId: 'cmd-o', sent: true }));
+          h.deliver(JSON.stringify({ commandId: 'cmd-o', offline: true }));
+          h.deliver(JSON.stringify({ commandId: 'cmd-o' }));
+        },
+      });
+      expect(reply).toEqual(
+        marked ? { commandId: 'cmd-o' } : { commandId: 'cmd-o', offline: true },
+      );
+    }
+  });
+
   it('resolves null and unsubscribes when no reply arrives in time', async () => {
     vi.useFakeTimers();
     const h = makeHarness();

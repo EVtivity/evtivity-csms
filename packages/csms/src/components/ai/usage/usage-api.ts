@@ -25,12 +25,14 @@ export function useCompanyAiUsage(month: string | null): {
   data: AiUsageDto | undefined;
   isLoading: boolean;
   isError: boolean;
+  refetch: () => void;
 } {
   const canRead = useHasPermission('aiUsage:read');
   const {
     data,
     isLoading,
     isLoadingError: isError,
+    refetch,
   } = useQuery({
     queryKey: [...AI_USAGE_KEY, 'company', month],
     queryFn: () =>
@@ -40,7 +42,14 @@ export function useCompanyAiUsage(month: string | null): {
     enabled: canRead,
     staleTime: USAGE_STALE_TIME_MS,
   });
-  return { data, isLoading: canRead && isLoading, isError };
+  return {
+    data,
+    isLoading: canRead && isLoading,
+    isError,
+    refetch: () => {
+      void refetch();
+    },
+  };
 }
 
 export function useSiteAiUsage(

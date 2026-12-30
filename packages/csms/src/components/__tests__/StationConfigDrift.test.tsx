@@ -14,8 +14,12 @@ const { apiMock, access } = vi.hoisted(() => ({
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number }) =>
-      options?.count != null ? `${key}:${String(options.count)}` : key,
+    t: (key: string, options?: { count?: number; template?: string }) =>
+      options?.count != null
+        ? `${key}:${String(options.count)}`
+        : key.endsWith('templateGone')
+          ? `${key}:${options?.template ?? ''}`
+          : key,
     i18n: { language: 'en' },
   }),
 }));
@@ -27,9 +31,13 @@ vi.mock('@/lib/auth', async () => {
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
-vi.mock('@/lib/api', () => ({ api: apiMock }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: apiMock,
+}));
 vi.mock('@/navigation/route-access', () => ({ useCanOpenPath: () => () => true }));
 
+import { ApiError } from '@/lib/api';
 import { StationConfigDrift } from '../StationConfigDrift';
 
 const HEARTBEAT = {
@@ -107,6 +115,24 @@ describe('StationConfigDrift', () => {
     expect(apiMock.post).toHaveBeenCalledWith('/v1/config-templates/ctm_1/push', {
       stationId: 'sta_1',
     });
+  });
+
+  it('says that nothing was sent when no station took the template', async () => {
+    apiMock.get.mockResolvedValue([HEARTBEAT]);
+    apiMock.post.mockResolvedValue({ success: true, pushId: '' });
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: /configDrift\.send/ }));
+    expect(await screen.findByText('stations.configDrift.notSent')).toBeTruthy();
+    expect(screen.queryByText('stations.configDrift.sentResult')).toBeNull();
+  });
+
+  it('names the template that is gone', async () => {
+    apiMock.get.mockResolvedValue([HEARTBEAT, TIMEOUT_NOT_READ]);
+    apiMock.post.mockRejectedValue(new ApiError(404, { error: 'x', code: 'TEMPLATE_NOT_FOUND' }));
+    setup();
+    const buttons = await screen.findAllByRole('button', { name: /configDrift\.send/ });
+    fireEvent.click(buttons[1] as HTMLElement);
+    expect(await screen.findByText('stations.configDrift.templateGone:Site defaults')).toBeTruthy();
   });
 
   it('cannot send to an offline station and says why', async () => {

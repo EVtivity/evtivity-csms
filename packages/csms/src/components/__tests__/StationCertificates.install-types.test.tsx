@@ -33,7 +33,7 @@ function typeOptions(ocppProtocol: string): HTMLOptionElement[] {
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'pnc.installCertificate' }));
+  fireEvent.click(screen.getByRole('button', { name: 'chargerCertificates.installRoot' }));
   const select = screen.getByLabelText<HTMLSelectElement>('pnc.certificateType');
   return [...select.options];
 }
@@ -47,7 +47,40 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('Station certificate list', () => {
+  it('names a certificate the CSMS never had by its serial number', async () => {
+    const row = { certificateType: 'CSMSRootCertificate', validTo: null, status: 'active' };
+    apiMock.get.mockResolvedValue({
+      data: [
+        { ...row, id: 1, subject: 'CN=QA Root', serialNumber: '12', source: 'manual_install' },
+        { ...row, id: 2, subject: null, serialNumber: '04', source: 'station' },
+      ],
+      total: 2,
+    });
+    typeOptions('ocpp2.1');
+    expect(await screen.findByText('CN=QA Root')).toBeTruthy();
+    expect(screen.getByText('pnc.serialNumber: 04')).toBeTruthy();
+  });
+});
+
 describe('Station certificate install dialog', () => {
+  it('refuses a private key at the field and sends nothing', () => {
+    typeOptions('ocpp2.1');
+    const field = screen.getByLabelText('PEM');
+    const install = (): void => {
+      const [submit] = screen
+        .getAllByRole('button', { name: 'chargerCertificates.installRoot' })
+        .slice(-1);
+      fireEvent.click(submit as HTMLElement);
+    };
+    fireEvent.change(field, { target: { value: '-----BEGIN PRIVATE KEY-----' } });
+    install();
+    expect(screen.getByText('errors.CERTIFICATE_ONLY')).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: '-----BEGIN CERTIFICATE-----' } });
+    expect(screen.queryByText('errors.CERTIFICATE_ONLY')).toBeNull();
+  });
+
   it('offers the OEM root to an OCPP 2.1 station', () => {
     const oem = typeOptions('ocpp2.1').find((o) => o.value === 'OEMRootCertificate');
     expect(oem?.disabled).toBe(false);
@@ -60,5 +93,20 @@ describe('Station certificate install dialog', () => {
     expect(options.find((o) => o.disabled)?.textContent).toBe(
       'pnc.certificateTypes.OEMRootCertificate (stations.notAvailableOcpp201)',
     );
+  });
+});
+
+describe('the list of installed certificates', () => {
+  it.each([
+    ['certificate_install', 'chargerCertificates.certificateSource.certificate_install'],
+    ['manual_install', 'chargerCertificates.certificateSource.manual_install'],
+    ['station', 'chargerCertificates.certificateSource.station'],
+  ])('says in words where a certificate came from: %s', async (source, text) => {
+    apiMock.get.mockResolvedValue({
+      data: [{ id: 1, certificateType: 'CSMSRootCertificate', status: 'active', source }],
+      total: 1,
+    });
+    typeOptions('ocpp2.1');
+    expect(await screen.findByText(text)).toBeTruthy();
   });
 });

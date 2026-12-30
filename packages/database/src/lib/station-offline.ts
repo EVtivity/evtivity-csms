@@ -99,7 +99,7 @@ export async function markStationOfflineIfStale(
   return sql.begin(async (tx) => {
     const [row] = await tx<{ site_id: string | null }[]>`
       UPDATE charging_stations
-      SET is_online = false, updated_at = now()
+      SET is_online = false, updated_at = now(), disconnected_at = now()
       WHERE id = ${stationUuid}
         AND is_online = true
         AND (last_heartbeat IS NULL

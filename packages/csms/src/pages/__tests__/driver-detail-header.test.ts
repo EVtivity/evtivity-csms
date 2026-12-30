@@ -9,8 +9,8 @@ describe('Driver detail header', () => {
     expect(source).toMatch(/<DetailPage\b/);
     expect(source).not.toMatch(/<h1\b/);
     const leadingAt = source.indexOf('leading={');
-    const avatarAt = source.indexOf('<AccountAvatar');
-    const titleAt = source.indexOf('title={');
+    const avatarAt = source.indexOf('<AccountAvatar', leadingAt);
+    const titleAt = source.indexOf('title={', leadingAt);
     expect(leadingAt).toBeGreaterThan(-1);
     expect(avatarAt).toBeGreaterThan(leadingAt);
     expect(titleAt).toBeGreaterThan(avatarAt);

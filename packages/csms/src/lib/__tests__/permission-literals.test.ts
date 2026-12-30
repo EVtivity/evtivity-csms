@@ -139,10 +139,10 @@ const DYNAMIC_ALLOWED = new Set([
   '../auth.ts: p',
   // The nav visibility check over each entry's permissions.
   '../../navigation/registry.ts: p',
-  // Derived from the permission catalog; the nav entry test below checks every name.
-  '../../navigation/registry.ts: SETTINGS_NAV_PERMISSIONS',
-  // The Settings tabs check TAB_PERMISSIONS, derived from the permission catalog.
-  '../../pages/Settings.tsx: perm',
+  // The table of the Settings tabs (typed Permission); the nav entry test below checks every name.
+  '../../navigation/registry.ts: SETTINGS_TAB_PERMISSIONS',
+  // The rights of the History tab (SETTINGS_HISTORY_PERMISSIONS, typed Permission).
+  '../../pages/Settings.tsx: right',
   // The station command map of @evtivity/lib/ocpp-command-permissions (typed Permission).
   '../ocpp-command-access.ts: perm',
   // The security profile permission of @evtivity/lib/ocpp-command-permissions (typed Permission).

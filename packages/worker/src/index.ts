@@ -44,6 +44,10 @@ import { createStationWatchWorker } from './station-watch-worker.js';
 import { createPaymentWebhookWorker } from './payment-webhook-worker.js';
 import { createPaymentStopWorker } from './payment-stop-worker.js';
 import { createDriverAvatarCleanupWorker } from './driver-avatar-cleanup-worker.js';
+import {
+  createCertificateInstallWorker,
+  scheduleCertificateInstalls,
+} from './certificate-install-worker.js';
 import { createPaymentTerminalEventsWorker } from './payment-terminal-events-worker.js';
 import { setSimulatedEventSink } from './lib/payments.js';
 import {
@@ -112,6 +116,7 @@ async function start(): Promise<void> {
     driverAiQueue,
     driverAvatarCleanupQueue,
     paymentTerminalEventsQueue,
+    certificateInstallQueue,
   } = createQueues(REDIS_URL);
   // Jobs this process adds to its own queues through the shared producers
   // (maintenance cron, station-watch alerts, station screens, simulated
@@ -159,6 +164,7 @@ async function start(): Promise<void> {
               driverAiQueue,
               driverAvatarCleanupQueue,
               paymentTerminalEventsQueue,
+              certificateInstallQueue,
             ],
             log,
           ),
@@ -182,6 +188,7 @@ async function start(): Promise<void> {
 
   // Schedule load management coordinator (runs every 10s, fans out per-site)
   await scheduleLoadManagementCoordinator(loadQueue);
+  await scheduleCertificateInstalls(certificateInstallQueue);
 
   // Create workers (each needs its own Redis connection per BullMQ docs)
   // Lock connections (withLock), closed on shutdown after their workers.
@@ -236,6 +243,10 @@ async function start(): Promise<void> {
     createBullMQConnection(REDIS_URL),
   );
 
+  const certificateInstallWorker = createCertificateInstallWorker(
+    createBullMQConnection(REDIS_URL),
+  );
+
   // OCTT conformance test worker
   const octtWorker = new Worker<OcttJobData>(
     QUEUE_NAMES.OCTT,
@@ -268,6 +279,7 @@ async function start(): Promise<void> {
     driverAiWorker,
     driverAvatarCleanupWorker,
     paymentTerminalEventsWorker,
+    certificateInstallWorker: certificateInstallWorker.bullmq,
     octtWorker,
   })) {
     // BullMQ re-emits Redis errors on every Worker; unheard, it prints each one
@@ -299,6 +311,7 @@ async function start(): Promise<void> {
     reservationQueue,
     remoteStartTimeoutQueue,
     guestSessionQueue,
+    certificateInstallQueue,
   };
   const rebuilt = await rebuildDelayedJobs(recoveryQueues);
   log.info({ ...rebuilt }, 'Delayed jobs checked against the database');
@@ -379,6 +392,7 @@ async function start(): Promise<void> {
     await driverAiWorker.close();
     await driverAvatarCleanupWorker.close();
     await paymentTerminalEventsWorker.close();
+    await certificateInstallWorker.close();
     await octtWorker.close();
     await cronQueue.close();
     await loadQueue.close();
@@ -407,6 +421,7 @@ async function start(): Promise<void> {
     await driverAiQueue.close();
     await driverAvatarCleanupQueue.close();
     await paymentTerminalEventsQueue.close();
+    await certificateInstallQueue.close();
     for (const lockRedis of [
       cronLockRedis,
       maintenanceLockRedis,

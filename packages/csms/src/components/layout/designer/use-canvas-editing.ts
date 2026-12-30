@@ -39,7 +39,13 @@ import {
   type FloorItem,
 } from './edit-ops';
 import { paletteElement, type PaletteTile } from './palette-defaults';
-import type { ClientPoint, DesignerPick, DesignerSceneApi, FloorPoint } from './scene-api';
+import type {
+  ClientPoint,
+  DesignerPick,
+  DesignerSceneApi,
+  FloorPoint,
+  ItemFrame,
+} from './scene-api';
 import {
   draggedHandle,
   handlesOf,
@@ -256,7 +262,7 @@ export interface CanvasEditing {
   /** Moves the selection by keys; a wall sign that comes near a wall goes onto it, as in a drag. */
   nudgeSelected: (dx: number, dz: number) => void;
   /** The middle and size of an item, to frame it (null: nothing there). */
-  frameOf: (id: string) => { at: FloorPoint; sizeM: number } | null;
+  frameOf: (id: string) => ItemFrame | null;
   /** The item under a pointer position, if it can be selected. */
   itemAt: (at: ClientPoint, reachPx?: number) => string | null;
   /** Several items are selected and none is locked: the selection has its own move and turn handles. */
@@ -269,7 +275,7 @@ export interface CanvasEditing {
   /** Locks items in place, or unlocks them. */
   pinIds: (ids: readonly string[], on: boolean) => void;
   /** The middle and size of the selection, to look at it (null: nothing selected). */
-  frameOfSelection: () => { at: FloorPoint; sizeM: number } | null;
+  frameOfSelection: () => ItemFrame | null;
   /** Some selected item belongs to a group. */
   grouped: boolean;
   /** Every selected item is locked in place. */
@@ -305,6 +311,8 @@ export function useCanvasEditing(options: {
   boxSelect: boolean;
   /** The Box Select tool: a drag on the ground draws a selection box, Shift or not, in 2D and 3D. */
   boxTool: boolean;
+  /** Pan in the 3D view: a drag moves the view, also from an item; a click still selects. */
+  panDrag: boolean;
   commitFloor: (next: DesignFloor) => void;
   notify: (notice: EditNotice) => void;
   canvasMiddle: () => ClientPoint | null;
@@ -322,6 +330,7 @@ export function useCanvasEditing(options: {
     chargers,
     boxSelect,
     boxTool,
+    panDrag,
     commitFloor,
     notify,
     canvasMiddle,
@@ -457,7 +466,7 @@ export function useCanvasEditing(options: {
     const area = item?.type === 'element' && movesByHandle(item.element);
     if ((boxTool || (boxSelect && at.shiftKey)) && (item == null || area)) setCursor('crosshair');
     else if (item == null || id == null || fixedEquipment(id)) setCursor('');
-    else if (expand([id]).some((x) => locked.has(x))) setCursor('pointer');
+    else if (panDrag || expand([id]).some((x) => locked.has(x))) setCursor('pointer');
     else if (area && !(chosen.length > 1 && chosen.includes(id)) && expand([id]).length === 1)
       setCursor('pointer');
     else setCursor('move');
@@ -694,6 +703,8 @@ export function useCanvasEditing(options: {
     textPress.current = null;
     if (e.button !== 0 || api == null || floor == null) return;
     const target = e.target as HTMLElement;
+    // Pan: a label covers the canvas. A drag from it moves the view, a click still opens it.
+    if (panDrag && target.closest('button[data-canvas-part]') != null) onTextDown(e);
     if (target.closest('[data-designer-ui]') != null || target.tagName !== 'CANVAS') return;
     const known = itemAt(e, e.pointerType === 'touch' ? THIN_REACH_TOUCH_PX : THIN_REACH_PX);
     downAt.current = {
@@ -739,6 +750,8 @@ export function useCanvasEditing(options: {
     }
     // Shift+click adds or takes away; it never drags.
     if (known == null || e.shiftKey) return;
+    // Pan: the camera keeps the drag, and a press that does not travel selects on its release.
+    if (panDrag) return;
     // A press on a movable element or equipment selects it and a drag moves it at
     // once; on the ground, paving, areas and stations the camera keeps the drag
     // (a click there still selects an area, which then moves by its handle).
@@ -784,6 +797,7 @@ export function useCanvasEditing(options: {
 
   /** The move handle in the middle of a selection of several, or its turn handle above it. */
   const onSelectionHandleDown = (kind: 'move' | 'turn', e: React.PointerEvent) => {
+    textPress.current = null;
     if (api == null || chosen.length < 2 || chosen.some((id) => locked.has(id))) return;
     const start = api.groundAt(e);
     const b = boundsOf(chosen.flatMap((id) => (items[id] ? [outlineOfItem(items[id])] : [])));
@@ -808,6 +822,8 @@ export function useCanvasEditing(options: {
   };
 
   const onHandleDown = (handle: Handle, e: React.PointerEvent) => {
+    // A handle works with Pan too: this press is no drag of the view.
+    textPress.current = null;
     if (api == null || selected == null) return;
     const original = items[selected];
     if (original == null) return;
@@ -823,7 +839,7 @@ export function useCanvasEditing(options: {
     textPress.current = { clientX: e.clientX, clientY: e.clientY, slop: slopOf(e) };
   };
 
-  /** Starts the move of the selection pressed at its text, once the press travels. */
+  /** Starts the move of the selection pressed at its text (with Pan, of the view), once the press travels. */
   const dragFromText = (e: React.PointerEvent<HTMLElement>) => {
     const press = textPress.current;
     if (press == null) return;
@@ -833,6 +849,23 @@ export function useCanvasEditing(options: {
     }
     if (Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) <= press.slop) return;
     textPress.current = null;
+    if (panDrag) {
+      // The text covers the canvas: the camera takes the press over from where it began.
+      e.currentTarget.querySelector('canvas')?.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          isPrimary: false,
+          button: 0,
+          buttons: 1,
+          clientX: press.clientX,
+          clientY: press.clientY,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      return;
+    }
     const start = api?.groundAt(press);
     if (api == null || start == null || selected == null) return;
     if (heldInPlace(chosen)) return;
@@ -1335,19 +1368,13 @@ export function useCanvasEditing(options: {
     commitFloor({ ...floor, pinned: next.size > 0 ? [...next] : undefined });
   };
 
-  const frameOfSelection = () => {
-    const b = boundsOf(chosen.flatMap((id) => (items[id] ? [outlineOfItem(items[id])] : [])));
+  const frameOfItems = (ids: readonly string[]): ItemFrame | null => {
+    const b = boundsOf(ids.flatMap((id) => (items[id] ? [outlineOfItem(items[id])] : [])));
     if (b == null) return null;
-    return { at: boundsMiddle(b), sizeM: Math.max(b.maxX - b.minX, b.maxZ - b.minZ) };
+    return { ids, at: boundsMiddle(b), sizeM: Math.max(b.maxX - b.minX, b.maxZ - b.minZ) };
   };
-
-  const frameOf = (id: string) => {
-    const item = items[id];
-    if (item == null) return null;
-    const b = boundsOf([outlineOfItem(item)]);
-    if (b == null) return null;
-    return { at: boundsMiddle(b), sizeM: Math.max(b.maxX - b.minX, b.maxZ - b.minZ) };
-  };
+  const frameOfSelection = () => frameOfItems(chosen);
+  const frameOf = (id: string) => frameOfItems([id]);
 
   return {
     selected,

@@ -1,10 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { vehicleYearOptions } from '@evtivity/lib/vehicle-year';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -15,6 +15,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
 import { isTypedEvccid } from '@evtivity/lib/vehicle-id';
+import { modelForMake } from '@evtivity/lib/vehicle-model';
+import {
+  FIRST_VEHICLE_YEAR,
+  isVehicleYear,
+  lastVehicleYear,
+  vehicleYearOptions,
+} from '@evtivity/lib/vehicle-year';
 import {
   VehicleAppearanceFields,
   type VehicleAppearance,
@@ -95,7 +102,7 @@ export function VehicleCreate(): React.JSX.Element {
     return lookup.models.filter((m) => m.make.toLowerCase() === trimmed).map((m) => m.model);
   }, [lookup, make]);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: {
       make: string;
       model: string;
@@ -122,8 +129,11 @@ export function VehicleCreate(): React.JSX.Element {
     const errors: Record<string, string> = {};
     if (!make.trim()) errors.make = t('validation.required');
     if (!model.trim()) errors.model = t('validation.required');
-    if (year.trim() !== '' && !/^\d{4}$/.test(year.trim())) {
-      errors.year = t('vehicles.yearFormat');
+    if (year.trim() !== '' && !isVehicleYear(year.trim())) {
+      errors.year = t('vehicles.yearFormat', {
+        from: FIRST_VEHICLE_YEAR,
+        to: lastVehicleYear(),
+      });
     }
     if (vin.trim() !== '' && !/^[A-HJ-NPR-Z0-9]{17}$/i.test(vin.trim())) {
       errors.vin = t('vehicles.vinFormat');
@@ -169,8 +179,8 @@ export function VehicleCreate(): React.JSX.Element {
       preconditioningPowerKw?: number;
       preconditioningMinutes?: number;
     } = { make, model };
-    if (year.trim() !== '') body.year = year;
-    if (vin.trim() !== '') body.vin = vin;
+    if (year.trim() !== '') body.year = year.trim();
+    if (vin.trim() !== '') body.vin = vin.trim();
     if (licensePlate.trim() !== '') body.licensePlate = licensePlate;
     if (evccid.trim() !== '') body.evccid = evccid.trim();
     if (appearance.color != null) body.color = appearance.color;
@@ -201,6 +211,9 @@ export function VehicleCreate(): React.JSX.Element {
                   id="vehicle-make"
                   value={make}
                   onChange={setMake}
+                  onCommit={(value) => {
+                    setModel(modelForMake(model, value, lookup?.models ?? []));
+                  }}
                   options={lookup?.makes ?? []}
                 />
               </FormField>
@@ -243,7 +256,6 @@ export function VehicleCreate(): React.JSX.Element {
                   onChange={(e) => {
                     setVin(e.target.value);
                   }}
-                  maxLength={17}
                 />
               </FormField>
               <FormField

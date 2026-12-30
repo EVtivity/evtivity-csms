@@ -19,11 +19,11 @@ import { Pagination } from '@/components/ui/pagination';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
-import { simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
+import { simKey } from '@/components/sim/sim-connectivity';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { api, getApiErrorCode } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
 import { AttachSimDialog } from './AttachSimDialog';
@@ -33,7 +33,9 @@ import {
   type SimAttachmentItem,
   type SimDetailData,
   type SimOpenAttachment,
+  simAttachmentSortTexts,
 } from './sim-detail';
+import { useSimChangeError } from './use-sim-change-error';
 
 interface SimAttachmentsTabProps {
   sim: SimDetailData;
@@ -84,16 +86,9 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
   const [attachOpen, setAttachOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [detachOpen, setDetachOpen] = useState(false);
+  const onChangeError = useSimChangeError();
   const attachment = sim.attachment;
   const station = attachment?.stationOcppId ?? attachment?.stationId ?? '';
-
-  function onChangeError(err: unknown): void {
-    toast({ variant: 'destructive', title: simErrorMessage(err, t) });
-    // The attachment shown is gone: reload, so the person sees where the SIM is now.
-    if (getApiErrorCode(err) === 'SIM_ATTACHMENT_CHANGED') {
-      void queryClient.invalidateQueries({ queryKey: simKey(sim.id) });
-    }
-  }
 
   const confirm = useMutation({
     mutationFn: (open: SimOpenAttachment) =>
@@ -105,7 +100,11 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
       // The station Connectivity tab shows the SIM's attachment too.
       void queryClient.invalidateQueries({ queryKey: ['station-sim'] });
     },
-    onError: onChangeError,
+    onError: (err) => {
+      onChangeError(err, () => {
+        setConfirmOpen(false);
+      });
+    },
   });
 
   const detach = useMutation({
@@ -118,7 +117,11 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
       // The station Connectivity tab shows the SIM's attachment too.
       void queryClient.invalidateQueries({ queryKey: ['station-sim'] });
     },
-    onError: onChangeError,
+    onError: (err) => {
+      onChangeError(err, () => {
+        setDetachOpen(false);
+      });
+    },
   });
 
   const attachButton = (
@@ -272,7 +275,7 @@ function AttachmentHistoryCard({
   timezone: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const listSort = useListSort(SIM_ATTACHMENT_SORT_KEYS);
+  const listSort = useListSort(SIM_ATTACHMENT_SORT_KEYS, simAttachmentSortTexts(t));
   const history = usePaginatedQuery<SimAttachmentItem>(
     [...simKey(simId), 'attachments'],
     `/v1/sims/${simId}/attachments`,

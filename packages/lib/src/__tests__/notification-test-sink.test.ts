@@ -8,7 +8,7 @@ import {
   clearNotificationTestSinkCache,
   postToNotificationTestSink,
 } from '../notification-test-sink.js';
-import { sendSms } from '../notification-dispatch.js';
+import { sendSms, sendSmsWithReason } from '../notification-dispatch.js';
 import { sendExpoPush } from '../push-send.js';
 import { expectLinearTime } from './helpers/linear-time.js';
 
@@ -235,6 +235,27 @@ describe('senders with the test sink', () => {
     );
     expect(String(fetchSpy.mock.calls[0]?.[0])).not.toContain('twilio.com');
     expect((fetchSpy.mock.calls[0]?.[1] as RequestInit).body as string).not.toContain('secret');
+  });
+
+  it('sendSmsWithReason names a refusal of the sink and does not try Twilio then', async () => {
+    enableSink();
+    const fetchSpy = stubFetch(false, 500);
+    const config = { accountSid: 'AC1', authToken: 'secret', fromNumber: '+15550000001' };
+    expect(await sendSmsWithReason(config, '+15550000000', 'x')).toEqual({
+      ok: false,
+      reason: 'The notification test sink did not take the message',
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(`${SINK}/messages`);
+  });
+
+  it.each([
+    ['{"code":21211,"message":"Invalid To number"}', 'Invalid To number'],
+    ['<html>Bad gateway</html>', '<html>Bad gateway</html>'],
+  ])('sendSmsWithReason returns what Twilio said: %s', async (body, reason) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 400 })));
+    const config = { accountSid: 'AC1', authToken: 'secret', fromNumber: '+15550000001' };
+    expect(await sendSmsWithReason(config, '+15550000000', 'x')).toEqual({ ok: false, reason });
   });
 
   it('sendSms without the sink and without Twilio returns false and sends nothing', async () => {

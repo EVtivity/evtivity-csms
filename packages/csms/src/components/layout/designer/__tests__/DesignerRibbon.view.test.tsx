@@ -240,3 +240,18 @@ describe('the navigation bar', () => {
     );
   });
 });
+
+describe('the notes on the drawing in a narrow window', () => {
+  const openEdit = (status: React.ReactNode): HTMLElement => {
+    render(<Ribbon status={status} />);
+    fireEvent.click(button(`${R}editMode`));
+    return screen.getByTestId('note').parentElement as HTMLElement;
+  };
+
+  it('are never cut off or squeezed away', () => {
+    const slot = openEdit(<span data-testid="note">!</span>);
+    // It takes what is left of the row, and at least what is in it.
+    expect(slot.className.split(' ')).toContain('basis-0');
+    expect(slot.className).not.toMatch(/overflow-hidden|min-w-0/);
+  });
+});

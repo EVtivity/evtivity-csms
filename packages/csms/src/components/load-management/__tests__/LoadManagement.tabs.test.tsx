@@ -92,7 +92,7 @@ describe('resolveLoadManagementTab', () => {
 describe('Load Management tabs', () => {
   it('lists the four tabs and opens Electrical Infrastructure first', async () => {
     renderTab();
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent.trim())).toEqual([
       'loadManagement.electricalInfrastructure',
       'loadManagement.tabs.live',
@@ -108,13 +108,13 @@ describe('Load Management tabs', () => {
     expect(selected()).toBe('loadManagement.tabs.allocation');
     cleanup();
     renderTab('/sites/site1?tab=load-management&sub=nope');
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     expect(selected()).toBe('loadManagement.electricalInfrastructure');
   });
 
   it('loads the allocation history only once its tab opens', async () => {
     renderTab();
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     expect(historyCalls()).toBe(0);
     fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.tabs.allocation' }));
     await screen.findByText('loadManagement.noAllocations');

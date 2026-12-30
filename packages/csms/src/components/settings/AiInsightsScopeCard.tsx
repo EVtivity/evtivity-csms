@@ -156,23 +156,43 @@ export function AiInsightsScopeCard({
   const [search, setSearch] = useState('');
   const siteListRef = useRef<HTMLDivElement>(null);
   const storedMode = data?.mode;
-  const [{ mode }, setForm, takeNextLoad] = useLoadedValues<{ mode: AiInsightScopeMode }>({
+  const [form, setForm, takeNextLoad] = useLoadedValues<{ mode: AiInsightScopeMode }>({
     mode: storedMode ?? 'all',
   });
+  // The mode of a refused save, kept over the one another person stored meanwhile.
+  const [keptMode, setKeptMode] = useState<AiInsightScopeMode | null>(null);
+  const mode = keptMode ?? form.mode;
 
   const save = useMutation({
-    mutationFn: () =>
-      api.put('/v1/settings/ai/insights-scope', {
-        // The mode goes only when picked, so a mode another user set stays.
-        ...(mode !== storedMode ? { mode } : {}),
-        ...(mode === 'selected'
-          ? {
-              sites: [...siteDraft].map(([siteId, selected]) => ({ siteId, selected })),
-              stations: [...stationDraft].map(([stationId, enabled]) => ({ stationId, enabled })),
-            }
-          : {}),
-      }),
+    mutationFn: async () => {
+      try {
+        await api.put('/v1/settings/ai/insights-scope', {
+          // The mode goes only when picked, so a mode another user set stays.
+          ...(mode !== storedMode ? { mode } : {}),
+          ...(mode === 'selected'
+            ? {
+                sites: [...siteDraft].map(([siteId, selected]) => ({ siteId, selected })),
+                stations: [...stationDraft].map(([stationId, enabled]) => ({ stationId, enabled })),
+              }
+            : {}),
+        });
+      } catch (err) {
+        // Refused: read the stored scope again. When another person changed it, say what it is now.
+        await queryClient.refetchQueries({ queryKey: AI_INSIGHT_SCOPE_KEY });
+        const now = queryClient.getQueryData<AiInsightScopeData>(AI_INSIGHT_SCOPE_KEY)?.mode;
+        if (now == null || now === storedMode) throw err;
+        setKeptMode(mode);
+        throw new Error(
+          t('settings.aiInsightsScope.changedByOther', {
+            mode: t(`settings.aiInsightsScope.mode.${now}`),
+          }),
+          { cause: err },
+        );
+      }
+    },
     onSuccess: () => {
+      setForm({ mode });
+      setKeptMode(null);
       takeNextLoad({ mode });
       setSiteDraft(new Map());
       setStationDraft(new Map());
@@ -250,6 +270,7 @@ export function AiInsightsScopeCard({
                       checked={mode === m}
                       onChange={() => {
                         setForm({ mode: m });
+                        setKeptMode(null);
                         save.reset();
                       }}
                     />

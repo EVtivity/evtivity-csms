@@ -69,8 +69,12 @@ export function RoamingPartnerCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!name.trim()) errors.name = t('validation.required');
-    if (countryCode.length !== 2) errors.countryCode = t('roaming.partners.countryCodeLength');
+    if (!/^[A-Z]{2}$/.test(countryCode))
+      errors.countryCode = t('roaming.partners.countryCodeLength');
     if (!partyId.trim()) errors.partyId = t('validation.required');
+    if (versionUrl.trim() !== '' && !URL.canParse(versionUrl.trim())) {
+      errors.versionUrl = t('validation.invalidUrl');
+    }
     return errors;
   }
 
@@ -98,14 +102,14 @@ export function RoamingPartnerCreate(): React.JSX.Element {
       allowPrivateNetwork: boolean;
       allowRawToken: boolean;
     } = {
-      name,
-      countryCode: countryCode.toUpperCase(),
-      partyId: partyId.toUpperCase(),
+      name: name.trim(),
+      countryCode,
+      partyId: partyId.trim().toUpperCase(),
       allowPrivateNetwork,
       allowRawToken,
     };
     if (versionUrl.trim() !== '') {
-      data.versionUrl = versionUrl;
+      data.versionUrl = versionUrl.trim();
     }
     if (partnerRegistrationToken.trim() !== '') {
       data.partnerRegistrationToken = partnerRegistrationToken.trim();
@@ -145,6 +149,7 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                 <Input
                   id="partner-name"
                   value={name}
+                  maxLength={255}
                   onChange={(e) => {
                     setName(e.target.value);
                   }}
@@ -193,6 +198,8 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                 <Input
                   id="partner-version-url"
                   value={versionUrl}
+                  maxLength={2048}
+                  invalid={hasSubmitted && errors.versionUrl != null}
                   onChange={(e) => {
                     setVersionUrl(e.target.value);
                   }}
@@ -210,6 +217,8 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                   type="password"
                   autoComplete="off"
                   value={partnerRegistrationToken}
+                  maxLength={255}
+                  invalid={hasSubmitted && errors.partnerRegistrationToken != null}
                   onChange={(e) => {
                     setPartnerRegistrationToken(e.target.value);
                   }}

@@ -6,9 +6,17 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  valueAxis,
+  barRowsResponsive,
+  barRowsHeight,
+  stackedTotals,
+} from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
-import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
+import { ChartBody, type QueryState } from './ChartBody';
 import { ChartCard } from './ChartCard';
 import type { LocalControllerDashboardData } from './local-controller-dashboard-data';
 
@@ -37,32 +45,6 @@ export function LocalControllerStatusChart({
     [t],
   );
 
-  const options = useMemo<ApexOptions>(
-    () => ({
-      chart: {
-        type: 'bar',
-        stacked: true,
-        toolbar: { show: false },
-        fontFamily: 'inherit',
-        background: 'transparent',
-      },
-      theme: { mode: isDark ? 'dark' : 'light' },
-      grid: { borderColor: getGridColor(isDark) },
-      plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '50%' } },
-      xaxis: {
-        type: 'category',
-        categories,
-        labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
-      },
-      yaxis: { labels: { maxWidth: 200 } },
-      dataLabels: { enabled: false },
-      legend: { show: true, position: 'top', horizontalAlign: 'left' },
-      tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
-      colors: [CHART_COLORS.success, CHART_COLORS.warning, CHART_COLORS.muted],
-    }),
-    [isDark, categories, i18n.language],
-  );
-
   const series = useMemo(
     () => [
       {
@@ -84,6 +66,34 @@ export function LocalControllerStatusChart({
     [t, totals],
   );
 
+  const options = useMemo<ApexOptions>(
+    () => ({
+      chart: {
+        type: 'bar',
+        stacked: true,
+        toolbar: { show: false },
+        fontFamily: 'inherit',
+        background: 'transparent',
+      },
+      theme: { mode: isDark ? 'dark' : 'light' },
+      grid: { borderColor: getGridColor(isDark) },
+      plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '50%' } },
+      xaxis: {
+        type: 'category',
+        ...valueAxis(stackedTotals(series)),
+        categories,
+        labels: { formatter: (val: string) => formatNumber(Number(val), 0) },
+      },
+      yaxis: { labels: { maxWidth: 200 } },
+      dataLabels: { enabled: false },
+      legend: { show: true, position: 'top', horizontalAlign: 'left' },
+      tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
+      colors: [CHART_COLORS.success, CHART_COLORS.warning, CHART_COLORS.muted],
+      responsive: barRowsResponsive(categories.length, stackedTotals(series)),
+    }),
+    [isDark, categories, series, i18n.language],
+  );
+
   return (
     <ChartCard
       title={t('dashboard.localControllers.statusTitle')}
@@ -100,7 +110,7 @@ export function LocalControllerStatusChart({
           options={options}
           series={series}
           type="bar"
-          height={CHART_HEIGHT}
+          height={barRowsHeight(categories.length)}
         />
       </ChartBody>
     </ChartCard>

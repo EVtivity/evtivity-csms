@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
+import { LIST_SEARCH_MAX } from '@evtivity/lib/list-search';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -21,7 +22,7 @@ function Harness({
   twice = false,
 }: {
   onSearch: (value: string) => void;
-  resultCount?: number;
+  resultCount?: number | null;
   twice?: boolean;
 }): React.JSX.Element {
   const [term, setTerm] = useState('');
@@ -55,6 +56,19 @@ afterEach(() => {
 });
 
 describe('SearchInput', () => {
+  it('takes no more text than the lists search for', () => {
+    const onSearch = vi.fn();
+    render(<Harness onSearch={onSearch} />);
+    const field = screen.getByRole<HTMLInputElement>('textbox');
+    expect(field.maxLength).toBe(LIST_SEARCH_MAX);
+    // A script or a paste past the field's own limit.
+    fireEvent.change(field, { target: { value: 'x'.repeat(500) } });
+    act(() => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(onSearch).toHaveBeenLastCalledWith('x'.repeat(LIST_SEARCH_MAX));
+  });
+
   it('searches once typing pauses for the debounce time, with the last text typed', () => {
     const onSearch = vi.fn();
     render(<Harness onSearch={onSearch} />);
@@ -152,5 +166,17 @@ describe('SearchInput', () => {
     rerender(<Harness onSearch={vi.fn()} resultCount={2} />);
     expect(screen.getByRole('status').textContent).toBe('common.searchResultCount:2');
     expect(screen.getByRole('status').getAttribute('aria-live')).toBe('polite');
+    // A list that loads or did not load has no count, which is not "0 results".
+    rerender(<Harness onSearch={vi.fn()} resultCount={null} />);
+    expect(screen.getByRole('status').textContent).toBe('');
+    rerender(<Harness onSearch={vi.fn()} resultCount={0} />);
+    expect(screen.getByRole('status').textContent).toBe('common.searchResultCount:0');
+  });
+
+  it('takes the width of its placeholder, without a second text on the page', () => {
+    render(<SearchInput value="" onDebouncedChange={vi.fn()} placeholder="Stationen suchen" />);
+    const sizer = document.querySelector('[data-text="Stationen suchen"]');
+    expect(sizer?.getAttribute('aria-hidden')).toBe('true');
+    expect(sizer?.textContent).toBe('');
   });
 });

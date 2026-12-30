@@ -26,12 +26,14 @@ import { type DriverInvoice } from '@/components/driver/DriverInvoicesTab';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import { formatPeriodMonth } from '@/lib/fleet-invoice';
-import { formatDate, useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { formatDate } from '@/lib/timezone';
 import {
   INVOICE_CHOICE_FILTERS,
   INVOICE_FILTER_KEYS,
@@ -91,8 +93,8 @@ function InvoiceRecipient({ row }: { row: InvoiceListRow }): React.JSX.Element {
   );
 }
 
-/** The label key of each value of a choice filter. */
-function choiceLabelKey(filter: InvoiceChoiceFilter, value: string): string {
+/** The label key of each value of a choice filter; null for a currency, named by its code. */
+function choiceLabelKey(filter: InvoiceChoiceFilter, value: string): string | null {
   switch (filter) {
     case 'paymentState':
       return `finance.paymentStates.${value}`;
@@ -104,13 +106,16 @@ function choiceLabelKey(filter: InvoiceChoiceFilter, value: string): string {
       return `invoices.status.${value}`;
     case 'kind':
       return `invoices.kinds.${value}`;
+    case 'currency':
+      return null;
   }
 }
 
 export function Invoices(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const timezone = useUserTimezone();
+  // An invoice day is a day of the company time zone, as the finance figures count it.
+  const timezone = useCompanyTimezone();
   const { toast } = useToast();
   // The export is a report: it needs reports:write on top of the page's invoices:read.
   const canExport = useHasPermission('reports:write');
@@ -136,14 +141,19 @@ export function Invoices(): React.JSX.Element {
     [setSearchParams],
   );
 
-  const listSort = useListSort(INVOICES_SORT_KEYS);
+  const listSort = useListSort(INVOICES_SORT_KEYS, {
+    kind: textsAt(t, 'invoices.kinds'),
+    status: textsAt(t, 'invoices.status'),
+    paymentState: textsAt(t, 'finance.paymentStates'),
+    paymentMethod: textsAt(t, 'finance.paymentMethods'),
+  });
   const extraParams = useMemo(
     () => ({ ...invoiceListApiParams(filters, timezone), ...listSort.params }),
     [filters, timezone, listSort.params],
   );
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data,
     isLoading,
     isError,
@@ -192,7 +202,7 @@ export function Invoices(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
-      resultCount={listTotal}
+      resultCount={resultCount}
       placeholder={t('invoices.searchPlaceholder')}
       ariaLabel={t('invoices.search')}
       className="w-full"
@@ -213,11 +223,14 @@ export function Invoices(): React.JSX.Element {
         }}
       >
         <option value="">{t('common.all')}</option>
-        {INVOICE_CHOICE_FILTERS[filter].map((value) => (
-          <option key={value} value={value}>
-            {t(choiceLabelKey(filter, value) as never)}
-          </option>
-        ))}
+        {INVOICE_CHOICE_FILTERS[filter].map((value) => {
+          const labelKey = choiceLabelKey(filter, value);
+          return (
+            <option key={value} value={value}>
+              {labelKey == null ? value : t(labelKey as never)}
+            </option>
+          );
+        })}
       </Select>
     </FormField>
   );
@@ -227,6 +240,7 @@ export function Invoices(): React.JSX.Element {
       {(Object.keys(INVOICE_CHOICE_FILTERS) as InvoiceChoiceFilter[]).map(choiceFilter)}
       <DateRangeControl
         layout="fields"
+        filter
         id="invoices-issued"
         labels={{ from: t('invoices.filters.issuedFrom'), to: t('invoices.filters.issuedTo') }}
         from={filters.issuedFrom ?? ''}
@@ -243,6 +257,7 @@ export function Invoices(): React.JSX.Element {
       />
       <DateRangeControl
         layout="fields"
+        filter
         id="invoices-due"
         labels={{ from: t('invoices.filters.dueFrom'), to: t('invoices.filters.dueTo') }}
         from={filters.dueFrom ?? ''}
@@ -259,6 +274,7 @@ export function Invoices(): React.JSX.Element {
       />
       <DateRangeControl
         layout="fields"
+        filter
         id="invoices-period"
         labels={{ from: t('invoices.filters.periodFrom'), to: t('invoices.filters.periodTo') }}
         from={filters.periodFrom ?? ''}
@@ -303,7 +319,6 @@ export function Invoices(): React.JSX.Element {
             filters={filterControls}
             activeCount={activeFilterCount}
             onClearAll={clearFilters}
-            gridClassName="md:grid-cols-3 lg:grid-cols-4"
           />
         </CardContent>
       </Card>

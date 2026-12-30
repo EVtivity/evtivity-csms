@@ -487,6 +487,37 @@ describe('UpdateFirmware OCPP 1.6 (simulated)', () => {
   });
 });
 
+describe('certificates of an OCPP 2.1 station', () => {
+  it('lists an installed certificate by its own hash data, once', async () => {
+    const h = await makeHarness();
+    const root = await rootCa('CN=QA Root');
+    const install = {
+      certificateType: 'ManufacturerRootCertificate',
+      certificate: root.pem,
+    };
+    expect(await h.invoke('InstallCertificate', install)).toEqual({ status: 'Accepted' });
+    expect(await h.invoke('InstallCertificate', install)).toEqual({ status: 'Accepted' });
+    const answer = await h.invoke('GetInstalledCertificateIds', {});
+    const cert = new crypto.X509Certificate(root.pem);
+    const listed = (
+      answer['certificateHashDataChain'] as Array<{ certificateHashData: Record<string, string> }>
+    ).filter(
+      (c) =>
+        c.certificateHashData['serialNumber'] ===
+        cert.serialNumber.toLowerCase().replace(/^0+/, ''),
+    );
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.certificateHashData).toEqual({ ...certificateHashData(cert, cert) });
+  });
+});
+
+describe('an EVSE the station does not have', () => {
+  it.each(['plugIn', 'unplug'] as const)('%s says so', async (action) => {
+    const h = await makeHarness();
+    await expect(h.sim[action](9)).rejects.toThrow('This station has no EVSE 9');
+  });
+});
+
 describe('SignedUpdateFirmware OCPP 1.6', () => {
   async function install16Root(h: Harness): Promise<Issued> {
     const root = await rootCa('CN=Mfr Root 16');

@@ -18,7 +18,12 @@ vi.mock('node:crypto', () => ({
   },
 }));
 
-import { clearStationMessage, dispatchOneShotStationMessage } from '../station-message-dispatch.js';
+import {
+  clearStationMessage,
+  dispatchOneShotStationMessage,
+  isStationMessageSlot,
+  nextDisplayMessageId,
+} from '../station-message-dispatch.js';
 
 interface SqlMock {
   sql: Sql;
@@ -83,6 +88,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   uuidCounter = 0;
   mockRenderStationMessage.mockReset();
+});
+
+describe('message ids of the automatic station messages', () => {
+  it('are 9000 to 9005', () => {
+    expect([8999, 9000, 9005, 9006].map(isStationMessageSlot)).toEqual([false, true, true, false]);
+  });
+
+  it('are never taken by a message somebody sends', () => {
+    expect([0, 6, 8999, 9006].map(nextDisplayMessageId)).toEqual([1, 7, 9006, 9007]);
+  });
 });
 
 describe('clearStationMessage', () => {

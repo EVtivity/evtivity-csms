@@ -7,7 +7,7 @@ import { SIM_RANGE_MAX_DAYS, SIM_REFRESH_DAY_OPTIONS } from '@evtivity/lib/sim-s
 import { zonedMidnight } from '@evtivity/lib/timezone';
 import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { formatNumber } from '@/lib/formatting';
+import { formatNumber, formatNumberUpTo } from '@/lib/formatting';
 
 export const DAY_MS = 86_400_000;
 
@@ -239,6 +239,7 @@ interface RefreshPart {
   result: 'ok' | 'skipped' | 'failed';
   reason?: string;
   kind?: string;
+  provider?: string;
   sessionsStored?: number;
   alertsStored?: number;
   retryAfter?: number;
@@ -353,11 +354,40 @@ export function simRateLimitWait(err: unknown): number | null {
     : null;
 }
 
+/** Refusals because the SIM, its attachment or the station changed since the page was loaded. */
+const STALE_SIM_CODES = new Set([
+  'SIM_ATTACHED',
+  'SIM_ATTACHED_ELSEWHERE',
+  'SIM_ATTACHMENT_CHANGED',
+  'SIM_ATTACHMENT_NOT_CONFIRMED',
+  'SIM_INACTIVE',
+  'SIM_NOT_FOUND',
+  'STATION_HAS_SIM',
+  'STATION_NOT_FOUND',
+]);
+
+/** Whether a refusal says that the page shows an older state: it is then loaded again. */
+export function isStaleSimError(err: unknown): boolean {
+  const code = getApiErrorCode(err);
+  return code != null && STALE_SIM_CODES.has(code);
+}
+
 /** The text of a failed SIM request: the wait of a rate limit, else the translated error. */
 export function simErrorMessage(err: unknown, t: TFunction, fallbackKey?: ParseKeys): string {
   const wait = simRateLimitWait(err);
   if (wait != null) return t('stations.sim.rateLimitedRetry', { seconds: wait });
   return getErrorMessage(err, t, fallbackKey);
+}
+
+/** The text of a refused network reset: it names the provider that is off or does not take one. */
+export function simResetErrorMessage(err: unknown, t: TFunction, provider: string | null): string {
+  if (provider != null && getApiErrorCode(err) === 'SIM_ACTION_UNSUPPORTED') {
+    return t('stations.sim.resetUnsupported', { provider: providerName(provider) });
+  }
+  if (provider != null && getApiErrorCode(err) === 'SIM_PROVIDER_OFF') {
+    return t('stations.sim.resetProviderOff', { provider: providerName(provider) });
+  }
+  return simErrorMessage(err, t);
 }
 
 /** How many days back a custom range may start: the shorter of the history window and the retention. */
@@ -460,12 +490,20 @@ export function customRange(
   };
 }
 
-/** Bytes as B, KB, MB or GB in the UI language. */
-export function formatDataBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 ** 2) return `${formatNumber(bytes / 1024, 1)} KB`;
-  if (bytes < 1024 ** 3) return `${formatNumber(bytes / 1024 ** 2, 1)} MB`;
-  return `${formatNumber(bytes / 1024 ** 3, 2)} GB`;
+/** Providers that count 1 KB as 1024 bytes; every other one, and a mix of them, counts 1000. */
+const BINARY_DATA_PROVIDERS: ReadonlySet<string> = new Set(['1nce']);
+
+/**
+ * SIM data as B, KB, MB or GB in the UI language, in the unit of the SIM's provider, so a plan
+ * of 500 MB reads 500 MB as in the provider's own portal (`features/sim-providers.md`, "Data
+ * units"). Pass null for a SIM without a provider and for a sum over several providers.
+ */
+export function formatSimData(bytes: number, provider: string | null): string {
+  const base = provider != null && BINARY_DATA_PROVIDERS.has(provider) ? 1024 : 1000;
+  if (bytes < base) return `${formatNumber(bytes, 0)} B`;
+  if (bytes < base ** 2) return `${formatNumberUpTo(bytes / base, 1)} KB`;
+  if (bytes < base ** 3) return `${formatNumberUpTo(bytes / base ** 2, 1)} MB`;
+  return `${formatNumberUpTo(bytes / base ** 3, 2)} GB`;
 }
 
 /** True when the usage this period passed 80 percent of a limit the provider reports. */
@@ -509,6 +547,7 @@ const PROVIDER_FAIL_KINDS = new Set([
   'auth',
   'not_found',
   'unsupported',
+  'bad_reply',
   'unavailable',
   'lock_lost',
 ]);
@@ -560,10 +599,15 @@ export function refreshResultLines(
           ? { key: 'stations.sim.result.providerBackoff', values: { seconds: p.retryAfter ?? 60 } }
           : p.reason === 'in_progress' && target === 'sim'
             ? { key: 'stations.sim.result.providerSkipped.inProgressSim', values: {} }
-            : {
-                key: `stations.sim.result.providerSkipped.${known(PROVIDER_SKIP_REASONS, p.reason)}`,
-                values: {},
-              }
+            : p.reason === 'sim_provider_off'
+              ? {
+                  key: 'stations.sim.result.providerSkipped.simProviderOff',
+                  values: { provider: providerName(p.provider ?? null) },
+                }
+              : {
+                  key: `stations.sim.result.providerSkipped.${known(PROVIDER_SKIP_REASONS, p.reason)}`,
+                  values: {},
+                }
         : p.kind === 'rate_limited'
           ? { key: 'stations.sim.result.providerBackoff', values: { seconds: p.retryAfter ?? 60 } }
           : {

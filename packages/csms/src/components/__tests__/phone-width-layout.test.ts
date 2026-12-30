@@ -59,9 +59,9 @@ describe('Phone-width layouts', () => {
     expect(configurations.match(/'grow sm:grow-0'|"grow sm:grow-0"/g)).toHaveLength(3);
   });
 
-  it('lets a simulator action label take two lines inside its button', () => {
+  it('lets a simulator action label take two lines, in a button that grows with it', () => {
     expect(simulate).toContain('className="relative w-full min-w-0"');
-    expect(simulate).toContain('whitespace-normal text-center leading-tight');
+    expect(simulate).toContain('size="wrap"');
   });
 
   it('fits the seven Popular Times days in one row', () => {

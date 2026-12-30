@@ -59,6 +59,7 @@ const limitSim = z
       .string()
       .nullable()
       .describe('OCPP identity of the station of its open attachment'),
+    provider: z.string().nullable().describe('The SIM provider'),
     usedBytes: z.number().describe('Data used in the provider period, bytes'),
     limitBytes: z.number().describe('Data limit of the provider period, bytes'),
     usedPercent: z.number().describe('Used share of the limit, percent (2 decimals)'),
@@ -194,6 +195,7 @@ export interface SimLimitRow {
   iccid: string;
   label: string | null;
   stationOcppId: string | null;
+  provider: string | null;
   usedBytes: number | string;
   limitBytes: number | string;
 }
@@ -206,6 +208,7 @@ export function simLimitItem(row: SimLimitRow): z.infer<typeof limitSim> {
     iccid: row.iccid,
     label: row.label,
     stationOcppId: row.stationOcppId,
+    provider: row.provider,
     usedBytes: used,
     limitBytes: limit,
     usedPercent: limit > 0 ? Math.round((used / limit) * 10000) / 100 : 0,
@@ -359,6 +362,7 @@ export function simDashboardRoutes(app: FastifyInstance): void {
               id: sims.id,
               iccid: sims.iccid,
               label: sims.label,
+              provider: sims.provider,
               stationOcppId: sql<string | null>`(SELECT cs.station_id FROM sim_attachments oa
                 JOIN charging_stations cs ON cs.id = oa.station_id
                 WHERE oa.sim_id = ${SIM_ID} AND oa.detached_at IS NULL)`,

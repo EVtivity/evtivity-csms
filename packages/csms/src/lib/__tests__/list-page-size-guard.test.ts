@@ -53,14 +53,8 @@ const ALLOWED: Record<string, string> = {
     'search as you type picker: the first five sessions of the driver of a support case',
   '../../components/layout/designer/use-site-controllers.ts: ?limit=100':
     'option loader: the local controllers of one site for the layout designer (a site has a few)',
-  '../../components/local-controllers/StationLocalController.tsx: ?limit=100':
-    'option loader: the local controllers of one site (a site has a few)',
   '../../components/SiteMaintenanceTab.tsx: &limit=100':
     "the station picker of a maintenance event loads the site's stations as options",
-  '../../components/StationChargingProfilesTab.tsx: ?limit=100':
-    'the profile template picker loads its options',
-  '../../components/StationConfigurationsTab.tsx: ?limit=100':
-    'the configuration template picker loads its options',
   '../../components/ai/insights/ActiveInsightsWidget.tsx: const WIDGET_ROWS = 12':
     'the Dashboard Active Insights preview with View All to the paged Insights page',
   "../../components/ai/insights/insight-api.ts: limit', '10":
@@ -75,8 +69,6 @@ const ALLOWED: Record<string, string> = {
     'counts the option pages to load, not a list page',
   '../../components/entity-combobox.tsx: const ENTITY_COMBOBOX_LIMIT = 10':
     'the search matches a combobox offers, not a list page',
-  '../../components/fleet/FleetDeparturesTab.tsx: &limit=100':
-    'the vehicle picker of a departure loads its options',
   '../../components/invoice-template/PreviewSourcePicker.tsx: &limit=10':
     'the search matches of the preview invoice picker',
   '../../components/layout/designer/history.ts: const HISTORY_LIMIT = 50':
@@ -87,8 +79,8 @@ const ALLOWED: Record<string, string> = {
     'the poll window of the live OCPP message stream, not a list page',
   '../../components/layout/site-layout-data.ts: limit: 100':
     'the live insights drawn on the site layout, not a list',
-  '../../components/payment-terminals/StationPaymentTerminalsCard.tsx: &limit=100':
-    'the terminal picker loads the unpaired terminals as options',
+  '../../components/payment-terminals/PaymentTerminalPaymentsTab.tsx: &limit=100':
+    'the payments still open at one terminal (a few), as notices with Void above the paged list',
   '../../components/pricing/TariffScopeFields.tsx: const SITE_SEARCH_LIMIT = 50':
     'the search matches of the tariff site picker',
   '../../components/settings/PaymentSettings.tsx: ?limit=100':

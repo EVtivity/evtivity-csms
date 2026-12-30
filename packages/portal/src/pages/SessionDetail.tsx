@@ -3,6 +3,7 @@
 
 import { sessionPausedBy } from '@evtivity/lib/record-status';
 import { sessionState } from '@/lib/session-state';
+import { DetailLoadError } from '@/components/DetailLoadError';
 import { PageHeader } from '@/components/PageHeader';
 import { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router';
@@ -28,14 +29,12 @@ import { StatTile } from '@/components/StatTile';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LinkCard } from '@/components/ui/link-card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ErrorCard } from '@/components/ui/error-card';
 import { RadioCard } from '@/components/ui/radio';
 import { useToast } from '@/components/ui/toast';
 import { SessionCharts } from '@/components/SessionCharts';
 import { SessionVehicleCard, type SessionVehicleCapture } from '@/components/SessionVehicleCard';
 import { ReportIssue } from '@/components/ReportIssue';
 import { api } from '@/lib/api';
-import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
 import {
   formatCents,
@@ -43,6 +42,7 @@ import {
   formatDate,
   formatDistance,
   formatNumber,
+  formatPercentUpTo,
   formatTaxPercent,
   formatDuration,
 } from '@/lib/utils';
@@ -54,6 +54,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import { isUnchargedSession, sessionDisplayCostCents } from '@evtivity/lib/session-cost';
 import { sessionEndReason } from '@evtivity/lib/session-end-reason';
+import { useBackOrTo } from '@/hooks/use-back-to-parent';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { StopButton } from '@/components/stop-button';
@@ -171,7 +172,12 @@ export function SessionDetail(): React.JSX.Element {
   const [showVehicleDialog, setShowVehicleDialog] = useState(false);
   const [pendingVehicleId, setPendingVehicleId] = useState<string | null>(null);
 
-  const { data: session, isLoading } = useQuery({
+  const {
+    data: session,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['portal-session', id],
     queryFn: () => api.get<SessionDetailData>(`/v1/portal/sessions/${id ?? ''}`),
     enabled: id != null,
@@ -220,8 +226,6 @@ export function SessionDetail(): React.JSX.Element {
       toast({ variant: 'destructive', title: t('sessionDetail.vehicleUpdateFailed') });
     },
   });
-
-  const { data: features } = usePortalFeatures();
 
   const stopMutation = useMutation({
     mutationFn: () => api.post(`/v1/portal/chargers/sessions/${id ?? ''}/stop`, {}),
@@ -272,12 +276,25 @@ export function SessionDetail(): React.JSX.Element {
   const elapsed = useElapsedTime(session?.startedAt, isActive);
   const chargingPointPath = useChargingPointPath();
 
+  const backOrToSessions = useBackOrTo('/activity');
+  const goBack = (): void => {
+    if (fromCharge) void navigate('/');
+    else backOrToSessions();
+  };
+
   if (isLoading) {
     return <LoadingLogo />;
   }
 
   if (session == null) {
-    return <ErrorCard message={t('sessionDetail.notFound')} />;
+    return (
+      <DetailLoadError
+        title={t('sessionDetail.title')}
+        onBack={goBack}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const endReason = isActive ? null : sessionEndReason(session.stoppedReason);
@@ -327,13 +344,7 @@ export function SessionDetail(): React.JSX.Element {
       <PageHeader
         title={t('sessionDetail.title')}
         subtitle={<CopyableId id={id ?? ''} />}
-        onBack={() => {
-          if (fromCharge) {
-            void navigate('/');
-          } else {
-            void navigate(-1);
-          }
-        }}
+        onBack={goBack}
       />
 
       {/* Status and miles estimate */}
@@ -458,8 +469,8 @@ export function SessionDetail(): React.JSX.Element {
         </CardContent>
       </Card>
 
-      {/* Reservation link (hidden when reservations disabled system-wide) */}
-      {session.reservationId != null && features?.reservationEnabled !== false && (
+      {/* Reservation link: an existing reservation stays readable while new ones are off */}
+      {session.reservationId != null && (
         <LinkCard hover="shadow" to={`/reservations/${session.reservationId}`}>
           <CardContent className="flex items-center justify-between p-4">
             <div className="flex items-center gap-3">
@@ -493,9 +504,9 @@ export function SessionDetail(): React.JSX.Element {
             )}
             <DescriptionItem label={t('sessionDetail.energy')}>{energy}</DescriptionItem>
             {session.batteryPercent != null && (
-              <DescriptionItem
-                label={t('sessionDetail.battery')}
-              >{`${formatNumber(session.batteryPercent, 0)}%`}</DescriptionItem>
+              <DescriptionItem label={t('sessionDetail.battery')}>
+                {formatPercentUpTo(session.batteryPercent, 0)}
+              </DescriptionItem>
             )}
             <CostLines lines={session.costLines} currency={session.currency} />
             {hasTaxSplit && priceDisplay === 'net' && (

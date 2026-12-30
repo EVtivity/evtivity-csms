@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
+import { callErrorText } from '@/lib/station-error-text';
 
 /** The reply of `POST /v1/ocpp/commands/...`: the API's own status, and what the station answered. */
 export interface CommandResponse {
@@ -67,9 +68,17 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function translate(t: TFunction, key: string, params: Record<string, unknown> = {}): string {
+function translate(
+  t: TFunction,
+  key: string,
+  params: Record<string, unknown> & { count?: number } = {},
+): string {
   // The same `replace` form as getErrorMessage: the key is built at run time.
-  return t(`commands.result.${key}` as 'commands.result.value', { replace: params });
+  // `count` also outside `replace`: there it picks the singular or the plural.
+  return t(`commands.result.${key}` as 'commands.result.value', {
+    replace: params,
+    ...(params.count != null && { count: params.count }),
+  });
 }
 
 function statusLine(t: TFunction, status: string): CommandResultLine {
@@ -168,7 +177,14 @@ export function commandResultLines(result: CommandResponse, t: TFunction): Comma
     return [{ tone: 'destructive', text: translate(t, 'noAnswer') }];
   }
   if (result.status === 'error') {
-    return [{ tone: 'destructive', text: result.error ?? translate(t, 'failed') }];
+    const refused = callErrorText(t, result.error ?? '');
+    if (refused == null) {
+      return [{ tone: 'destructive', text: result.error ?? translate(t, 'failed') }];
+    }
+    return [
+      { tone: 'destructive', text: refused.text },
+      ...(refused.reason != null ? [{ tone: 'info' as const, text: refused.reason }] : []),
+    ];
   }
   const response = result.response ?? {};
   for (const [field, read] of [
@@ -186,8 +202,24 @@ export function commandResultLines(result: CommandResponse, t: TFunction): Comma
     return [
       {
         tone: accepted === items.length ? 'success' : 'warning',
-        text: translate(t, 'variableCount', { accepted, total: items.length }),
+        text: translate(t, 'variableCount', { accepted, count: items.length }),
       },
+    ];
+  }
+  // One answer per monitor (SetVariableMonitoring, ClearVariableMonitoring).
+  const monitors = response['setMonitoringResult'] ?? response['clearMonitoringResult'];
+  if (Array.isArray(monitors) && monitors.length > 0) {
+    const answers = monitors.map((item: unknown) => text(record(item)?.['status']));
+    const different = [...new Set(answers)];
+    if (different.length === 1) return different.map((answer) => statusLine(t, answer));
+    // Mixed answers: how many it took, then each reason. "Accepted" alone would read as all.
+    const accepted = answers.filter((answer) => answer === 'Accepted').length;
+    return [
+      {
+        tone: 'warning',
+        text: translate(t, 'entryCount', { accepted, count: monitors.length }),
+      },
+      ...different.filter((answer) => answer !== 'Accepted').map((answer) => statusLine(t, answer)),
     ];
   }
   const configuration = configurationLines(t, response);
@@ -212,6 +244,10 @@ export function commandResultLines(result: CommandResponse, t: TFunction): Comma
   // OCPP 1.6 has one answer for a connector without a lock and for one it does not have.
   if (result.action === 'UnlockConnector' && status === 'NotSupported') {
     return [{ tone: 'destructive', text: translate(t, 'cannotUnlock') }];
+  }
+  // OCPP 1.6 ChangeConfiguration: NotSupported is a key the station does not know.
+  if (result.action === 'ChangeConfiguration' && status === 'NotSupported') {
+    return [{ tone: 'destructive', text: translate(t, 'unknownKey') }];
   }
   return [statusLine(t, status), ...(reason != null ? [reason] : [])];
 }

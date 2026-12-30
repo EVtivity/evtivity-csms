@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useId, useRef, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { EntityLink } from '@/components/entity-link';
 import { MessageSquare, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import {
   INSIGHT_FEEDBACK_REASON_MAX_LENGTH,
+  INSIGHT_REGENERATABLE_STATUSES,
   isVisibleInsightStatus,
 } from '@evtivity/lib/ai-insights';
 import { Badge } from '@/components/ui/badge';
@@ -25,18 +27,19 @@ import { formatDateTime, formatRelativeTime, useUserTimezone } from '@/lib/timez
 import { formatDurationMinutes } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import { aiRequestErrorText } from '../ai-error-text';
-import { InsightActionSection } from './InsightAction';
+import { InsightActionError, InsightActionSection } from './InsightAction';
 import { stepsBesideAction } from './insight-action';
 import type { AiInsightView } from './insight-api';
 import {
   isSummaryInsight,
   useClearInsightFeedback,
+  useDecideInsightAction,
   useDismissInsight,
   useInsight,
   useInsightFeedback,
   useRegenerateInsight,
 } from './insight-api';
-import { INSIGHT_ICONS, insightHeadline } from './insight-display';
+import { INSIGHT_ICONS, insightHeadline, insightSize } from './insight-display';
 import { RefreshButton } from '@/components/refresh-button';
 import { HelpTip } from '@/components/ui/help-tip';
 import { SectionHeading } from '@/components/ui/section-heading';
@@ -70,6 +73,8 @@ interface InsightCardProps {
  * when its author regenerates) with Regenerate and Dismiss right there;
  * Regenerate saves a typed note first. A regeneration that read its
  * requester's note says so under the summary.
+ * After Regenerate the card says that a new insight is being prepared, and
+ * once it is there links to it: this card keeps the old one.
  * Analyzing shows a skeleton of the same shape; skipped, failed or out of
  * date shows one muted line with Regenerate where allowed.
  */
@@ -91,6 +96,7 @@ export function InsightCard({
   const canWrite = useHasPermission('aiInsights:write');
   const regenerate = useRegenerateInsight();
   const dismiss = useDismissInsight();
+  const decide = useDecideInsightAction();
   const feedback = useInsightFeedback();
   const clearFeedback = useClearInsightFeedback();
   const [showOriginal, setShowOriginal] = useState(false);
@@ -100,15 +106,19 @@ export function InsightCard({
   const [reasonSaved, setReasonSaved] = useState(false);
   const reasonId = useId();
 
-  // "A new insight is being prepared" lasts until the insight changes (SSE or a refetch).
-  const version = `${insight.id}|${insight.status}|${insight.basisAt ?? ''}|${insight.summary ?? ''}`;
-  const seenVersion = useRef(version);
+  // The new insight has its own id. Its analysis can end at once (a known cause
+  // needs no model), so the card follows the new insight, never this one's change.
+  const newInsightId = regenerate.data?.id ?? null;
+  const { insight: newInsight } = useInsight(newInsightId);
+  const shownId = useRef(insight.id);
   const resetRegenerate = regenerate.reset;
+  const resetDecide = decide.reset;
   useEffect(() => {
-    if (seenVersion.current === version) return;
-    seenVersion.current = version;
+    if (shownId.current === insight.id) return;
+    shownId.current = insight.id;
     resetRegenerate();
-  }, [version, resetRegenerate]);
+    resetDecide();
+  }, [insight.id, resetRegenerate, resetDecide]);
 
   const { icon, tone } = INSIGHT_ICONS[insight.kind];
   const original =
@@ -121,8 +131,11 @@ export function InsightCard({
   // A rule insight (or a worker run without a narrative) has no text at all: no note.
   const showTextNote = waiting && (insight.textStatus === 'pending' || original != null);
   const summaryKind = isSummaryInsight(insight);
-  const hasOriginal = !waiting && original != null && original !== translated;
-  const summary = waiting || showOriginal ? original : translated;
+  const hasOriginal =
+    !waiting &&
+    ((original != null && original !== translated) ||
+      insight.fixes.some((fix) => fix.originalNote != null));
+  const summary = waiting || showOriginal ? (original ?? translated) : translated;
   const actionError = regenerate.error ?? dismiss.error ?? feedback.error ?? clearFeedback.error;
   const busy =
     regenerate.isPending || dismiss.isPending || feedback.isPending || clearFeedback.isPending;
@@ -133,12 +146,16 @@ export function InsightCard({
   // hidden). Dismiss is for an open insight only.
   const hasAction = insight.action != null;
   const canRegenerate =
-    !hasAction && insight.status !== 'analyzing' && insight.status !== 'dismissed';
+    !hasAction &&
+    insight.parentInsightId == null &&
+    (INSIGHT_REGENERATABLE_STATUSES as readonly string[]).includes(insight.status);
   const canDismiss = insight.status === 'open';
   // The generation runs: a skeleton, never a status badge (internal state).
   const pending = insight.status === 'analyzing';
   const visibleStatus = isVisibleInsightStatus(insight.status) ? insight.status : null;
-  const stale = insight.stale && insight.status !== 'resolved';
+  // Ended by the newer insight that Regenerate made (a member of a site incident names it in Details).
+  const replaced = insight.status === 'superseded' && insight.parentInsightId == null;
+  const stale = insight.stale && insight.status !== 'resolved' && !replaced;
   const brief = insight.status === 'skipped' || insight.status === 'failed' || stale;
   const category = summaryKind || insight.category == null ? null : insight.category;
 
@@ -193,7 +210,11 @@ export function InsightCard({
       },
     );
   };
-  const steps = stepsBesideAction(insight.fixes, insight.action);
+  const size = insightSize(insight);
+  const steps = stepsBesideAction(insight.fixes, insight.action).map((fix) => ({
+    code: fix.code,
+    note: showOriginal ? (fix.originalNote ?? fix.note) : fix.note,
+  }));
   const stationOffline = insight.scope.stationOffline ?? null;
   const concurrent = insight.scope.concurrentSession ?? null;
   // A stored Wrong vote keeps the panel open on a later visit, so Regenerate stays reachable.
@@ -256,15 +277,12 @@ export function InsightCard({
       ) : brief ? (
         <p className="text-muted-foreground" data-testid="ai-insight-brief">
           {stale
-            ? t('aiInsights.staleNote')
+            ? regenerateButton != null
+              ? t('aiInsights.staleNote')
+              : t('aiInsights.staleNoteOnly')
             : insight.status === 'failed'
               ? t('aiInsights.failedNote')
-              : t('aiInsights.skippedNote', {
-                  reason:
-                    insight.skipReason != null
-                      ? t(`aiInsights.skipReason.${insight.skipReason}`)
-                      : t('aiInsights.skipped'),
-                })}
+              : t('aiInsights.skippedNote', { reason: skipReasonText(t, insight.skipReason) })}
         </p>
       ) : (
         <>
@@ -293,6 +311,13 @@ export function InsightCard({
               </DescriptionItem>
             </DescriptionList>
           )}
+          {size != null && (
+            <p className="text-muted-foreground" data-testid="ai-insight-size">
+              {t('aiInsights.widget.atDetection', {
+                value: t(`aiInsights.scope.${size.key}`, { count: size.count }),
+              })}
+            </p>
+          )}
         </>
       )}
 
@@ -305,7 +330,7 @@ export function InsightCard({
         >
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <SectionHeading title={t('aiInsights.fixesLabel')} />
-            {insight.status === 'pending' && insight.action != null && (
+            {insight.status === 'pending' && insight.action?.decidedAt === null && (
               <span
                 className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground"
                 data-testid="ai-insight-action-expiry"
@@ -380,9 +405,10 @@ export function InsightCard({
               ))}
             </ul>
           )}
-          <InsightActionSection insight={insight} />
+          <InsightActionSection insight={insight} decide={decide} />
         </section>
       )}
+      <InsightActionError error={decide.error} />
 
       {canUseWrongPanel && (
         <div className="space-y-3 border-t pt-4" data-testid="ai-insight-wrong-panel">
@@ -447,9 +473,12 @@ export function InsightCard({
       )}
 
       {actionError != null && <SaveError>{aiRequestErrorText(actionError, t)}</SaveError>}
-      {regenerate.isSuccess && (
-        <p className="text-muted-foreground">{t('aiInsights.regenerateQueued')}</p>
+      {replaced && newInsightId == null && (
+        <p className="text-muted-foreground" data-testid="ai-insight-replaced">
+          {t('aiInsights.replacedNote')}
+        </p>
       )}
+      {newInsightId != null && <NewInsightNote id={newInsightId} insight={newInsight} />}
 
       <div className="flex flex-wrap items-center gap-2 border-t pt-4 text-xs text-muted-foreground">
         {showTextNote && (
@@ -551,4 +580,44 @@ export function InsightCard({
       </div>
     </Card>
   );
+}
+
+/** What became of the insight that Regenerate asked for, until the card shows another one. */
+function NewInsightNote({
+  id,
+  insight,
+}: {
+  id: string;
+  /** Undefined until it is loaded. */
+  insight: AiInsightView | undefined;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  const status = insight?.status ?? 'analyzing';
+  return (
+    <p role="status" className="text-muted-foreground" data-testid="ai-insight-regenerated">
+      {status === 'analyzing' ? (
+        t('aiInsights.regenerateQueued')
+      ) : status === 'failed' ? (
+        t('aiInsights.failedNote')
+      ) : status === 'skipped' ? (
+        t('aiInsights.skippedNote', { reason: skipReasonText(t, insight?.skipReason) })
+      ) : (
+        <>
+          {t('aiInsights.regenerateReady')}{' '}
+          <EntityLink
+            fallback={null}
+            to={`/ai/insights/${encodeURIComponent(id)}`}
+            className="text-link hover:underline"
+            data-testid="ai-insight-open-new"
+          >
+            {t('aiInsights.openNew')}
+          </EntityLink>
+        </>
+      )}
+    </p>
+  );
+}
+
+function skipReasonText(t: TFunction, reason: AiInsightView['skipReason'] | undefined): string {
+  return reason != null ? t(`aiInsights.skipReason.${reason}`) : t('aiInsights.skipped');
 }

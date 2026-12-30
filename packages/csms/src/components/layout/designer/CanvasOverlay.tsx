@@ -23,6 +23,13 @@ import { useOwnPress } from './use-own-press';
 import type { DesignerSceneApi } from './scene-api';
 import { textFits, type Handle, type Measure, type TextField } from './shape-ops';
 
+/**
+ * The layer that holds what is drawn over the canvas. A drag that moves the view or an item never
+ * marks the text of a label; what is typed in an open field can still be marked.
+ */
+export const OVERLAY_CLASS =
+  'pointer-events-none absolute inset-0 overflow-hidden select-none [&_input]:select-text';
+
 export interface OverlayShape {
   outline: readonly Point[];
   closed: boolean;
@@ -137,10 +144,11 @@ export function MeasureLabel({
     <div
       data-designer-ui
       // While it is typed in, the field and its note lie over every label and tag beside them.
-      // During a drag it only shows a value and lets the pointer through to the canvas.
+      // Closed, only its button takes a press: this box is a few px higher, and a press there
+      // belongs to the canvas. While an item is dragged the whole label lets the pointer through.
       className={cn(
         'absolute -translate-x-1/2 -translate-y-1/2 has-[input]:z-10',
-        onApply == null ? 'pointer-events-none' : 'pointer-events-auto',
+        editing && onApply != null ? 'pointer-events-auto' : 'pointer-events-none',
       )}
       style={{ left: at.x, top: at.y }}
     >
@@ -164,7 +172,7 @@ export function MeasureLabel({
           data-canvas-part
           disabled={onApply == null}
           aria-label={t('layoutDesigner.editMeasure', { name, value: text })}
-          className="rounded-sm bg-foreground/85 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-background tabular-nums shadow-sm hover:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden disabled:pointer-events-none"
+          className="pointer-events-auto touch-none rounded-sm bg-foreground/85 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-background tabular-nums shadow-sm hover:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden disabled:pointer-events-none"
           onClick={() => {
             setEditing(true);
           }}
@@ -207,7 +215,10 @@ function TextLabel({
     <div
       data-designer-ui
       // While it is typed in, the field and its note lie over every label and tag beside them.
-      className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 has-[input]:z-10"
+      className={cn(
+        'absolute -translate-x-1/2 -translate-y-1/2 has-[input]:z-10',
+        editing != null ? 'pointer-events-auto' : 'pointer-events-none',
+      )}
       style={{ left: at.x, top: at.y }}
     >
       {editing != null ? (
@@ -256,7 +267,7 @@ function TextLabel({
           data-canvas-part
           aria-label={t('layoutDesigner.editText', { name, value: field.value })}
           onPointerDown={onPress}
-          className="touch-none rounded-md border-2 border-primary bg-card px-2 py-0.5 text-sm font-semibold whitespace-nowrap shadow-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+          className="pointer-events-auto touch-none rounded-md border-2 border-primary bg-card px-2 py-0.5 text-sm font-semibold whitespace-nowrap shadow-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
           onClick={() => {
             setEditing(field.value);
           }}
@@ -296,7 +307,7 @@ export function CanvasOverlay({
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     .join(' ');
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden" {...ownPress}>
+    <div className={OVERLAY_CLASS} {...ownPress}>
       <svg className="absolute inset-0 h-full w-full" aria-hidden="true">
         <path
           d={`${path}${shape.closed ? ' Z' : ''}`}

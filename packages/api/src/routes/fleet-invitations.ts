@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import { db, fleets } from '@evtivity/database';
@@ -38,7 +39,7 @@ const listQuery = paginationQuery.extend({
 });
 
 const createBody = z.object({
-  email: z.email().max(255).describe('Email address of the driver to invite'),
+  email: z.email().max(EMAIL_ADDRESS_MAX).describe('Email address of the driver to invite'),
 });
 
 const invitationItem = z

@@ -18,6 +18,7 @@
  * gets it.
  */
 
+import { createHash } from 'node:crypto';
 import {
   DRIVER_CLOSED_MESSAGE,
   DRIVER_REOPENED_MESSAGE,
@@ -26,7 +27,6 @@ import {
 } from '@evtivity/lib/support-system-message';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
-  announceAuditChange,
   client,
   db,
   supportCaseAttachments,
@@ -35,10 +35,10 @@ import {
   supportCaseReads,
   supportCaseSessions,
   supportCases,
-  redactAuditPayload,
+  insertAudits,
   writeAudit,
 } from '@evtivity/database';
-import type { AuditActor, AuditChange } from '@evtivity/database';
+import type { AuditActor, AuditChange, AuditPool } from '@evtivity/database';
 import { dispatchDriverNotification } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -89,36 +89,39 @@ export const DRIVER_AI_SYSTEM_ACTOR: SupportCaseActor = {
   actorLabel: 'driver-ai',
 };
 
+function auditRow<B, A>(
+  caseId: string,
+  action: string,
+  actor: SupportCaseActor,
+  fields: AuditChange<B, A>,
+) {
+  return {
+    entityId: caseId,
+    entityIdSnapshot: caseId,
+    action,
+    ...actor,
+    before: fields.before,
+    after: fields.after,
+    facts: fields.facts,
+  };
+}
+
 async function audit<B, A>(
   caseId: string,
   action: string,
   actor: SupportCaseActor,
   fields: AuditChange<B, A>,
-  executor: Tx | typeof db = db,
+  pool: AuditPool = db,
   log?: WarnLogger,
 ): Promise<void> {
-  await writeAudit<unknown, unknown>(
-    AUDIT,
-    {
-      entityId: caseId,
-      entityIdSnapshot: caseId,
-      action,
-      ...actor,
-      before: fields.before,
-      after: fields.after,
-      facts: fields.facts,
-    },
-    executor,
-    log,
-  );
+  await writeAudit<unknown, unknown>(AUDIT, auditRow(caseId, action, actor, fields), pool, log);
 }
 
 /**
- * Inserts an audit row in the caller's transaction and throws on failure.
- * `writeAudit` is fail-open, but a failed insert inside a transaction aborts
- * it (Postgres 25P02) and the commit then rolls the change back silently. So
- * audits that are part of the change itself (the consent, P11 layer 2) use
- * this; every other audit runs after the commit through `audit()`.
+ * An audit row in the caller's transaction, stored with the change or not at
+ * all (`insertAudits`). For audits that are part of the change itself: the
+ * consent (P11 layer 2), the creation and the operator PATCH. Every other
+ * audit runs after the commit through `audit()`.
  */
 async function auditInTransaction<B, A>(
   tx: Tx,
@@ -127,23 +130,7 @@ async function auditInTransaction<B, A>(
   actor: SupportCaseActor,
   fields: AuditChange<B, A>,
 ): Promise<void> {
-  await tx.insert(supportCaseAuditLog).values({
-    supportCaseId: caseId,
-    supportCaseIdSnapshot: caseId,
-    action: action as (typeof supportCaseAuditLog.$inferInsert)['action'],
-    actor: actor.actor,
-    actorUserId: actor.actorUserId ?? null,
-    actorDriverId: actor.actorDriverId ?? null,
-    actorApiKeyId: actor.actorApiKeyId ?? null,
-    actorLabel: actor.actorLabel ?? null,
-    before: fields.before == null ? null : redactAuditPayload(fields.before),
-    after:
-      fields.after == null && fields.facts == null
-        ? null
-        : redactAuditPayload({ ...(fields.after as object | undefined), ...fields.facts }),
-  });
-  // Inside the caller's transaction: the notice waits for the window end.
-  announceAuditChange();
+  await insertAudits<unknown, unknown>(tx, AUDIT, [auditRow(caseId, action, actor, fields)]);
 }
 
 async function nextCaseNumber(executor: Tx | typeof db): Promise<string> {
@@ -186,7 +173,6 @@ export interface CreateSupportCaseInput {
    * so the case goes to operators at once as `skipped`. Null: queued.
    */
   aiSkipReason?: DriverAiStateReason | null;
-  log?: WarnLogger;
 }
 
 /**
@@ -202,6 +188,7 @@ export async function createSupportCase(input: CreateSupportCaseInput): Promise<
   const granted = consent?.decision === 'granted';
   const aiQueued = granted && input.aiSkipReason == null;
   const now = new Date();
+  const sessionIds = [...new Set(input.sessionIds)];
 
   const created = await db.transaction(async (tx) => {
     const caseNumber = await nextCaseNumber(tx);
@@ -236,10 +223,10 @@ export async function createSupportCase(input: CreateSupportCaseInput): Promise<
       .returning();
     if (row == null) throw new Error('Failed to create support case');
 
-    if (input.sessionIds.length > 0) {
+    if (sessionIds.length > 0) {
       await tx
         .insert(supportCaseSessions)
-        .values(input.sessionIds.map((sessionId) => ({ caseId: row.id, sessionId })));
+        .values(sessionIds.map((sessionId) => ({ caseId: row.id, sessionId })));
     }
 
     await tx.insert(supportCaseMessages).values({
@@ -250,10 +237,9 @@ export async function createSupportCase(input: CreateSupportCaseInput): Promise<
       isInternal: false,
     });
 
+    // The case and its audit rows commit together or not at all.
+    await auditInTransaction(tx, row.id, 'created', input.actor, { after: row });
     if (consent != null) {
-      // A case with a consent commits with its creation and consent audit rows
-      // or not at all (P11 layer 2): fail-closed inserts.
-      await auditInTransaction(tx, row.id, 'created', input.actor, { after: row });
       await auditInTransaction(
         tx,
         row.id,
@@ -269,32 +255,18 @@ export async function createSupportCase(input: CreateSupportCaseInput): Promise<
         },
       );
     }
+    if (sessionIds.length > 0) {
+      await auditInTransaction(tx, row.id, 'sessions_linked', input.actor, {
+        after: { sessionIds },
+      });
+    }
+    if (granted && !aiQueued) {
+      await auditInTransaction(tx, row.id, 'escalated_from_ai', DRIVER_AI_SYSTEM_ACTOR, {
+        after: { aiState: 'skipped', reason: input.aiSkipReason ?? null },
+      });
+    }
     return row;
   });
-
-  if (consent == null) {
-    await audit(created.id, 'created', input.actor, { after: created }, db, input.log);
-  }
-  if (input.sessionIds.length > 0) {
-    await audit(
-      created.id,
-      'sessions_linked',
-      input.actor,
-      { after: { sessionIds: input.sessionIds } },
-      db,
-      input.log,
-    );
-  }
-  if (granted && !aiQueued) {
-    await audit(
-      created.id,
-      'escalated_from_ai',
-      DRIVER_AI_SYSTEM_ACTOR,
-      { after: { aiState: 'skipped', reason: input.aiSkipReason ?? null } },
-      db,
-      input.log,
-    );
-  }
 
   if (input.openedBy.type === 'driver') {
     if (!aiQueued) {
@@ -349,6 +321,8 @@ export interface UpdateSupportCaseInput {
   existing: SupportCaseRow;
   /** Operator-settable statuses only (never `ai_assist`). */
   status?: Exclude<SupportCaseStatus, 'ai_assist'> | undefined;
+  /** The status the operator saw when choosing the new one; `existing` was read only now. */
+  expectedStatus?: SupportCaseStatus | undefined;
   priority?: SupportCasePriority | undefined;
   category?: SupportCaseCategory | undefined;
   /** Undefined: unchanged; null: unassign. */
@@ -357,9 +331,13 @@ export interface UpdateSupportCaseInput {
   assigneeName?: string | null | undefined;
   addSessionIds?: string[] | undefined;
   removeSessionIds?: string[] | undefined;
+  /**
+   * The actor reaches some sites only: the case keeps a station or a session
+   * (`SupportCaseLastSessionError` else), or the actor could not open it any more.
+   */
+  keepsSite?: boolean | undefined;
   userId: string;
   actor: SupportCaseActor;
-  log?: WarnLogger;
 }
 
 /** The case's status changed after the operator read it; nothing was written. */
@@ -368,6 +346,36 @@ export class SupportCaseStatusChangedError extends Error {
     super(`Support case ${caseId} changed status since it was read`);
     this.name = 'SupportCaseStatusChangedError';
   }
+}
+
+/** The change would unlink the last session of a case without a station; nothing was written. */
+export class SupportCaseLastSessionError extends Error {
+  constructor(readonly caseId: string) {
+    super(`Support case ${caseId} would belong to no site`);
+    this.name = 'SupportCaseLastSessionError';
+  }
+}
+
+/** Refuses to unlink the last session of a case without a station. `tx` holds the row lock. */
+async function assertKeepsSession(
+  tx: Tx,
+  caseId: string,
+  added: string[],
+  removed: string[],
+): Promise<void> {
+  const [locked] = await tx
+    .select({ stationId: supportCases.stationId })
+    .from(supportCases)
+    .where(eq(supportCases.id, caseId))
+    .for('update');
+  if (locked?.stationId != null) return;
+  const linked = await tx
+    .select({ sessionId: supportCaseSessions.sessionId })
+    .from(supportCaseSessions)
+    .where(eq(supportCaseSessions.caseId, caseId));
+  const left = new Set([...linked.map((row) => row.sessionId), ...added]);
+  for (const id of removed) left.delete(id);
+  if (left.size === 0) throw new SupportCaseLastSessionError(caseId);
 }
 
 /**
@@ -385,6 +393,10 @@ export async function updateSupportCase(
   const systemMessages: SupportSystemMessage[] = [];
   const statusChanged = input.status != null && input.status !== existing.status;
 
+  if (statusChanged && (input.expectedStatus ?? existing.status) !== existing.status) {
+    throw new SupportCaseStatusChangedError(id);
+  }
+
   if (statusChanged && input.status != null) {
     updates['status'] = input.status;
     systemMessages.push({ kind: 'statusChanged', from: existing.status, to: input.status });
@@ -392,11 +404,12 @@ export async function updateSupportCase(
       updates['resolvedAt'] = new Date();
       updates['resolutionSource'] = 'operator';
     }
-    if (input.status === 'closed') {
-      updates['closedAt'] = new Date();
-    }
+    // Only a closed case has a closing time, also when it goes from closed back to resolved.
+    updates['closedAt'] = input.status === 'closed' ? new Date() : null;
     if (input.status !== 'resolved' && input.status !== 'closed') {
+      // Open again, as after a message of the driver: no end stays on the case.
       updates['resolutionSource'] = null;
+      updates['resolvedAt'] = null;
     }
     // An open AI step ends as escalated: the person took the case over. The
     // CASE keeps a terminal state another path wrote meanwhile (P5).
@@ -434,46 +447,91 @@ export async function updateSupportCase(
   // A status change applies only while the case still has the status the
   // operator saw: a driver close or reopen in between wins, and the operator
   // reloads the case (409) instead of overwriting it with a stale history.
-  const [updated] = await db
-    .update(supportCases)
-    .set(updates)
-    .where(
-      statusChanged
-        ? and(eq(supportCases.id, id), eq(supportCases.status, existing.status))
-        : eq(supportCases.id, id),
-    )
-    .returning();
-  if (updated == null && statusChanged) throw new SupportCaseStatusChangedError(id);
-
-  if (input.addSessionIds != null && input.addSessionIds.length > 0) {
-    await db
-      .insert(supportCaseSessions)
-      .values(input.addSessionIds.map((sid) => ({ caseId: id, sessionId: sid })))
-      .onConflictDoNothing();
-  }
-  if (input.removeSessionIds != null && input.removeSessionIds.length > 0) {
-    await db
-      .delete(supportCaseSessions)
+  // One transaction: a refused change writes nothing, and two people who each unlink one of
+  // two sessions at the same moment wait for each other, so one of them is refused.
+  const added = [...new Set(input.addSessionIds)];
+  const removed = [...new Set(input.removeSessionIds)];
+  const { actor } = input;
+  const updated = await db.transaction(async (tx) => {
+    if (input.keepsSite === true && removed.length > 0) {
+      await assertKeepsSession(tx, id, added, removed);
+    }
+    const [row] = await tx
+      .update(supportCases)
+      .set(updates)
       .where(
-        and(
-          eq(supportCaseSessions.caseId, id),
-          inArray(supportCaseSessions.sessionId, input.removeSessionIds),
-        ),
-      );
-  }
+        statusChanged
+          ? and(eq(supportCases.id, id), eq(supportCases.status, existing.status))
+          : eq(supportCases.id, id),
+      )
+      .returning();
+    if (row == null && statusChanged) throw new SupportCaseStatusChangedError(id);
 
-  // One round-trip for up to four field changes in one PATCH.
-  if (systemMessages.length > 0) {
-    await db.insert(supportCaseMessages).values(
-      systemMessages.map((msg) => ({
-        caseId: id,
-        senderType: 'system' as const,
-        senderId: input.userId,
-        body: supportSystemMessageText(msg),
-        isInternal: false,
-      })),
-    );
-  }
+    if (added.length > 0) {
+      await tx
+        .insert(supportCaseSessions)
+        .values(added.map((sid) => ({ caseId: id, sessionId: sid })))
+        .onConflictDoNothing();
+    }
+    if (removed.length > 0) {
+      await tx
+        .delete(supportCaseSessions)
+        .where(
+          and(eq(supportCaseSessions.caseId, id), inArray(supportCaseSessions.sessionId, removed)),
+        );
+    }
+
+    // One round-trip for up to four field changes in one PATCH.
+    if (systemMessages.length > 0) {
+      await tx.insert(supportCaseMessages).values(
+        systemMessages.map((msg) => ({
+          caseId: id,
+          senderType: 'system' as const,
+          senderId: input.userId,
+          body: supportSystemMessageText(msg),
+          isInternal: false,
+        })),
+      );
+    }
+
+    // The audit rows commit with the change.
+    const record = <B, A>(action: string, fields: AuditChange<B, A>): Promise<void> =>
+      auditInTransaction(tx, id, action, actor, fields);
+    if (statusChanged && isOpenAiState(existing.aiState) && row?.aiState === 'escalated') {
+      await record('escalated_from_ai', {
+        before: { status: existing.status, aiState: existing.aiState },
+        after: { status: input.status, aiState: 'escalated' },
+        facts: { reason: null },
+      });
+    }
+    if (statusChanged) {
+      await record('status_changed', {
+        before: { status: existing.status },
+        after: { status: input.status },
+      });
+    }
+    if (updates['priority'] !== undefined) {
+      await record('priority_changed', {
+        before: { priority: existing.priority },
+        after: { priority: input.priority },
+      });
+    }
+    if (updates['category'] !== undefined) {
+      await record('category_changed', {
+        before: { category: existing.category },
+        after: { category: input.category },
+      });
+    }
+    if (updates['assignedTo'] !== undefined) {
+      await record('assigned', {
+        before: { assignedTo: existing.assignedTo },
+        after: { assignedTo: input.assignedTo },
+      });
+    }
+    if (added.length > 0) await record('sessions_linked', { after: { sessionIds: added } });
+    if (removed.length > 0) await record('sessions_unlinked', { before: { sessionIds: removed } });
+    return row;
+  });
 
   if (input.status === 'resolved' && existing.driverId != null) {
     void dispatchDriverNotification(
@@ -492,81 +550,6 @@ export async function updateSupportCase(
 
   void notifySupportCaseEvent('supportCase.updated', id, existing.driverId);
 
-  const { actor, log } = input;
-  if (statusChanged && isOpenAiState(existing.aiState) && updated?.aiState === 'escalated') {
-    await audit(
-      id,
-      'escalated_from_ai',
-      actor,
-      {
-        before: { status: existing.status, aiState: existing.aiState },
-        after: { status: input.status, aiState: 'escalated' },
-        facts: { reason: null },
-      },
-      db,
-      log,
-    );
-  }
-  if (statusChanged) {
-    await audit(
-      id,
-      'status_changed',
-      actor,
-      { before: { status: existing.status }, after: { status: input.status } },
-      db,
-      log,
-    );
-  }
-  if (input.priority != null && input.priority !== existing.priority) {
-    await audit(
-      id,
-      'priority_changed',
-      actor,
-      { before: { priority: existing.priority }, after: { priority: input.priority } },
-      db,
-      log,
-    );
-  }
-  if (input.category != null && input.category !== existing.category) {
-    await audit(
-      id,
-      'category_changed',
-      actor,
-      { before: { category: existing.category }, after: { category: input.category } },
-      db,
-      log,
-    );
-  }
-  if (input.assignedTo !== undefined && input.assignedTo !== existing.assignedTo) {
-    await audit(
-      id,
-      'assigned',
-      actor,
-      { before: { assignedTo: existing.assignedTo }, after: { assignedTo: input.assignedTo } },
-      db,
-      log,
-    );
-  }
-  if (input.addSessionIds != null && input.addSessionIds.length > 0) {
-    await audit(
-      id,
-      'sessions_linked',
-      actor,
-      { after: { sessionIds: input.addSessionIds } },
-      db,
-      log,
-    );
-  }
-  if (input.removeSessionIds != null && input.removeSessionIds.length > 0) {
-    await audit(
-      id,
-      'sessions_unlinked',
-      actor,
-      { before: { sessionIds: input.removeSessionIds } },
-      db,
-      log,
-    );
-  }
   return updated;
 }
 
@@ -677,27 +660,56 @@ export async function markSupportCaseRead(userId: string, caseId: string): Promi
     });
 }
 
+/** The key of the message about a refund: the same refund never writes a second one. */
+function refundMessageKey(refundId: string): string {
+  const hex = createHash('sha256').update(`refund:${refundId}`).digest('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `8${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join('-');
+}
+
 /**
  * Records an issued refund on the case: a system message (best effort: the
- * refund already cleared the provider) and the `refund_issued` audit row.
+ * refund already cleared the provider) and the `refund_issued` audit row, once
+ * for each refund. A repeated request calls it too, because the first one may
+ * have ended before it wrote them. Only the system message of the refund says
+ * that the case knows it: in doubt both are written again.
  */
 export async function recordSupportCaseRefund(input: {
   supportCase: Pick<SupportCaseRow, 'id' | 'driverId'>;
   userId: string;
   message: string;
+  /** The provider's id of the refund, of its last part when it has several. */
+  refundId: string;
   audit: { sessionId: string; amountCents: number; currency: string };
   actor: SupportCaseActor;
   log: WarnLogger;
 }): Promise<void> {
   const id = input.supportCase.id;
   try {
-    await db.insert(supportCaseMessages).values({
+    const message = {
       caseId: id,
-      senderType: 'system',
+      senderType: 'system' as const,
       senderId: input.userId,
       body: input.message,
       isInternal: false,
-    });
+    };
+    const sendId = refundMessageKey(input.refundId);
+    const added = await db
+      .insert(supportCaseMessages)
+      .values({ ...message, sendId })
+      .onConflictDoNothing({ target: [supportCaseMessages.caseId, supportCaseMessages.sendId] })
+      .returning({ id: supportCaseMessages.id });
+    if (added.length === 0) {
+      const known = await findMessageBySendId(id, sendId);
+      if (known?.senderType === 'system') return;
+      // A client chose this send id for a message of its own: it never stands in for ours.
+      await db.insert(supportCaseMessages).values(message);
+    }
   } catch (err) {
     input.log.warn({ err, caseId: id }, 'Failed to write refund system message');
   }

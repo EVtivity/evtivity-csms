@@ -13,6 +13,7 @@ import {
   OCPP_2X_EVENTS,
   OCPP_21_EVENTS,
 } from '@/lib/template-variables';
+import { ErrorState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
 
 const CHANNELS = ['email', 'webhook'] as const;
@@ -26,6 +27,10 @@ interface OcppEventSetting {
   language: string | null;
 }
 
+interface SavedOcppEventSetting extends OcppEventSetting {
+  template?: { subject: string | null; bodyHtml: string | null };
+}
+
 export function OcppEvents(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -33,10 +38,25 @@ export function OcppEvents(): React.JSX.Element {
   // The recipient of one event and channel (`key`): as typed, and as stored when read.
   const [field, setField] = useState({ key: '', recipient: '', loaded: '' });
 
-  const { data: eventSettings } = useQuery({
+  const {
+    data: eventSettings,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ['ocpp-event-settings'],
     queryFn: () => api.get<OcppEventSetting[]>('/v1/ocpp-event-settings'),
   });
+
+  // Never the event types without their recipients: each would look turned off.
+  if (isLoadingError) {
+    return (
+      <ErrorState
+        onRetry={() => {
+          void refetch();
+        }}
+      />
+    );
+  }
 
   // Key by "eventType:channel" for per-channel enabled state and recipient lookup
   const enabledMap = new Map<string, boolean>();
@@ -107,7 +127,7 @@ export function OcppEvents(): React.JSX.Element {
       isSettingsExtraDirty={({ selectedEvent, channel }) =>
         field.key === `${selectedEvent}:${channel}` && field.recipient !== field.loaded
       }
-      onSave={async ({ eventType, channel, language }) => {
+      onSave={async ({ eventType, channel, language, template }) => {
         if (field.recipient.trim() === '') {
           throw new Error(
             channel === 'webhook'
@@ -115,15 +135,16 @@ export function OcppEvents(): React.JSX.Element {
               : t('notifications.recipientRequired'),
           );
         }
-        await api.put('/v1/ocpp-event-settings', {
+        const saved = await api.put<SavedOcppEventSetting>('/v1/ocpp-event-settings', {
           eventType,
-          // Saved with the template: only an edited recipient goes, so one
-          // another person changed stays.
+          // Only what was edited goes, so what another person changed stays.
           ...(field.recipient !== field.loaded ? { recipient: field.recipient } : {}),
           channel,
           language,
+          ...(template != null ? { template: { language, ...template } } : {}),
         });
         await queryClient.invalidateQueries({ queryKey: ['ocpp-event-settings'] });
+        return saved.template ?? null;
       }}
     />
   );

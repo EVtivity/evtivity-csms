@@ -5,8 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { connectorNeedsMaxPower } from '@evtivity/lib/connector-power';
 
 /**
- * Under Max Power of a NACS, GB/T or Tesla connector: its power decides AC or
- * DC, and so which tariffs price it.
+ * Under Max Power: for a NACS, GB/T or Tesla connector its power decides AC or
+ * DC, and so which tariffs price it. A connector of the type "Other" always
+ * counts as AC.
  */
 export function MaxPowerKindHint({
   connectorType,
@@ -14,6 +15,10 @@ export function MaxPowerKindHint({
   connectorType: string | null | undefined;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
-  if (!connectorNeedsMaxPower(connectorType)) return null;
-  return <p className="text-xs text-muted-foreground">{t('stations.maxPowerKindHint')}</p>;
+  if (connectorType !== 'Unknown' && !connectorNeedsMaxPower(connectorType)) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {connectorType === 'Unknown' ? t('stations.otherTypeHint') : t('stations.maxPowerKindHint')}
+    </p>
+  );
 }

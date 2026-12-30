@@ -449,6 +449,7 @@ const { TransactionProjector } =
   await import('../../server/session-lifecycle/transaction-projector.js');
 const { runProjectionWithRetry } = await import('../../server/projection-retry.js');
 const { settleTransactionEnded } = await import('../../server/session-lifecycle/settlement.js');
+const { SiteRowQueue } = await import('../../server/site-row-queue.js');
 const { createProjectionLookups } = await import('../../server/projection-support/lookups.js');
 const { createProjectionNotifier } = await import('../../server/projection-support/notify.js');
 
@@ -477,7 +478,23 @@ const drain = vi.fn(() => []);
 function createDeps() {
   const lookups = createProjectionLookups(sql);
   const notify = createProjectionNotifier({ sql, eventBus, pubsub, logger });
-  return { sql, eventBus, pubsub, logger, payments: {} as PaymentContext, lookups, notify };
+  const siteRows = new SiteRowQueue({
+    sql,
+    lookups,
+    logger,
+    track: (work) => eventBus.track(work),
+    maxConcurrent: 1,
+  });
+  return {
+    sql,
+    eventBus,
+    pubsub,
+    logger,
+    payments: {} as PaymentContext,
+    lookups,
+    notify,
+    siteRows,
+  };
 }
 
 function createProjector(): InstanceType<typeof TransactionProjector> {

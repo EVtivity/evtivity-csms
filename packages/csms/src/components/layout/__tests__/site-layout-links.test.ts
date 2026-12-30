@@ -756,6 +756,19 @@ describe('layout payment terminals', () => {
     expect(map.get('sta_1')?.[1]).toMatchObject({ name: 'SN1', hasDisplay: false, online: false });
   });
 
+  it('lists the terminals in EVSE order, the whole station last, then by name', () => {
+    const map = terminalsByStation(
+      [
+        terminal({ id: 'whole', label: 'A', evseNumber: null }),
+        terminal({ id: 'two', label: 'B', evseNumber: 2 }),
+        terminal({ id: 'one-10', label: 'Reader 10', evseNumber: 1 }),
+        terminal({ id: 'one-9', label: 'Reader 9', evseNumber: 1 }),
+      ],
+      ((key: string) => key) as unknown as TFunction,
+    );
+    expect(map.get('sta_1')?.map((t) => t.id)).toEqual(['one-9', 'one-10', 'two', 'whole']);
+  });
+
   it('puts a reader on its connector side, or in front for the whole station', () => {
     expect(terminalSide(1)).toBe(-1);
     expect(terminalSide(2)).toBe(1);

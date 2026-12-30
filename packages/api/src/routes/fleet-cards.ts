@@ -10,6 +10,7 @@ import { PORTAL_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import {
   FLEET_CARD_DEACTIVATE_REASON,
   FLEET_CARD_MONTHLY_LIMIT_MAX_CENTS,
+  fleetCardStatus,
 } from '@evtivity/lib/fleet-card';
 import * as tokenService from '../services/token.service.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -86,7 +87,7 @@ const cardParams = z.object({
 });
 
 const listQuery = paginationQuery.extend({
-  search: z.string().max(255).optional().describe('Search the card value and label'),
+  search: z.string().optional().describe('Search the card value and label'),
 });
 
 const historyMember = z
@@ -274,7 +275,7 @@ function cardView(
     tokenType: row.tokenType,
     label: row.label,
     isActive: row.isActive,
-    status: row.isActive ? 'active' : row.revokedAt != null ? 'deactivated' : 'suspended',
+    status: fleetCardStatus(row),
     blockedByOperator: !row.isActive && row.deactivatedBy === 'operator',
     driver:
       row.driverId == null
@@ -371,6 +372,19 @@ async function sendCardWriteError(
   err: unknown,
   byFleetUser: boolean,
 ): Promise<boolean> {
+  // The list of the fleet shows this RFID card to the same person, so its status is no news.
+  if (err instanceof tokenService.DuplicateTokenError && err.inThisFleet != null) {
+    await reply.status(409).send({
+      error: 'This RFID card is already in this fleet',
+      code: 'TOKEN_DUPLICATE',
+      details: {
+        field: 'idToken',
+        status: err.inThisFleet,
+        blockedByOperator: err.blockedByOperator,
+      },
+    });
+    return true;
+  }
   if (
     byFleetUser &&
     (err instanceof tokenService.DuplicateTokenError ||
@@ -438,7 +452,9 @@ async function sendCardWriteError(
     return true;
   }
   if (err instanceof tokenService.DuplicateTokenError) {
-    await reply.status(409).send({ error: 'Card already registered', code: 'TOKEN_DUPLICATE' });
+    await reply
+      .status(409)
+      .send({ error: 'This RFID card is already registered', code: 'TOKEN_DUPLICATE' });
     return true;
   }
   return false;
@@ -596,7 +612,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Add an RFID card to a fleet',
         description:
-          'Adds a card the fleet owns, kept with the fleet or given to an active member (400 FLEET_CARD_DRIVER_NOT_MEMBER otherwise). Every session of the card is billed to the fleet account, whoever holds it, so the fleet must bill on account (409 FLEET_CARD_NOT_BILLABLE otherwise). A value already registered answers an operator 409 TOKEN_DUPLICATE, a vehicle id shape 400; a fleet user gets one 400 VALIDATION_ERROR (details.field idToken) for a value registered anywhere, a vehicle id in use or a vehicle id shape alike, so it never learns that a value exists. A fleet user adds ISO14443 (an RFID card or key fob, the default) or ISO15693 cards only; another type answers 400 VALIDATION_ERROR with details.field tokenType.',
+          'Adds a card the fleet owns, kept with the fleet or given to an active member (400 FLEET_CARD_DRIVER_NOT_MEMBER otherwise). Every session of the card is billed to the fleet account, whoever holds it, so the fleet must bill on account (409 FLEET_CARD_NOT_BILLABLE otherwise). A suspended card of the fleet added again for the member who holds it is turned on; a card an operator deactivated is refused (409 FLEET_CARD_DEACTIVATED, a fleet user 403 TOKEN_BLOCKED_BY_OPERATOR). Any other card of this fleet answers 409 TOKEN_DUPLICATE with details.status (active, suspended or deactivated) and details.blockedByOperator (an operator turned it off). A value already registered elsewhere answers an operator 409 TOKEN_DUPLICATE without details, a vehicle id shape 400; a fleet user gets one 400 VALIDATION_ERROR (details.field idToken) for a value registered anywhere, in any card type, a vehicle id in use or a vehicle id shape alike, so it never learns that a value exists outside its fleet. A fleet user adds ISO14443 (an RFID card or key fob, the default) or ISO15693 cards only; another type answers 400 VALIDATION_ERROR with details.field tokenType.',
         operationId: 'createFleetCard',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -664,7 +680,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Import RFID cards to a fleet from a CSV file',
         description:
-          'Adds the cards of a CSV file (columns idToken, tokenType, label, memberEmail; idToken required, tokenType ISO14443 when empty) to the fleet, each row like a single add: the same card types (a fleet user ISO14443 or ISO15693 only), vehicle id and duplicate refusals, and, for an operator, a member email of an active member of the fleet (a fleet user row with a member email is refused as not_allowed: it gives cards to members on the RFID Cards tab). A fleet that does not bill on account answers 409 FLEET_CARD_NOT_BILLABLE and writes nothing. At most 512 KB and 2000 data rows (400 VALIDATION_ERROR, nothing written). Each row is written on its own, so a refused row changes nothing; refused rows come back as row (the line in the file, the header is line 1), field and reason, never the value. Fleet users of the fleet and operators with access to every site; a site-restricted operator gets 404 FLEET_NOT_FOUND. 5 imports a minute per user.',
+          'Adds the cards of a CSV file (columns idToken, tokenType, label, memberEmail; idToken required, tokenType ISO14443 when empty) to the fleet, each row like a single add: the same card types (a fleet user ISO14443 or ISO15693 only), vehicle id and duplicate refusals, and, for an operator, a member email of an active member of the fleet (a fleet user row with a member email is refused as not_allowed: it gives cards to members on the RFID Cards tab). A fleet that does not bill on account answers 409 FLEET_CARD_NOT_BILLABLE and writes nothing. At most 512 KB and 2000 data rows (400 VALIDATION_ERROR, nothing written). The accepted rows are written together, a refused row changes nothing, and the same file sent again adds nothing twice; refused rows come back as row (the line in the file, the header is line 1), field and reason, never the value. Fleet users of the fleet and operators with access to every site; a site-restricted operator gets 404 FLEET_NOT_FOUND. 5 imports a minute per user.',
         operationId: 'importFleetCards',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -681,6 +697,10 @@ export function fleetCardRoutes(app: FastifyInstance): void {
             z
               .object({
                 created: z.number().int().describe('Cards added'),
+                turnedOn: z
+                  .number()
+                  .int()
+                  .describe('Suspended cards of the member that were turned on again instead'),
                 refused: z
                   .array(
                     z

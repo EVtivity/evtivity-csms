@@ -42,6 +42,40 @@ afterEach(() => {
   ask.mockReset();
 });
 
+describe('the panel of a tab', () => {
+  it('is named by its tab, which points at it, also with two tab groups on a page', () => {
+    render(
+      <>
+        <Page tab="details" canReadAudit />
+        <Page tab="history" canReadAudit />
+      </>,
+    );
+    const [first, second] = screen.getAllByRole('tabpanel');
+    expect(screen.getAllByRole('tabpanel', { name: 'details' })).toEqual([first]);
+    expect(screen.getAllByRole('tabpanel', { name: 'history' })).toEqual([second]);
+    const selected = screen.getAllByRole('tab', { selected: true });
+    expect(selected.map((tab) => tab.getAttribute('aria-controls'))).toEqual([
+      first?.id,
+      second?.id,
+    ]);
+    // The panels of the other tabs are not on the page.
+    expect(document.querySelectorAll('[aria-controls]')).toHaveLength(2);
+  });
+});
+
+describe('a strip whose pages are no panels (Roaming)', () => {
+  it('has tabs that point at nothing', () => {
+    render(
+      <Tabs value="partners" onValueChange={() => undefined}>
+        <TabsList>
+          <TabsTrigger value="partners">partners</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    );
+    expect(screen.getByRole('tab', { selected: true }).hasAttribute('aria-controls')).toBe(false);
+  });
+});
+
 describe('a link to a tab the person is not offered', () => {
   it('opens the first tab and never asks for the data of the other', () => {
     render(<Page tab="history" canReadAudit={false} />);

@@ -55,14 +55,16 @@ const site = (
   siteId,
   siteName: siteId.toUpperCase(),
   at: '2026-12-11T12:00:00.000Z',
+  outdated: false,
   drawKw: 10,
   capacityKw: 100,
   overCapacity: false,
-  stationCount: counts.in_force + counts.waiting + counts.wrong,
+  stationCount: counts.in_force + counts.waiting + counts.wrong + counts.unchecked,
   counts,
   tones: [
     ...Array<'wrong'>(counts.wrong).fill('wrong'),
     ...Array<'waiting'>(counts.waiting).fill('waiting'),
+    ...Array<'unchecked'>(counts.unchecked).fill('unchecked'),
     ...Array<'in_force'>(counts.in_force).fill('in_force'),
   ],
   issues: [],
@@ -72,7 +74,7 @@ const site = (
 
 const RED = site(
   'sit_red',
-  { in_force: 2, waiting: 1, wrong: 1 },
+  { in_force: 2, waiting: 1, wrong: 1, unchecked: 0 },
   {
     issues: [
       {
@@ -88,23 +90,25 @@ const RED = site(
     ],
   },
 );
-const YELLOW = site('sit_yellow', { in_force: 3, waiting: 2, wrong: 0 });
-const GREEN = site('sit_green', { in_force: 4, waiting: 0, wrong: 0 });
+const YELLOW = site('sit_yellow', { in_force: 3, waiting: 2, wrong: 0, unchecked: 0 });
+const GREEN = site('sit_green', { in_force: 4, waiting: 0, wrong: 0, unchecked: 0 });
 
 const reply = (
   sites: DashboardLoadManagementSite[],
   extra: Partial<DashboardLoadManagement> = {},
 ): DashboardLoadManagement => {
-  const sum = (k: 'in_force' | 'waiting' | 'wrong'): number =>
+  const sum = (k: keyof DashboardLoadManagementSite['counts']): number =>
     sites.reduce((n, s) => n + s.counts[k], 0);
   return {
     totals: {
       in_force: sum('in_force'),
       waiting: sum('waiting'),
       wrong: sum('wrong'),
+      unchecked: sum('unchecked'),
       stations: sites.reduce((n, s) => n + s.stationCount, 0),
       sites: sites.length,
       sitesNeedingAttention: sites.filter((s) => siteTone(s) === 'wrong').length,
+      sitesNotChecked: sites.filter((s) => s.at == null || s.outdated).length,
       drawKw: 30,
       capacityKw: 300,
     },
@@ -144,7 +148,11 @@ describe('LoadManagementWidget verdict', () => {
   });
 
   it('is red for a site over its capacity without a red station', () => {
-    const over = site('sit_over', { in_force: 1, waiting: 0, wrong: 0 }, { overCapacity: true });
+    const over = site(
+      'sit_over',
+      { in_force: 1, waiting: 0, wrong: 0, unchecked: 0 },
+      { overCapacity: true },
+    );
     expect(siteTone(over)).toBe('wrong');
     expect(verdictTone(reply([over, GREEN]))).toBe('wrong');
   });
@@ -217,7 +225,7 @@ describe('LoadManagementWidget counts and sites', () => {
   it('names a site over its capacity in its pill before its waiting stations', async () => {
     const over = site(
       'sit_over',
-      { in_force: 1, waiting: 2, wrong: 0 },
+      { in_force: 1, waiting: 2, wrong: 0, unchecked: 0 },
       { overCapacity: true, drawKw: 21, capacityKw: 20 },
     );
     getMock.mockResolvedValue(reply([over]));
@@ -231,7 +239,7 @@ describe('LoadManagementWidget counts and sites', () => {
   it('counts the issues and squares beyond what the card lists', async () => {
     const big = site(
       'sit_big',
-      { in_force: 50, waiting: 5, wrong: 0 },
+      { in_force: 50, waiting: 5, wrong: 0, unchecked: 0 },
       {
         tones: Array<'in_force'>(40).fill('in_force'),
         issues: [
@@ -314,10 +322,69 @@ describe('LoadManagementWidget states', () => {
 
   it('shows a site the cycle has not checked yet', async () => {
     getMock.mockResolvedValue(
-      reply([site('sit_new', { in_force: 0, waiting: 0, wrong: 0 }, { at: null })]),
+      reply([site('sit_new', { in_force: 0, waiting: 0, wrong: 0, unchecked: 0 }, { at: null })]),
     );
     renderWidget();
     expect(await screen.findByText('dashboard.loadManagement.noHealthYet')).toBeTruthy();
+    // Never a green all-clear for a site nobody checked.
+    const card = screen.getByTestId('dashboard-lm-site-sit_new');
+    expect(card.dataset['tone']).toBe('unchecked');
+    expect(card.textContent).toContain('dashboard.loadManagement.pillNotChecked');
+    expect(card.textContent).not.toContain('pillInForce');
+    const verdict = screen.getByTestId('dashboard-lm-verdict');
+    expect(verdict.dataset['tone']).toBe('unchecked');
+    expect(verdict.textContent).toContain('verdictNotChecked:{"count":1}');
+    expect(verdict.textContent).not.toContain('verdictGreen');
+  });
+
+  it('gives no all-clear for a site load management stopped checking', async () => {
+    const stopped = site(
+      'sit_old',
+      { in_force: 0, waiting: 0, wrong: 0, unchecked: 2 },
+      { outdated: true },
+    );
+    getMock.mockResolvedValue(reply([stopped, YELLOW]));
+    renderWidget();
+    const card = await screen.findByTestId('dashboard-lm-site-sit_old');
+    expect(card.dataset['tone']).toBe('unchecked');
+    expect(card.textContent).toContain('dashboard.loadManagement.lastChecked');
+    // It was checked once, so never the pill of a site without a check.
+    expect(card.textContent).toContain('dashboard.loadManagement.pillOutdated');
+    expect(card.textContent).not.toContain('pillNotChecked');
+    expect(card.textContent).not.toContain('allHold');
+    // Its stations are gray in the squares, the bar and the legend, and count as no green one.
+    const toneOf = (testId: string) =>
+      [...screen.getByTestId(testId).querySelectorAll('[data-tone]')].map((s) =>
+        s.getAttribute('data-tone'),
+      );
+    expect(toneOf('dashboard-lm-squares-sit_old')).toEqual(['unchecked', 'unchecked']);
+    expect(toneOf('dashboard-lm-stack')).toEqual(['in_force', 'waiting', 'unchecked']);
+    expect(screen.getByTestId('dashboard-lm-count-in_force').textContent).toContain('3');
+    expect(screen.getByText('dashboard.loadManagement.legend.unchecked')).toBeTruthy();
+    // A yellow verdict still tells of the site without a check.
+    const verdict = screen.getByTestId('dashboard-lm-verdict');
+    expect(verdict.dataset['tone']).toBe('waiting');
+    expect(verdict.textContent).toContain('verdictNotChecked:{"count":1}');
+    // An old alarm stays an alarm.
+    expect(
+      siteTone(site('a', { in_force: 0, waiting: 0, wrong: 1, unchecked: 0 }, { outdated: true })),
+    ).toBe('wrong');
+  });
+
+  it('never says that all of 0 stations hold their limits', async () => {
+    const empty = { in_force: 0, waiting: 0, wrong: 0, unchecked: 0 };
+    getMock.mockResolvedValue(
+      reply([site('sit_over', empty, { overCapacity: true }), site('sit_none', empty)]),
+    );
+    renderWidget();
+    const over = await screen.findByTestId('dashboard-lm-site-sit_over');
+    expect(over.textContent).toContain('dashboard.loadManagement.noStations');
+    expect(over.textContent).not.toContain('allHold');
+    expect(over.dataset['tone']).toBe('wrong');
+    const none = screen.getByTestId('dashboard-lm-site-sit_none');
+    expect(none.dataset['tone']).toBe('unchecked');
+    expect(none.textContent).toContain('pillNoStations');
+    expect(verdictTone(reply([site('sit_none', empty)]))).toBe('unchecked');
   });
 
   it('shows the load error with Retry, and loads again', async () => {

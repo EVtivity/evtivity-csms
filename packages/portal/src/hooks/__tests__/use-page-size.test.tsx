@@ -76,6 +76,25 @@ describe('usePageSize (portal)', () => {
     expect(getMock).not.toHaveBeenCalled();
   });
 
+  it('leaves a page that lost its last row for the last page with rows', () => {
+    viewport(1440);
+    const { result, rerender } = renderHook(
+      ({ total }) => {
+        const list = useListPage();
+        return { ...list, pages: list.pageCount(total) };
+      },
+      { wrapper: wrapperWith(SIZES), initialProps: { total: SIZES.desktop * 2 + 1 } },
+    );
+    act(() => {
+      result.current.setPage(3);
+    });
+    // While the page loads its total is not known.
+    rerender({ total: 0 });
+    expect(result.current.page).toBe(3);
+    rerender({ total: SIZES.desktop * 2 });
+    expect(result.current).toMatchObject({ page: 2, pages: 2 });
+  });
+
   it('keeps the first row on screen when a resize changes the page size', () => {
     const screen = viewport(1440);
     const { result } = renderHook(() => useListPage(), { wrapper: wrapperWith(SIZES) });

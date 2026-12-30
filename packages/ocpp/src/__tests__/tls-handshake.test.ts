@@ -432,7 +432,9 @@ describe('security profile 3 over a real mutual TLS handshake', () => {
     const result = await connect(port, 'TLS-NO-CA', valid);
 
     expect(result.opened).toBe(false);
-    expect(failures.map((f) => f.reason)).toEqual(['No client CA configured (OCPP_TLS_CA)']);
+    expect(failures.map((f) => f.reason)).toEqual([
+      'No charger certificate authority is trusted (none stored in the CSMS, OCPP_TLS_CA not set)',
+    ]);
   });
 });
 

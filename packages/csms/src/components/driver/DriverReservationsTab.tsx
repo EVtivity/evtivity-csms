@@ -21,9 +21,12 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { formatCents } from '@/lib/formatting';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { stateTexts } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListPage } from '@/hooks/use-list-page';
 import { driverReservationsKey } from '@/lib/list-query-keys';
+import { ReservationsOffNote } from '@/components/reservation/ReservationsOffNote';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
 /** The sort keys of `GET /v1/drivers/:id/reservations` (`driverReservationListSort` in the API). */
 export const DRIVER_RESERVATION_SORT_KEYS = [
@@ -54,6 +57,8 @@ interface DriverReservation {
   cancelReason: string | null;
   cancelNote: string | null;
   cancellationFeeCents: number;
+  /** The currency of its payment record; null without one. */
+  cancellationFeeCurrency?: string | null;
 }
 
 interface Props {
@@ -64,7 +69,9 @@ interface Props {
 export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const listSort = useListSort(DRIVER_RESERVATION_SORT_KEYS);
+  const listSort = useListSort(DRIVER_RESERVATION_SORT_KEYS, {
+    status: stateTexts(t, ['scheduled', 'active', 'in_use', 'used', 'cancelled', 'expired']),
+  });
   // A new sort starts again at page 1.
   const sort: ListSort<DriverReservationSortKey> = {
     ...listSort,
@@ -106,8 +113,8 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
     return reason !== '' ? `${actor} - ${reason}${note}` : `${actor}${note}`;
   }
 
-  // Reservation rows carry no currency. The cancellation fee is charged in the
-  // currency /v1/portal/features reports (same query as ReservationDetailsTab).
+  // For a fee without a payment record: the company currency of now (same
+  // query as ReservationDetailsTab).
   const policyQuery = useQuery({
     queryKey: ['reservation-cancellation-policy'],
     queryFn: () =>
@@ -118,10 +125,12 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
       }>('/v1/portal/features'),
     staleTime: 5 * 60_000,
   });
-  const feeCurrency = policyQuery.data?.currency;
 
-  function formatFee(cents: number): string {
-    return cents > 0 && feeCurrency != null ? formatCents(cents, feeCurrency) : '-';
+  function formatFee(r: DriverReservation): string {
+    const currency = r.cancellationFeeCurrency ?? policyQuery.data?.currency;
+    return r.cancellationFeeCents > 0 && currency != null
+      ? formatCents(r.cancellationFeeCents, currency)
+      : '-';
   }
 
   return (
@@ -135,6 +144,7 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
       isEmpty={reservations.length === 0}
       emptyMessage={t('reservations.noReservations')}
     >
+      <ReservationsOffNote className="mb-3" />
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
@@ -180,17 +190,13 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
                   </Badge>
                 </TableCell>
                 <TableCell className="text-xs">
-                  {r.startsAt != null
-                    ? formatDateTime(r.startsAt, r.siteTimezone ?? timezone)
-                    : '-'}
+                  {formatDateTime(reservationStart(r), r.siteTimezone ?? timezone)}
                 </TableCell>
                 <TableCell className="text-xs">
                   {formatDateTime(r.expiresAt, r.siteTimezone ?? timezone)}
                 </TableCell>
                 <TableCell className="text-xs">{formatCancelReason(r)}</TableCell>
-                <TableCell className="text-xs text-right">
-                  {formatFee(r.cancellationFeeCents)}
-                </TableCell>
+                <TableCell className="text-xs text-right">{formatFee(r)}</TableCell>
               </TableRow>
             ))}
           </TableBody>

@@ -139,7 +139,7 @@ describe('import', () => {
       false,
       ACTOR,
     );
-    expect(result).toEqual({ created: 1, updated: 0, attached: 1, errors: [] });
+    expect(result).toEqual({ created: 1, updated: 0, attached: 1, unchanged: 0, errors: [] });
     // The fields go into the insert: one `created` audit row, no update.
     expect(m.ensureSim).toHaveBeenCalledWith(
       ICCID,
@@ -170,7 +170,7 @@ describe('import', () => {
   it('updates an existing SIM with updateExisting and counts only a change', async () => {
     m.getSimByIccid.mockResolvedValue(sim('sim_old'));
     const changed = await importSimsCsv([{ iccid: ICCID, label: 'x' }], true, ACTOR);
-    expect(changed).toEqual({ created: 0, updated: 1, attached: 0, errors: [] });
+    expect(changed).toEqual({ created: 0, updated: 1, attached: 0, unchanged: 0, errors: [] });
     expect(m.ensureSim).not.toHaveBeenCalled();
     // The writer returns `before` as `after` when nothing changed.
     m.updateSim.mockImplementation(async (id: string) => {
@@ -215,6 +215,35 @@ describe('import', () => {
     expect(result.created).toBe(1);
   });
 
+  it('refuses only the row without an ICCID or with an over-long cell', async () => {
+    const result = await importSimsCsv(
+      [
+        {},
+        { iccid: ' ' },
+        { iccid: null, label: 'x' },
+        { iccid: '8'.repeat(5000) },
+        { iccid: ICCID, imsi: '1'.repeat(500) },
+        { iccid: ICCID, label: 'x'.repeat(5000) },
+        { iccid: ICCID, notes: 'x'.repeat(50_000) },
+        { iccid: ICCID, stationId: 'x'.repeat(256) },
+        { iccid: ICCID, label: null },
+      ],
+      false,
+      ACTOR,
+    );
+    expect(result.errors).toEqual([
+      'Row 1: ICCID missing',
+      'Row 2: ICCID missing',
+      'Row 3: ICCID missing',
+      'Row 4: invalid ICCID',
+      'Row 5: invalid IMSI (up to 15 digits)',
+      'Row 6: label longer than 100 characters',
+      'Row 7: notes longer than 2000 characters',
+      'Row 8: station ID longer than 255 characters',
+    ]);
+    expect(result.created).toBe(1);
+  });
+
   it('treats a SIM another writer created meanwhile as existing: skipped, or updated', async () => {
     m.ensureSim.mockImplementation(async () => ({ sim: sim('sim_race'), created: false }));
     const skipped = await importSimsCsv([{ iccid: ICCID, label: 'x' }], false, ACTOR);
@@ -222,11 +251,12 @@ describe('import', () => {
       created: 0,
       updated: 0,
       attached: 0,
+      unchanged: 0,
       errors: ['Row 1: SIM already exists, skipped'],
     });
     expect(m.updateSim).not.toHaveBeenCalled();
     const updated = await importSimsCsv([{ iccid: ICCID, label: 'x' }], true, ACTOR);
-    expect(updated).toEqual({ created: 0, updated: 1, attached: 0, errors: [] });
+    expect(updated).toEqual({ created: 0, updated: 1, attached: 0, unchanged: 0, errors: [] });
     expect(m.updateSim).toHaveBeenCalledWith(
       'sim_race',
       { label: 'x' },
@@ -254,7 +284,7 @@ describe('import', () => {
       true,
       ACTOR,
     );
-    expect(result).toEqual({ created: 0, updated: 0, attached: 0, errors: [error] });
+    expect(result).toEqual({ created: 0, updated: 0, attached: 0, unchanged: 0, errors: [error] });
     // The row ran in its own savepoint, rolled back by the refusal.
     expect(m.savepoints).toBe(1);
   });
@@ -264,6 +294,6 @@ describe('import', () => {
     m.stationByOcppId.mockResolvedValue({ id: 'sta_1' });
     m.attachSim.mockResolvedValue({ kind: 'unchanged', attachment: { id: 1 } });
     const result = await importSimsCsv([{ iccid: ICCID, stationId: 'CS-1' }], true, ACTOR);
-    expect(result).toEqual({ created: 0, updated: 0, attached: 0, errors: [] });
+    expect(result).toEqual({ created: 0, updated: 0, attached: 0, unchanged: 1, errors: [] });
   });
 });

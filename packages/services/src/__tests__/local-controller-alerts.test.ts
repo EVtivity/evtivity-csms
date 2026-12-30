@@ -54,7 +54,11 @@ describe('notifyLocalControllerOperators', () => {
         last_name: 'Ops',
         language: 'de',
         timezone: 'Europe/Berlin',
+        all_sites: false,
+        site_ids: ['sit_1'],
       },
+      // At another site: not asked.
+      { id: 'usr_2', email: 'other@example.com', all_sites: false, site_ids: ['sit_2'] },
     ];
   });
 
@@ -73,8 +77,7 @@ describe('notifyLocalControllerOperators', () => {
     );
     expect(sent).toBe(1);
     const recipientQuery = state.queries.find((q) => q.text.includes('FROM users'));
-    expect(recipientQuery?.text).toContain("p.permission = 'stations:write'");
-    expect(recipientQuery?.values).toEqual(['sit_1']);
+    expect(recipientQuery?.values).toEqual(['stations:write']);
     expect(state.dispatch).toHaveBeenCalledWith(
       expect.anything(),
       'localController.Unregistered',

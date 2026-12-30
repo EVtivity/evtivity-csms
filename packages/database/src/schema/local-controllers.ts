@@ -57,6 +57,15 @@ export const localControllers = pgTable(
     // SHA-256), and when. A list that differs is sent again.
     memberListHash: varchar('member_list_hash', { length: 64 }),
     memberListAcceptedAt: timestamp('member_list_accepted_at', { withTimezone: true }),
+    // The list by which the controller checks the certificates of its chargers: the SHA-256 of the
+    // one it accepted last, and whether it does not know the message (asked again after its start).
+    // Written by services controller-trust.ts and the boot sync only.
+    stationTrustHash: varchar('station_trust_hash', { length: 64 }),
+    stationTrustRefused: boolean('station_trust_refused').notNull().default(false),
+    // Until then one worker asks the controller. Of a controller that did not answer: when that was.
+    stationTrustLeaseUntil: timestamp('station_trust_lease_until', { withTimezone: true }),
+    // A setup code was used then, and its certificate installation has not started yet.
+    setupRedeemedAt: timestamp('setup_redeemed_at', { withTimezone: true }),
     // Phase 5 (zone configuration and status).
     zoneConfigHash: varchar('zone_config_hash', { length: 64 }),
     zoneStatus: jsonb('zone_status'),

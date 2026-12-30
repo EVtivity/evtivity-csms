@@ -6,7 +6,15 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  escapeChartText,
+  getGridColor,
+  categoryAxis,
+  phoneAxisResponsive,
+  valueAxis,
+} from '@/lib/chart-theme';
+import { hourCycleOf } from '@evtivity/lib/calendar-date';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
@@ -37,6 +45,7 @@ export function WorkerJobThroughputChart({
             day: undefined,
             second: undefined,
             hour: 'numeric',
+            hourCycle: hourCycleOf(i18n.language),
             minute: '2-digit',
           }),
         ),
@@ -57,19 +66,18 @@ export function WorkerJobThroughputChart({
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
       plotOptions: { bar: { borderRadius: 2, columnWidth: '70%' } },
-      xaxis: {
-        type: 'category',
-        categories,
-        tickAmount: 8,
-        labels: { rotate: 0, hideOverlappingLabels: true },
+      xaxis: categoryAxis(categories),
+      yaxis: {
+        ...valueAxis(hours.map((h) => h.completed + h.failed)),
+        labels: { formatter: (val: number) => formatNumber(val, 0) },
       },
-      yaxis: { labels: { formatter: (val: number) => formatNumber(val, 0) } },
       dataLabels: { enabled: false },
       legend: { show: true, position: 'top', horizontalAlign: 'left' },
       tooltip: { y: { formatter: (val: number) => formatNumber(val, 0) } },
       colors: [CHART_COLORS.success, CHART_COLORS.destructive],
+      responsive: [phoneAxisResponsive(categories.length)],
     }),
-    [isDark, categories, i18n.language],
+    [isDark, categories, hours, i18n.language],
   );
 
   const series = useMemo(

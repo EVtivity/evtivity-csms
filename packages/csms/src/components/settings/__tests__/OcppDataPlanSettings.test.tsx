@@ -120,6 +120,21 @@ describe('OcppDataPlanSettings', () => {
     });
   });
 
+  it('names the measurands OCPP does not know, a missing list and a missing name', () => {
+    renderSettings();
+    const refused = {
+      'Voltage,Kilowatts, Foo': 'dataPlan.settings.measurandsUnknown {"names":"Kilowatts, Foo"}',
+      '': 'validation.required',
+      'Voltage,,SoC': 'dataPlan.settings.measurandsEmptyItem',
+    };
+    for (const [list, message] of Object.entries(refused)) {
+      type('wifi_or_wired-acSampledMeasurands', list);
+      fireEvent.click(saveButton(0));
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+    expect(apiMock.put).not.toHaveBeenCalled();
+  });
+
   it('refuses a value out of range before saving', () => {
     renderSettings();
     const ping = document.querySelector<HTMLInputElement>('#ocpp-wifi_or_wired-csmsPingInterval');

@@ -7,6 +7,7 @@ import { Link } from 'react-router';
 import type { ParseKeys } from 'i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  AI_MCP_MAX_ALLOWED_ORIGINS,
   AI_FLAG_SETTINGS,
   AI_SETTING_DEFAULTS,
   AI_THRESHOLD_SETTINGS,
@@ -100,6 +101,14 @@ function loadField(settings: Record<string, unknown> | undefined, f: FieldSpec):
   }
 }
 
+/** The origins of the MCP origins field, one per line. */
+function originLines(v: FieldValue): string[] {
+  return String(v)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+}
+
 /** The value the settings PUT takes, or undefined when the field is invalid. */
 function fieldValue(f: FieldSpec, v: FieldValue): unknown {
   switch (f.kind) {
@@ -109,13 +118,8 @@ function fieldValue(f: FieldSpec, v: FieldValue): unknown {
       return parseAiLimitValue(f.key, v) ?? undefined;
     case 'language':
       return isUiLanguage(v) ? v : undefined;
-    case 'origins': {
-      const lines = String(v)
-        .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => l !== '');
-      return parseAiMcpAllowedOrigins(lines) ?? undefined;
-    }
+    case 'origins':
+      return parseAiMcpAllowedOrigins(originLines(v)) ?? undefined;
   }
 }
 
@@ -180,6 +184,12 @@ function AiKeysCard({
     (f): f is Extract<FieldSpec, { kind: 'origins' }> => f.kind === 'origins',
   );
   const advancedError = hasSubmitted && advancedFields.some((f) => invalid.has(f.key));
+  // The one advanced field is the list of MCP origins.
+  const originsError = advancedFields.some(
+    (f) => originLines(values[f.key] ?? '').length > AI_MCP_MAX_ALLOWED_ORIGINS,
+  )
+    ? t('settings.aiMcp.allowedOriginsTooMany', { max: AI_MCP_MAX_ALLOWED_ORIGINS })
+    : t('settings.aiMcp.allowedOriginsInvalid');
   const set = (key: string, v: FieldValue): void => {
     setValues((prev) => ({ ...prev, [key]: v }));
     save.reset();
@@ -273,11 +283,7 @@ function AiKeysCard({
           // A refused value stays visible in the summary while the disclosure is closed.
           <AiAdvancedOptions
             summary={
-              advancedError ? (
-                <span className="text-destructive">
-                  {t('settings.aiMcp.allowedOriginsInvalid')}
-                </span>
-              ) : undefined
+              advancedError ? <span className="text-destructive">{originsError}</span> : undefined
             }
             data-testid={`${testId}-advanced`}
           >
@@ -303,7 +309,7 @@ function AiKeysCard({
                       }}
                     />
                     <FieldHint invalid={showError}>
-                      {showError ? t('settings.aiMcp.allowedOriginsInvalid') : t(f.help)}
+                      {showError ? originsError : t(f.help)}
                     </FieldHint>
                   </div>
                 );
@@ -588,6 +594,7 @@ function AiOpsSurfaceCard({
               key={provider}
               id="opsAi-model"
               provider={provider}
+              surface="ops"
               defaults={aiDefaults}
               disabled={!canWrite}
               value={values[OPS_AI_SETTING_KEYS.model] ?? ''}

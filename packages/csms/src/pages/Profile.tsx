@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ErrorState } from '@/components/ui/content-state';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,7 +21,6 @@ import { useIsFleetUser } from '@/lib/auth';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { LoadingLogo } from '@/components/loading-logo';
 import type { AvatarData } from '@/components/AccountAvatar';
-import { FieldError } from '@/components/ui/field-error';
 
 export interface UserMe {
   id: string;
@@ -44,7 +44,12 @@ export function Profile(): React.JSX.Element {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useTab('personal');
 
-  const { data: user, isLoading } = useQuery({
+  const {
+    data: user,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['users', 'me'],
     queryFn: () => api.get<UserMe>('/v1/users/me'),
   });
@@ -70,7 +75,17 @@ export function Profile(): React.JSX.Element {
   }
 
   if (user == null) {
-    return <FieldError>{t('profile.userNotFound')}</FieldError>;
+    return (
+      <div className="space-y-6">
+        <ListPageHeader title={t('profile.title')} />
+        <ErrorState
+          error={error}
+          onRetry={() => {
+            void refetch();
+          }}
+        />
+      </div>
+    );
   }
 
   return (

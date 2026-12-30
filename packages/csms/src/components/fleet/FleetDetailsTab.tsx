@@ -214,7 +214,8 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
           <DescriptionList layout="grid">
             <DescriptionItem label={t('common.name')}>{fleet.name}</DescriptionItem>
             <DescriptionItem label={t('common.description')}>
-              {fleet.description ?? '-'}
+              {/* Rows saved before v0.1.57 can hold an empty text. */}
+              {fleet.description === '' ? '-' : (fleet.description ?? '-')}
             </DescriptionItem>
             <DescriptionItem label={t('common.created')}>
               {formatDateTime(fleet.createdAt, timezone)}

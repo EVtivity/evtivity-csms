@@ -19,6 +19,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { formatDuration, formatNumber, formatCents } from '@/lib/formatting';
+import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/timezone';
 import type { ColumnMeta, ColumnVisibility } from '@/lib/column-visibility';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
@@ -158,6 +159,8 @@ export interface Session {
   co2AvoidedKg: number | null;
   /** Operator re-bill of a session the CSMS could not end; 'manual' waits for billing outside the platform. */
   rebillStatus?: 'in_progress' | 'billed' | 'manual' | null;
+  /** Waits for billing outside the platform: left to manual billing and on no invoice. */
+  manualBilling?: boolean;
   /** The station sent values that cannot be right, and nobody checked the billing yet. */
   checkBilling?: boolean;
   vehicleId?: string | null;
@@ -203,13 +206,16 @@ function SessionChargingPointCell({
   hideSiteName,
   hideStationName,
   linkStation,
+  compact,
 }: {
   session: Session;
   hideSiteName: boolean;
   hideStationName: boolean;
   linkStation: boolean;
+  compact: boolean;
 }): React.JSX.Element {
   const chargingPointPath = useChargingPointPath();
+  const width = compact ? 'max-w-60' : 'max-w-md';
   const path = chargingPointPath(session, {
     hideSite: hideSiteName,
     hideStation: hideStationName,
@@ -218,24 +224,28 @@ function SessionChargingPointCell({
     return path === '' ? (
       <span className="text-muted-foreground">-</span>
     ) : (
-      <span className="block max-w-md truncate" title={path} data-testid="session-charging-point">
-        {path}
-      </span>
+      <div className={width}>
+        <span className="block truncate" title={path} data-testid="session-charging-point">
+          {path}
+        </span>
+      </div>
     );
   }
   return (
-    <EntityLink
-      to={`/stations/${session.stationId}`}
-      className="block max-w-md truncate text-link hover:underline"
-      title={path}
-      aria-label={path}
-      data-testid="session-charging-point"
-      onClick={(e) => {
-        e.stopPropagation();
-      }}
-    >
-      {path === '' ? '-' : path}
-    </EntityLink>
+    <div className={width}>
+      <EntityLink
+        to={`/stations/${session.stationId}`}
+        className="block truncate text-link hover:underline"
+        title={path}
+        aria-label={path}
+        data-testid="session-charging-point"
+        onClick={(e) => {
+          e.stopPropagation();
+        }}
+      >
+        {path === '' ? '-' : path}
+      </EntityLink>
+    </div>
   );
 }
 
@@ -271,6 +281,8 @@ interface SessionsTableProps {
   onRowClick?: (session: Session) => void;
   /** Station and driver as links; false for readers without those pages (fleet users). */
   linkEntities?: boolean;
+  /** Narrower cells and charging points, for a card of the Dashboard: more columns fit. */
+  compact?: boolean;
 }
 
 export const SessionsTable = memo(function SessionsTable({
@@ -288,10 +300,13 @@ export const SessionsTable = memo(function SessionsTable({
   sortKeys = SESSION_SORT_KEYS,
   onRowClick,
   linkEntities = true,
+  compact = false,
 }: SessionsTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
+  const isOpenable = (session: Session): boolean =>
+    onRowClick != null || canOpen(`/sessions/${session.id}`);
   const sortOf = (key: SessionSortKey): ListSort<SessionSortKey> | undefined =>
     sortKeys.includes(key) ? sort : undefined;
   const isVisible = (key: string): boolean => visibility == null || visibility[key] !== false;
@@ -303,7 +318,7 @@ export const SessionsTable = memo(function SessionsTable({
   return (
     <>
       <div className="overflow-x-auto">
-        <Table>
+        <Table className={compact ? '[&_td]:px-2 [&_th]:px-2' : undefined}>
           <TableHeader>
             <TableRow>
               {isVisible('sessionId') && (
@@ -380,11 +395,7 @@ export const SessionsTable = memo(function SessionsTable({
             {sessions?.map((session) => (
               <TableRow
                 key={session.id}
-                className={
-                  onRowClick != null || canOpen(`/sessions/${session.id}`)
-                    ? 'cursor-pointer'
-                    : undefined
-                }
+                className={isOpenable(session) ? 'cursor-pointer' : undefined}
                 data-testid={`session-row-${session.id}`}
                 onClick={() => {
                   if (onRowClick != null) onRowClick(session);
@@ -393,7 +404,12 @@ export const SessionsTable = memo(function SessionsTable({
                 }}
               >
                 {isVisible('sessionId') && (
-                  <TableCell className="whitespace-nowrap font-medium text-link">
+                  <TableCell
+                    className={cn(
+                      'whitespace-nowrap font-medium',
+                      isOpenable(session) && 'text-link',
+                    )}
+                  >
                     {session.id}
                   </TableCell>
                 )}
@@ -402,7 +418,7 @@ export const SessionsTable = memo(function SessionsTable({
                     <Badge variant={operatorSessionTone(session)}>
                       {operatorSessionLabel(t, session)}
                     </Badge>
-                    {session.rebillStatus === 'manual' && (
+                    {session.manualBilling === true && (
                       <Badge variant="warning" className="ml-2">
                         {t('sessions.manualBilling')}
                       </Badge>
@@ -421,6 +437,7 @@ export const SessionsTable = memo(function SessionsTable({
                       hideSiteName={hideSiteName}
                       hideStationName={hideStationName}
                       linkStation={linkEntities}
+                      compact={compact}
                     />
                   </TableCell>
                 )}

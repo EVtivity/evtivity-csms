@@ -297,6 +297,8 @@ export const AI_PROPOSAL_ERROR_CODES = {
   AI_PROPOSAL_EXPIRED: 409,
   AI_PROPOSAL_STALE: 409,
   AI_PROPOSAL_ALREADY_DECIDED: 409,
+  /** The arguments the caller saw are not the ones of the action anymore. */
+  AI_PROPOSAL_CHANGED: 409,
   AI_CONFIRMATION_REQUIRES_SESSION: 403,
   AI_MCP_RATE_LIMITED: 429,
 } as const;

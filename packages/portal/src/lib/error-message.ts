@@ -4,6 +4,7 @@
 import type { TFunction } from 'i18next';
 import { ApiError } from './api';
 import { RecaptchaError } from './recaptcha';
+import { apiFieldErrors, fieldRefusal } from '@evtivity/lib/api-field-errors';
 import { formatNumberUpTo } from './utils';
 
 // Never returns Error.message: "API error 400" and "Failed to fetch" are not driver text.
@@ -28,12 +29,18 @@ export function getErrorMessage(
       const declined = code === 'PAYMENT_FAILED' ? declineMessage(details, t) : null;
       if (declined != null) return declined;
       if (typeof code === 'string' && code !== '') {
+        const refused = Object.values(apiFieldErrors(body));
+        if (refused.some((reason) => fieldRefusal(reason)?.key === 'invisibleCharacters')) {
+          return t('validation.invisibleCharacters');
+        }
         const key = `errors.${code}`;
         const translated = t(key);
         if (translated !== key) {
           // A message that names values takes them from the reply's details.
           const replace = scalarDetails(details);
-          return Object.keys(replace).length > 0 ? t(key, { replace }) : translated;
+          if (Object.keys(replace).length === 0) return translated;
+          // A refusal that names the connector has a text of its own (`<code>_connector`).
+          return t(key, { replace, ...(replace['connector'] != null && { context: 'connector' }) });
         }
       }
       if (typeof message === 'string' && message !== '') return message;
@@ -86,4 +93,21 @@ export function isRateLimited(error: unknown): boolean {
   const body = error.body as { code?: unknown } | null;
   const code = body != null && typeof body === 'object' ? body.code : undefined;
   return error.status === 429 || code === 'RATE_LIMITED';
+}
+
+/**
+ * Whether a request of one record says that there is none: 404, or 400 for an id of the wrong form
+ * (`/stations/x`), which no record can have.
+ */
+export function isMissingRecord(error: unknown): boolean {
+  // `ApiError` carries the HTTP status.
+  const status = (error as { status?: unknown } | null | undefined)?.status;
+  return status === 404 || status === 400;
+}
+
+/** The text for a missing record: what the API names for a 404, a plain "not found" for a 400. */
+export function missingRecordMessage(error: unknown, t: TFunction): string {
+  return (error as { status?: unknown }).status === 400
+    ? t('common.recordNotFound')
+    : getErrorMessage(error, t);
 }

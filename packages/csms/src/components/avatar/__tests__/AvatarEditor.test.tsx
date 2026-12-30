@@ -159,6 +159,29 @@ describe('AvatarField and AvatarEditor', () => {
     });
   });
 
+  it('refuses a picture the browser cannot open, before anything is sent', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('broken')));
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderField(onSave);
+    await openEditor();
+    fireEvent.click(screen.getByRole('radio', { name: /avatar\.upload/ }));
+    const photo = new File([new Uint8Array(10)], 'a.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput(), { target: { files: [photo] } });
+    expect((await screen.findByRole('alert')).textContent).toBe('avatar.unreadable');
+    expect(onSave).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('speaks of a picture when the API cannot read it', async () => {
+    const onSave = vi
+      .fn()
+      .mockRejectedValue(new ApiError(400, { error: 'x', code: 'AI_ATTACHMENT_REJECTED' }));
+    renderField(onSave);
+    await openEditor();
+    fireEvent.click(screen.getByRole('button', { name: /common\.save/ }));
+    expect((await screen.findByRole('alert')).textContent).toBe('avatar.unreadable');
+  });
+
   it('opens the storage dialog instead of the file chooser while file storage is off', async () => {
     storage.enabled = false;
     const onSave = vi.fn().mockResolvedValue(undefined);

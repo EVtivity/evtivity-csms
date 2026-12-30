@@ -380,7 +380,7 @@ const providerPartSchema = z
       .string()
       .optional()
       .describe(
-        'provider_off, backoff, in_progress, no_iccid, not_found, attached_elsewhere (the SIM is attached to another target; no attachment is made), attach_conflict (other changes to the SIM attachments ran at the same time; nothing was attached, a later Refresh tries again) or not_confirmed (nothing is fetched until Confirm SIM) for a skipped part',
+        'provider_off, sim_provider_off (the provider of this SIM is off, another one is on), backoff, in_progress, no_iccid, not_found, attached_elsewhere (the SIM is attached to another target; no attachment is made), attach_conflict (other changes to the SIM attachments ran at the same time; nothing was attached, a later Refresh tries again) or not_confirmed (nothing is fetched until Confirm SIM) for a skipped part',
       ),
     kind: z.string().optional().describe('The error kind of a failed part'),
     provider: z.string().optional(),
@@ -435,6 +435,17 @@ const confirmBody = z.object({
     .min(1)
     .describe(
       'The attachment id the confirmation showed (GET /v1/stations/{id}/sim). An attachment that changed since answers 409 SIM_ATTACHMENT_CHANGED.',
+    ),
+});
+
+const detachQuery = z.object({
+  attachmentId: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      'The attachment id the person saw (GET /v1/stations/{id}/sim). An attachment that changed since answers 409 SIM_ATTACHMENT_CHANGED. Without it the open attachment is closed, whichever it is.',
     ),
 });
 
@@ -1301,7 +1312,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/sim/network-reset',
     {
-      onRequest: [authorize('stations:write')],
+      onRequest: [authorize('stations:write', 'sims:write')],
       schema: {
         tags: ['Stations'],
         summary: "Reset a station's SIM network",
@@ -1312,7 +1323,10 @@ export function stationSimRoutes(app: FastifyInstance): void {
         params: zodSchema(stationParams),
         response: {
           200: itemResponse(resetResponse),
-          400: errorWith('No SIM provider', [ERROR_CODES.SIM_PROVIDER_NOT_CONFIGURED]),
+          400: errorWith('No SIM provider', [
+            ERROR_CODES.SIM_PROVIDER_NOT_CONFIGURED,
+            ERROR_CODES.SIM_PROVIDER_OFF,
+          ]),
           404: errorWith('Not found', [ERROR_CODES.STATION_NOT_FOUND, ERROR_CODES.SIM_NOT_FOUND]),
           409: errorWith('Reset not possible', [
             ERROR_CODES.SIM_ATTACHMENT_NOT_CONFIRMED,
@@ -1392,7 +1406,11 @@ export function stationSimRoutes(app: FastifyInstance): void {
           await reply.status(409).send(SIM_INACTIVE);
           return;
         case 'provider_off':
-          await sendNotConfigured(reply);
+          // Another provider is on, or the check above had refused it.
+          await reply.status(400).send({
+            error: ERROR_MESSAGES.SIM_PROVIDER_OFF,
+            code: 'SIM_PROVIDER_OFF',
+          });
           return;
         case 'unsupported':
           await reply.status(409).send({
@@ -1437,7 +1455,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/sim/attachment/confirm',
     {
-      onRequest: [authorize('stations:write')],
+      onRequest: [authorize('stations:write', 'sims:write')],
       schema: {
         tags: ['Stations'],
         summary: "Confirm a station's SIM attachment",
@@ -1500,19 +1518,21 @@ export function stationSimRoutes(app: FastifyInstance): void {
   app.delete(
     '/stations/:id/sim/attachment',
     {
-      onRequest: [authorize('stations:write')],
+      onRequest: [authorize('stations:write', 'sims:write')],
       schema: {
         tags: ['Stations'],
         summary: "Detach a station's SIM",
         description:
-          "Closes the station's SIM attachment. The SIM, its history and its stored sessions and alerts are kept; the next Refresh attaches the SIM of the ICCID the station reported, unconfirmed.",
+          "Closes the station's SIM attachment. The SIM, its history and its stored sessions and alerts are kept; the next Refresh attaches the SIM of the ICCID the station reported, unconfirmed. Send the id of the attachment the person saw: another one answers 409 SIM_ATTACHMENT_CHANGED and nothing is detached.",
         operationId: 'detachStationSim',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
+        querystring: zodSchema(detachQuery),
         response: {
           200: successResponse,
           400: errorWith('SIM features off', [ERROR_CODES.SIM_FEATURE_DISABLED]),
           404: errorWith('Not found', [ERROR_CODES.STATION_NOT_FOUND, ERROR_CODES.SIM_NOT_FOUND]),
+          409: errorWith('Attachment changed', [ERROR_CODES.SIM_ATTACHMENT_CHANGED]),
         },
       },
     },
@@ -1526,7 +1546,19 @@ export function stationSimRoutes(app: FastifyInstance): void {
         await sendFeatureDisabled(reply);
         return;
       }
-      const detached = await detachStationSim(id, { actor: simActorOf(request), log: request.log });
+      const { attachmentId } = request.query as z.infer<typeof detachQuery>;
+      const detached = await detachStationSim(id, {
+        attachmentId,
+        actor: simActorOf(request),
+        log: request.log,
+      });
+      if (detached === 'attachment_changed') {
+        await reply.status(409).send({
+          error: ERROR_MESSAGES.SIM_ATTACHMENT_CHANGED,
+          code: 'SIM_ATTACHMENT_CHANGED',
+        });
+        return;
+      }
       if (detached == null) {
         await reply.status(404).send(SIM_NOT_FOUND);
         return;

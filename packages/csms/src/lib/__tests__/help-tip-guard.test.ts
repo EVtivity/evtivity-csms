@@ -6,13 +6,8 @@ import { describe, it, expect } from 'vitest';
 /**
  * Field, column and value help is the shared `HelpTip` (`components/ui/help-tip.tsx`:
  * the info circle icon, focusable, its tooltip on hover and keyboard focus:
- * one help icon everywhere). `InfoTooltip`, hidden
- * below `lg` and hover only, stays for chart and dashboard widget titles. This
- * guard scans both apps and fails on:
- *
- * - an `InfoTooltip` import outside the chart and dashboard title places;
- * - an `InfoTooltip` imported under another name;
- * - a `Tooltip` whose first child is a hand-placed `Info` or `HelpCircle` icon.
+ * one help icon everywhere), also beside chart and widget titles. This guard scans
+ * both apps and fails on a `Tooltip` whose first child is a hand-placed `Info` or `HelpCircle` icon.
  */
 
 const CSMS_SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'], {
@@ -24,15 +19,6 @@ const PORTAL_SOURCES = import.meta.glob<string>(
   ['../../../../portal/src/**/*.tsx', '!**/__tests__/**'],
   { query: '?raw', import: 'default', eager: true },
 );
-
-/** Files that may show `InfoTooltip`: chart and dashboard widget titles. */
-const INFO_TOOLTIP_PLACES = [
-  /^csms\/components\/charts\//,
-  /^csms\/components\/dashboard\//,
-  /^csms\/pages\/Dashboard\.tsx$/,
-  /^csms\/components\/ai\/insights\/ActiveInsightsWidget\.tsx$/,
-  /^csms\/components\/ui\//,
-];
 
 function relative(path: string): string {
   const portal = path.indexOf('/portal/src/');
@@ -69,21 +55,6 @@ describe('help tip guard', () => {
     const files = Object.keys(ALL).map(relative);
     expect(files).toContain('csms/components/ui/help-tip.tsx');
     expect(files.some((f) => f.startsWith('portal/'))).toBe(true);
-  });
-
-  it('imports InfoTooltip only for chart and dashboard widget titles', () => {
-    const found = Object.entries(ALL)
-      .filter(([, source]) => /from '@\/components\/ui\/info-tooltip'/.test(code(source)))
-      .map(([path]) => relative(path))
-      .filter((file) => !INFO_TOOLTIP_PLACES.some((re) => re.test(file)));
-    expect(found).toEqual([]);
-  });
-
-  it('never renames InfoTooltip on import', () => {
-    const found = Object.entries(ALL)
-      .filter(([, source]) => /\bInfoTooltip as\b/.test(code(source)))
-      .map(([path]) => relative(path));
-    expect(found).toEqual([]);
   });
 
   it('draws help icons through HelpTip, not a Tooltip around a hand-placed icon', () => {

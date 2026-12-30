@@ -29,6 +29,7 @@ import {
   memberInvoiceRecipient,
   notifyFleetManagersOfInvoice,
   sendAccountInvoiceEmail,
+  wasEmailed,
   type AccountInvoiceSendResult,
 } from './fleet-invoice-notice.js';
 import { MEMBER_INVOICE_JOB_NAME } from './account-invoice-jobs.js';
@@ -147,10 +148,21 @@ export async function loadFleetsToInvoice(
   return rows.map((row) => ({ fleetId: row.fleet_id, period: row.period }));
 }
 
+/** `not_emailed`: the send ran and no mail server accepted an email. */
+export type ScheduledEmailResult = AccountInvoiceSendResult['status'] | 'not_emailed';
+
+function scheduledEmailResult(sent: AccountInvoiceSendResult): ScheduledEmailResult {
+  // Another process holds the send, or stopped during it: the retry of this job looks again.
+  if (sent.status === 'sending') throw new Error('The invoice is being emailed by another process');
+  return sent.status === 'sent' && !sent.emailed ? 'not_emailed' : sent.status;
+}
+
+const NOT_EMAILED_ERROR = 'The invoice is issued, but no mail server accepted the email';
+
 /** What the scheduled invoice of one fleet did. */
 export type ScheduledFleetInvoiceResult =
-  | { status: 'invoiced'; invoiceId: string; email: AccountInvoiceSendResult['status'] }
-  | { status: 'exists'; invoiceId: string; email: AccountInvoiceSendResult['status'] }
+  | { status: 'invoiced'; invoiceId: string; email: ScheduledEmailResult }
+  | { status: 'exists'; invoiceId: string; email: ScheduledEmailResult }
   | { status: 'nothing_to_bill' }
   | { status: 'fleet_not_found' };
 
@@ -227,9 +239,10 @@ export async function runScheduledFleetInvoice(
     log.warn({ fleetId, invoiceId }, 'Fleet has no billing contact; the invoice was not emailed');
   }
   await notifyFleetManagersOfInvoice(invoiceId, deps, log);
-  return created
-    ? { status: 'invoiced', invoiceId, email: sent.status }
-    : { status: 'exists', invoiceId, email: sent.status };
+  const email = scheduledEmailResult(sent);
+  // The job tries again; after its last attempt the operators read of it in the failure digest.
+  if (email === 'not_emailed') throw new Error(NOT_EMAILED_ERROR);
+  return { status: created ? 'invoiced' : 'exists', invoiceId, email };
 }
 
 /** The audit label of member invoices that "Invoice All Members" issued. */
@@ -374,8 +387,8 @@ export async function loadMembersToInvoice(
 
 /** What one member invoice job did. */
 export type MemberInvoiceJobResult =
-  | { status: 'invoiced'; invoiceId: string; email: AccountInvoiceSendResult['status'] }
-  | { status: 'exists'; invoiceId: string; email: AccountInvoiceSendResult['status'] }
+  | { status: 'invoiced'; invoiceId: string; email: ScheduledEmailResult }
+  | { status: 'exists'; invoiceId: string; email: ScheduledEmailResult }
   | { status: 'nothing_to_bill' }
   | { status: 'fleet_not_found' }
   | { status: 'driver_not_found' };
@@ -455,9 +468,13 @@ export async function runMemberInvoiceJob(
       'Member invoice not emailed: the driver has no email',
     );
   }
-  return created
-    ? { status: 'invoiced', invoiceId, email: sent.status }
-    : { status: 'exists', invoiceId, email: sent.status };
+  const email = scheduledEmailResult(sent);
+  // The driver has the push already and each new attempt would send another one, so the failure
+  // goes to the operators at once.
+  if (email === 'not_emailed') {
+    await recordMemberInvoiceRunFailure(fleetId, driverId, period, NOT_EMAILED_ERROR, log);
+  }
+  return { status: created ? 'invoiced' : 'exists', invoiceId, email };
 }
 
 /**
@@ -741,28 +758,51 @@ export async function sendFleetInvoiceRunFailureDigests(
 /** What an overdue notice for one invoice did. */
 export type FleetOverdueNoticeResult =
   | 'sent'
+  // No mail server accepted it: tried again a day later.
+  | 'not_emailed'
   | 'already_sent'
   | 'no_contacts'
   | 'not_overdue'
   | 'not_found';
 
+/**
+ * True while nobody tried the overdue notice of the invoice `i` in the last day. The claim is
+ * kept after a failed send, so a mail server that refuses is asked once a day, not each hour,
+ * and the failed ones never fill the batch.
+ */
+const overdueNoticeFree = () =>
+  client.unsafe(
+    `(i.overdue_notice_claimed_at IS NULL OR i.overdue_notice_claimed_at < now() - interval '1 day')`,
+  );
+
 /** Claims the overdue notice of an issued invoice; true when this call may send. */
 async function claimOverdueNotice(invoiceId: string): Promise<boolean> {
   const rows = await client`
-    UPDATE invoices SET overdue_notice_sent_at = now()
-    WHERE id = ${invoiceId} AND overdue_notice_sent_at IS NULL AND status = 'issued'
-    RETURNING id`;
-  // The fleet invoice list shows the overdue notice time.
-  if (rows.length > 0) announceInvoiceChange();
+    UPDATE invoices i SET overdue_notice_claimed_at = now()
+    WHERE i.id = ${invoiceId} AND i.overdue_notice_sent_at IS NULL AND i.status = 'issued'
+      AND ${overdueNoticeFree()}
+    RETURNING i.id`;
   return rows.length > 0;
+}
+
+/** Stores when the overdue notice went out, only for one a mail server accepted. */
+async function finishOverdueNotice(
+  invoiceId: string,
+  delivered: readonly NotificationDelivery[],
+): Promise<'sent' | 'not_emailed'> {
+  if (!wasEmailed(delivered)) return 'not_emailed';
+  await client`UPDATE invoices SET overdue_notice_sent_at = now() WHERE id = ${invoiceId}`;
+  // The fleet invoice list shows the overdue notice time.
+  announceInvoiceChange();
+  return 'sent';
 }
 
 /**
  * Emails invoice.FleetOverdue for one issued fleet invoice past its due date
  * to the fleet's billing contacts, with the PDF attached, in the language
- * stored on the invoice. Sent once per invoice (P7): the claim
- * `invoices.overdue_notice_sent_at` is taken before the send, so a send that
- * fails is not repeated (the dispatcher logs each attempt). A fleet without
+ * stored on the invoice. Sent once per invoice (P7), under the claim
+ * `overdue_notice_claimed_at`; a send no mail server accepted is tried again a
+ * day later. A fleet without
  * billing contacts is not claimed, so the notice goes out once one is added.
  * A notice that at least one provider accepted is audited as `invoice_sent`
  * (event invoice.FleetOverdue) by the system actor `fleet-invoice-run`.
@@ -814,6 +854,7 @@ export async function sendFleetInvoiceOverdueNotice(
     );
     delivered.push(...result.delivered);
   }
+  const outcome = await finishOverdueNotice(invoice.id, delivered);
   await writeInvoiceSentAudit(
     {
       invoiceId: invoice.id,
@@ -825,12 +866,14 @@ export async function sendFleetInvoiceOverdueNotice(
     },
     log,
   );
-  return 'sent';
+  return outcome;
 }
 
 /** What an overdue notice for one member invoice did. */
 export type MemberOverdueNoticeResult =
   | 'sent'
+  // No mail server accepted it: tried again a day later.
+  | 'not_emailed'
   | 'already_sent'
   | 'no_driver'
   | 'no_email'
@@ -842,9 +885,9 @@ export type MemberOverdueNoticeResult =
  * Sends invoice.MemberOverdue for one issued member invoice past its due date
  * to its driver only, with the PDF attached (email and push, no SMS;
  * dispatchMemberInvoiceNotice), in the driver's language. Sent once per
- * invoice (P7): the claim `invoices.overdue_notice_sent_at` is taken before
- * the send. A driver that is gone or has no email is not claimed, so the
- * reminder goes out once an email is added. A notice that a provider accepted
+ * invoice (P7), under the claim `overdue_notice_claimed_at`; a send no mail
+ * server accepted is tried again a day later. A driver that is gone or has no
+ * email is not claimed, so the reminder goes out once an email is added. A notice that a provider accepted
  * is audited as `invoice_sent` (event invoice.MemberOverdue) by the system
  * actor `fleet-invoice-run`.
  */
@@ -882,6 +925,7 @@ export async function sendMemberInvoiceOverdueNotice(
     pdf,
     deps,
   );
+  const outcome = await finishOverdueNotice(invoice.id, delivered);
   await writeInvoiceSentAudit(
     {
       invoiceId: invoice.id,
@@ -893,13 +937,14 @@ export async function sendMemberInvoiceOverdueNotice(
     },
     log,
   );
-  return 'sent';
+  return outcome;
 }
 
 /** Counts of one overdue pass. */
 export interface FleetOverdueRunSummary {
   sent: number;
   noContacts: number;
+  /** An error, or an email no mail server accepted. */
   failed: number;
 }
 
@@ -920,6 +965,7 @@ export async function sendFleetInvoiceOverdueNotices(
     JOIN fleets f ON f.id = i.fleet_id
     WHERE i.kind = 'invoice' AND i.status = 'issued' AND NOT i.member_billed
       AND i.due_at < ${now} AND i.overdue_notice_sent_at IS NULL
+      AND ${overdueNoticeFree()}
       AND cardinality(f.billing_contact_emails) > 0
     ORDER BY i.due_at, i.id
     LIMIT ${FLEET_INVOICE_OVERDUE_BATCH}
@@ -929,6 +975,7 @@ export async function sendFleetInvoiceOverdueNotices(
     try {
       const result = await sendFleetInvoiceOverdueNotice(row.id, deps, now, log);
       if (result === 'sent') summary.sent += 1;
+      if (result === 'not_emailed') summary.failed += 1;
       if (result === 'no_contacts') summary.noContacts += 1;
     } catch (err) {
       summary.failed += 1;
@@ -962,6 +1009,7 @@ export async function sendMemberInvoiceOverdueNotices(
     JOIN drivers d ON d.id = i.driver_id
     WHERE i.member_billed AND i.kind = 'invoice' AND i.status = 'issued'
       AND i.due_at < ${now} AND i.overdue_notice_sent_at IS NULL
+      AND ${overdueNoticeFree()}
       AND coalesce(d.email, '') <> ''
     ORDER BY i.due_at, i.id
     LIMIT ${FLEET_INVOICE_OVERDUE_BATCH}
@@ -971,6 +1019,7 @@ export async function sendMemberInvoiceOverdueNotices(
     try {
       const result = await sendMemberInvoiceOverdueNotice(row.id, deps, now, log);
       if (result === 'sent') summary.sent += 1;
+      if (result === 'not_emailed') summary.failed += 1;
     } catch (err) {
       summary.failed += 1;
       log.warn({ err, invoiceId: row.id }, 'Member invoice overdue notice failed; continuing');

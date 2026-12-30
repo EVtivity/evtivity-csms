@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { FleetCreditThrottle } from '@evtivity/payments';
 import type { TransactionBuffer } from '../transaction-buffer.js';
 import type { ProjectionQueue } from '../projection-queue.js';
 
@@ -26,32 +27,6 @@ export class CostUpdatedThrottle {
   /** Frees the entry of an ended session, so the map does not grow unbounded. */
   forget(sessionId: string): void {
     this.lastSentAt.delete(sessionId);
-  }
-}
-
-/** What the per-fleet credit throttle bounds (plan S8, P6). */
-export type FleetCreditThrottleKind =
-  /** The running notice check (the fleet-wide exposure aggregate). */
-  | 'notices'
-  /** The running usage limit alert check of a fleet's sessions. */
-  | 'usage';
-
-/**
- * Per-fleet, in-process throttle of the fleet credit work a meter reading triggers: each kind
- * runs at most once per interval and fleet.
- */
-export class FleetCreditThrottle {
-  private readonly lastAt = new Map<string, number>();
-
-  constructor(private readonly intervalMs: number) {}
-
-  due(kind: FleetCreditThrottleKind, fleetId: string, now: number): boolean {
-    const last = this.lastAt.get(`${kind}:${fleetId}`);
-    return last == null || now - last >= this.intervalMs;
-  }
-
-  mark(kind: FleetCreditThrottleKind, fleetId: string, now: number): void {
-    this.lastAt.set(`${kind}:${fleetId}`, now);
   }
 }
 

@@ -44,6 +44,12 @@ vi.mock('@/components/station/StationConnectivityTab', () => ({
 vi.mock('@/components/StationCommands', () => ({ StationCommands: () => null }));
 vi.mock('@/components/OcppMessageLog', () => ({ OcppMessageLog: () => null }));
 vi.mock('@/components/StationSecurity', () => ({ StationSecurity: () => null }));
+vi.mock('@/components/charger-certificates/StationCertificateCard', () => ({
+  StationCertificateCard: () => <p>certificate card</p>,
+}));
+vi.mock('@/components/StationCertificates', () => ({
+  StationCertificates: () => <p>installed certificates</p>,
+}));
 vi.mock('@/components/ai/insights/RecordInsight', () => ({ RecordInsight: () => null }));
 vi.mock('@/components/station/StationDataPlanCard', () => ({
   StationDataPlanCard: () => <p data-testid="data-plan-card" />,
@@ -178,9 +184,12 @@ describe('station tabs by OCPP version', () => {
     ['ocpp2.1', true],
     ['ocpp1.6', false],
   ])('a %s station shows the 2.x tabs: %s', async (ocppProtocol, shown) => {
+    perms.add('certificates:read');
     renderPage({ ...STATION, ocppProtocol });
     await screen.findByTestId('detail-page-actions');
-    for (const tab of ['pnc.certificates', 'stations.displayMessages', 'stations.events']) {
+    // A charger of any version may sign in with a certificate.
+    expect(screen.queryByRole('tab', { name: 'pnc.certificates' })).not.toBeNull();
+    for (const tab of ['stations.displayMessages', 'stations.events']) {
       expect(screen.queryByRole('tab', { name: tab }) != null).toBe(shown);
     }
   });
@@ -199,6 +208,21 @@ describe('station tabs', () => {
     const offered = [...(source ?? '').matchAll(/\.\.\.tab\('([\w-]+)'/g)].map((m) => m[1]);
     expect(panels.length).toBeGreaterThan(20);
     expect([...offered].sort()).toEqual([...panels].sort());
+  });
+
+  it('shows the certificates only with the right to read them, also through a link', async () => {
+    renderPage(STATION, '?tab=certificates');
+    await screen.findByTestId('detail-page-actions');
+    expect(screen.queryByRole('tab', { name: 'pnc.certificates' })).toBeNull();
+    expect(screen.queryByText('certificate card')).toBeNull();
+    expect(screen.queryByText('installed certificates')).toBeNull();
+
+    cleanup();
+    perms.add('certificates:read');
+    renderPage(STATION, '?tab=certificates');
+    const tab = await screen.findByRole('tab', { name: 'pnc.certificates' });
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('installed certificates')).toBeDefined();
   });
 
   it('opens the tab a link names, in one row of the standard style', async () => {
@@ -275,5 +299,23 @@ describe('station Data Plan tab', () => {
     renderPage(STATION, '?tab=configurations');
     expect(await screen.findByTestId('configurations-tab')).toBeTruthy();
     expect(screen.queryByTestId('data-plan-card')).toBeNull();
+  });
+});
+
+describe('the notice of a station that waits or is blocked', () => {
+  it.each([
+    ['pending', 'stations.pendingApproval', 'stations.approve'],
+    ['blocked', 'stations.blockedInfo', 'stations.unblock'],
+  ])('names the buttons of a %s station only to who has them', async (state, notice, button) => {
+    renderPage({ ...STATION, onboardingStatus: state });
+    expect(await screen.findByText(notice)).toBeTruthy();
+    expect(screen.getByRole('button', { name: button })).toBeTruthy();
+    cleanup();
+
+    perms.delete('stations:write');
+    renderPage({ ...STATION, onboardingStatus: state });
+    expect(await screen.findByText(`${notice}ReadOnly`)).toBeTruthy();
+    expect(screen.queryByText(notice)).toBeNull();
+    expect(screen.queryByRole('button', { name: button })).toBeNull();
   });
 });

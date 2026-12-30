@@ -21,7 +21,7 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
-import { SortableZone } from '../SortableZone';
+import { dragAnnouncements, SortableZone } from '../SortableZone';
 import { SortableWidget } from '../SortableWidget';
 import { DashboardCustomizeBar, DashboardCustomizeButton } from '../DashboardCustomizeBar';
 import dashboardSource from '../../../pages/Dashboard.tsx?raw';
@@ -75,6 +75,14 @@ describe('dashboard customize controls', () => {
     rerender(tree(false));
     expect(screen.queryByRole('button')).toBeNull();
     expect(onMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts the controls above the widget, never over one of its links or fields', () => {
+    zone(true);
+    const bar = screen.getByRole('button', { name: 'dashboard.hideWidget:Alpha' }).parentElement;
+    expect(bar?.className).not.toContain('absolute');
+    expect(bar?.className).toContain('self-end');
+    expect(bar?.parentElement?.className).toContain('flex-col');
   });
 
   it('renders the widgets alone outside edit mode', () => {
@@ -227,5 +235,29 @@ describe('dashboard customize controls', () => {
     });
     expect(onMove).toHaveBeenCalledWith('a', 'b');
     rect.mockRestore();
+  });
+});
+
+describe('dragAnnouncements', () => {
+  const heard = () => {
+    const say = dragAnnouncements(
+      ((key: string, values: { name: string; over?: string }) =>
+        `${key} ${values.name}${values.over != null ? ` ${values.over}` : ''}`) as never,
+      String,
+      { current: false },
+    );
+    const item = (id: string) => ({ active: { id: 'a' }, over: { id } }) as never;
+    return { say, item };
+  };
+
+  it('keeps "Picked up" until the widget is over another one', () => {
+    const { say, item } = heard();
+    expect(say.onDragStart(item('a'))).toBe('dashboard.dnd.pickedUp a');
+    // dnd-kit reports the widget over itself at once; a text here would replace the first one.
+    expect(say.onDragOver(item('a'))).toBeUndefined();
+    expect(say.onDragOver(item('b'))).toBe('dashboard.dnd.movedOver a b');
+    expect(say.onDragOver(item('a'))).toBe('dashboard.dnd.movedOver a a');
+    expect(say.onDragStart(item('a'))).toBe('dashboard.dnd.pickedUp a');
+    expect(say.onDragOver(item('a'))).toBeUndefined();
   });
 });

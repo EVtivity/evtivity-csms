@@ -10,8 +10,11 @@ import type {
   InvoiceSellerFieldPlacement,
   InvoiceTemplateDocument,
 } from '@evtivity/lib/invoice-template-document';
-import { layoutInvoiceColumns } from '@evtivity/lib/invoice-table-layout';
-import type { InvoiceTableColumnBox } from '@evtivity/lib/invoice-table-layout';
+import { invoiceTableLayout, layoutInvoiceColumns } from '@evtivity/lib/invoice-table-layout';
+import type {
+  InvoiceColumnMeasure,
+  InvoiceTableColumnBox,
+} from '@evtivity/lib/invoice-table-layout';
 import {
   formatInvoiceAmount,
   formatInvoiceNumber,
@@ -461,19 +464,19 @@ function invoiceCellText(
       date: (iso) => formatDate(iso, labels.locale, timeZone),
       time: (iso) => formatTime(iso, labels.locale, timeZone),
       kwh: (wh) => `${formatInvoiceNumber(wh / 1000, 2, language, format)} kWh`,
+      number: (value, digits) => formatInvoiceNumber(value, digits, language, format),
     },
   });
 }
 
 /**
- * The natural width of each line table column of an invoice, as the renderer
- * measures it: the widest of its header and every value it prints, in the
- * fonts of the PDF/A copy when `pdfA` is true (Noto Sans for Helvetica).
+ * The widths of each line table column of an invoice, as the renderer
+ * measures them over its header and every value it prints, in the fonts of the PDF/A copy when `pdfA` is true (Noto Sans for Helvetica).
  */
 export function measureInvoiceTableColumns(
   input: InvoiceLayoutInput,
   pdfA = input.pdfA != null,
-): number[] {
+): InvoiceColumnMeasure[] {
   const { detail, snapshot, document } = input;
   const language = snapshot.language;
   const labels = applyInvoiceLabels(INVOICE_LABELS[language], document.labels[language]);
@@ -490,7 +493,7 @@ export function measureInvoiceTableColumns(
     cellText: invoiceCellText(input, labels),
     lineItems: detail.lineItems,
     isFleetInvoice: detail.invoice.fleetId != null && !detail.invoice.memberBilled,
-  }).natural;
+  }).measures;
 }
 
 /**
@@ -944,7 +947,12 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     lineItems,
     isFleetInvoice,
   });
-  const itemColumns = layoutInvoiceColumns(document.columns, table.natural, CONTENT_WIDTH);
+  const itemColumns = layoutInvoiceColumns(
+    document.columns,
+    table.measures,
+    CONTENT_WIDTH,
+    invoiceTableLayout(snapshot.tableLayout),
+  );
 
   const rowHeight = (cols: Column[], row: InvoiceTableRow): number => {
     let height = 0;

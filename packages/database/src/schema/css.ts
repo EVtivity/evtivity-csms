@@ -17,6 +17,10 @@ import {
 } from 'drizzle-orm/pg-core';
 import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
+import {
+  CERTIFICATE_BEHAVIORS,
+  ROOT_BEHAVIORS,
+} from '@evtivity/lib/simulator-certificate-behavior';
 import { SIMULATOR_DEVICE_PROFILE_IDS } from '@evtivity/lib/simulator-device-profiles';
 import { createId } from '../lib/id.js';
 import { chargingStations, sites } from './assets.js';
@@ -77,6 +81,10 @@ export const cssStations = pgTable(
     markerSeenAt: timestamp('marker_seen_at', { withTimezone: true }),
     // A named charger model the station answers like; null follows the OCPP specification.
     deviceProfile: varchar('device_profile', { length: 40 }),
+    // How it departs from the standard while a certificate is installed on it; null follows it.
+    certificateBehavior: varchar('certificate_behavior', { length: 24 }),
+    // How it treats its CSMS roots; null follows the standard.
+    rootBehaviors: text('root_behaviors').array(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -88,6 +96,18 @@ export const cssStations = pgTable(
       sql`${table.deviceProfile} IS NULL OR ${table.deviceProfile} IN (${sql.raw(
         SIMULATOR_DEVICE_PROFILE_IDS.map((id) => `'${id}'`).join(', '),
       )})`,
+    ),
+    check(
+      'css_stations_certificate_behavior_check',
+      sql`${table.certificateBehavior} IS NULL OR ${table.certificateBehavior} IN (${sql.raw(
+        CERTIFICATE_BEHAVIORS.map((value) => `'${value}'`).join(', '),
+      )})`,
+    ),
+    check(
+      'css_stations_root_behaviors_check',
+      sql`${table.rootBehaviors} <@ ARRAY[${sql.raw(
+        ROOT_BEHAVIORS.map((value) => `'${value}'`).join(', '),
+      )}]`,
     ),
   ],
 );

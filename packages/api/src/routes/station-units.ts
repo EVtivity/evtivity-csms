@@ -18,6 +18,7 @@ import {
   itemResponse,
   successResponse,
 } from '../lib/response-schemas.js';
+import { unitRatingMissing } from '../lib/unit-rating-missing.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -29,6 +30,7 @@ import {
   deleteUnit,
   listUnits,
   updateUnit,
+  UnitRatingMissingError,
   type UnitContext,
 } from '../services/station-unit.service.js';
 
@@ -205,7 +207,18 @@ export function stationUnitRoutes(app: FastifyInstance): void {
         operationId: 'listStationUnits',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
-        response: { 200: arrayResponse(unitItem), 404: stationNotFound },
+        response: {
+          200: arrayResponse(
+            unitItem.extend({
+              evsesWithoutRating: z
+                .array(z.number())
+                .describe(
+                  'OCPP EVSE IDs with a connector without the value the load budget of the unit counts it by; the budget may not be held until it is entered. Empty without a budget',
+                ),
+            }),
+          ),
+          404: stationNotFound,
+        },
       },
     },
     async (request, reply) => {
@@ -357,7 +370,7 @@ export function stationUnitRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Move an EVSE into a unit',
         description:
-          'Puts the EVSE in a unit of the same station, or takes it out of every unit with null. An EVSE already in that unit changes nothing (changed false). Moving an EVSE into a unit of a station with Uses Station Units off answers 409 STATION_UNITS_DISABLED, and while the Enable Station Units setting is off 409 STATION_UNITS_FEATURE_OFF. An EVSE whose connectors are of the other charging kind than the unit load budget (an AC EVSE into a unit with a DC budget, or one that holds both) answers 409 UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH.',
+          'Puts the EVSE in a unit of the same station, or takes it out of every unit with null. An EVSE already in that unit changes nothing (changed false). Moving an EVSE into a unit of a station with Uses Station Units off answers 409 STATION_UNITS_DISABLED, and while the Enable Station Units setting is off 409 STATION_UNITS_FEATURE_OFF. An EVSE whose connectors are of the other charging kind than the unit load budget (an AC EVSE into a unit with a DC budget, or one that holds both) answers 409 UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH. Into a unit with a load budget, every in-service connector of the EVSE needs the value the budget counts it by (AC: maximum current or power, DC: maximum power), else 400 UNIT_RATING_NEEDS_EVSE_VALUES.',
         operationId: 'setStationEvseUnit',
         security: [{ bearerAuth: [] }],
         params: zodSchema(evseParams),
@@ -368,7 +381,10 @@ export function stationUnitRoutes(app: FastifyInstance): void {
               .object({ changed: z.boolean().describe('False when the EVSE already was there') })
               .describe('Result of the move'),
           ),
-          400: errorWith('A unit of another station', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('A unit of another station, or an EVSE without a value', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.UNIT_RATING_NEEDS_EVSE_VALUES,
+          ]),
           404: notFoundErrors,
           409: errorWith(
             'The station does not use units, or the unit budget is of the other kind',
@@ -385,7 +401,16 @@ export function stationUnitRoutes(app: FastifyInstance): void {
       if (!(await stationAccess(request, reply))) return;
       const { id, evseId } = request.params as z.infer<typeof evseParams>;
       const { unitId } = request.body as z.infer<typeof evseUnitBody>;
-      const result = await assignEvseUnit(id, evseId, unitId, context(request));
+      const result = await assignEvseUnit(id, evseId, unitId, context(request)).catch(
+        (err: unknown) => {
+          if (err instanceof UnitRatingMissingError) return err;
+          throw err;
+        },
+      );
+      if (result instanceof UnitRatingMissingError) {
+        await reply.status(400).send(unitRatingMissing(result.evseNumbers));
+        return;
+      }
       if (!result.changed) request.responseCacheUnchanged = true;
       return result;
     },

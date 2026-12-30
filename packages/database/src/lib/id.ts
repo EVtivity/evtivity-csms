@@ -78,6 +78,10 @@ export const ID_PREFIXES = {
   unit: 'unt',
   siteSimulationRun: 'ssr',
   siteFloorPlan: 'sfp',
+  chargerCertificateAuthority: 'cca',
+  chargerServerRoot: 'srt',
+  certificateInstall: 'cin',
+  certificateBatch: 'cba',
 } as const;
 
 export type EntityType = keyof typeof ID_PREFIXES;

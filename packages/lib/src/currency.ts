@@ -18,6 +18,9 @@ export const DEFAULT_CURRENCY = 'USD';
 export const PRE_AUTH_AMOUNT_MIN_CENTS = 1;
 export const PRE_AUTH_AMOUNT_MAX_CENTS = 1_000_000;
 
+/** The highest credit limit of a fleet in cents: the largest value of its stored integer. */
+export const CREDIT_LIMIT_MAX_CENTS = 2_147_483_647;
+
 /**
  * Currencies the platform can run in. Money is stored in cents and Stripe
  * amounts are cents, so only ISO 4217 currencies with two minor units qualify.

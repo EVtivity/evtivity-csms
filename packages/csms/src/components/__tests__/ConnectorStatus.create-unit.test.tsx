@@ -20,9 +20,9 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: vi.fn(), post: postMock, put: putMock, patch: vi.fn(), delete: vi.fn() },
-  ApiError: class extends Error {},
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/auth', async () => {
@@ -73,13 +73,13 @@ const UNITS: StationUnit[] = [
   },
 ];
 
-function renderTab(units: StationUnit[], usesUnits = true): void {
+function renderTab(units: StationUnit[], usesUnits = true, data: unknown = EVSES): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MutationErrorToasts />
       <ConnectorStatus
-        data={EVSES as never}
+        data={data as never}
         stationId="sta_1"
         stationOcppId="CS-0001"
         ocppProtocol="ocpp2.1"
@@ -104,6 +104,17 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   canWrite.value = true;
+});
+
+describe('A station with units and no EVSE yet', () => {
+  it('shows the units', () => {
+    renderTab(UNITS, true, []);
+    expect(screen.queryByText('charts.noEvsesConfigured')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Box 1' })).toBeTruthy();
+    cleanup();
+    renderTab([], true, []);
+    expect(screen.getByText('charts.noEvsesConfigured')).toBeTruthy();
+  });
 });
 
 describe('Uses Station Units switch on the EVSE & Connectors tab', () => {

@@ -51,11 +51,15 @@ function makeChain() {
   return chain;
 }
 
-const fleetCardsPerm = vi.hoisted(() => ({ granted: true }));
+const fleetCardsPerm = vi.hoisted(() => ({ granted: true, sessions: true }));
 
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: (_request: unknown, permission: string) =>
-    Promise.resolve(permission !== 'fleetCards:write' || fleetCardsPerm.granted),
+    Promise.resolve(
+      permission === 'sessions:read'
+        ? fleetCardsPerm.sessions
+        : permission !== 'fleetCards:write' || fleetCardsPerm.granted,
+    ),
   authorize:
     () =>
     async (
@@ -83,6 +87,7 @@ vi.mock('@evtivity/database', async () => {
   };
   db['transaction'] = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db));
   return {
+    SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
     applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
     lockCardFleets: vi.fn(),
     evses: {},
@@ -91,7 +96,7 @@ vi.mock('@evtivity/database', async () => {
     ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
     getSessionsAtOncePerCard: vi.fn(() => Promise.resolve(2)),
-    currentAuditViaAi: () => undefined,
+    getSystemTimezone: vi.fn(() => Promise.resolve('UTC')),
     db,
     client: {},
     chargingSessions: {},
@@ -108,7 +113,13 @@ vi.mock('@evtivity/database', async () => {
     vehicles: { id: 'id', driverId: 'driverId', vin: 'vin', evccid: 'evccid' },
     stationLocalAuthVersions: {},
     writeAudit: vi.fn().mockResolvedValue(undefined),
-    announceAuditChange: vi.fn(),
+    insertAudits: vi.fn(
+      (
+        db: { insert: (table: unknown) => { values: (rows: unknown) => PromiseLike<unknown> } },
+        config: { table: unknown },
+        rows: unknown,
+      ) => db.insert(config.table).values(rows),
+    ),
   };
 });
 
@@ -407,8 +418,35 @@ describe('Token routes - handler logic', () => {
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({
         imported: 0,
-        errors: ['Row 2: missing idToken or tokenType', 'Row 3: unknown tokenType NotAType'],
+        errors: ['Row 2: missing idToken or tokenType', 'Row 3: unknown tokenType "NotAType"'],
+        rowErrors: [
+          { row: 2, code: 'missing_id_or_type', details: null },
+          { row: 3, code: 'unknown_token_type', details: { value: '"NotAType"' } },
+        ],
       });
+    });
+
+    it('takes 10,000 full rows, which are larger than 1 MB', async () => {
+      setupDbResults([]);
+      const payload = {
+        rows: Array.from({ length: 10_000 }, (_, i) => ({
+          idToken: `FULL${String(i).padStart(5, '0')}`.padEnd(36, 'A'),
+          tokenType: 'ISO14443',
+          driverEmail: `${'d'.repeat(240)}@example.com`,
+          isActive: 'false',
+          expiresAt: '2030-01-01T00:00:00.000Z',
+          label: 'L'.repeat(100),
+        })),
+      };
+      expect(JSON.stringify(payload).length).toBeGreaterThan(4 * 1024 * 1024);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/tokens/import',
+        headers: { authorization: `Bearer ${token}` },
+        payload,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().rowErrors).toHaveLength(10_000);
     });
 
     it('returns errors when driver email not found', async () => {
@@ -582,6 +620,12 @@ describe('Token routes - handler logic', () => {
           currentCostCents: null,
           finalCostCents: 450,
           currency: 'USD',
+          vehicleId: 'veh_000000000001',
+          vehicleName: '2024 VW ID.3',
+          vehicleIdValue: 'WVWZZZ1JZXW000001',
+          vehicleIdType: 'VIN',
+          vehicleIdSource: 'autocharge',
+          autocharge: true,
         },
       ];
       // First DB call: getToken (service)
@@ -601,6 +645,24 @@ describe('Token routes - handler logic', () => {
       expect(body.data[0].status).toBe('completed');
       // Sessions of conformance test stations are never listed.
       expect(vi.mocked(inOperatorStation)).toHaveBeenCalledTimes(1);
+      expect(body.data[0]).toMatchObject({
+        vehicleName: '2024 VW ID.3',
+        vehicleCapture: { value: 'WVWZZZ1JZXW000001', type: 'VIN', source: 'autocharge' },
+      });
+
+      // The name can be a license plate and the id a VIN: nothing of it without sessions:read.
+      fleetCardsPerm.sessions = false;
+      setupDbResults([tokenData], sessions, [{ count: 1 }]);
+      const without = await app.inject({
+        method: 'GET',
+        url: `/tokens/${VALID_TOKEN_ID}/sessions?page=1&limit=10`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      fleetCardsPerm.sessions = true;
+      expect(without.json().data[0]).toMatchObject({ transactionId: 'TX-001' });
+      for (const field of ['vehicleId', 'vehicleName', 'vehicleCapture', 'autocharge']) {
+        expect(without.json().data[0]).not.toHaveProperty(field);
+      }
     });
 
     it('returns total 0 when count row is empty', async () => {

@@ -33,6 +33,7 @@ import { PanelFacts } from './PanelFacts';
 import { StationBody } from './StationBody';
 import { TransformerFacts } from './TransformerFacts';
 import { UnitCard } from './UnitCard';
+import type { UnitWithoutRatings } from './UnitRatingNotice';
 import { SiblingNavButtons } from './SiblingNavButtons';
 import { infrastructureSiblings } from './infrastructure-siblings';
 import {
@@ -62,6 +63,7 @@ export function InfrastructureDetail({
   stations,
   transformers,
   canWrite,
+  unitsWithoutRatings = [],
   strategy,
   onRefresh,
   onSelect,
@@ -72,6 +74,7 @@ export function InfrastructureDetail({
   stations: CircuitStationStatus[];
   transformers: TransformerItem[];
   canWrite: boolean;
+  unitsWithoutRatings?: readonly UnitWithoutRatings[] | undefined;
   strategy: LoadAllocationStrategy | undefined;
   onRefresh: () => void;
   /** The tree's selection setter: the previous and next arrows move the selection through it. */
@@ -348,6 +351,7 @@ export function InfrastructureDetail({
         station={station}
         unitId={selection.id}
         canWrite={canWrite}
+        unitsWithoutRatings={unitsWithoutRatings}
         onSelect={onSelect}
       />
     );

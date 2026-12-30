@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Job } from 'bullmq';
-import { eq, and, desc, isNull, lte, or, sql } from 'drizzle-orm';
+import { eq, and, desc, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import {
   client,
   db,
@@ -23,7 +23,10 @@ import {
   cancelReasonNoticeFlags,
   notifyReservationDriver,
 } from '@evtivity/services/reservation-notify';
-import { reserveNowPayload } from '@evtivity/services/reservation.service';
+import {
+  publishCancelReservation,
+  reserveNowPayload,
+} from '@evtivity/services/reservation.service';
 
 const log = createLogger('reservation-activate');
 
@@ -47,7 +50,9 @@ interface ActivationRow {
  * (offline, EVSE in use, faulted) as system through the shared cancel
  * (audit `station_rejected` with the reason, SSE, station-watch alert, no
  * fee), then tells the driver. A lost race (the row is no longer scheduled)
- * does nothing.
+ * does nothing. The station gets CancelReservation: an edit shortly before the
+ * start asked it already, and a hold of a lost answer would stay until its end.
+ * One that holds nothing answers Rejected.
  */
 async function cancelAtActivation(
   reservation: ActivationRow,
@@ -66,6 +71,7 @@ async function cancelAtActivation(
     logger: log,
   });
   if (!result.cancelled) return;
+  await publishCancelReservation(pubsub, reservation.stationOcppId, reservation.reservationId, log);
   await notifyReservationDriver(
     'reservation.Cancelled',
     {
@@ -317,6 +323,28 @@ export async function handleReservationActivate(
   const availableEvses = new Set(
     connectorRows.filter((c) => c.status === 'available').map((c) => c.evseId),
   );
+  // Reserved, and no other reservation is active there: the hold is this one's, from an
+  // edit whose answer was lost. ReserveNow with the same id replaces it, and a station
+  // that means another one refuses.
+  const reservedEvses = new Set(
+    connectorRows.filter((c) => c.status === 'reserved').map((c) => c.evseId),
+  );
+  if (reservedEvses.size > 0) {
+    const others = await db
+      .select({ evseId: reservations.evseId })
+      .from(reservations)
+      .where(
+        and(
+          eq(reservations.stationId, reservation.stationDbId),
+          eq(reservations.status, 'active'),
+          ne(reservations.id, reservation.id),
+        ),
+      );
+    for (const other of others) {
+      if (other.evseId == null) reservedEvses.clear();
+      else reservedEvses.delete(other.evseId);
+    }
+  }
 
   // The reservation's own driver came early: with a Buffer Time the start of
   // the session already used the reservation (reservation-projections.ts), so
@@ -366,7 +394,7 @@ export async function handleReservationActivate(
     return DONE;
   }
 
-  if (availableEvses.size === 0 && connectorRows.length > 0) {
+  if (availableEvses.size === 0 && reservedEvses.size === 0 && connectorRows.length > 0) {
     // No same-driver session: cancel up front with a reason that matches
     // the connector state. `station_faulted_at_activation` if every
     // connector is non-operational, otherwise `evse_in_use_at_activation`

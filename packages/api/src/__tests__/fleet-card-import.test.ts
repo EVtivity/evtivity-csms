@@ -28,6 +28,7 @@ const errors = vi.hoisted(() => {
     TokenDriverInactiveError,
     FleetCardNotBillableError,
     createToken: vi.fn(),
+    createFleetCards: vi.fn(),
   };
 });
 
@@ -39,53 +40,47 @@ import {
   FLEET_CARD_IMPORT_TEMPLATE,
 } from '@evtivity/lib/fleet-card-import';
 import { importFleetCards, type FleetCardImportDeps } from '../services/fleet-card-import.js';
+import type { NewFleetCardOutcome } from '../services/token.service.js';
 
 const scope = { fleetId: 'flt_1', byFleetUser: false };
 const fleetUserScope = { fleetId: 'flt_1', byFleetUser: true };
 const actor = { type: 'operator', userId: 'usr_1' } as const;
 
+type Outcome = NewFleetCardOutcome;
+/** The cards of the file reach the service in one call; `outcomeOf` says what becomes of each. */
+const cardsBy = (outcomeOf: (idToken: string) => Outcome = () => 'created') =>
+  vi.fn<FleetCardImportDeps['createCards']>((cards) =>
+    Promise.resolve(cards.map((card) => outcomeOf(card.idToken))),
+  );
+
 function deps(
   members: Record<string, string> = {},
-  createCard: FleetCardImportDeps['createCard'] = vi.fn(() =>
-    Promise.resolve({ id: 'dtk_x' }),
-  ) as unknown as FleetCardImportDeps['createCard'],
+  createCards: FleetCardImportDeps['createCards'] = cardsBy(),
+  createCard = vi.fn(() => Promise.reject(new Error('one card by itself'))),
 ): FleetCardImportDeps {
   return {
     memberEmails: () => Promise.resolve(new Map(Object.entries(members))),
-    createCard,
+    createCards,
+    createCard: createCard,
   };
 }
 
 describe('importFleetCards', () => {
   it('answers a fleet user a value registered outside its fleet as not valid, never as registered', async () => {
-    const createCard = vi.fn((data: { idToken: string }) =>
-      data.idToken === 'TAKEN'
-        ? Promise.reject(new errors.DuplicateTokenError())
-        : Promise.resolve({ id: 'dtk_x' }),
-    );
+    const createCards = cardsBy((idToken) => (idToken === 'TAKEN' ? 'token_exists' : 'created'));
     const csv = ['idToken,tokenType,label', 'TAKEN,,', 'CARD-2,,', 'CARD-2,,'].join('\n');
-    const asFleetUser = await importFleetCards(
-      fleetUserScope,
-      csv,
-      actor,
-      deps({}, createCard as unknown as FleetCardImportDeps['createCard']),
-    );
+    const asFleetUser = await importFleetCards(fleetUserScope, csv, actor, deps({}, createCards));
     expect(asFleetUser.refused).toEqual([
       { row: 2, field: 'idToken', reason: 'invalid' },
       // A repeat within the file says nothing about other fleets.
       { row: 4, field: 'idToken', reason: 'duplicate' },
     ]);
-    const asOperator = await importFleetCards(
-      scope,
-      csv,
-      actor,
-      deps({}, createCard as unknown as FleetCardImportDeps['createCard']),
-    );
+    const asOperator = await importFleetCards(scope, csv, actor, deps({}, createCards));
     expect(asOperator.refused[0]).toEqual({ row: 2, field: 'idToken', reason: 'duplicate' });
   });
 
   it('refuses a fleet user every card type but ISO14443 and ISO15693, and writes nothing for them', async () => {
-    const createCard = vi.fn(() => Promise.resolve({ id: 'dtk_x' }));
+    const createCards = cardsBy();
     const csv = [
       'idToken,tokenType,label',
       'CARD-1,,',
@@ -94,61 +89,47 @@ describe('importFleetCards', () => {
       'CARD-4,eMAID,',
       'CARD-5,Local,',
     ].join('\n');
-    const result = await importFleetCards(
-      fleetUserScope,
-      csv,
-      actor,
-      deps({}, createCard as unknown as FleetCardImportDeps['createCard']),
-    );
+    const result = await importFleetCards(fleetUserScope, csv, actor, deps({}, createCards));
     expect(result.created).toBe(2);
     expect(result.refused).toEqual([
       { row: 4, field: 'tokenType', reason: 'invalid' },
       { row: 5, field: 'tokenType', reason: 'invalid' },
       { row: 6, field: 'tokenType', reason: 'invalid' },
     ]);
-    expect(createCard.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
+    expect(createCards.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ idToken: 'CARD-1', tokenType: 'ISO14443' }),
       expect.objectContaining({ idToken: 'CARD-2', tokenType: 'ISO15693' }),
     ]);
   });
 
-  it('adds every valid row through the token service with the fleet scope', async () => {
-    const createCard = vi.fn(() => Promise.resolve({ id: 'dtk_x' }));
+  it('gives every valid row to the token service in one call, with the fleet scope', async () => {
+    const createCards = cardsBy();
     const csv =
       '﻿Card Value,Type,Label,Member Email\r\nCARD-1,,Van 1,\r\n"CARD,2",ISO15693,,Lee@Example.com\r\n\r\n';
     const result = await importFleetCards(
       scope,
       csv,
       actor,
-      deps(
-        { 'lee@example.com': 'drv_lee' },
-        createCard as unknown as FleetCardImportDeps['createCard'],
-      ),
+      deps({ 'lee@example.com': 'drv_lee' }, createCards),
     );
-    expect(result).toEqual({ created: 2, refused: [] });
-    expect(createCard).toHaveBeenNthCalledWith(
-      1,
-      { idToken: 'CARD-1', tokenType: 'ISO14443', label: 'Van 1', driverId: null },
-      actor,
-      { fleet: scope },
-    );
-    expect(createCard).toHaveBeenNthCalledWith(
-      2,
-      { idToken: 'CARD,2', tokenType: 'ISO15693', label: null, driverId: 'drv_lee' },
-      actor,
-      { fleet: scope },
-    );
+    expect(result).toEqual({ created: 2, turnedOn: 0, refused: [] });
+    expect(createCards.mock.calls).toEqual([
+      [
+        [
+          { idToken: 'CARD-1', tokenType: 'ISO14443', label: 'Van 1', driverId: null },
+          { idToken: 'CARD,2', tokenType: 'ISO15693', label: null, driverId: 'drv_lee' },
+        ],
+        actor,
+        scope,
+      ],
+    ]);
   });
 
   it('refuses rows by line, field and reason without the value, and keeps the others', async () => {
-    const createCard = vi.fn((data: { idToken: string }) => {
-      if (data.idToken === 'TAKEN') return Promise.reject(new errors.DuplicateTokenError());
-      if (data.idToken === 'VID:ABC') return Promise.reject(new errors.VehicleShapedCardError());
-      if (data.idToken === 'GONE') {
-        return Promise.reject(new errors.FleetCardDriverNotMemberError());
-      }
-      return Promise.resolve({ id: 'dtk_x' });
-    });
+    const outcomes: Record<string, Outcome> = {
+      ...{ TAKEN: 'token_exists', 'VID:ABC': 'vehicle_id_in_use', GONE: 'not_member' },
+    };
+    const createCards = cardsBy((idToken) => outcomes[idToken] ?? 'created');
     const csv = [
       'idToken,tokenType,label,memberEmail',
       ',ISO14443,,',
@@ -165,10 +146,7 @@ describe('importFleetCards', () => {
       scope,
       csv,
       actor,
-      deps(
-        { 'lee@example.com': 'drv_lee' },
-        createCard as unknown as FleetCardImportDeps['createCard'],
-      ),
+      deps({ 'lee@example.com': 'drv_lee' }, createCards),
     );
     expect(result.created).toBe(1);
     expect(result.refused).toEqual([
@@ -196,73 +174,137 @@ describe('importFleetCards', () => {
     await expect(importFleetCards(scope, '', actor, deps())).rejects.toThrow('empty');
   });
 
+  it('refuses a file in which a stray quote joins rows, and adds nothing', async () => {
+    const createCards = cardsBy();
+    const csv = 'idToken,label\nCARD-1,Van 1\n"CARD-2,Van 2\n"CARD-3",Van 3';
+    await expect(importFleetCards(scope, csv, actor, deps({}, createCards))).rejects.toMatchObject({
+      statusCode: 400,
+      details: { field: 'csv', row: 3 },
+    });
+    expect(createCards).not.toHaveBeenCalled();
+  });
+
   it('stops on an error the import does not expect', async () => {
-    const createCard = vi.fn(() => Promise.reject(new Error('database down')));
+    const createCards = vi.fn(() => Promise.reject(new Error('database down')));
     await expect(
-      importFleetCards(
-        scope,
-        'idToken\nCARD-1\n',
-        actor,
-        deps({}, createCard as unknown as FleetCardImportDeps['createCard']),
-      ),
+      importFleetCards(scope, 'idToken\nCARD-1\n', actor, deps({}, createCards)),
     ).rejects.toThrow('database down');
   });
 
   it('refuses each row with a member email for a fleet user, before any lookup, and adds the rest', async () => {
-    const createCard = vi.fn(() => Promise.resolve({ id: 'dtk_x' }));
+    const createCards = cardsBy();
     const memberEmails = vi.fn(() => Promise.resolve(new Map([['lee@example.com', 'drv_lee']])));
     const csv = 'idToken,memberEmail\nX1,lee@example.com\nX2,bob@example.com\nX3,\n';
     const result = await importFleetCards(fleetUserScope, csv, actor, {
+      ...deps({}, createCards),
       memberEmails,
-      createCard: createCard as unknown as FleetCardImportDeps['createCard'],
     });
     // A member's address and a stranger's read the same (security case 449).
     expect(result).toEqual({
       created: 1,
+      turnedOn: 0,
       refused: [
         { row: 2, field: 'memberEmail', reason: 'not_allowed' },
         { row: 3, field: 'memberEmail', reason: 'not_allowed' },
       ],
     });
     expect(memberEmails).not.toHaveBeenCalled();
-    expect(createCard).toHaveBeenCalledTimes(1);
+    expect(createCards).toHaveBeenCalledTimes(1);
   });
 
   it('imports a fleet user file whose member email column is empty', async () => {
-    const createCard = vi.fn(() => Promise.resolve({ id: 'dtk_x' }));
+    const createCards = cardsBy();
     const result = await importFleetCards(
       fleetUserScope,
       'idToken,memberEmail\nX1,\n',
       actor,
-      deps({}, createCard as unknown as FleetCardImportDeps['createCard']),
+      deps({}, createCards),
     );
-    expect(result).toEqual({ created: 1, refused: [] });
+    expect(result).toEqual({ created: 1, turnedOn: 0, refused: [] });
   });
 
   it('stops the whole file when the fleet does not bill on account', async () => {
-    const createCard = vi.fn(() => Promise.reject(new errors.FleetCardNotBillableError()));
+    const createCards = vi.fn(() => Promise.reject(new errors.FleetCardNotBillableError()));
     await expect(
-      importFleetCards(
-        scope,
-        'idToken\nCARD-1\nCARD-2\n',
-        actor,
-        deps({}, createCard as unknown as FleetCardImportDeps['createCard']),
-      ),
+      importFleetCards(scope, 'idToken\nCARD-1\nCARD-2\n', actor, deps({}, createCards)),
     ).rejects.toBeInstanceOf(errors.FleetCardNotBillableError);
-    expect(createCard).toHaveBeenCalledTimes(1);
+    expect(createCards).toHaveBeenCalledTimes(1);
   });
 
   it('ships a template the import reads', async () => {
-    const createCard = vi.fn(() => Promise.resolve({ id: 'dtk_x' }));
+    const createCards = cardsBy();
     const result = await importFleetCards(
       scope,
       FLEET_CARD_IMPORT_TEMPLATE,
       actor,
-      deps(
-        { 'driver@example.com': 'drv_1' },
-        createCard as unknown as FleetCardImportDeps['createCard'],
+      deps({ 'driver@example.com': 'drv_1' }, createCards),
+    );
+    expect(result).toEqual({ created: 2, turnedOn: 0, refused: [] });
+  });
+
+  it('sends 2,000 rows in one call, and the same file again adds nothing', async () => {
+    const stored = new Set<string>();
+    const createCards = vi.fn<FleetCardImportDeps['createCards']>((cards) =>
+      Promise.resolve(
+        cards.map(({ idToken }) => {
+          if (stored.has(idToken)) return 'token_exists';
+          stored.add(idToken);
+          return 'created';
+        }),
       ),
     );
-    expect(result).toEqual({ created: 2, refused: [] });
+    const csv = `idToken\n${Array.from({ length: 2000 }, (_, i) => `C-${String(i)}`).join('\n')}`;
+    expect(await importFleetCards(scope, csv, actor, deps({}, createCards))).toEqual({
+      ...{ created: 2000, turnedOn: 0, refused: [] },
+    });
+    expect(createCards).toHaveBeenCalledTimes(1);
+    const again = await importFleetCards(scope, csv, actor, deps({}, createCards));
+    expect(again.created).toBe(0);
+    expect(again.refused).toHaveLength(2000);
+    expect(again.refused[1999]).toEqual({ row: 2001, field: 'idToken', reason: 'duplicate' });
+  });
+
+  it('turns a card its member holds on again by itself, and names its refusal in file order', async () => {
+    const outcomes: Record<string, Outcome> = {
+      ...{ OFF: 'stored_off', GONE: 'stored_off', DELETED: 'stored_off', TAKEN: 'token_exists' },
+    };
+    // DELETED: somebody deleted the card since it was read, so it is stored as a new one.
+    const createCard = vi.fn(
+      ({ idToken }: { idToken: string }, _actor: unknown, options: { onTurnedOn?: () => void }) => {
+        if (idToken === 'GONE') return Promise.reject(new errors.FleetCardDeactivatedError());
+        if (idToken === 'OFF') options.onTurnedOn?.();
+        return Promise.resolve({ id: 'dtk_x' });
+      },
+    );
+    const lines = ['GONE,lee@example.com', 'OFF,lee@example.com', 'TAKEN,', 'NEW,'];
+    const csv = ['idToken,memberEmail', ...lines, 'DELETED,lee@example.com'].join('\n');
+    const result = await importFleetCards(scope, csv, actor, {
+      ...deps(
+        { 'lee@example.com': 'drv_lee' },
+        cardsBy((idToken) => outcomes[idToken] ?? 'created'),
+      ),
+      createCard: createCard as unknown as FleetCardImportDeps['createCard'],
+    });
+    expect(result).toEqual({
+      created: 2,
+      turnedOn: 1,
+      refused: [
+        { row: 2, field: 'idToken', reason: 'invalid' },
+        { row: 4, field: 'idToken', reason: 'duplicate' },
+      ],
+    });
+    expect(createCard).toHaveBeenCalledTimes(3);
+  });
+
+  it('refuses a fleet user the shape of a vehicle id before the token service', async () => {
+    const createCards = cardsBy();
+    const result = await importFleetCards(
+      ...([fleetUserScope, 'idToken\nVID:001122334455\nCARD-1\n', actor] as const),
+      deps({}, createCards),
+    );
+    expect(result).toEqual({
+      ...{ created: 1, turnedOn: 0, refused: [{ row: 2, field: 'idToken', reason: 'invalid' }] },
+    });
+    expect(createCards.mock.calls[0]?.[0]).toHaveLength(1);
   });
 });

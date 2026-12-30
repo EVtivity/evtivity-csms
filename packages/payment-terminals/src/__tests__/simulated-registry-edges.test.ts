@@ -85,6 +85,8 @@ describe('SimulatedTerminalProvider', () => {
     expect(await kindOf(sim.refund(ref, 2501, 'k'))).toBe('validation');
     expect(await sim.refund(ref, 100, 'k')).toMatchObject({ state: 'succeeded' });
     expect(await sim.void(ref)).toMatchObject({ state: 'voided', capturedCents: 0 });
+    // The reference says what was asked for, not that a card approved it.
+    expect((await sim.void(ref)).authorizedCents).toBeNull();
     // An unknown reference throws before any promise exists; callers await inside try.
     expect(() => sim.void('ptx_other')).toThrow(/Unknown simulated transaction/);
     expect(() => sim.capture(`ptx_sim_0_${'a'.repeat(24)}`, 1)).toThrow(TerminalProviderError);

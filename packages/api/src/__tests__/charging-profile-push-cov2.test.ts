@@ -165,6 +165,46 @@ describe('processChargingProfilePush', () => {
     expect(pushSets()[0]).toMatchObject({ status: 'completed' });
   });
 
+  // The clear before the set took the old profile: the station charges without a limit now.
+  it.each([
+    [
+      'the station refuses the new profile',
+      { response: { status: 'Accepted' } },
+      { response: { status: 'Rejected' } },
+      'Rejected; limit_removed TxDefaultProfile 2 1',
+    ],
+    [
+      'the command fails',
+      { response: { status: 'Accepted' } },
+      { error: 'Station offline' },
+      'Station offline; limit_removed TxDefaultProfile 2 1',
+    ],
+    [
+      'the new profile gets no answer',
+      { response: { status: 'Accepted' } },
+      { error: 'No response within 35s', timedOut: true },
+      'No response within 35s; limit_maybe_removed TxDefaultProfile 2 1',
+    ],
+    [
+      'the clear got no answer',
+      { error: 'No response within 35s', timedOut: true },
+      { response: { status: 'Rejected' } },
+      'Rejected; limit_maybe_removed TxDefaultProfile 2 1',
+    ],
+    [
+      'there was no old profile',
+      { response: { status: 'Unknown' } },
+      { response: { status: 'Rejected' } },
+      'Rejected',
+    ],
+  ])('names the removed limit when %s', async (_name, clear, set, errorInfo) => {
+    sendMock.mockImplementation((_s: string, action: string) =>
+      Promise.resolve(action === 'ClearChargingProfile' ? clear : set),
+    );
+    await processChargingProfilePush('cpp_1', stations, template, '2.1');
+    expect(stationSets()[0]).toMatchObject({ errorInfo });
+  });
+
   it('refreshes station profiles on 2.1 after an accepted set and ignores refresh failure', async () => {
     sendMock.mockImplementation((_s: string, action: string) => {
       if (action === 'GetChargingProfiles') return Promise.reject(new Error('gone'));
@@ -327,7 +367,7 @@ describe('processChargingProfileClear', () => {
     await processChargingProfileClear('cpp_2', stations, target, '2.1');
     expect(stationSets()[0]).toMatchObject({
       status: 'failed',
-      errorInfo: 'No status in response',
+      errorInfo: 'no_status_in_answer',
     });
   });
 

@@ -63,12 +63,14 @@ vi.mock('../middleware/rbac.js', () => ({
       }
     },
   invalidatePermissionCache: vi.fn(),
+  requestHasPermission: vi.fn(() => Promise.resolve(true)),
 }));
 
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   isStationLevelUnavailable: (await import('@evtivity/lib/charger-status'))
     .isStationLevelUnavailable,
+  getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   db: {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
@@ -149,6 +151,7 @@ const mockChargeReservationCancellationFee = vi
   .mockResolvedValue({ status: 'skipped', reason: 'no_payment_method' });
 vi.mock('@evtivity/payments', () => ({
   chargeReservationFee: (...args: unknown[]) => mockChargeReservationCancellationFee(...args),
+  reservationFeeBlocker: () => Promise.resolve(null),
 }));
 
 vi.mock('../lib/payments.js', () => ({
@@ -477,12 +480,16 @@ describe('Reservation routes', () => {
         feeCancellationCents: 300,
       });
       setupDbResults([reservation]);
-      vi.mocked(resolveReservationFeeTerms).mockResolvedValueOnce({
-        basis: 'net',
+      const terms = {
+        basis: 'net' as const,
         taxRate: '0.19',
         feePerMinute: null,
         cancellationFeeCents: 300,
-      });
+      };
+      // Read for the fee of the reservation and for the fee of a cancel now.
+      vi.mocked(resolveReservationFeeTerms)
+        .mockResolvedValueOnce(terms)
+        .mockResolvedValueOnce(terms);
 
       const res = await app.inject({
         method: 'GET',
@@ -493,6 +500,8 @@ describe('Reservation routes', () => {
       const body = res.json();
       // 300 net at 19 %: the operator sees the 357 the driver is charged.
       expect(body.cancellationFee).toEqual({ grossCents: 357, taxRate: 0.19 });
+      // The cancellation window is off, so a cancel charges nothing and says why.
+      expect(body.cancellationFeeNow).toMatchObject({ grossCents: 0, noFeeReason: 'no_fee' });
       expect(body).not.toHaveProperty('feeCancellationCents');
       expect(resolveReservationFeeTerms).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -665,7 +674,7 @@ describe('Reservation routes', () => {
     it('passes service errors through with their status and code', async () => {
       setupDbResults([stationRow]);
       mockCreateReservation.mockRejectedValueOnce(
-        new AppError('A reservation already exists', 409, 'RESERVATION_CONFLICT'),
+        new AppError('Connector 1 already has a reservation', 409, 'RESERVATION_CONFLICT'),
       );
       const res = await post();
       expect(res.statusCode).toBe(409);
@@ -701,6 +710,7 @@ describe('Reservation routes', () => {
       expect(res.json()).toEqual({
         error: 'Station rejected reservation: Occupied',
         code: 'RESERVATION_REJECTED',
+        details: { stationAnswer: 'Occupied' },
       });
       expect(mockApplyCancellation).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -741,7 +751,11 @@ describe('Reservation routes', () => {
       const res = await post();
 
       expect(res.statusCode).toBe(504);
-      expect(res.json()).toEqual({ error: 'No response within 35s', code: 'RESERVATION_TIMEOUT' });
+      expect(res.json()).toEqual({
+        error:
+          'The station did not answer, so the reservation was not made or changed. Try again in a moment.',
+        code: 'RESERVATION_TIMEOUT',
+      });
       expect(mockApplyCancellation).toHaveBeenCalledWith(
         expect.objectContaining({
           reservationDbId: VALID_RESERVATION_ID,
@@ -763,7 +777,7 @@ describe('Reservation routes', () => {
       );
     });
 
-    it('returns 502 RESERVATION_REJECTED when the command cannot be sent', async () => {
+    it('returns 504 RESERVATION_TIMEOUT when the command cannot be sent', async () => {
       setupDbResults([stationRow]);
       mockCreateReservation.mockResolvedValueOnce(createdRow());
       mockSendCommand.mockResolvedValueOnce({
@@ -771,8 +785,8 @@ describe('Reservation routes', () => {
         error: 'Internal error sending command',
       });
       const res = await post();
-      expect(res.statusCode).toBe(502);
-      expect(res.json().code).toBe('RESERVATION_REJECTED');
+      expect(res.statusCode).toBe(504);
+      expect(res.json().code).toBe('RESERVATION_TIMEOUT');
       expect(mockApplyCancellation).toHaveBeenCalledWith(
         expect.objectContaining({ reason: 'station_no_response' }),
       );
@@ -803,6 +817,7 @@ describe('Reservation routes', () => {
       id: VALID_RESERVATION_ID,
       reservationId: 7,
       status: 'active',
+      stationId: 'sta_shown',
       stationOcppId: 'CS-001',
       siteId: null,
       driverId: VALID_DRIVER_ID,
@@ -860,6 +875,95 @@ describe('Reservation routes', () => {
     it('returns 400 when reason exceeds 500 characters', async () => {
       const res = await del({ reason: 'x'.repeat(501) });
       expect(res.statusCode).toBe(400);
+    });
+
+    it.each<[Record<string, unknown>, string]>([
+      [{ chargeCancellationFee: true, agreedFeeCents: -1 }, 'negative'],
+      [{ chargeCancellationFee: true, agreedFeeCents: 1.5 }, 'not whole'],
+      [{ chargeCancellationFee: true, agreedFeeCents: '595' }, 'a text'],
+      [{ chargeCancellationFee: true, agreedCurrency: 5 }, 'no currency'],
+      [{ chargeCancellationFee: true, agreedDriverId: 5 }, 'no driver'],
+    ])('refuses an agreed fee that is no amount: %j (%s)', async (payload) => {
+      const res = await del(payload);
+      expect(res.statusCode).toBe(400);
+      expect(mockApplyCancellation).not.toHaveBeenCalled();
+    });
+
+    it('cancels nothing at another fee than the operator agreed to, and names it', async () => {
+      setupDbResults([activeRow()]);
+      mockApplyCancellation.mockResolvedValueOnce({
+        feeChargedCents: 0,
+        cancelled: false,
+        feeChargeFailed: false,
+        feeCurrency: null,
+        statusBefore: null,
+        feeNow: { grossCents: 900, taxRate: 0.19, currency: 'EUR' },
+      });
+      const res = await del({ chargeCancellationFee: true, agreedFeeCents: 595 });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'RESERVATION_CANCEL_FEE_CHANGED',
+        details: { grossCents: 900, currency: 'EUR' },
+      });
+      expect(mockApplyCancellation).toHaveBeenCalledWith(
+        expect.objectContaining({ chargeFee: true, agreedFeeCents: 595 }),
+      );
+      expect(mockSendCommand).not.toHaveBeenCalled();
+      expect(mockNotify).not.toHaveBeenCalled();
+    });
+
+    it('cancels nothing when the driver or the station is another one by now', async () => {
+      setupDbResults([activeRow()]);
+      mockApplyCancellation.mockResolvedValueOnce({
+        feeChargedCents: 0,
+        cancelled: false,
+        feeChargeFailed: false,
+        feeCurrency: null,
+        statusBefore: null,
+        changed: true,
+      });
+      const res = await del({
+        chargeCancellationFee: true,
+        agreedFeeCents: 595,
+        agreedCurrency: 'EUR',
+        agreedDriverId: VALID_DRIVER_ID,
+        agreedStationId: 'sta_shown',
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'RESERVATION_CHANGED' });
+      expect(mockApplyCancellation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agreedCurrency: 'EUR',
+          asShown: { driverId: VALID_DRIVER_ID, stationOcppId: 'CS-001' },
+        }),
+      );
+      expect(mockSendCommand).not.toHaveBeenCalled();
+      expect(mockNotify).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['driver', { agreedDriverId: 'drv_shown' }],
+      ['station', { agreedStationId: 'sta_other' }],
+    ])('refuses a cancel of a reservation with another %s than shown', async (_what, shown) => {
+      setupDbResults([activeRow()]);
+      const res = await del({ chargeCancellationFee: true, agreedFeeCents: 595, ...shown });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'RESERVATION_CHANGED' });
+      expect(mockApplyCancellation).not.toHaveBeenCalled();
+    });
+
+    it('says when nobody knows yet whether the fee was taken', async () => {
+      setupDbResults([activeRow()]);
+      mockApplyCancellation.mockResolvedValueOnce({
+        feeChargedCents: 0,
+        cancelled: true,
+        feeChargeFailed: false,
+        feeUnconfirmed: true,
+        feeCurrency: null,
+        statusBefore: 'scheduled',
+      });
+      const res = await del({ chargeCancellationFee: true });
+      expect(res.json()).toMatchObject({ cancellationFeeChargedCents: 0, feeUnconfirmed: true });
     });
 
     it('TC-RES-09: cancels in the database before sending CancelReservation', async () => {
@@ -925,6 +1029,7 @@ describe('Reservation routes', () => {
       });
       const res = await del();
       expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ alreadyCancelled: true });
       expect(mockSendCommand).not.toHaveBeenCalled();
       expect(mockNotify).not.toHaveBeenCalled();
     });
@@ -1215,6 +1320,7 @@ describe('Reservation routes', () => {
       [409, 'RESERVATION_NOT_ACTIVE'],
       [409, 'EVSE_IN_USE'],
       [400, 'RESERVATION_REJECTED'],
+      [504, 'RESERVATION_TIMEOUT'],
       [400, 'STATION_OFFLINE'],
       [403, 'RESERVATION_DISABLED'],
     ])('TC-RES-19: answers %i %s from the service', async (status, code) => {

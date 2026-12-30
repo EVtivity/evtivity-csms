@@ -318,7 +318,8 @@ describe('SiteLayout designer view', () => {
     );
     wrap();
     expect(await screen.findByTestId('site-layout-3d')).toBeDefined();
-    expect(screen.queryByText('sites.noStationsAtSite')).toBeNull();
+    // The layout, not the start page of an empty site (the station list still says there is none).
+    expect(screen.queryByText('sites.layoutEmptyHint')).toBeNull();
     expect(screen.getByRole('button', { name: 'layoutDesigner.ribbon.editMode' })).toBeDefined();
   });
 

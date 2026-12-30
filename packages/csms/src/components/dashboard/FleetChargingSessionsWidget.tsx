@@ -77,6 +77,7 @@ export function FleetChargingSessionsWidget({
         ) : (
           <div className="space-y-4">
             <SessionsTable
+              compact
               sessions={query.data?.data}
               page={page}
               totalPages={totalPages}

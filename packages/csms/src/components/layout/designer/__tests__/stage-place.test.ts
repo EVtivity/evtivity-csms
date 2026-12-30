@@ -51,6 +51,16 @@ describe('the bar of a selection', () => {
     expect(rectsMeet(bar, taken[0] as Rect)).toBe(false);
   });
 
+  it('never covers an item near the top whose distance stands under it', () => {
+    // A battery with its distance to the car park in the only place for the bar under it.
+    const box: Rect = { left: 580, right: 620, top: 135, bottom: 170 };
+    const taken = [around(600, 215)];
+    const bar = barAt(barPlace({ box, taken, free, size }));
+    expect(rectsMeet(bar, box)).toBe(false);
+    expect(taken.some((r) => rectsMeet(r, bar))).toBe(false);
+    expect(inside(bar)).toBe(true);
+  });
+
   it('goes out of sight with its item', () => {
     for (const y of [-300, 1200]) {
       const bar = barAt(barPlace({ box: around(600, y), taken: [], free, size }));

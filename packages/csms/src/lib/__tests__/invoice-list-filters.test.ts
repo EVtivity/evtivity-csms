@@ -106,4 +106,17 @@ describe('invoiceExportFilters', () => {
     ).toEqual(['search', 'paymentState', 'periodTo']);
     expect(invoiceFiltersOutsideExport({ periodTo: '2026-01-31', status: 'paid' }, '')).toEqual([]);
   });
+
+  it('keeps the filters of the Dashboard links out of the report, which has none of them', () => {
+    const filters = readInvoiceFilters(
+      new URLSearchParams('status=finalized&currency=EUR&paymentState=open'),
+    );
+    expect(filters).toEqual({ status: 'finalized', currency: 'EUR', paymentState: 'open' });
+    expect(invoiceExportFilters(filters)).toEqual({ periodBasis: 'issued' });
+    expect(invoiceFiltersOutsideExport(filters, '')).toEqual([
+      'paymentState',
+      'currency',
+      'status',
+    ]);
+  });
 });

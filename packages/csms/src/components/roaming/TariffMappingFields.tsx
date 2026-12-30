@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
+import { useCanReadSource } from '@/navigation/route-access';
 import { PartnerCombobox } from '@/components/partner-combobox';
 import { PricingGroupCombobox } from '@/components/pricing-group-combobox';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { api } from '@/lib/api';
+import { ErrorState } from '@/components/ui/content-state';
+import { InfoNote } from '@/components/ui/info-note';
 import { FormField } from '@/components/ui/form-field';
 
 export type TariffMappingSource = 'tariff' | 'pricingGroup';
@@ -65,33 +68,43 @@ export function tariffMappingBody(values: TariffMappingValues): TariffMappingBod
   };
 }
 
-/** Client checks plus the field errors the API returned for the last save. */
+/** The values by the field names a refusal of the API uses (`source`: the tariff or group). */
+export function tariffMappingFormValues(values: TariffMappingValues): Record<string, unknown> {
+  const body = tariffMappingBody(values);
+  return {
+    ocpiTariffId: body.ocpiTariffId,
+    partnerId: body.partnerId,
+    source: [body.tariffId, body.pricingGroupId],
+  };
+}
+
+/** The characters of an OCPI tariff id, as the API takes them (`lib/ocpi-object-id.ts`). */
+const OCPI_ID_CHARACTERS = /^[A-Za-z0-9._~-]+$/;
+
+/** The form's own checks; `useFormErrors` adds what the API refused. */
 export function tariffMappingErrors(
   values: TariffMappingValues,
-  serverError: unknown,
   t: TFunction,
 ): Record<string, string> {
   const errors: Record<string, string> = {};
-  if (values.ocpiTariffId.trim() === '') errors.ocpiTariffId = t('validation.required');
+  const ocpiTariffId = values.ocpiTariffId.trim();
+  if (ocpiTariffId === '') errors.ocpiTariffId = t('validation.required');
+  else if (!OCPI_ID_CHARACTERS.test(ocpiTariffId)) {
+    errors.ocpiTariffId = t('roaming.tariffs.ocpiTariffIdFormat');
+  }
   if (values.source === 'tariff' && values.tariffId === '') {
     errors.source = t('validation.required');
   }
   if (values.source === 'pricingGroup' && values.pricingGroupId === '') {
     errors.source = t('validation.required');
   }
-  const details = getApiErrorFieldDetails(serverError);
-  if (details.ocpiTariffId != null && errors.ocpiTariffId == null) {
-    errors.ocpiTariffId = t('roaming.tariffs.ocpiTariffIdInUse');
-  }
-  if (details.source != null && errors.source == null) {
-    errors.source = t('roaming.tariffs.sourceRequired');
-  }
   return errors;
 }
 
-interface NamedItem {
+interface TariffItem {
   id: string;
   name: string;
+  pricingGroupName?: string | null;
 }
 
 interface TariffMappingFieldsProps {
@@ -114,10 +127,12 @@ export function TariffMappingFields({
 }: TariffMappingFieldsProps): React.JSX.Element {
   const { t } = useTranslation();
 
-  const { data: tariffList } = useQuery({
+  const canReadPricing = useCanReadSource('/pricing');
+  const tariffQuery = useQuery({
     queryKey: ['tariffs-list'],
-    queryFn: () => api.get<{ data: NamedItem[]; total: number }>('/v1/pricing/tariffs'),
+    queryFn: () => api.get<{ data: TariffItem[]; total: number }>('/v1/pricing/tariffs'),
     staleTime: 60_000,
+    enabled: canReadPricing && values.source === 'tariff',
   });
   function set(patch: Partial<TariffMappingValues>): void {
     onChange({ ...values, ...patch });
@@ -178,7 +193,9 @@ export function TariffMappingFields({
         </Select>
       </FormField>
 
-      {values.source === 'pricingGroup' ? (
+      {!canReadPricing ? (
+        <InfoNote tone="warning">{t('roaming.tariffs.noPricingAccess')}</InfoNote>
+      ) : values.source === 'pricingGroup' ? (
         <FormField
           id={`${idPrefix}-group`}
           label={t('roaming.tariffs.pricingGroup')}
@@ -194,6 +211,13 @@ export function TariffMappingFields({
             }}
           />
         </FormField>
+      ) : tariffQuery.isLoadingError ? (
+        <ErrorState
+          message={t('roaming.tariffs.loadFailed')}
+          onRetry={() => {
+            void tariffQuery.refetch();
+          }}
+        />
       ) : (
         <FormField
           id={`${idPrefix}-tariff`}
@@ -209,9 +233,11 @@ export function TariffMappingFields({
             invalid={errors.source != null}
           >
             <option value="">{t('roaming.tariffs.selectTariff')}</option>
-            {(tariffList?.data ?? []).map((tariff) => (
+            {(tariffQuery.data?.data ?? []).map((tariff) => (
               <option key={tariff.id} value={tariff.id}>
-                {tariff.name}
+                {tariff.pricingGroupName != null
+                  ? `${tariff.name} (${tariff.pricingGroupName})`
+                  : tariff.name}
               </option>
             ))}
           </Select>

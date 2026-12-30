@@ -25,7 +25,7 @@ import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { FileViewerDialog } from '@/components/FileViewerDialog';
 import { isValidIccid } from '@evtivity/lib/iccid';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
@@ -36,7 +36,7 @@ import { StationUsesUnitsField } from './StationUsesUnitsField';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import type { StationAiInsightsState } from './StationAiInsightsRow';
 import { useSavedToast } from '@/components/saved-message';
-import { stationSimKey } from '@/components/sim/sim-connectivity';
+import { stationSimKey, useStationSim } from '@/components/sim/sim-connectivity';
 import { HelpTip } from '@/components/ui/help-tip';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -111,6 +111,9 @@ export interface StationInfoTabProps {
 const IMSI_PATTERN = /^\d{1,15}$/;
 
 /** The station PATCH `simAttachment` values that attached nothing, and what the user is told. */
+/** Refusals shown at the Site field. */
+const SITE_ERROR_CODES = new Set(['SITE_NOT_FOUND', 'STATION_SITE_REQUIRED']);
+
 const SIM_NOT_ATTACHED_KEYS: Readonly<Record<string, ParseKeys>> = {
   attached_elsewhere: 'stations.sim.attachmentResult.attachedElsewhere',
   sim_inactive: 'stations.sim.attachmentResult.simInactive',
@@ -166,6 +169,11 @@ export function StationInfoTab({
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const canWriteStations = useHasPermission('stations:write');
   const canEditSim = simEnabled && canWriteStations;
+  // A confirmed SIM is changed only with the right to SIMs, as on the tab Connectivity.
+  const canWriteSims = useHasPermission('sims:write');
+  const simToCheck = useStationSim(editing && canEditSim && !canWriteSims ? stationId : '');
+  const simConfirmed = !canWriteSims && simToCheck.data?.attachment?.confirmedAt != null;
+  const iccidLocked = simConfirmed || simToCheck.isLoading;
   const [mainImageUrl, setMainImageUrl] = useState<string | null>(null);
   const [headerViewerOpen, setHeaderViewerOpen] = useState(false);
 
@@ -195,8 +203,8 @@ export function StationInfoTab({
 
   const updateMutation = useMutation({
     mutationFn: (body: {
-      model?: string;
-      serialNumber?: string;
+      model?: string | null;
+      serialNumber?: string | null;
       siteId?: string | null;
       isSimulator?: boolean;
       usesUnits?: boolean;
@@ -219,7 +227,22 @@ export function StationInfoTab({
       if (notAttached != null) toast({ variant: 'warning', title: t(notAttached) });
       setEditing(false);
     },
+    onError: (err) => {
+      // Its SIM was confirmed meanwhile: read it again, so the field shows that.
+      if (getApiErrorCode(err) === 'INSUFFICIENT_PERMISSIONS') {
+        void queryClient.invalidateQueries({ queryKey: stationSimKey(stationId) });
+      }
+      // The chosen site is gone. The choice stays with its error, never emptied: saving no site
+      // would also take the station off its circuit. The picker reads the site again and holds
+      // back the next Save.
+      if (getApiErrorCode(err) !== 'SITE_NOT_FOUND') return;
+      void queryClient.invalidateQueries({ queryKey: ['sites'] });
+      void queryClient.invalidateQueries({ queryKey: ['sites-lookup'] });
+    },
   });
+  const siteError = SITE_ERROR_CODES.has(getApiErrorCode(updateMutation.error) ?? '')
+    ? getErrorMessage(updateMutation.error, t)
+    : null;
 
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -243,10 +266,12 @@ export function StationInfoTab({
       toast({ variant: 'success', title: t('stations.deletedSuccess') });
       void navigate('/stations');
     },
-    onError: (err) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
-    },
+    // The question stays open and says why the station stays (`refreshAfterRefusal` reads it again).
   });
+
+  // A refused delete counts at once, also before the station was read again.
+  const canDelete =
+    station.deletable === true && getApiErrorCode(deleteMutation.error) !== 'STATION_HAS_RECORDS';
 
   function startEdit(): void {
     setHasSubmitted(false);
@@ -254,7 +279,7 @@ export function StationInfoTab({
   }
 
   const simErrors: { iccid?: string; imsi?: string } = {};
-  if (canEditSim && iccid.trim() !== '' && !isValidIccid(iccid.trim())) {
+  if (canEditSim && !iccidLocked && iccid.trim() !== '' && !isValidIccid(iccid.trim())) {
     simErrors.iccid = t('stations.sim.iccidInvalid');
   }
   if (canEditSim && imsi.trim() !== '' && !IMSI_PATTERN.test(imsi.trim())) {
@@ -263,13 +288,13 @@ export function StationInfoTab({
 
   const placeErrors = positionErrors(t, latitude, longitude);
 
+  // An emptied field is cleared.
   const stationBody = (values: typeof form) => ({
-    model: values.model,
-    serialNumber: values.serialNumber,
+    model: values.model.trim() === '' ? null : values.model.trim(),
+    serialNumber: values.serialNumber.trim() === '' ? null : values.serialNumber.trim(),
     siteId: values.siteId !== '' ? values.siteId : null,
     isSimulator: values.isSimulator,
     usesUnits: values.usesUnits,
-    // An emptied position is cleared.
     latitude: values.latitude.trim() === '' ? null : values.latitude.trim(),
     longitude: values.longitude.trim() === '' ? null : values.longitude.trim(),
     iccid: values.iccid.trim() === '' ? null : values.iccid.trim(),
@@ -300,12 +325,12 @@ export function StationInfoTab({
     } = changedFields(stationBody(form), stationBody(base));
     updateMutation.mutate({
       ...edited,
-      ...(canEditSim && editedIccid !== undefined ? { iccid: editedIccid } : {}),
+      ...(canEditSim && !iccidLocked && editedIccid !== undefined ? { iccid: editedIccid } : {}),
       ...(canEditSim && editedImsi !== undefined ? { imsi: editedImsi } : {}),
-      ...(editedModel != null && editedModel !== '' && station.modelReported !== true
+      ...(editedModel !== undefined && station.modelReported !== true
         ? { model: editedModel }
         : {}),
-      ...(editedSerial != null && editedSerial !== '' && station.serialNumberReported !== true
+      ...(editedSerial !== undefined && station.serialNumberReported !== true
         ? { serialNumber: editedSerial }
         : {}),
     });
@@ -361,7 +386,8 @@ export function StationInfoTab({
             <FormField id="edit-model" label={t('stations.model')}>
               <Input
                 id="edit-model"
-                value={model}
+                // What the station reports wins over a text typed before it did.
+                value={station.modelReported === true ? (station.model ?? '') : model}
                 disabled={station.modelReported === true}
                 aria-describedby={reportedNote ? 'edit-reported-note' : undefined}
                 onChange={(e) => {
@@ -372,7 +398,11 @@ export function StationInfoTab({
             <FormField id="edit-serial" label={t('stations.serialNumber')} as="custom">
               <Input
                 id="edit-serial"
-                value={serialNumber}
+                value={
+                  station.serialNumberReported === true
+                    ? (station.serialNumber ?? '')
+                    : serialNumber
+                }
                 disabled={station.serialNumberReported === true}
                 aria-describedby={reportedNote ? 'edit-reported-note' : undefined}
                 onChange={(e) => {
@@ -389,7 +419,7 @@ export function StationInfoTab({
                 </p>
               )}
             </FormField>
-            <FormField id="edit-site" label={t('stations.site')}>
+            <FormField id="edit-site" label={t('stations.site')} error={siteError}>
               <SiteCombobox
                 id="edit-site"
                 value={siteId}
@@ -399,6 +429,7 @@ export function StationInfoTab({
                 placeholder={t('common.noSite')}
                 onChange={(id) => {
                   setSiteId(id);
+                  if (siteError != null) updateMutation.reset();
                 }}
               />
             </FormField>
@@ -452,12 +483,15 @@ export function StationInfoTab({
                 <FormField
                   id="edit-iccid"
                   label={t('stations.iccid')}
-                  help={t('stations.sim.iccidHint')}
+                  help={t(
+                    simConfirmed ? 'stations.sim.iccidConfirmedHint' : 'stations.sim.iccidHint',
+                  )}
                   error={hasSubmitted && simErrors.iccid != null ? simErrors.iccid : undefined}
                 >
                   <Input
                     id="edit-iccid"
-                    value={iccid}
+                    value={iccidLocked ? (station.iccid ?? '') : iccid}
+                    disabled={iccidLocked}
                     inputMode="numeric"
                     autoComplete="off"
                     onChange={(e) => {
@@ -491,7 +525,9 @@ export function StationInfoTab({
                 setLongitude(lng);
               }}
             />
-            {updateMutation.isError && <SaveError error={updateMutation.error} />}
+            {updateMutation.isError && siteError == null && (
+              <SaveError error={updateMutation.error} />
+            )}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -653,14 +689,28 @@ export function StationInfoTab({
       />
       <ConfirmDialog
         open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
+        onOpenChange={(open) => {
+          setDeleteConfirmOpen(open);
+          if (!open) deleteMutation.reset();
+        }}
         title={t('stations.deleteStation')}
         description={t('stations.deleteStationDescription', { stationId: station.stationId })}
         confirmLabel={t('stations.deleteStation')}
+        isPending={deleteMutation.isPending}
+        confirmDisabledReason={
+          canDelete || deleteMutation.isPending ? null : t('stations.deleteNoLongerPossible')
+        }
         onConfirm={() => {
           deleteMutation.mutate();
+          return false;
         }}
-      />
+      >
+        {!canDelete && !deleteMutation.isPending ? (
+          <SaveError>{t('stations.deleteNoLongerPossible')}</SaveError>
+        ) : (
+          <SaveError error={deleteMutation.error} />
+        )}
+      </ConfirmDialog>
     </>
   );
 }

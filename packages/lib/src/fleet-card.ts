@@ -27,6 +27,15 @@ export function isUnbillableFleetCard(
   return card.fleetId != null && (!fleet.fleetEnabled || fleet.accountBillingEnabled !== true);
 }
 
+/** How a fleet RFID card stands: only a deactivated one never comes back. */
+export function fleetCardStatus(card: {
+  isActive: boolean;
+  revokedAt: Date | null;
+}): 'active' | 'suspended' | 'deactivated' {
+  if (card.isActive) return 'active';
+  return card.revokedAt != null ? 'deactivated' : 'suspended';
+}
+
 /** The reason stored on a fleet card a member held when it left or was deactivated. */
 export const FLEET_CARD_RELEASE_REASON = 'Taken back when the member left the fleet';
 

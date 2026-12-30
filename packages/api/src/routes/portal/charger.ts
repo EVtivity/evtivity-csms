@@ -165,6 +165,7 @@ import {
   endGuestStartsAfterReservation,
   EvseTakenError,
   otherGuestStartOpen,
+  sendReachedLimitNotices,
   takeEvse,
 } from '@evtivity/payments';
 import { activePaymentProvider, activePaymentState, paymentContext } from '../../lib/payments.js';
@@ -663,7 +664,19 @@ const cancelReservationResponse = z
       .boolean()
       .optional()
       .describe(
-        'True when a fee was attempted but the Stripe charge threw. Audit row shows 0; reconcile via Stripe.',
+        'True when a fee was attempted and not taken. With feeUnconfirmed the outcome is not known',
+      ),
+    feeUnconfirmed: z
+      .boolean()
+      .optional()
+      .describe(
+        'True while nobody knows whether the fee was taken, because the payment provider did not answer',
+      ),
+    alreadyCancelled: z
+      .boolean()
+      .optional()
+      .describe(
+        'True when the reservation was already cancelled when this request came to it, by another person or the system. This request changed and charged nothing; the payments of the reservation show a fee',
       ),
     warning: z
       .literal('station_cancel_failed')
@@ -703,6 +716,13 @@ const cancelReservationQuery = z.object({
     .optional()
     .describe(
       'The amount the driver was shown and agreed to (cancellationFeeNow.grossCents, 0 for free). When the cancel costs another amount, it is refused with 409 RESERVATION_CANCEL_FEE_CHANGED and nothing is charged. Without it the fee is charged as it is',
+    ),
+  agreedCurrency: z
+    .string()
+    .length(3)
+    .optional()
+    .describe(
+      'The currency agreedFeeCents was shown in (cancellationFeeNow.currency). Another one now is refused like another amount',
     ),
 });
 
@@ -1783,6 +1803,9 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       latitude: z.string().nullable().describe('Latitude in decimal degrees (string)'),
       longitude: z.string().nullable().describe('Longitude in decimal degrees (string)'),
       hoursOfOperation: z.string().nullable().describe('Free-form hours of operation text'),
+      timezone: z
+        .string()
+        .describe('IANA time zone of the site, in which the days and hours of popular-times count'),
       contactName: z
         .string()
         .nullable()
@@ -1999,6 +2022,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         latitude: site.latitude,
         longitude: site.longitude,
         hoursOfOperation: site.hoursOfOperation,
+        timezone: site.timezone,
         contactName: isContactPublic ? site.contactName : null,
         contactEmail: isContactPublic ? site.contactEmail : null,
         contactPhone: isContactPublic ? site.contactPhone : null,
@@ -2835,11 +2859,18 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // credit leaves too little to charge for, read under the fleet row lock.
       // The payment gate checks again at Started and reserves the session's
       // ceiling (P11).
-      // The fleet's warning and reached notices go out once per month,
-      // fail-open (P9).
+      // The fleet's warning and reached notices go out once per month
+      // and limit, fail-open (P9). A refused start tells it of every used up limit,
+      // as Authorize does: no session starts, so the payment gate never does.
       if (accountBilling != null) {
+        const tellReachedLimits = (): void => {
+          void sendReachedLimitNotices(
+            { sql: client, logger: request.log, templatesDirs: ALL_TEMPLATES_DIRS },
+            { tokenId: null, fleetId: accountBilling.fleetId, driverId, cardFleetId: null },
+          );
+        };
         const credit = await checkFleetCreditLimit(client, accountBilling.fleetId);
-        if (credit != null && credit.level !== 'ok') {
+        if (credit != null && credit.level === 'warning') {
           void dispatchFleetCreditLimitNotices(
             credit,
             { templatesDirs: ALL_TEMPLATES_DIRS },
@@ -2847,6 +2878,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           );
         }
         if (credit != null && credit.level === 'reached') {
+          tellReachedLimits();
           await reply.status(402).send({
             error:
               'The credit limit of the fleet your sessions are billed to is reached. Contact your fleet manager.',
@@ -2879,6 +2911,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           driverId,
         });
         if (usage?.reached != null) {
+          tellReachedLimits();
           await reply.status(402).send({
             error: 'A usage limit of the fleet your charging is billed to is reached',
             code: 'FLEET_USAGE_LIMIT_REACHED',
@@ -3905,6 +3938,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           409: errorWith(
             'Conflict, or the fees are not those the driver was shown (details: the new quote)',
             [
+              ERROR_CODES.DRIVER_INACTIVE,
               ERROR_CODES.EVSE_ALREADY_RESERVED,
               ERROR_CODES.EVSE_IN_USE,
               ERROR_CODES.EVSE_OUT_OF_SERVICE,
@@ -3915,9 +3949,16 @@ export function portalChargerRoutes(app: FastifyInstance): void {
               ERROR_CODES.STATION_UNAVAILABLE,
             ],
             {
-              details: reservationQuoteResponse
+              // Both shapes: a reply the schema refuses is a 500.
+              details: z
+                .union([
+                  reservationQuoteResponse,
+                  z.object({ connector: z.number().int().describe('The connector asked for') }),
+                ])
                 .optional()
-                .describe('RESERVATION_FEES_CHANGED: the quote of now, to ask the driver again'),
+                .describe(
+                  'RESERVATION_FEES_CHANGED: the quote of now, to ask the driver again. RESERVATION_CONFLICT: the connector that is taken',
+                ),
             },
           ),
           500: errorWith('Reservation create failed', [ERROR_CODES.RESERVATION_CREATE_FAILED]),
@@ -4046,8 +4087,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Reservation not found', [ERROR_CODES.RESERVATION_NOT_FOUND]),
           409: errorWith(
-            'The cancel costs another amount than the driver agreed to',
-            [ERROR_CODES.RESERVATION_CANCEL_FEE_CHANGED],
+            'The cancel costs another amount than the driver agreed to, or the station of the reservation changed meanwhile',
+            [ERROR_CODES.RESERVATION_CANCEL_FEE_CHANGED, ERROR_CODES.RESERVATION_CHANGED],
             {
               details: z
                 .object({
@@ -4055,7 +4096,10 @@ export function portalChargerRoutes(app: FastifyInstance): void {
                   taxRate: z.number().min(0).describe('Tax rate in grossCents, as a fraction'),
                   currency: z.string().length(3).describe('ISO 4217 currency of grossCents'),
                 })
-                .describe('What the cancel costs now, to ask the driver again'),
+                .optional()
+                .describe(
+                  'RESERVATION_CANCEL_FEE_CHANGED: what the cancel costs now, to ask the driver again',
+                ),
             },
           ),
         },
@@ -4064,7 +4108,9 @@ export function portalChargerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
       const { id } = request.params as z.infer<typeof reservationIdParams>;
-      const { agreedFeeCents } = request.query as z.infer<typeof cancelReservationQuery>;
+      const { agreedFeeCents, agreedCurrency } = request.query as z.infer<
+        typeof cancelReservationQuery
+      >;
 
       const [reservation] = await db
         .select({
@@ -4098,29 +4144,46 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // which audits and charges the fee inside the cancellation window),
       // then the winner of an active hold publishes CancelReservation; a
       // scheduled one never reached the station.
-      const { feeChargedCents, cancelled, feeChargeFailed, feeCurrency, feeNow, warning } =
-        await cancelReservationWithStation({
-          reservationDbId: reservation.id,
-          siteId: reservation.siteId,
-          driverId,
-          actor: 'driver',
-          actorDriverId: driverId,
-          reason: 'driver_initiated',
-          chargeFee: true,
-          agreedFeeCents,
-          payments: paymentContext(request.log, getAuditActor(request)),
-          logger: request.log,
-          stationOcppId: reservation.stationOcppId,
-          reservationOcppId: reservation.reservationId,
-          // G7: a refused or unanswered cancel is audited and reported.
-          waitForStation: true,
-        });
+      const {
+        feeChargedCents,
+        cancelled,
+        feeChargeFailed,
+        feeUnconfirmed,
+        feeCurrency,
+        feeNow,
+        changed,
+        warning,
+      } = await cancelReservationWithStation({
+        reservationDbId: reservation.id,
+        siteId: reservation.siteId,
+        driverId,
+        actor: 'driver',
+        actorDriverId: driverId,
+        reason: 'driver_initiated',
+        chargeFee: true,
+        agreedFeeCents,
+        agreedCurrency,
+        asShown: { driverId, stationOcppId: reservation.stationOcppId },
+        payments: paymentContext(request.log, getAuditActor(request)),
+        logger: request.log,
+        stationOcppId: reservation.stationOcppId,
+        reservationOcppId: reservation.reservationId,
+        // G7: a refused or unanswered cancel is audited and reported.
+        waitForStation: true,
+      });
 
+      if (changed === true) {
+        await reply.status(409).send({
+          error: 'The reservation changed meanwhile',
+          code: 'RESERVATION_CHANGED',
+        });
+        return;
+      }
       if (feeNow != null) {
         await reply.status(409).send({
           error: 'Cancelling costs another amount than the driver agreed to',
           code: 'RESERVATION_CANCEL_FEE_CHANGED',
-          details: { ...feeNow, currency: await getCompanyCurrency() },
+          details: feeNow,
         });
         return;
       }
@@ -4162,6 +4225,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         status: 'cancelled',
         cancellationFeeChargedCents: feeChargedCents,
         ...(feeChargeFailed ? { feeChargeFailed: true } : {}),
+        ...(feeUnconfirmed === true ? { feeUnconfirmed: true } : {}),
+        ...(cancelled ? {} : { alreadyCancelled: true }),
         ...(warning != null ? { warning } : {}),
       };
     },

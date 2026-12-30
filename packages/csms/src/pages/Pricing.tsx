@@ -36,7 +36,7 @@ export function Pricing(): React.JSX.Element {
   // The server pages and searches the groups (name or description).
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: filtered,
     page,
     totalPages,
@@ -84,7 +84,7 @@ export function Pricing(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('common.search')}
             className="w-full sm:max-w-half-vw"
           />
@@ -123,10 +123,17 @@ export function Pricing(): React.JSX.Element {
                       }}
                     >
                       <TableCell className="font-medium text-link" data-testid="row-click-target">
-                        {group.name}
+                        <span className="block max-w-xs truncate" title={group.name}>
+                          {group.name}
+                        </span>
                       </TableCell>
                       <TableCell className="text-muted-foreground">
-                        {group.description ?? '-'}
+                        <span
+                          className="block max-w-md truncate"
+                          title={group.description ?? undefined}
+                        >
+                          {group.description ?? '-'}
+                        </span>
                       </TableCell>
                       <TableCell>
                         {group.isDefault && <Badge variant="default">{t('common.default')}</Badge>}

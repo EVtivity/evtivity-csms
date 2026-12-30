@@ -16,6 +16,7 @@ import {
   judgeRegister,
   judgeStart,
   judgeTime,
+  wrongTime,
   plugLimitW,
   registerEnergyWh,
   sessionRun,
@@ -192,10 +193,11 @@ function takeTime(
   end: boolean,
 ): JudgedTime {
   const judged = judgeTime(row.clock, stationAt, arrival, end);
+  const wrong = wrongTime(row.clock, stationAt, arrival.receivedAt);
   row.clock = judged.clock;
   if (judged.doubt) {
     mark(row, 'time', {
-      stationAt: stationAt.toISOString(),
+      stationAt: wrong.toISOString(),
       countedAt: judged.at.toISOString(),
     });
   }

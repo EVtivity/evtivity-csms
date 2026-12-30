@@ -9,9 +9,10 @@
 
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
-import { Gauge, Registry } from 'prom-client';
+import { Counter, Gauge, Registry } from 'prom-client';
 import type { Queue } from 'bullmq';
 import type { ServiceLogger } from '@evtivity/lib';
+import { AUDIT_NOTES_LOST_METRIC, lostAuditNotes } from '@evtivity/lib/audit-metrics';
 import { WORKER_QUEUE_JOBS_METRIC, type WorkerQueueState } from '@evtivity/lib/worker-metrics';
 
 /** What the metrics read from a queue: its name and its job counts. */
@@ -35,7 +36,8 @@ export async function queueStateCounts(
 export const WORKER_METRICS_CACHE_MS = 5_000;
 
 /**
- * A registry with the queue depth gauge. A scrape reads every queue at once,
+ * A registry with the queue depth gauge and the audit notes this worker could
+ * not store. A scrape reads every queue at once,
  * and the counts answer every scrape for `cacheMs` (scrapes during a read
  * share it); a queue whose read fails is left out of that read (logged at
  * warn), so a missing series means "unknown", never 0.
@@ -79,6 +81,16 @@ export function createWorkerMetricsRegistry(
           this.set({ queue, state }, count);
         }
       });
+    },
+  });
+  new Counter({
+    name: AUDIT_NOTES_LOST_METRIC,
+    help: 'Audit notes this worker process could not store, by audit table',
+    labelNames: ['table'] as const,
+    registers: [register],
+    collect() {
+      this.reset();
+      for (const [table, count] of lostAuditNotes()) this.inc({ table }, count);
     },
   });
   return register;

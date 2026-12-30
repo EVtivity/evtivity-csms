@@ -2,7 +2,25 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import { sampleInvoiceDetail } from '../invoice-sample.js';
+import { sampleInvoiceDetail, type InvoiceSampleKind } from '../invoice-sample.js';
+
+describe('sampleInvoiceDetail lines', () => {
+  const places = (kind: InvoiceSampleKind): unknown[] =>
+    sampleInvoiceDetail(kind, 'EUR').detail.lineItems.map(
+      (one) => (one.metadata as { stationName?: string }).stationName,
+    );
+
+  it('names the site and the station on fleet invoices only, as issued invoices do', () => {
+    expect(places('fleet').slice(0, 2)).toEqual([
+      'Harbour Depot DEPOT-01',
+      'Harbour Depot DEPOT-02',
+    ]);
+    expect(places('member')[0]).toBe('Harbour Depot DEPOT-01');
+    for (const kind of ['driver', 'creditNote', 'small', 'long'] as const) {
+      expect(new Set(places(kind)), kind).toEqual(new Set([undefined]));
+    }
+  });
+});
 
 describe('sampleInvoiceDetail numbers', () => {
   it("prints today's numbers with the default numbering", () => {

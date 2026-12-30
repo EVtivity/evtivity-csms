@@ -5,6 +5,7 @@ import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
@@ -22,12 +23,12 @@ import {
   type SessionSortKey,
 } from '@/components/SessionsTable';
 import { useListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts } from '@/lib/sort-texts';
 import { TokensTable } from '@/components/TokensTable';
 import { VehiclesTable, type Vehicle } from '@/components/VehiclesTable';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { ErrorState } from '@/components/ui/content-state';
-import { api, ApiError } from '@/lib/api';
-import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { api } from '@/lib/api';
+import { useReservationsShown } from '@/hooks/use-reservations-shown';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { DriverDetailsTab } from '@/components/driver/DriverDetailsTab';
@@ -41,7 +42,6 @@ import { DriverReservationsTab } from '@/components/driver/DriverReservationsTab
 import { AuthorizeLogView } from '@/components/AuthorizeLogView';
 import { LoadingLogo } from '@/components/loading-logo';
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
-import { FieldError } from '@/components/ui/field-error';
 import { driverSessionsKey, driverTokensKey } from '@/lib/list-query-keys';
 
 interface Driver {
@@ -87,22 +87,19 @@ export function DriverDetail(): React.JSX.Element {
   const canWriteTokens = useHasPermission('tokens:write');
   const canWriteDrivers = useHasPermission('drivers:write');
   const canCreateDriverCard = canWriteTokens && canWriteDrivers;
+  const canReadPayments = useHasPermission('payments:read');
   const canReadLegal = useHasPermission('legalDocuments:read');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
   const [tab, setTab] = useTab('details');
 
-  // Hide the Reservations tab when the global reservation feature is off.
-  const {
-    flags: { reservationEnabled },
-  } = useFeatureFlags();
+  const reservationsShown = useReservationsShown();
 
   const {
     data: driver,
     isLoading,
     error: driverError,
-    isLoadingError: driverFailed,
     refetch: refetchDriver,
   } = useQuery({
     queryKey: ['drivers', id],
@@ -121,7 +118,7 @@ export function DriverDetail(): React.JSX.Element {
     enabled: id != null && canReadTokens,
   });
 
-  const sessionsSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
+  const sessionsSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS, sessionSortTexts(t));
   const {
     data: sessions,
     isLoading: sessionsLoading,
@@ -151,18 +148,15 @@ export function DriverDetail(): React.JSX.Element {
     return <LoadingLogo />;
   }
 
-  if (driverFailed && !(driverError instanceof ApiError && driverError.status === 404)) {
+  if (driver == null) {
     return (
-      <ErrorState
-        onRetry={() => {
-          void refetchDriver();
-        }}
+      <DetailLoadError
+        backTo="/drivers"
+        title={t('drivers.title')}
+        error={driverError}
+        onRetry={refetchDriver}
       />
     );
-  }
-
-  if (driver == null) {
-    return <FieldError>{t('drivers.driverNotFound')}</FieldError>;
   }
 
   return (
@@ -208,11 +202,13 @@ export function DriverDetail(): React.JSX.Element {
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
           {canReadTokens && <TabsTrigger value="tokens">{t('tokens.title')}</TabsTrigger>}
-          <TabsTrigger value="payment-methods">{t('payments.paymentMethods')}</TabsTrigger>
+          {canReadPayments && (
+            <TabsTrigger value="payment-methods">{t('payments.paymentMethods')}</TabsTrigger>
+          )}
           <TabsTrigger value="vehicles">{t('vehicles.title')}</TabsTrigger>
           <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>
           {canReadInvoices && <TabsTrigger value="invoices">{t('invoices.title')}</TabsTrigger>}
-          {reservationEnabled && (
+          {reservationsShown && (
             <TabsTrigger value="reservations">{t('reservations.title')}</TabsTrigger>
           )}
           {canReadTokens && (
@@ -259,7 +255,7 @@ export function DriverDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        <DriverPaymentMethodsTab driverId={id ?? ''} timezone={timezone} />
+        {canReadPayments && <DriverPaymentMethodsTab driverId={id ?? ''} timezone={timezone} />}
 
         <TabsContent value="vehicles">
           <TabPanel
@@ -316,11 +312,11 @@ export function DriverDetail(): React.JSX.Element {
 
         {canReadInvoices && (
           <TabsContent value="invoices">
-            <DriverInvoicesTab driverId={id ?? ''} timezone={timezone} />
+            <DriverInvoicesTab driverId={id ?? ''} />
           </TabsContent>
         )}
 
-        {reservationEnabled && (
+        {reservationsShown && (
           <TabsContent value="reservations">
             <DriverReservationsTab driverId={id ?? ''} timezone={timezone} />
           </TabsContent>
@@ -343,9 +339,11 @@ export function DriverDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="driver" entityId={id ?? ''} />
-        </TabsContent>
+        {canReadAudit && (
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="driver" entityId={id ?? ''} />
+          </TabsContent>
+        )}
       </Tabs>
     </DetailPage>
   );

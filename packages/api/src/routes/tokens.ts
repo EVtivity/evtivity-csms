@@ -11,6 +11,7 @@ import {
   drivers,
   sites,
   driverTokens,
+  vehicles,
   inOperatorStation,
   getSessionsAtOncePerCard,
 } from '@evtivity/database';
@@ -26,6 +27,12 @@ import {
   sessionUnit,
   sessionUnitJoin,
 } from '../lib/session-charging-point.js';
+import {
+  optionalSessionVehicleShape,
+  sessionVehicleColumns,
+  withVehicleFor,
+} from '../lib/session-list-columns.js';
+import { MAX_PREPAID_CENTS } from '@evtivity/lib/prepaid-balance';
 import * as tokenService from '../services/token.service.js';
 import { tokenListSort } from '../lib/sorts/token-list-sort.js';
 import { sessionListSort } from '../lib/sorts/session-list-sort.js';
@@ -34,9 +41,11 @@ import { sessionCurrencySql } from '@evtivity/services/company-currency';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import { FLEET_CARD_MONTHLY_LIMIT_MAX_CENTS } from '@evtivity/lib/fleet-card';
 import { ID_PARAMS } from '../lib/id-validation.js';
+import { ROW_IMPORT_BODY_LIMIT } from '../lib/import-limits.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import { paginatedResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
+import { TOKEN_IMPORT_ROW_CODES } from '../lib/token-import-fields.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { DRIVER_BINDING_REFUSAL, refuseDriverBinding } from '../lib/token-driver-binding.js';
@@ -51,8 +60,8 @@ const tokenTypeSchema = z.enum(OCPP_ID_TOKEN_TYPES);
 const prepaidBalanceSchema = z
   .number()
   .int()
-  .min(-100_000_000)
-  .max(100_000_000)
+  .min(-MAX_PREPAID_CENTS)
+  .max(MAX_PREPAID_CENTS)
   .nullable()
   .optional()
   .describe(
@@ -178,7 +187,19 @@ const tokenCreated = z
 const tokenImportResult = z
   .object({
     imported: z.number().describe('Number of tokens successfully imported'),
-    errors: z.array(z.string()).describe('List of error messages for rows that failed to import'),
+    errors: z.array(z.string()).describe('The refused rows as English texts'),
+    rowErrors: z
+      .array(
+        z.object({
+          row: z.number().int().describe('Row of the file, the one below the header is 1'),
+          code: z.enum(TOKEN_IMPORT_ROW_CODES).describe('Why the row was refused'),
+          details: z
+            .record(z.string(), z.union([z.string(), z.number()]))
+            .nullable()
+            .describe('Values the reason names, such as value, max, email, idToken or tokenType'),
+        }),
+      )
+      .describe('The refused rows with the code of the reason'),
   })
   .loose();
 
@@ -195,6 +216,7 @@ const tokenSessionItem = z
       .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
     ...sessionListStateShape,
+    ...optionalSessionVehicleShape,
     driverId: z.string().nullable().describe('Driver ID, null for guest or free-vend sessions'),
     driverName: z
       .string()
@@ -311,7 +333,7 @@ const addPrepaidMoneyBody = z.object({
     .number()
     .int()
     .min(1)
-    .max(100_000_000)
+    .max(MAX_PREPAID_CENTS)
     .describe('Money to add, in cents of the company currency'),
   requestId: z
     .uuid()
@@ -323,7 +345,10 @@ const prepaidBalanceResponse = z
     prepaidBalanceCents: z
       .number()
       .int()
-      .describe('Balance after the change, in cents of the company currency'),
+      .nullable()
+      .describe(
+        'Balance after the change, in cents of the company currency. Null only for a repeated request when the RFID card is not prepaid any more',
+      ),
   })
   .loose();
 
@@ -332,15 +357,27 @@ const bulkActiveBody = z.object({
   isActive: z.boolean().describe('New active state to apply to every token in ids'),
 });
 
-// Each field is checked per row by the importer, which reports a bad row in
-// `errors` instead of failing the whole file.
+// Each field is checked per row by the importer, its length included, which reports
+// a bad row in `errors` instead of failing the whole file.
 const importTokenRow = z.object({
-  idToken: z.string().max(1000).describe('Token identifier, at most 255 characters'),
-  tokenType: z.string().max(50).describe('OCPP IdToken type'),
-  driverEmail: z.string().max(255).optional().describe('Email of the driver to assign'),
-  isActive: z.boolean().optional().describe('Whether the token is active (default true)'),
-  expiresAt: z.string().max(50).optional().describe('ISO 8601 expiry, empty for none'),
-  label: z.string().max(1000).optional().describe('Free-text label, at most 100 characters'),
+  idToken: z.string().describe('Token identifier, at most 255 characters'),
+  tokenType: z.string().describe('OCPP IdToken type'),
+  driverEmail: z
+    .string()
+    .optional()
+    .describe('Email of the driver to assign, at most 255 characters'),
+  // The text first: Ajv converts to the first type that fits, so a word stays a word.
+  isActive: z
+    .union([z.string(), z.boolean()])
+    .optional()
+    .describe('true or false, in any letter case; empty means true. Another word refuses the row'),
+  expiresAt: z
+    .string()
+    .optional()
+    .describe(
+      'Expiry, empty for none: a day (YYYY-MM-DD, valid until the end of that day) or an ISO 8601 date and time. Without an offset it counts in the system time zone',
+    ),
+  label: z.string().optional().describe('Free-text label, at most 100 characters'),
 });
 
 const importTokenBody = z.object({
@@ -525,6 +562,7 @@ export function tokenRoutes(app: FastifyInstance): void {
     '/tokens/import',
     {
       onRequest: [authorize('tokens:write')],
+      bodyLimit: ROW_IMPORT_BODY_LIMIT,
       schema: {
         tags: ['Tokens'],
         summary: 'Import tokens from parsed CSV rows',
@@ -616,7 +654,7 @@ export function tokenRoutes(app: FastifyInstance): void {
         tags: ['Tokens'],
         summary: 'List charging sessions authorized by this token',
         description:
-          'The charging sessions this token authorized, newest first. A user restricted to some sites sees only the sessions at those sites.',
+          'The charging sessions this token authorized, newest first. A user restricted to some sites sees only the sessions at those sites. The vehicle fields are left out without sessions:read.',
         operationId: 'listTokenSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(tokenParams),
@@ -651,7 +689,8 @@ export function tokenRoutes(app: FastifyInstance): void {
         inOperatorStation(chargingSessions.stationId),
       );
 
-      const [data, countRows] = await Promise.all([
+      const readsSessions = await requestHasPermission(request, 'sessions:read');
+      const [rows, countRows] = await Promise.all([
         db
           .select({
             id: chargingSessions.id,
@@ -661,6 +700,7 @@ export function tokenRoutes(app: FastifyInstance): void {
             siteTimezone: sites.timezone,
             ...sessionChargingPointColumns,
             ...sessionListStateColumns,
+            ...sessionVehicleColumns,
             driverId: chargingSessions.driverId,
             // The driver name is personal data of the driver: drivers:read only.
             driverName: canReadDrivers
@@ -681,6 +721,7 @@ export function tokenRoutes(app: FastifyInstance): void {
           .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
           .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+          .leftJoin(vehicles, eq(chargingSessions.vehicleId, vehicles.id))
           .leftJoin(sessionEvse, sessionEvseJoin)
           .leftJoin(sessionUnit, sessionUnitJoin)
           .leftJoin(sessionConnector, sessionConnectorJoin)
@@ -694,6 +735,7 @@ export function tokenRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
+      const data = rows.map((row) => withVehicleFor(readsSessions, row));
       return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
         (typeof data)[number]
       >;
@@ -1012,7 +1054,7 @@ export function tokenRoutes(app: FastifyInstance): void {
         tags: ['Tokens'],
         summary: 'Add money to the prepaid balance of an RFID card',
         description:
-          'Adds the amount to the stored balance, so a session debited at the same moment is not lost. The change is audited. Sending the same requestId with the same amount again adds nothing and answers the current balance; with another amount it answers 409 PREPAID_REQUEST_REUSED. A running session keeps the limit it started with. Answers 409 TOKEN_NOT_PREPAID for an RFID card without a prepaid balance.',
+          'Adds the amount to the stored balance, so a session debited at the same moment is not lost. The change is audited. Sending the same requestId with the same amount again adds nothing and answers the current balance; with another amount it answers 409 PREPAID_REQUEST_REUSED. A running session keeps the limit it started with. Answers 409 TOKEN_NOT_PREPAID for an RFID card without a prepaid balance, and 409 PREPAID_BALANCE_LIMIT when the balance would be above details.maxCents.',
         operationId: 'addTokenPrepaidMoney',
         security: [{ bearerAuth: [] }],
         params: zodSchema(tokenParams),
@@ -1020,8 +1062,9 @@ export function tokenRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(prepaidBalanceResponse),
           404: errorWith('Token not found', [ERROR_CODES.TOKEN_NOT_FOUND]),
-          409: errorWith('The RFID card has no prepaid balance, or the request id is used', [
+          409: errorWith('No prepaid balance, a balance above the limit, or a used request id', [
             ERROR_CODES.TOKEN_NOT_PREPAID,
+            ERROR_CODES.PREPAID_BALANCE_LIMIT,
             ERROR_CODES.PREPAID_REQUEST_REUSED,
           ]),
         },
@@ -1046,6 +1089,14 @@ export function tokenRoutes(app: FastifyInstance): void {
           await reply.status(409).send({
             error: 'This request id already added another amount',
             code: 'PREPAID_REQUEST_REUSED',
+          });
+          return;
+        }
+        if (err instanceof tokenService.PrepaidBalanceLimitError) {
+          await reply.status(409).send({
+            error: 'The balance of an RFID card cannot be above the largest balance',
+            code: 'PREPAID_BALANCE_LIMIT',
+            details: { field: 'amountCents', maxCents: MAX_PREPAID_CENTS },
           });
           return;
         }

@@ -70,6 +70,7 @@ const {
 });
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: () => Promise.resolve(true),
   authorize:
     () =>
     async (
@@ -85,14 +86,16 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
 }));
 
+const dbMock = vi.hoisted(() => ({}));
 vi.mock('@evtivity/database', () => ({
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
-  db: {
+  db: Object.assign(dbMock, {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
-  },
+    transaction: vi.fn((run: (tx: unknown) => unknown) => run(dbMock)),
+  }),
   notifications: {
     recipient: 'n.recipient',
     eventType: 'n.eventType',
@@ -112,6 +115,8 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn((...args: unknown[]) => ({ and: args })),
   or: vi.fn((...args: unknown[]) => ({ or: args })),
   ilike: ilikeSpy,
+  getTableColumns: vi.fn(() => ({})),
+  inArray: vi.fn(),
   desc: vi.fn(),
   count: vi.fn(),
   // The list sort definition builds its expressions at import.
@@ -133,6 +138,10 @@ vi.mock('@evtivity/lib', async () => {
   const actual = await vi.importActual<typeof import('@evtivity/lib')>('@evtivity/lib');
   return {
     assertTemplateAllowed: actual.assertTemplateAllowed,
+    EmailLayoutContentMissingError: actual.EmailLayoutContentMissingError,
+    sendSmsWithReason: actual.sendSmsWithReason,
+    getNotificationTestSinkUrl: actual.getNotificationTestSinkUrl,
+    templateChannelsOf: actual.templateChannelsOf,
     readBodyPrefix: actual.readBodyPrefix,
     EMAIL_FAILURE_REASONS: actual.EMAIL_FAILURE_REASONS,
     emailFailureReason: actual.emailFailureReason,
@@ -154,6 +163,9 @@ vi.mock('@evtivity/lib', async () => {
 import { registerAuth } from '../plugins/auth.js';
 import { notificationRoutes } from '../routes/notifications.js';
 import { config } from '../lib/config.js';
+
+const { clearNotificationTestSinkCache } =
+  await vi.importActual<typeof import('@evtivity/lib')>('@evtivity/lib');
 
 const TS = { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' };
 
@@ -367,7 +379,15 @@ describe('Notification routes: validation, test sends, templates', () => {
       );
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ data: [row], total: 9 });
-      expect(ilikeSpy).toHaveBeenCalledWith('n.recipient', '%abc%');
+      // Only the host of a web call is searched, as it is shown: the rest can hold a secret.
+      expect(ilikeSpy).toHaveBeenCalledWith(
+        {
+          sql: expect.stringMatching(/^CASE WHEN \? = 'webhook'\s+THEN coalesce\(substring\(\?/),
+          values: ['n.channel', 'n.recipient', 'n.recipient'],
+        },
+        '%abc%',
+      );
+      expect(ilikeSpy).not.toHaveBeenCalledWith('n.recipient', '%abc%');
       // Enum columns are matched as text: Postgres has no ILIKE on an enum.
       expect(ilikeSpy).toHaveBeenCalledWith({ sql: '?::text', values: ['n.status'] }, '%abc%');
       expect(ilikeSpy).toHaveBeenCalledWith({ sql: '?::text', values: ['n.channel'] }, '%abc%');
@@ -566,8 +586,64 @@ describe('Notification routes: validation, test sends, templates', () => {
         `Basic ${Buffer.from('AC123:plain-secret').toString('base64')}`,
       );
       const params = new URLSearchParams(init.body);
-      expect(params.get('To')).toBe('+1 555 123 4567');
+      expect(params.get('To')).toBe('+15551234567');
       expect(params.get('From')).toBe('+12015550111');
+    });
+
+    it('answers 400 SMS_NOT_CONFIGURED without an account SID', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      setupDbResults([{ key: 'twilio.accountSid', value: '' }]);
+      const res = await req('POST', '/notifications/test', {
+        channel: 'sms',
+        recipient: '+12015550134',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('SMS_NOT_CONFIGURED');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['with Twilio configured', twilioSettings],
+      ['without Twilio', []],
+    ])('sends to the test sink and never to Twilio, %s', async (_name, stored) => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      vi.stubEnv('NODE_ENV', 'test');
+      vi.stubEnv('NOTIFICATIONS_ALLOW_TEST_SINK', 'true');
+      vi.stubEnv('NOTIFICATIONS_TEST_SINK_URL', 'http://notify-sink:8080');
+      clearNotificationTestSinkCache();
+      try {
+        setupDbResults(stored);
+        const res = await req('POST', '/notifications/test', {
+          channel: 'sms',
+          recipient: '+12015550134',
+        });
+        expect(res.statusCode).toBe(200);
+        expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+          'http://notify-sink:8080/messages',
+        ]);
+      } finally {
+        vi.unstubAllEnvs();
+        clearNotificationTestSinkCache();
+      }
+    });
+
+    it('returns the sentence of a JSON refusal of Twilio', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            new Response('{"code":21211,"message":"Invalid To number"}', { status: 400 }),
+          ),
+      );
+      setupDbResults(twilioSettings);
+      const res = await req('POST', '/notifications/test', {
+        channel: 'sms',
+        recipient: '+12015550134',
+      });
+      expect(res.json()).toEqual({ error: 'Invalid To number', code: 'SMS_SEND_FAILED' });
     });
 
     it('returns 500 SMS_SEND_FAILED with the Twilio response text', async () => {

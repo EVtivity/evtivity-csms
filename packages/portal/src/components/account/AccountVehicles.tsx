@@ -7,6 +7,7 @@ import {
   lastVehicleYear,
   vehicleYearOptions,
 } from '@evtivity/lib/vehicle-year';
+import { modelForMake } from '@evtivity/lib/vehicle-model';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -118,12 +119,13 @@ export function AccountVehicles(): React.JSX.Element {
     staleTime: 5 * 60 * 1000,
   });
 
+  const listedModels = lookup?.models;
   const filteredModels = useMemo(() => {
-    if (lookup == null) return [];
+    if (listedModels == null) return [];
     const trimmed = make.trim().toLowerCase();
-    if (trimmed === '') return lookup.models.map((m) => m.model);
-    return lookup.models.filter((m) => m.make.toLowerCase() === trimmed).map((m) => m.model);
-  }, [lookup, make]);
+    if (trimmed === '') return listedModels.map((m) => m.model);
+    return listedModels.filter((m) => m.make.toLowerCase() === trimmed).map((m) => m.model);
+  }, [listedModels, make]);
 
   const yearError = year.trim() !== '' && !isVehicleYear(year.trim());
 
@@ -331,6 +333,9 @@ export function AccountVehicles(): React.JSX.Element {
             onChange={(v) => {
               setMake(v);
               clearFeedback();
+            }}
+            onCommit={(v) => {
+              setModel(modelForMake(model, v, listedModels ?? []));
             }}
             options={lookup?.makes ?? []}
           />

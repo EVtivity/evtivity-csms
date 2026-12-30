@@ -10,7 +10,7 @@ export function RfidCards(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('account.rfidCards')} />
+      <PageHeader title={t('account.rfidCards')} fallbackTo="/account" />
       <AccountRfidCards />
     </div>
   );

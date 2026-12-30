@@ -81,6 +81,42 @@ describe('routeRefusal', () => {
     expect(routeRefusal('/pricing/pgr_1/tariffs/new', writer)).toBe('permission');
   });
 
+  it('refuses an add page without every permission of the route behind it', () => {
+    const viewer = (...permissions: string[]): ViewerAccess => ({ ...finance, permissions });
+    const pages: [string, string[]][] = [
+      ['/sites/new', ['sites:write']],
+      ['/sites/sit_1/pricing/add', ['sites:write']],
+      ['/stations/sta_1/pricing/add', ['stations:write']],
+      ['/drivers/drv_1/pricing/add', ['drivers:write']],
+      ['/drivers/drv_1/vehicles/new', ['drivers:write']],
+      ['/drivers/drv_1/tokens/new', ['tokens:write', 'drivers:write']],
+      ['/fleets/flt_1/pricing/add', ['fleets:write']],
+      ['/fleets/flt_1/drivers/add', ['fleets:write']],
+      ['/fleets/flt_1/vehicles/add', ['fleets:write']],
+      ['/fleets/flt_1/stations/add', ['fleets:write']],
+    ];
+    const reads = ['sites:read', 'stations:read', 'drivers:read', 'fleets:read', 'tokens:read'];
+    for (const [page, needs] of pages) {
+      expect(routeRefusal(page, viewer(...reads, ...needs)), page).toBeNull();
+      for (const missing of needs) {
+        const held = needs.filter((p) => p !== missing);
+        expect(routeRefusal(page, viewer(...reads, ...held)), page).toBe('permission');
+      }
+    }
+  });
+
+  it('refuses a site-restricted operator the pricing of drivers and fleets, and new prices', () => {
+    const viewer = {
+      ...siteOperator,
+      permissions: ['drivers:write', 'fleets:write', 'sites:write', 'pricing:write'],
+    };
+    expect(routeRefusal('/drivers/drv_1/pricing/add', viewer)).toBe('allSites');
+    expect(routeRefusal('/fleets/flt_1/pricing/add', viewer)).toBe('allSites');
+    expect(routeRefusal('/pricing/new', viewer)).toBe('allSites');
+    expect(routeRefusal('/pricing/pgr_1/tariffs/new', viewer)).toBe('allSites');
+    expect(routeRefusal('/sites/sit_1/pricing/add', viewer)).toBeNull();
+  });
+
   it('counts a write permission as read', () => {
     expect(canOpenPath('/stations/sta_1', { ...finance, permissions: ['stations:write'] })).toBe(
       true,
@@ -101,8 +137,23 @@ describe('routeRefusal', () => {
     expect(routeRefusal('/drivers/drv_1', fleetUser)).toBe('permission');
   });
 
+  it('refuses the Settings page to a person without a tab there', () => {
+    const viewer = (permission: string, extra: Partial<ViewerAccess> = {}): ViewerAccess => ({
+      ...finance,
+      permissions: [permission],
+      ...extra,
+    });
+    // The audit log would show the Finance Manager nothing in the History tab.
+    expect(routeRefusal('/settings?tab=payment', finance)).toBe('permission');
+    expect(routeRefusal('/settings?tab=payment', viewer('settings.payment:read'))).toBeNull();
+    expect(routeRefusal('/settings', viewer('stations:read'))).toBe('permission');
+    expect(
+      routeRefusal('/settings', viewer('legalDocuments:read', { hasAllSiteAccess: false })),
+    ).toBe('allSites');
+    expect(routeRefusal('/settings', fleetUser)).toBeNull();
+  });
+
   it('leaves pages without a rule to their own guards', () => {
-    expect(routeRefusal('/settings?tab=payment', finance)).toBeNull();
     expect(routeRefusal('/profile', finance)).toBeNull();
   });
 });

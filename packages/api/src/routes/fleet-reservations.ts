@@ -28,6 +28,7 @@ import { paginatedResponse, itemResponse, errorWith } from '../lib/response-sche
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import {
+  assertNewReservationsAllowed,
   cancelReservationWithStation,
   createReservation,
   dispatchReservation,
@@ -44,8 +45,10 @@ import {
   syncFleetReservationStatus,
 } from '@evtivity/services/fleet-reservation-status';
 import { getUserSiteIds } from '../lib/site-access.js';
+import { refusalDetails } from '../lib/error-details.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { siteInScope } from '../lib/site-scope.js';
+import { fleetIsGone } from '../lib/fleet-gone.js';
 import { stationInSitesSql } from '../lib/fleet-operation-scope.js';
 
 // -- Response schemas --
@@ -64,7 +67,10 @@ const fleetReservationListItem = z
       .describe(
         'Status derived from the slots: scheduled (every live slot waits for its start), active (a slot is on its station), partial (a slot is live and another was cancelled or expired), completed (every slot ended and one was used), expired (every slot ended, none used, one expired), cancelled (every slot cancelled). completed, expired and cancelled are final.',
       ),
-    startsAt: z.coerce.date().nullable().describe('Scheduled start time'),
+    startsAt: z.coerce
+      .date()
+      .nullable()
+      .describe('Scheduled start time, null when the booking started when it was created'),
     expiresAt: z.coerce.date().describe('Reservation expiry time'),
     createdAt: z.coerce.date().describe('Timestamp when created'),
     updatedAt: z.coerce.date().describe('Timestamp when last modified'),
@@ -73,6 +79,11 @@ const fleetReservationListItem = z
       .int()
       .min(0)
       .describe('Number of individual reservations under this fleet reservation'),
+    openReservationCount: z
+      .number()
+      .int()
+      .min(0)
+      .describe('Number of its reservations that wait for their start or hold a station now'),
     movedSlots: z
       .array(
         z.object({
@@ -100,6 +111,18 @@ const slotResultItem = z
       .describe('Created reservation identifier, or null when rejected'),
     status: z.enum(['confirmed', 'rejected']).describe('Outcome of this slot'),
     error: z.string().max(500).nullable().describe('Error message when the slot was rejected'),
+    code: z
+      .string()
+      .nullable()
+      .describe(
+        'Error code when the slot was rejected, the code a single reservation is refused with',
+      ),
+    details: z
+      .record(z.string(), z.union([z.string(), z.number()]))
+      .nullable()
+      .describe(
+        'Values the reason names, such as maxHours, connector or stationAnswer; null when it names none',
+      ),
   })
   .loose();
 
@@ -137,10 +160,22 @@ const cancelFleetReservationResponse = z
 
 type FleetSlotStation = ReservationStation;
 
-/** Slot error when the create failed on an unexpected error (no row written). */
-const SLOT_CREATE_FAILED = 'Reservation could not be created';
-/** Slot error when sending the created slot to its station failed unexpectedly. */
-const SLOT_DISPATCH_FAILED = 'Reservation could not be sent to the station and was cancelled';
+interface SlotRefusal {
+  error: string;
+  code: string;
+  details?: Record<string, string | number> | null;
+}
+
+/** The create failed on an unexpected error (no row written). */
+const SLOT_CREATE_FAILED: SlotRefusal = {
+  error: 'Reservation could not be created',
+  code: ERROR_CODES.RESERVATION_CREATE_FAILED,
+};
+/** Sending the created slot to its station failed unexpectedly. */
+const SLOT_DISPATCH_FAILED: SlotRefusal = {
+  error: 'Reservation could not be sent to the station and was cancelled',
+  code: ERROR_CODES.COMMAND_FAILED,
+};
 
 /**
  * Cancels a slot whose dispatch threw, as system and without a fee, then
@@ -265,6 +300,19 @@ const createFleetReservationBody = z.object({
     .describe('Charging profile to set on stations'),
 });
 
+/** Stores the booking; 'fleet_gone' when the fleet was deleted after the route read it. */
+async function insertFleetReservation(
+  values: typeof fleetReservations.$inferInsert,
+): Promise<typeof fleetReservations.$inferSelect | 'fleet_gone' | undefined> {
+  try {
+    const [row] = await db.insert(fleetReservations).values(values).returning();
+    return row;
+  } catch (err) {
+    if (fleetIsGone(err)) return 'fleet_gone';
+    throw err;
+  }
+}
+
 export function fleetReservationRoutes(app: FastifyInstance): void {
   // POST /v1/fleets/:fleetId/reservations - Bulk create reservations
   app.post(
@@ -275,7 +323,7 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Create bulk reservations for a fleet',
         description:
-          "Creates one reservation per slot. Each slot runs the reservation create checks (window, length, online, eligibility, maintenance, EVSE, busy EVSE, overlap, the driver's payment method and fleet membership); a slot that fails one, or a second slot for the same EVSE and window, is rejected with its message. Future-dated slots are persisted as scheduled and activated by the worker; immediate ones dispatch ReserveNow and wait for the station, and only accepted ones get the optional charging profile. Returns the per-slot result; an unexpected error in one slot rejects that slot only (a slot whose station dispatch failed is cancelled as system). A slot at a station that does not exist or is outside the user's sites refuses the whole request with 404 STATION_NOT_FOUND before anything is written.",
+          "Creates one reservation per slot. Each slot runs the reservation create checks (window, length, online, eligibility, maintenance, EVSE, busy EVSE, overlap, the driver's payment method and fleet membership); a slot that fails one, or a second slot for the same EVSE and window, is rejected with its message. Future-dated slots are persisted as scheduled and activated by the worker; immediate ones dispatch ReserveNow and wait for the station, and only accepted ones get the optional charging profile. Returns the per-slot result; an unexpected error in one slot rejects that slot only (a slot whose station dispatch failed is cancelled as system). A slot at a station that does not exist or is outside the user's sites refuses the whole request with 404 STATION_NOT_FOUND before anything is written. While reservations are off (reservation.enabled) the whole request answers 403 RESERVATION_DISABLED.",
         operationId: 'createFleetReservation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetIdParams),
@@ -286,8 +334,9 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.FLEET_RESERVATION_CREATE_FAILED,
             ERROR_CODES.CHARGING_PROFILE_LOAD_MANAGED,
           ]),
-          403: errorWith('Charging profile needs smart charging write', [
+          403: errorWith('Reservations are off, or a charging profile needs smart charging write', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+            ERROR_CODES.RESERVATION_DISABLED,
           ]),
           404: errorWith('Fleet or station not found', [
             ERROR_CODES.FLEET_NOT_FOUND,
@@ -300,6 +349,9 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
       const { fleetId } = request.params as z.infer<typeof fleetIdParams>;
       const body = request.body as z.infer<typeof createFleetReservationBody>;
       const { userId } = request.user as { userId: string };
+
+      // Each slot checks it again; refused here, no empty booking is stored.
+      await assertNewReservationsAllowed();
 
       // Validate fleet exists
       const [fleet] = await db.select({ id: fleets.id }).from(fleets).where(eq(fleets.id, fleetId));
@@ -366,20 +418,21 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
       }
 
       // Create fleet_reservations aggregate row
-      const [fleetReservation] = await db
-        .insert(fleetReservations)
-        .values({
-          fleetId,
-          name: body.name ?? null,
-          status: initialFleetReservationStatus(
-            body.startsAt != null ? new Date(body.startsAt) : null,
-          ),
-          startsAt: body.startsAt != null ? new Date(body.startsAt) : null,
-          expiresAt: new Date(body.expiresAt),
-          chargingProfileData: body.chargingProfile ?? null,
-          createdBy: userId,
-        })
-        .returning();
+      const fleetReservation = await insertFleetReservation({
+        fleetId,
+        name: body.name ?? null,
+        status: initialFleetReservationStatus(
+          body.startsAt != null ? new Date(body.startsAt) : null,
+        ),
+        startsAt: body.startsAt != null ? new Date(body.startsAt) : null,
+        expiresAt: new Date(body.expiresAt),
+        chargingProfileData: body.chargingProfile ?? null,
+        createdBy: userId,
+      });
+      if (fleetReservation === 'fleet_gone') {
+        await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
+        return;
+      }
 
       if (fleetReservation == null) {
         await reply.status(400).send({
@@ -395,13 +448,17 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
         reservationId: string | null;
         status: 'confirmed' | 'rejected';
         error: string | null;
+        code: string | null;
+        details: Record<string, string | number> | null;
       };
-      const rejected = (slot: (typeof body.slots)[number], error: string): SlotResult => ({
+      const rejected = (slot: (typeof body.slots)[number], refusal: SlotRefusal): SlotResult => ({
         stationOcppId: slot.stationOcppId,
         evseId: slot.evseId ?? null,
         reservationId: null,
         status: 'rejected',
-        error,
+        error: refusal.error,
+        code: refusal.code,
+        details: refusal.details ?? null,
       });
 
       // Phase 1: create each slot through the reservation service, one after
@@ -416,7 +473,10 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
       for (const [index, slot] of body.slots.entries()) {
         const station = stationMap.get(slot.stationOcppId);
         if (station == null) {
-          results[index] = rejected(slot, `Station ${slot.stationOcppId} not found`);
+          results[index] = rejected(slot, {
+            error: `Station ${slot.stationOcppId} not found`,
+            code: ERROR_CODES.STATION_NOT_FOUND,
+          });
           continue;
         }
         try {
@@ -434,7 +494,11 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
           created.push({ index, row, station });
         } catch (err) {
           if (err instanceof AppError) {
-            results[index] = rejected(slot, err.message);
+            results[index] = rejected(slot, {
+              error: err.message,
+              code: err.code,
+              details: refusalDetails(err),
+            });
             continue;
           }
           // An unexpected error (database, network) refuses this slot only:
@@ -482,11 +546,26 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
             return;
           }
           if (outcome.kind === 'rejected') {
-            results[index] = rejected(slot, `Station rejected reservation: ${outcome.status}`);
+            results[index] = rejected(slot, {
+              error: `Station rejected reservation: ${outcome.status}`,
+              code: ERROR_CODES.RESERVATION_REJECTED,
+              details: { stationAnswer: outcome.status },
+            });
             return;
           }
-          if (outcome.kind === 'no_response' || outcome.kind === 'failed') {
-            results[index] = rejected(slot, outcome.error);
+          if (outcome.kind === 'no_response') {
+            results[index] = rejected(slot, {
+              error: outcome.error,
+              code: ERROR_CODES.RESERVATION_TIMEOUT,
+            });
+            return;
+          }
+          if (outcome.kind === 'failed') {
+            results[index] = rejected(slot, {
+              error: outcome.error,
+              code: ERROR_CODES.RESERVATION_REJECTED,
+              details: { stationAnswer: outcome.error },
+            });
             return;
           }
           if (outcome.kind === 'accepted' && body.chargingProfile != null) {
@@ -511,6 +590,8 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
             reservationId: row.id,
             status: 'confirmed',
             error: null,
+            code: null,
+            details: null,
           };
         }),
       );
@@ -598,6 +679,7 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
             createdAt: fleetReservations.createdAt,
             updatedAt: fleetReservations.updatedAt,
             reservationCount: count(reservations.id),
+            openReservationCount: sql<number>`(count(${reservations.id}) filter (where ${inArray(reservations.status, [...OPEN_RESERVATION_STATUSES])}))::int`,
           })
           .from(fleetReservations)
           // A site-restricted user counts only the reservations at its sites.

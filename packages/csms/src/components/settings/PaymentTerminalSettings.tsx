@@ -9,7 +9,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
-import { ErrorState } from '@/components/ui/content-state';
+import { SettingsLoadError } from './LoadedSettings';
 import { IdText } from '@/components/ui/id-text';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -87,6 +87,7 @@ export function PaymentTerminalSettings(): React.JSX.Element {
     data,
     isLoading,
     isLoadingError: isError,
+    error,
     refetch,
   } = useQuery({
     queryKey: PAYMENT_TERMINAL_SETTINGS_KEY,
@@ -99,7 +100,8 @@ export function PaymentTerminalSettings(): React.JSX.Element {
       {isLoading ? (
         <LoadingLogo size="inline" />
       ) : isError || data == null ? (
-        <ErrorState
+        <SettingsLoadError
+          error={error}
           onRetry={() => {
             void refetch();
           }}

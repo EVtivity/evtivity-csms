@@ -60,7 +60,7 @@ export interface InvoiceReportRow {
   currency: string;
   paymentMethod: string | null;
   creditsInvoiceNumber: string | null;
-  /** Whole days past the due date now; null when not past due or nothing is owed. */
+  /** Days past the due date now, a started day counted as `ageBucketOf` does; null when not past due or nothing is owed. */
   daysPastDue: number | null;
 }
 
@@ -104,7 +104,7 @@ export async function queryInvoiceReportRows(
       creditsInvoiceNumber: credited.invoiceNumber,
       daysPastDue: sql<number | null>`CASE WHEN ${outstanding} > 0 AND ${invoices.dueAt} IS NOT NULL
         AND ${nowIso}::timestamptz > ${invoices.dueAt}
-        THEN floor(extract(epoch FROM ${nowIso}::timestamptz - ${invoices.dueAt}) / 86400)::int END`,
+        THEN ceil(extract(epoch FROM ${nowIso}::timestamptz - ${invoices.dueAt}) / 86400)::int END`,
     })
     .from(invoices)
     .leftJoin(fleets, eq(fleets.id, invoices.fleetId))

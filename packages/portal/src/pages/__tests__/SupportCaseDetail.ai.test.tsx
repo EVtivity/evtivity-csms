@@ -18,7 +18,12 @@ vi.mock('@/lib/api', () => {
       super(`API error ${String(status)}`);
     }
   }
-  return { api: { get: getMock, post: postMock }, ApiError };
+  return {
+    api: { get: getMock, post: postMock },
+    ApiError,
+    getApiErrorCode: (err: unknown) =>
+      err instanceof ApiError ? (err.body as { code?: string }).code : null,
+  };
 });
 
 vi.mock('react-i18next', () => ({
@@ -162,18 +167,41 @@ describe('portal SupportCaseDetail driver AI', () => {
     });
   });
 
+  it('says that the team works on the case when it took it first, and asks no more', async () => {
+    getMock.mockResolvedValue(caseWith({ state: 'awaiting_feedback' }));
+    postMock.mockImplementation(() => {
+      getMock.mockResolvedValue(caseWith({ state: 'escalated' }, { status: 'in_progress' }));
+      return Promise.reject(new ApiError(409, { code: 'SUPPORT_CASE_AI_NOT_AWAITING_FEEDBACK' }));
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'supportCases.ai.feedbackYes' }));
+    expect(await screen.findByText('supportCases.ai.withTeam')).toBeTruthy();
+    expect(screen.queryByText('supportCases.ai.feedbackFailed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'supportCases.ai.feedbackYes' })).toBeNull();
+    // The new state of the case shows.
+    expect(await screen.findByText('supportCases.statuses.in_progress')).toBeTruthy();
+  });
+
+  it('drops the resolved line once the driver reopened the case', async () => {
+    getMock.mockResolvedValue(
+      caseWith({ state: 'resolved_by_ai', resolutionSource: null }, { status: 'open' }),
+    );
+    renderPage();
+    await screen.findByText('Charging stopped');
+    expect(screen.queryByText('supportCases.ai.resolved')).toBeNull();
+    expect(screen.queryByTestId('ai-case-status')).toBeNull();
+  });
+
   it('shows a retry text when the feedback fails and reloads the case', async () => {
     const detail = caseWith({ state: 'awaiting_feedback' });
     detail.messages.push(ANSWER);
     getMock.mockResolvedValue(detail);
-    postMock.mockRejectedValue(
-      new ApiError(409, { code: 'SUPPORT_CASE_AI_NOT_AWAITING_FEEDBACK' }),
-    );
+    postMock.mockRejectedValue(new ApiError(500, { code: 'INTERNAL_ERROR' }));
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'supportCases.ai.feedbackYes' }));
     expect(await screen.findByText('supportCases.ai.feedbackFailed')).toBeTruthy();
     // No error code is shown to the driver.
-    expect(screen.queryByText(/SUPPORT_CASE_AI_NOT_AWAITING_FEEDBACK/)).toBeNull();
+    expect(screen.queryByText(/INTERNAL_ERROR/)).toBeNull();
     await waitFor(() => {
       expect(getMock.mock.calls.length).toBeGreaterThan(1);
     });

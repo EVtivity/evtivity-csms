@@ -51,7 +51,11 @@ vi.mock('../payment-records.js', () => ({
   findRecord: m.findRecord,
 }));
 
-import { chargeReservationFee } from '../reservation-fees.js';
+import {
+  chargeReservationFee,
+  reservationFeeBlocker,
+  reservationFeeStatus,
+} from '../reservation-fees.js';
 import type { ReservationFeeInput } from '../reservation-fees.js';
 import {
   PaymentDeclinedError,
@@ -102,7 +106,41 @@ beforeEach(() => {
   registry.getPaymentProvider.mockResolvedValue(provider);
 });
 
+describe('reservationFeeBlocker', () => {
+  const target = { driverId: 'drv_1', siteId: 'site_1' };
+
+  it('names what the charge would stop at, in its order', async () => {
+    await expect(reservationFeeBlocker(target, ctx)).resolves.toBeNull();
+    m.sitePayoutReadiness.mockResolvedValue('not_ready');
+    await expect(reservationFeeBlocker(target, ctx)).resolves.toBe('payout_not_ready');
+    registry.getPaymentProvider.mockRejectedValue(
+      new PaymentProviderNotConfiguredError('stripe', 'no key'),
+    );
+    await expect(reservationFeeBlocker(target, ctx)).resolves.toBe('payments_not_configured');
+    m.methodRows.value = [];
+    await expect(reservationFeeBlocker(target, ctx)).resolves.toBe('no_payment_method');
+  });
+});
+
+describe('reservationFeeStatus', () => {
+  it('is null only without a record', async () => {
+    m.findRecord.mockResolvedValue({ status: 'pending' });
+    await expect(reservationFeeStatus('rsv_1', 'reservation_cancellation')).resolves.toBe(
+      'pending',
+    );
+    m.findReservationCharge.mockResolvedValue(null);
+    await expect(reservationFeeStatus('rsv_1', 'reservation_cancellation')).resolves.toBeNull();
+  });
+});
+
 describe('chargeReservationFee', () => {
+  it('charges the currency that was agreed, not the one of the company now', async () => {
+    await chargeReservationFee({ ...baseInput, currency: 'EUR' }, ctx);
+    expect(provider.chargeSavedMethod).toHaveBeenCalledWith(
+      expect.objectContaining({ currency: 'EUR' }),
+    );
+  });
+
   it('records a failed fee without charging when the payout account is not ready', async () => {
     m.sitePayoutReadiness.mockResolvedValue('not_ready');
 

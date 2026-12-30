@@ -335,13 +335,66 @@ describe('smart charging routes', () => {
       expect(res.json<{ error: string }>().error).toContain('not available in OCPP 1.6');
     });
 
-    it('refuses a profile id of the Charging Limit Check test range', async () => {
-      const res = await send('POST', '/v1/smart-charging/templates', {
+    it('refuses the profile ids the CSMS uses itself and takes the one below them', async () => {
+      for (const profileId of [1_000_000_000, 1_000_001_005, 2_147_483_647]) {
+        const res = await send('POST', '/v1/smart-charging/templates', {
+          ...createBody,
+          profileId,
+        });
+        expect(res.statusCode, String(profileId)).toBe(400);
+        expect(res.json()).toMatchObject({ code: 'CHARGING_PROFILE_ID_RESERVED' });
+      }
+      queue([], [template({ profileId: 999_999_999 })]);
+      const highest = await send('POST', '/v1/smart-charging/templates', {
         ...createBody,
-        profileId: 1_000_001_005,
+        profileId: 999_999_999,
       });
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'CHARGING_PROFILE_ID_RESERVED' });
+      expect(highest.statusCode).toBe(201);
+    });
+
+    it.each([
+      ['a name of 201 characters', { name: 'x'.repeat(201) }],
+      ['a profile id below 1', { profileId: 0 }],
+      ['a profile id above the column', { profileId: 2_147_483_648 }],
+      ['a stack level above the column', { stackLevel: 2_147_483_648 }],
+      ['an EVSE above the column', { evseId: 2_147_483_648 }],
+      ['a negative duration', { duration: -5 }],
+      ['a duration above the column', { duration: 2_147_483_648 }],
+      [
+        'more than 1024 time slots',
+        { schedulePeriods: Array.from({ length: 1025 }, (_, i) => ({ startPeriod: i, limit: 1 })) },
+      ],
+    ])('refuses %s on create and update', async (_what, fields) => {
+      const created = await send('POST', '/v1/smart-charging/templates', {
+        ...createBody,
+        ...fields,
+      });
+      expect(created.statusCode).toBe(400);
+      const updated = await send('PATCH', '/v1/smart-charging/templates/cpt_1', fields);
+      expect(updated.statusCode).toBe(400);
+      expect(callsOf('insert', 'values')).toHaveLength(0);
+      expect(callsOf('update', 'set')).toHaveLength(0);
+    });
+
+    it('takes a limit below 0 on OCPP 2.1 and names the field on 1.6', async () => {
+      const schedulePeriods = [{ startPeriod: 0, limit: -1000 }];
+      const refused = await send('POST', '/v1/smart-charging/templates', {
+        ...createBody,
+        ocppVersion: '1.6',
+        schedulePeriods,
+      });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toEqual({
+        error: 'A limit below 0 is not available in OCPP 1.6',
+        code: 'VALIDATION_ERROR',
+        details: { schedulePeriods: 'A limit below 0 is not available in OCPP 1.6' },
+      });
+      queue([], [template({ schedulePeriods })]);
+      const taken = await send('POST', '/v1/smart-charging/templates', {
+        ...createBody,
+        schedulePeriods,
+      });
+      expect(taken.statusCode).toBe(201);
     });
 
     it('answers 409 when the profile id is already used', async () => {
@@ -483,7 +536,14 @@ describe('smart charging routes', () => {
       );
     });
 
-    it('refuses a new profile id of the Charging Limit Check test range', async () => {
+    it('refuses to switch a template that discharges to OCPP 1.6', async () => {
+      scoped.template = template({ schedulePeriods: [{ startPeriod: 0, limit: -1000 }] });
+      const res = await send('PATCH', '/v1/smart-charging/templates/cpt_1', { ocppVersion: '1.6' });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('refuses a new profile id the CSMS uses itself', async () => {
       const res = await send('PATCH', '/v1/smart-charging/templates/cpt_1', {
         profileId: 1_073_741_823,
       });
@@ -532,31 +592,44 @@ describe('smart charging routes', () => {
 
   describe('POST /smart-charging/templates/:id/duplicate', () => {
     it('copies the template with the next free profile id', async () => {
-      queue([{ maxId: 41 }], [template({ id: 'cpt_2', name: 'Peak (Copy)', profileId: 42 })]);
+      // A template with an id the CSMS uses now, stored by an earlier version, moves nothing.
+      queue(
+        [{ profileId: 100 }, { profileId: 1_000_000_005 }],
+        [template({ id: 'cpt_2', name: 'Peak (Copy)', profileId: 101 })],
+      );
       const res = await send('POST', '/v1/smart-charging/templates/cpt_1/duplicate');
       expect(res.statusCode).toBe(201);
-      expect(res.json()).toMatchObject({ id: 'cpt_2', profileId: 42 });
+      expect(res.json()).toMatchObject({ id: 'cpt_2', profileId: 101 });
       const values = callsOf('insert', 'values')[0]?.args[0] as Record<string, unknown>;
-      expect(values).toMatchObject({ name: 'Peak (Copy)', profileId: 42 });
+      expect(values).toMatchObject({ name: 'Peak (Copy)', profileId: 101 });
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
         action: 'created',
-        notes: 'Duplicated from cpt_1',
+        notes: 'Duplicated from "Peak"',
       });
     });
 
+    it('shortens a long name so that the copy fits the column', async () => {
+      scoped.template = template({ name: 'x'.repeat(200) });
+      queue([], [template({ id: 'cpt_2' })]);
+      const res = await send('POST', '/v1/smart-charging/templates/cpt_1/duplicate');
+      expect(res.statusCode).toBe(201);
+      const values = callsOf('insert', 'values')[0]?.args[0] as { name: string };
+      expect(values.name).toBe(`${'x'.repeat(193)} (Copy)`);
+    });
+
     it('retries after a lost race with the next id', async () => {
-      queue([{ maxId: null }], uniqueViolation(), [{ maxId: null }], [template({ id: 'cpt_3' })]);
+      queue([], uniqueViolation(), [{ profileId: 100 }], [template({ id: 'cpt_3' })]);
       const res = await send('POST', '/v1/smart-charging/templates/cpt_1/duplicate');
       expect(res.statusCode).toBe(201);
       const values = callsOf('insert', 'values').map(
         (c) => (c.args[0] as { profileId: number }).profileId,
       );
-      expect(values).toEqual([1, 2]);
+      expect(values).toEqual([100, 101]);
     });
 
     it('answers 409 after ten lost races', async () => {
       const results: unknown[] = [];
-      for (let i = 0; i < 10; i++) results.push([{ maxId: 1 }], uniqueViolation());
+      for (let i = 0; i < 10; i++) results.push([], uniqueViolation());
       queue(...results);
       const res = await send('POST', '/v1/smart-charging/templates/cpt_1/duplicate');
       expect(res.statusCode).toBe(409);
@@ -564,7 +637,7 @@ describe('smart charging routes', () => {
     });
 
     it('answers 500 for another insert error', async () => {
-      queue([{ maxId: 1 }], new Error('boom'));
+      queue([], new Error('boom'));
       const res = await send('POST', '/v1/smart-charging/templates/cpt_1/duplicate');
       expect(res.statusCode).toBe(500);
     });
@@ -614,7 +687,7 @@ describe('smart charging routes', () => {
       vendorName: 'V',
     };
 
-    it('lists the online matching stations', async () => {
+    it('lists the matching stations', async () => {
       scoped.template = template({ targetFilter: { siteId: 'sit_1', vendorId: 'v', model: 'M' } });
       queue([station], [{ total: 1 }]);
       const res = await send('GET', '/v1/smart-charging/templates/cpt_1/matching-stations');
@@ -694,7 +767,7 @@ describe('smart charging routes', () => {
       const res = await send('POST', '/v1/smart-charging/templates/cpt_1/push');
       expect(res.json()).toMatchObject({ pushId: 'cpp_new', alreadyRunning: false });
       const sets = callsOf('update', 'set').map((c) => c.args[0] as Record<string, unknown>);
-      expect(sets[0]).toMatchObject({ status: 'failed', errorInfo: 'Interrupted' });
+      expect(sets[0]).toMatchObject({ status: 'failed', errorInfo: 'push_interrupted' });
       expect(sets[1]).toMatchObject({ status: 'completed' });
     });
 
@@ -733,6 +806,34 @@ describe('smart charging routes', () => {
       expect(res.json()).toEqual({ success: true, pushId: '' });
     });
 
+    it('sends nothing, no clear either, for a stored template the station must refuse', async () => {
+      const slots = Array.from({ length: 1025 }, (_, i) => ({ startPeriod: i * 60, limit: 7000 }));
+      for (const [stored, code] of [
+        [{ schedulePeriods: slots }, 'VALIDATION_ERROR'],
+        [{ profileId: 1_000_000_000 }, 'CHARGING_PROFILE_ID_RESERVED'],
+        [{ profileId: 0x40000000 }, 'CHARGING_PROFILE_ID_RESERVED'],
+      ] as const) {
+        scoped.template = template(stored);
+        const res = await send('POST', '/v1/smart-charging/templates/cpt_1/push');
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ code });
+      }
+      expect(processChargingProfilePush).not.toHaveBeenCalled();
+    });
+
+    it('never sends a stored template with a negative duration or a 1.6 limit below 0', async () => {
+      for (const stored of [
+        { duration: -5 },
+        { ocppVersion: '1.6', schedulePeriods: [{ startPeriod: 0, limit: -1000 }] },
+      ]) {
+        scoped.template = template(stored);
+        const res = await send('POST', '/v1/smart-charging/templates/cpt_1/push');
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+      }
+      expect(processChargingProfilePush).not.toHaveBeenCalled();
+    });
+
     it('refuses an invalid stored template and an out of scope one', async () => {
       scoped.template = template({ startSchedule: null });
       const invalid = await send('POST', '/v1/smart-charging/templates/cpt_1/push');
@@ -746,7 +847,7 @@ describe('smart charging routes', () => {
   describe('POST /smart-charging/templates/:id/clear', () => {
     const targets = [{ id: 'sta_1', stationId: 'CS-1' }];
 
-    it('starts a clear and audits it as pushed', async () => {
+    it('starts a clear and audits it as cleared', async () => {
       queue(targets, [], [], [{ id: 'cpp_c' }], []);
       const res = await send('POST', '/v1/smart-charging/templates/cpt_1/clear');
       expect(res.json()).toEqual({ success: true, pushId: 'cpp_c', alreadyRunning: false });
@@ -758,6 +859,7 @@ describe('smart charging routes', () => {
       );
       expect(callsOf('insert', 'values')[0]?.args[0]).toMatchObject({ operation: 'clear' });
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
+        action: 'cleared',
         notes: 'Cleared from 1 station(s)',
       });
     });

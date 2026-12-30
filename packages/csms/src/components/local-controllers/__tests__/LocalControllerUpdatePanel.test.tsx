@@ -63,6 +63,7 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     installKind: null,
     platform: null,
     packageVersion: null,
+    stationTrustProblem: null,
     setupCodeExpiresAt: null,
     setupProblem: null,
     releaseVersion: '0.1.57',

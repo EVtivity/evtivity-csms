@@ -71,6 +71,7 @@ export function DriverPncContractsCard({
   const canWrite = useHasPermission('drivers:write');
   const [createOpen, setCreateOpen] = useState(false);
   const [pcid, setPcid] = useState('');
+  const [submitted, setSubmitted] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<PncContract | null>(null);
 
   const {
@@ -102,7 +103,6 @@ export function DriverPncContractsCard({
       });
       invalidate();
       setCreateOpen(false);
-      setPcid('');
     },
     onError: (err) => {
       if (needsSetup(err)) return;
@@ -136,6 +136,10 @@ export function DriverPncContractsCard({
   if (!pncEnabled && list.length === 0) return null;
 
   const pcidValid = PCID_PATTERN.test(pcid);
+  function pcidError(): string | undefined {
+    if (pcid === '') return submitted ? t('validation.required') : undefined;
+    return pcidValid ? undefined : t('drivers.pncPcidInvalid');
+  }
 
   return (
     <TabPanel
@@ -148,6 +152,9 @@ export function DriverPncContractsCard({
             access={canWrite}
             label={t('drivers.pncContractCreate')}
             onClick={() => {
+              setPcid('');
+              setSubmitted(false);
+              createMutation.reset();
               setCreateOpen(true);
             }}
           />
@@ -218,6 +225,7 @@ export function DriverPncContractsCard({
         variant="default"
         isPending={createMutation.isPending}
         onConfirm={() => {
+          setSubmitted(true);
           if (pcidValid) createMutation.mutate(pcid);
           return false;
         }}
@@ -226,7 +234,7 @@ export function DriverPncContractsCard({
           id="pnc-contract-pcid"
           label={t('drivers.pncPcid')}
           help={t('drivers.pncPcidHelp')}
-          error={pcid !== '' && !pcidValid ? t('drivers.pncPcidInvalid') : undefined}
+          error={pcidError()}
         >
           <Input
             id="pnc-contract-pcid"

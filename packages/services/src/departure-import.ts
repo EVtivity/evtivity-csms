@@ -12,6 +12,17 @@
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { db, fleetDrivers, sites, vehicleDepartures, vehicles } from '@evtivity/database';
 import { AppError, ValidationError } from '@evtivity/lib';
+import {
+  csvDataRows,
+  csvJoinedLine,
+  joinedRowMessage,
+  readCsvTable,
+  tooManyRowsMessage,
+} from '@evtivity/lib/csv-parse';
+import {
+  DEPARTURE_IMPORT_MAX_BYTES,
+  DEPARTURE_IMPORT_MAX_ROWS,
+} from '@evtivity/lib/departure-import';
 import type { DepartureTarget } from '@evtivity/lib/charging-plan';
 import { scheduleOccurrences } from '@evtivity/lib/departure-schedule';
 import {
@@ -24,10 +35,6 @@ import {
   type DepartureUpdate,
 } from './departure.service.js';
 
-/** Data rows one import takes at most. */
-export const DEPARTURE_IMPORT_MAX_ROWS = 2000;
-/** Size of the CSV text one import takes at most, in bytes. */
-export const DEPARTURE_IMPORT_MAX_BYTES = 512 * 1024;
 /** A row updates a manual or imported departure of its vehicle this close in time. */
 export const DEPARTURE_IMPORT_MATCH_MS = 10 * 60_000;
 
@@ -40,7 +47,16 @@ export type DepartureImportField =
   | 'priority'
   | 'arrival'
   | 'arrival_soc_percent';
-export type DepartureImportReason = 'missing' | 'not_found' | 'ambiguous' | 'invalid' | 'duplicate';
+export const DEPARTURE_IMPORT_REASONS = [
+  'missing',
+  'not_found',
+  'ambiguous',
+  'invalid',
+  /** 1.234 in a file with semicolons: 1234 or 1,234. */
+  'unclear_number',
+  'duplicate',
+] as const;
+export type DepartureImportReason = (typeof DEPARTURE_IMPORT_REASONS)[number];
 
 /** One refused row: its line number in the file (the header is line 1) and the field. */
 export interface DepartureImportRefusal {
@@ -97,6 +113,13 @@ export interface DepartureImportDeps {
   ) => Promise<void>;
 }
 
+const NUMBER_FIELDS: ReadonlySet<DepartureImportField | undefined> = new Set([
+  'energy_kwh',
+  'soc_percent',
+  'priority',
+  'arrival_soc_percent',
+]);
+
 const HEADER_ALIASES: Record<string, DepartureImportField> = {
   vehicle: 'vehicle',
   vehicle_id: 'vehicle',
@@ -136,46 +159,6 @@ const ISO_WITH_OFFSET =
 const LOCAL_TIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})$/;
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
 
-/** RFC 4180 CSV: quoted fields, `""` inside quotes, line breaks inside quotes, a BOM, CRLF. */
-export function parseCsv(text: string): string[][] {
-  const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  for (let i = 0; i < input.length; i += 1) {
-    const char = input.charAt(i);
-    if (inQuotes) {
-      if (char === '"' && input.charAt(i + 1) === '"') {
-        field += '"';
-        i += 1;
-      } else if (char === '"') {
-        inQuotes = false;
-      } else {
-        field += char;
-      }
-    } else if (char === '"') {
-      inQuotes = true;
-    } else if (char === ',') {
-      row.push(field);
-      field = '';
-    } else if (char === '\n' || char === '\r') {
-      if (char === '\r' && input.charAt(i + 1) === '\n') i += 1;
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = '';
-    } else {
-      field += char;
-    }
-  }
-  if (field !== '' || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows;
-}
-
 function headerKey(cell: string): string {
   return cell
     .trim()
@@ -214,6 +197,7 @@ function columnOfServiceField(field: unknown): DepartureImportField {
     case 'targetKwh':
       return 'energy_kwh';
     case 'targetSoc':
+    case 'batteryCapacityKwh':
       return 'soc_percent';
     case 'priority':
       return 'priority';
@@ -461,11 +445,14 @@ export async function importDepartures(
   if (Buffer.byteLength(csv, 'utf8') > DEPARTURE_IMPORT_MAX_BYTES) {
     throw new ValidationError('The CSV file is larger than 512 KB', { field: 'csv' });
   }
-  const lines = parseCsv(csv);
-  const header = lines[0];
-  if (header == null) throw new ValidationError('The CSV file is empty', { field: 'csv' });
+  if (csv.trim() === '') throw new ValidationError('The CSV file is empty', { field: 'csv' });
+  const table = readCsvTable(csv, (column) => NUMBER_FIELDS.has(HEADER_ALIASES[headerKey(column)]));
+  const joinedLine = csvJoinedLine(table);
+  if (joinedLine != null) {
+    throw new ValidationError(joinedRowMessage(joinedLine), { field: 'csv', row: joinedLine });
+  }
   const columns = new Map<DepartureImportField, number>();
-  header.forEach((cell, index) => {
+  table.columns.forEach((cell, index) => {
     const field = HEADER_ALIASES[headerKey(cell)];
     if (field != null && !columns.has(field)) columns.set(field, index);
   });
@@ -479,12 +466,9 @@ export async function importDepartures(
       field: 'csv',
     });
   }
-  const dataRows = lines
-    .map((cells, index) => ({ cells, line: index + 1 }))
-    .slice(1)
-    .filter(({ cells }) => cells.some((c) => c.trim() !== ''));
+  const dataRows = csvDataRows(table);
   if (dataRows.length > DEPARTURE_IMPORT_MAX_ROWS) {
-    throw new ValidationError('A CSV import takes at most 2000 rows', { field: 'csv' });
+    throw new ValidationError(tooManyRowsMessage(DEPARTURE_IMPORT_MAX_ROWS), { field: 'csv' });
   }
 
   const [fleetVehicles, scopedSites] = await Promise.all([
@@ -493,6 +477,12 @@ export async function importDepartures(
   ]);
   const resolveVehicle = vehicleResolver(fleetVehicles);
   const resolveSite = siteResolver(scopedSites);
+  const unclearFields = new Map(
+    table.unclearNumbers.map(({ row, column }) => [
+      table.rowNumbers[row - 1],
+      HEADER_ALIASES[headerKey(column)],
+    ]),
+  );
   const cellOf = (cells: string[], field: DepartureImportField): string => {
     const index = columns.get(field);
     return index == null ? '' : (cells[index] ?? '').trim();
@@ -521,6 +511,8 @@ export async function importDepartures(
         const site = resolveSite(siteCell);
         const departureCell = cellOf(cells, 'departure');
         if (departureCell === '') throw new RowRefusal('departure', 'missing');
+        const unclearField = unclearFields.get(line);
+        if (unclearField != null) throw new RowRefusal(unclearField, 'unclear_number');
         const row: ParsedRow = {
           vehicleId,
           site,

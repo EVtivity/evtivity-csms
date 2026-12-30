@@ -104,6 +104,17 @@ describe('model registry', () => {
     expect(resolveModelId('anthropic', null)).toBe(getProviderEntry('anthropic').defaultModel);
     expect(resolveModelId('openai', ' gpt-6-luna ')).toBe('gpt-6-luna');
   });
+
+  it('gives drivers and the runs nobody starts the lowest-cost model for an empty setting', () => {
+    for (const id of PROVIDER_IDS) {
+      const entry = getProviderEntry(id);
+      expect(resolveModelId(id, '', 'chatbot')).toBe(entry.defaultModel);
+      expect(resolveModelId(id, '', 'support')).toBe(entry.defaultModel);
+      expect(resolveModelId(id, '', 'ops')).toBe(entry.routerModel);
+      expect(resolveModelId(id, '', 'driver')).toBe(entry.routerModel);
+      expect(resolveModelId(id, 'mine', 'driver')).toBe('mine');
+    }
+  });
 });
 
 describe('provider registry', () => {

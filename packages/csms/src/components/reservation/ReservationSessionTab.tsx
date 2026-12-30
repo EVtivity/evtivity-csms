@@ -38,12 +38,12 @@ export function ReservationSessionTab({
 }: ReservationSessionTabProps): React.JSX.Element {
   const { t } = useTranslation();
 
-  // The reservation response carries the session cost but not its currency.
-  // Read the currency from the session itself (shares the SessionDetail cache key).
+  // The reservation carries the final cost without its currency. The session has the currency
+  // and, while it runs, the cost so far (shares the SessionDetail cache key).
   const { data: session } = useQuery({
     queryKey: ['sessions', sessionId],
-    queryFn: () => api.get<{ currency: string }>(`/v1/sessions/${sessionId}`),
-    enabled: sessionCostCents != null,
+    queryFn: () =>
+      api.get<{ currency: string; currentCostCents: number | null }>(`/v1/sessions/${sessionId}`),
   });
 
   return (
@@ -58,7 +58,9 @@ export function ReservationSessionTab({
           {formatSessionEnergy(sessionEnergyWh)}
         </DescriptionItem>
         <DescriptionItem label={t('sessions.cost')} valueClassName="text-success">
-          {session != null ? formatCents(sessionCostCents, session.currency) : '-'}
+          {session != null
+            ? formatCents(sessionCostCents ?? session.currentCostCents, session.currency)
+            : '-'}
         </DescriptionItem>
         <DescriptionItem label={t('sessions.duration')}>
           {formatDuration(sessionStartedAt, sessionEndedAt)}

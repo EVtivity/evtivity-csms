@@ -11,6 +11,7 @@ import {
   PG_UNIQUE_VIOLATION,
 } from '@evtivity/database';
 import { pricingHolidays, holidayAuditLog, writeAudit } from '@evtivity/database';
+import { isIsoDay } from '@evtivity/lib/calendar-date';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith, paginatedResponse } from '../lib/response-schemas.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -51,8 +52,13 @@ const createHolidayBody = z.object({
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD format')
-    .describe('Holiday date'),
+    .describe('Holiday date, a day of the calendar'),
 });
+
+// Checked in the handler: a refine is lost in the JSON Schema of the route.
+function wrongDateReply(date: string): { error: string; code: 'VALIDATION_ERROR' } {
+  return { error: `${date} is not a day of the calendar`, code: 'VALIDATION_ERROR' };
+}
 
 const bulkCreateBody = z.object({
   holidays: z
@@ -139,6 +145,7 @@ export function holidayRoutes(app: FastifyInstance): void {
         body: zodSchema(createHolidayBody),
         response: {
           201: itemResponse(holidayItem),
+          400: errorWith('Not a day of the calendar', [ERROR_CODES.VALIDATION_ERROR]),
           409: errorWith('Duplicate holiday', [ERROR_CODES.DUPLICATE_HOLIDAY]),
           404: errorWith('Holiday not found, or the user is restricted to some sites', [
             ERROR_CODES.HOLIDAY_NOT_FOUND,
@@ -149,6 +156,10 @@ export function holidayRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_HOLIDAY_NOT_FOUND))) return;
       const body = request.body as z.infer<typeof createHolidayBody>;
+      if (!isIsoDay(body.date)) {
+        await reply.status(400).send(wrongDateReply(body.date));
+        return;
+      }
       try {
         const [holiday] = await db.insert(pricingHolidays).values(body).returning();
         if (holiday != null) {
@@ -234,6 +245,7 @@ export function holidayRoutes(app: FastifyInstance): void {
         body: zodSchema(bulkCreateBody),
         response: {
           201: itemResponse(bulkCreateResponse),
+          400: errorWith('A date is not a day of the calendar', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Holiday not found, or the user is restricted to some sites', [
             ERROR_CODES.HOLIDAY_NOT_FOUND,
           ]),
@@ -243,6 +255,11 @@ export function holidayRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_HOLIDAY_NOT_FOUND))) return;
       const body = request.body as z.infer<typeof bulkCreateBody>;
+      const wrongDate = body.holidays.find((h) => !isIsoDay(h.date));
+      if (wrongDate != null) {
+        await reply.status(400).send(wrongDateReply(wrongDate.date));
+        return;
+      }
       const result = await db
         .insert(pricingHolidays)
         .values(body.holidays)
@@ -252,9 +269,10 @@ export function holidayRoutes(app: FastifyInstance): void {
       // which dates were skipped due to existing duplicates. Without this an
       // operator who re-runs an import has no way to tell whether the missing
       // rows are intentional gaps or unnoticed collisions.
-      const insertedDates = new Set(result.map((r) => r.date));
+      // Each inserted row answers for one line: a date named twice is skipped once.
+      const inserted = new Set(result.map((r) => r.date));
       const skipped = body.holidays
-        .filter((h) => !insertedDates.has(h.date))
+        .filter((h) => !inserted.delete(h.date))
         .map((h) => ({ date: h.date, reason: 'duplicate' as const }));
 
       if (result.length > 0) {

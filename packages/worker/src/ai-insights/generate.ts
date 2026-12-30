@@ -12,8 +12,10 @@
  *    `skipped/resolved_before_analysis` at zero cost.
  * 4. Known causes (`RULE_INSIGHTS`) get a rule insight, zero tokens. A
  *    reservation no-show is always a rule insight (decision E17).
- * 5. Site daily count cap, then the per-subject cooldown claim.
- * 6. The budget check (`CheckAiBudgets`); a refusal ends `budget_exceeded`.
+ * 5. Site daily count cap, then the budget check (`CheckAiBudgets`): a refusal
+ *    ends `budget_exceeded` and starts no cooldown, so the subject can be
+ *    analyzed as soon as there is budget again. Every model call checks again.
+ * 6. The per-subject cooldown claim.
  * 7. Evidence, deterministic scope (SQL), one model call with structured
  *    output where the model has it (prompted JSON otherwise), one repair
  *    retry, then the rule fallback of the kind. Each call records its usage.
@@ -462,6 +464,31 @@ export async function generateInsight(
       return skip(deps, row, 'site_daily_cap');
     }
   }
+  const config = deps.resolveConfig(settings);
+  const budgetAllows = async (): Promise<boolean> =>
+    (
+      await deps.checkBudgets({
+        surface: 'insight',
+        siteId: row.siteId,
+        ...(row.requestedBy != null ? { userId: row.requestedBy } : {}),
+        now: deps.now(),
+      })
+    ).allowed;
+  // Plan IN-06: skipped for the budget, with the rule fallback's fields.
+  const skipForBudget = (scope: InsightScope): Promise<InsightJobOutcome> => {
+    const fallback = INSIGHT_KIND_FALLBACKS[kind];
+    return skip(deps, row, 'budget_exceeded', {
+      category: fallback.category,
+      confidence: 'low',
+      fixes: fallback.fixes.map((code) => ({ code })),
+      scope,
+    });
+  };
+  if (config != null && !(await budgetAllows())) {
+    const refused = await collectInsightEvidence(row, now, deps.subjectSecret);
+    if (refused == null) return skip(deps, row, 'resolved_before_analysis');
+    return skipForBudget(refused.scope);
+  }
   const claimed = await claimInsightCooldown({
     subjectType: row.subjectType,
     subjectId: row.subjectId,
@@ -475,7 +502,6 @@ export async function generateInsight(
   if (evidence == null) return skip(deps, row, 'resolved_before_analysis');
   const basisFingerprint = await currentFingerprint(subjectRef(row));
 
-  const config = deps.resolveConfig(settings);
   let answer: InsightModelOutput | null = null;
   let feedbackUsed = false;
   if (config != null && (await deps.providerGate(config.provider)) === 'paused') {
@@ -503,15 +529,7 @@ export async function generateInsight(
       evidenceText: rendered.text,
       evidenceIds: evidenceIds(rendered.pack),
       feedbackNote,
-      allowed: async () =>
-        (
-          await deps.checkBudgets({
-            surface: 'insight',
-            siteId: row.siteId,
-            ...(row.requestedBy != null ? { userId: row.requestedBy } : {}),
-            now: deps.now(),
-          })
-        ).allowed,
+      allowed: budgetAllows,
       ledger: {
         surface: 'insight',
         insightId,
@@ -520,16 +538,7 @@ export async function generateInsight(
       },
       log,
     });
-    if (asked.refused) {
-      // Plan IN-06: skipped for the budget, with the rule fallback's fields.
-      const fallback = INSIGHT_KIND_FALLBACKS[kind];
-      return skip(deps, row, 'budget_exceeded', {
-        category: fallback.category,
-        confidence: 'low',
-        fixes: fallback.fixes.map((code) => ({ code })),
-        scope: evidence.scope,
-      });
-    }
+    if (asked.refused) return skipForBudget(evidence.scope);
     answer = asked.answer;
     feedbackUsed = asked.feedbackUsed;
   }

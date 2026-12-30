@@ -58,16 +58,41 @@ export const sessionVehicleShape = {
     .describe('The session was authorized by an Autocharge vehicle (charge by plugging in)'),
 };
 
+/** The same fields for a list that leaves them out without `sessions:read`. */
+export const optionalSessionVehicleShape = z.object(sessionVehicleShape).partial().shape;
+
+/** A row with its vehicle for a reader with `sessions:read`, else without any of it. */
+export function withVehicleFor<
+  T extends {
+    vehicleId: string | null;
+    vehicleName: string | null;
+    autocharge: boolean;
+    vehicleIdValue: string | null;
+    vehicleIdType: string | null;
+    vehicleIdSource: string | null;
+  },
+>(readsSessions: boolean, row: T) {
+  const { vehicleId, vehicleName, autocharge, vehicleCapture, ...rest } = withVehicleCapture(row);
+  return readsSessions ? { ...rest, vehicleId, vehicleName, autocharge, vehicleCapture } : rest;
+}
+
 export const rebillStatusField = z
   .enum(SESSION_REBILL_STATUSES)
   .nullable()
   .describe(
-    'Operator re-bill of a session the CSMS gave up ending: in_progress, billed, or manual (to be billed outside the platform); null when never re-billed',
+    'Operator re-bill of a session the CSMS gave up ending: in_progress, billed, or manual (to be billed outside the platform); null when never re-billed, and without payments:read',
   );
+
+/**
+ * A re-billed session that waits for billing outside the platform: left to manual billing and
+ * on no invoice. The one condition of the badge and of the `manual_billing` filter.
+ */
+export const manualBillingSql = sql<boolean>`(${chargingSessions.rebillStatus} IS NOT NULL AND ${chargingSessions.rebillStatus} = 'manual' AND ${chargingSessions.invoiceId} IS NULL)`;
 
 export const sessionBillingColumns = {
   checkBilling: sql<boolean>`(${chargingSessions.implausible} IS NOT NULL AND ${chargingSessions.implausibleCheckedAt} IS NULL)`,
   rebillStatus: chargingSessions.rebillStatus,
+  manualBilling: manualBillingSql,
 };
 
 export const sessionBillingShape = {
@@ -77,4 +102,16 @@ export const sessionBillingShape = {
       'True while an operator should check the billing: the station sent times or energy that cannot be right (or more power than the connector is rated for), and nobody marked the session as checked',
     ),
   rebillStatus: rebillStatusField,
+  manualBilling: z
+    .boolean()
+    .nullable()
+    .optional()
+    .describe(
+      'True while the session waits for billing outside the platform: rebillStatus manual and on no invoice; null without payments:read',
+    ),
 };
+
+/** A row for a reader without `payments:read`: the re-bill tells how a session was paid. */
+export function withBillingFor<T extends object>(readsPayments: boolean, row: T) {
+  return readsPayments ? row : { ...row, rebillStatus: null, manualBilling: null };
+}

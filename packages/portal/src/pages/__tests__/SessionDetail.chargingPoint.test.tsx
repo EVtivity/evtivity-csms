@@ -32,7 +32,9 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/lib/timezone', () => ({ useDriverTimezone: () => 'UTC' }));
 vi.mock('@/hooks/use-price-display', () => ({ usePriceDisplay: () => 'gross' }));
-vi.mock('@/hooks/use-portal-features', () => ({ usePortalFeatures: () => ({ data: {} }) }));
+vi.mock('@/hooks/use-portal-features', () => ({
+  usePortalFeatures: () => ({ data: { reservationEnabled: false } }),
+}));
 // Charts, the vehicle card and Report Issue are not under test here.
 vi.mock('@/components/SessionCharts', () => ({ SessionCharts: () => null }));
 vi.mock('@/components/SessionVehicleCard', () => ({ SessionVehicleCard: () => null }));
@@ -167,5 +169,13 @@ describe('SessionDetail state and refund', () => {
     renderPage({ ...SESSION, payment: { ...payment, refundedAmountCents: 0 } });
     await screen.findByText('sessionDetail.captured');
     expect(screen.queryByText('sessionDetail.refunded')).toBeNull();
+  });
+});
+
+describe('SessionDetail reservation', () => {
+  it('links to the reservation also while new reservations are off', async () => {
+    renderPage({ ...SESSION, reservationId: 'rsv_1' });
+    const link = (await screen.findByText('sessionDetail.fromReservation')).closest('a');
+    expect(link?.getAttribute('href')).toBe('/reservations/rsv_1');
   });
 });

@@ -66,7 +66,7 @@ function parseNumber(text: string): number {
 
 function rangeError(value: number, min: number, max: number, t: TFunction): string | undefined {
   if (Number.isNaN(value)) return t('validation.required');
-  if (!Number.isInteger(value)) return t('validation.invalidNumber');
+  if (!Number.isInteger(value)) return t('validation.wholeNumberRange', { min, max });
   if (value < min) return t('validation.min', { min });
   if (value > max) return t('validation.max', { max });
   return undefined;

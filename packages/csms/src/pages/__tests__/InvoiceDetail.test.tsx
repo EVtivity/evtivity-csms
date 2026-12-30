@@ -31,7 +31,7 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
-  formatDateTime: (value: string) => value,
+  formatDateTime: (value: string, zone: string) => (zone === 'UTC' ? value : `${value} in ${zone}`),
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 vi.mock('@/components/EntityHistoryTab', () => ({
@@ -43,6 +43,7 @@ vi.mock('@/components/entity-nav-buttons', () => ({ EntityNavButtons: () => null
 const printMock = vi.hoisted(() => ({ printPdf: vi.fn() }));
 vi.mock('@/lib/print-pdf', () => printMock);
 
+import { ApiError } from '@/lib/api';
 import { InvoiceDetail } from '../InvoiceDetail';
 import { FINANCE_DEFAULTS } from '@evtivity/lib/permissions';
 
@@ -120,6 +121,19 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+describe('InvoiceDetail dates', () => {
+  it('shows the issue and due day of the company, not of the user', async () => {
+    h.get.mockImplementation((path: string) => {
+      if (path === '/v1/portal/branding') return Promise.resolve({ timezone: 'Asia/Tokyo' });
+      if (path.endsWith('/payments') || path.endsWith('/refunds')) return Promise.resolve([]);
+      return Promise.resolve(path.startsWith('/v1/invoices/') ? detail({}) : {});
+    });
+    renderPage();
+    expect(await screen.findByText('2026-06-01T10:00:00.000Z in Asia/Tokyo')).toBeTruthy();
+    expect(screen.getByText('2026-07-01T10:00:00.000Z in Asia/Tokyo')).toBeTruthy();
+  });
 });
 
 describe('InvoiceDetail payments (discussion 80)', () => {
@@ -431,6 +445,49 @@ describe('InvoiceDetail', () => {
     expect(screen.queryByText('invoices.issueCreditNote')).toBeNull();
   });
 
+  it('speaks of a credit note when it emails one', async () => {
+    h.permissions = new Set(['invoices:write']);
+    mockInvoice(detail({ kind: 'credit_note', sentAt: '2026-06-02T10:00:00.000Z' }));
+    h.post.mockResolvedValue({ emailed: true });
+    renderPage();
+    fireEvent.click(await screen.findByText('invoices.resend'));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('invoices.resendCreditNote');
+    expect(dialog.textContent).not.toContain('invoices.resendInvoice');
+    const confirm = screen.getAllByText('invoices.resend');
+    fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalledWith({
+        variant: 'success',
+        title: 'invoices.resendCreditNoteSuccess',
+      });
+    });
+  });
+
+  it.each([
+    ['invoices.print', 'invoices.printFailed'],
+    ['invoices.download', 'invoices.pdfDownloadFailed'],
+  ])('names what failed without a connection (%s)', async (button, title) => {
+    mockInvoice(detail());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: button }));
+      await waitFor(() => {
+        expect(h.toast).toHaveBeenCalledWith({
+          variant: 'destructive',
+          title,
+          description: 'errors.networkError',
+        });
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('requires a reason and issues the credit note with it', async () => {
     mockInvoice(detail());
     h.post.mockResolvedValue({ invoice: { id: 'inv_2' } });
@@ -455,6 +512,30 @@ describe('InvoiceDetail', () => {
     });
   });
 
+  it('names the credit note of the other person when somebody credited it first', async () => {
+    mockInvoice(detail());
+    h.post.mockImplementation(() => {
+      mockInvoice(detail({}, { creditNote: { id: 'inv_9', invoiceNumber: 'CN-9' } }));
+      return Promise.reject(
+        new ApiError(409, {
+          error: 'The invoice is already credited',
+          code: 'INVOICE_ALREADY_CREDITED',
+        }),
+      );
+    });
+    renderPage();
+    fireEvent.click(await screen.findByText('invoices.issueCreditNote'));
+    fireEvent.change(await screen.findByLabelText('invoices.creditReason'), {
+      target: { value: 'Wrong tariff' },
+    });
+    const confirm = await screen.findAllByText('invoices.issueCreditNote');
+    fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
+    expect((await screen.findByRole('link', { name: 'CN-9' })).getAttribute('href')).toBe(
+      '/invoices/inv_9',
+    );
+    expect(screen.queryByLabelText('invoices.creditReason')).toBeNull();
+  });
+
   it('marks the invoice paid with the payment date and reference', async () => {
     mockInvoice(detail());
     h.patch.mockResolvedValue(invoice({ status: 'paid' }));
@@ -476,6 +557,42 @@ describe('InvoiceDetail', () => {
         reference: 'TX-1',
       });
     });
+  });
+
+  it('says that somebody credited the invoice first, closes the window and shows the new state', async () => {
+    mockInvoice(detail());
+    h.patch.mockImplementation(() => {
+      mockInvoice(detail({ status: 'credited' }));
+      return Promise.reject(new ApiError(409, { error: 'Refused', code: 'INVOICE_NOT_ISSUED' }));
+    });
+    renderPage();
+    fireEvent.click(await screen.findByText('invoices.markPaid'));
+    await screen.findByLabelText('invoices.paymentDate');
+    fireEvent.click(screen.getAllByText('invoices.markPaid').at(-1) as HTMLElement);
+
+    expect(await screen.findByText('invoices.status.credited')).toBeDefined();
+    expect(screen.queryByLabelText('invoices.paymentDate')).toBeNull();
+    expect(h.toast).toHaveBeenCalledWith({
+      variant: 'destructive',
+      title: 'Refused',
+      description: 'invoices.changedMeanwhile',
+    });
+  });
+
+  it('keeps the window and what was typed when the server failed', async () => {
+    mockInvoice(detail());
+    h.patch.mockRejectedValue(new ApiError(500, { error: 'Broken' }));
+    renderPage();
+    fireEvent.click(await screen.findByText('invoices.markPaid'));
+    fireEvent.change(await screen.findByLabelText('invoices.paymentReference'), {
+      target: { value: 'TX-1' },
+    });
+    fireEvent.click(screen.getAllByText('invoices.markPaid').at(-1) as HTMLElement);
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalled();
+    });
+    expect(h.toast.mock.calls[0]?.[0]).not.toHaveProperty('description');
+    expect(screen.getByLabelText<HTMLInputElement>('invoices.paymentReference').value).toBe('TX-1');
   });
 
   it('refuses a payment day before the issue date instead of moving it (review M3)', async () => {
@@ -635,7 +752,7 @@ describe('InvoiceDetail', () => {
     renderPage();
 
     fireEvent.click(await screen.findByText('invoices.send'));
-    expect(await screen.findByText('invoices.confirmResendFleet')).toBeDefined();
+    expect(await screen.findByText('invoices.confirmSendPdf')).toBeDefined();
     const buttons = screen.getAllByRole('button', { name: 'invoices.send' });
     fireEvent.click(buttons.at(-1) as HTMLElement);
     await waitFor(() => {

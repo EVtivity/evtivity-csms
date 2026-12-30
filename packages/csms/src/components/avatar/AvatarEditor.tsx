@@ -13,8 +13,7 @@ import { SaveButton } from '@/components/save-button';
 import { CancelButton } from '@/components/cancel-button';
 import { RemoveButton } from '@/components/remove-button';
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
-import { getErrorMessage } from '@/lib/error-message';
-import type { AvatarChoice } from '@/lib/avatar';
+import { avatarErrorText, type AvatarChoice } from '@/lib/avatar';
 import { cn } from '@/lib/utils';
 import { useWriteAllowed, type WriteAccess } from '@/lib/write-access';
 import { LoadingState } from '@/components/ui/content-state';
@@ -98,7 +97,7 @@ export function AvatarEditor({
       onDone();
     } catch (err) {
       if (!storage.handleUploadError(err)) {
-        setError(getErrorMessage(err, t, 'avatar.saveFailed'));
+        setError(avatarErrorText(err, t));
       }
     } finally {
       setBusy(false);
@@ -117,14 +116,18 @@ export function AvatarEditor({
     );
   }
 
-  function upload(file: File | undefined): void {
+  async function upload(file: File | undefined): Promise<void> {
     if (file == null || lib == null) return;
     const problem = lib.avatarFileProblem(file);
     if (problem != null) {
       setError(t(FILE_MESSAGES[problem]));
       return;
     }
-    void run({ kind: 'image', file });
+    if (!(await lib.avatarFileReadable(file))) {
+      setError(t('avatar.unreadable'));
+      return;
+    }
+    await run({ kind: 'image', file });
   }
 
   const preview: AvatarData | null | undefined =
@@ -229,7 +232,7 @@ export function AvatarEditor({
               disabled={busy}
               guard={storage.guard}
               onFiles={(files) => {
-                upload(files[0]);
+                void upload(files[0]);
               }}
               data-testid="avatar-file"
             >

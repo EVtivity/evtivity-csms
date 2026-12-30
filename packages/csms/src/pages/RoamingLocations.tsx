@@ -6,7 +6,6 @@ import { useHasPermission } from '@/lib/auth';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { useToast } from '@/components/ui/toast';
 import {
   Table,
   TableBody,
@@ -37,12 +36,11 @@ interface LocationPublishInfo {
 export function RoamingLocations(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { toast } = useToast();
   const canWrite = useHasPermission('roaming:write');
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: locations,
     page,
     totalPages,
@@ -57,17 +55,11 @@ export function RoamingLocations(): React.JSX.Element {
   });
 
   const toggleMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (data: { siteId: string; isPublished: boolean }) =>
       api.put(`/v1/ocpi/locations/${data.siteId}`, { isPublished: data.isPublished }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['ocpi-locations'] });
-    },
-    onError: (err: unknown) => {
-      const message =
-        err != null && typeof err === 'object' && 'body' in err
-          ? ((err as { body: { error?: string } }).body.error ?? t('common.requestFailed'))
-          : t('common.requestFailed');
-      toast({ variant: 'destructive', title: message });
     },
   });
 
@@ -81,7 +73,7 @@ export function RoamingLocations(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('sites.searchPlaceholder')}
             className="w-full sm:max-w-sm"
           />
@@ -108,7 +100,9 @@ export function RoamingLocations(): React.JSX.Element {
                 </TableStateRow>
               ) : locations == null || locations.length === 0 ? (
                 <TableStateRow colSpan={4}>
-                  <EmptyState>{t('roaming.locations.noLocations')}</EmptyState>
+                  <EmptyState>
+                    {search !== '' ? t('common.noResults') : t('roaming.locations.noLocations')}
+                  </EmptyState>
                 </TableStateRow>
               ) : (
                 locations.map((loc) => (
@@ -121,7 +115,7 @@ export function RoamingLocations(): React.JSX.Element {
                       <Checkbox
                         checked={loc.isPublished}
                         disabled={!canWrite}
-                        aria-label={t('roaming.locations.published')}
+                        aria-label={t('roaming.locations.publishLocation', { name: loc.name })}
                         onChange={(e) => {
                           toggleMutation.mutate({ siteId: loc.id, isPublished: e.target.checked });
                         }}

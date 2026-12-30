@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   formatVehicleId,
   isTypedEvccid,
+  isTypedTokenValue,
   normalizeEvccid,
   normalizeMacAddress,
   normalizeVin,
@@ -215,16 +216,63 @@ describe('canonical token values', () => {
 });
 
 describe('isTypedEvccid', () => {
-  it.each(['00:1A:2B:3C:4D:5E', '001a2b3c4d5e', 'WMIV1234567890ABCDEX', 'WMI-V1234567890ABCDE-X'])(
-    'takes %s',
-    (value) => {
-      expect(isTypedEvccid(value)).toBe(true);
-    },
-  );
-  it.each(['not-a-mac', '', '1234', 'ABCDEFGHIJKLMNOP', '00:1A:2B:3C:4D', 'with space 123456'])(
-    'refuses %s',
-    (value) => {
-      expect(isTypedEvccid(value)).toBe(false);
-    },
-  );
+  it.each([
+    '00:1A:2B:3C:4D:5E',
+    '001a2b3c4d5e',
+    'WMIV1234567890ABCDEX',
+    'WMI-V1234567890ABCDE-X',
+    // An EUI-64 in every spelling.
+    '001A2B3C4D5E6F70',
+    '00:1a:2b:3c:4d:5e:6f:70',
+    '00-1A-2B-3C-4D-5E-6F-70',
+    '001A.2B3C.4D5E.6F70',
+    '001A:2B3C:4D5E:6F70',
+    '001A-2B3C-4D5E-6F70',
+  ])('takes %s', (value) => {
+    expect(isTypedEvccid(value)).toBe(true);
+  });
+  it.each([
+    'not-a-mac',
+    '',
+    '1234',
+    'ABCDEFGHIJKLMNOP',
+    '00:1A:2B:3C:4D',
+    'with space 123456',
+    // Written like a MAC address, with a letter or a pair too many.
+    '00:1A:2B:3C:4D:5G',
+    '00-1A-2B-3C-4D-5G',
+    '001A.2B3C.4D5G',
+    '001A2B3C4D5G',
+    '00:1A:2B:3C:4D:5E:6F',
+    '00-1A-2B-3C-4D-5E-6F',
+    '00-1A-2B-3C-4D-5G7',
+    '00:1A:2B:3C:4D:5E:6F:7G',
+    '00:1A-2B:3C:4D:5E:6F:70',
+    // One to three digits too many for a MAC address.
+    '001A2B3C4D5E6',
+    '001A2B3C4D5E6F',
+    '001A2B3C4D5E6F7',
+  ])('refuses %s', (value) => {
+    expect(isTypedEvccid(value)).toBe(false);
+  });
+});
+
+describe('isTypedTokenValue', () => {
+  it.each([
+    ['VIN', 'WVWZZZ1JZXW000001', true],
+    ['VIN', 'VID:wvwzzz1jzxw000001', true],
+    ['VIN', 'WVWZZZ1JZXW00000O', false],
+    ['VIN', 'T-VIN', false],
+    ['MacAddress', '00-1a-2b-3c-4d-5e', true],
+    ['MacAddress', 'VID:001A2B3C4D5E', true],
+    ['MacAddress', '00:1A:2B:3C:4D:5G', false],
+    ['EVCCID', 'WMIV1234567890ABCDEX', true],
+    ['EVCCID', '001A2B3C4D5E', true],
+    ['EVCCID', '00:1A:2B:3C:4D:5G', false],
+    // Any other type takes any number.
+    ['ISO14443', '00:1A:2B:3C:4D:5G', true],
+    ['Local', 'T-VIN', true],
+  ])('%s %s: %s', (type, value, ok) => {
+    expect(isTypedTokenValue(type, value)).toBe(ok);
+  });
 });

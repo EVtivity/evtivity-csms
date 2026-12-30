@@ -18,6 +18,12 @@ export const CONNECTOR_TYPES = [
 ] as const;
 export type ConnectorType = (typeof CONNECTOR_TYPES)[number];
 
+/**
+ * The types an operator enters: the stored types and `Unknown`, the choice
+ * "Other" of the CSMS and the type of a connector whose station named none.
+ */
+export const OPERATOR_CONNECTOR_TYPES = [...CONNECTOR_TYPES, 'Unknown'] as const;
+
 /** DC-only plug types. */
 const DC_TYPES: ReadonlySet<string> = new Set(['CCS1', 'CCS2', 'CHAdeMO']);
 /**
@@ -62,6 +68,29 @@ export function hasAtMostDecimals(value: number, decimals: number): boolean {
   if (!Number.isFinite(value)) return false;
   const scaled = value * 10 ** decimals;
   return Math.abs(scaled - Math.round(scaled)) < 1e-6;
+}
+
+/**
+ * True when a connector lacks the value the rating of its unit counts it by: an
+ * AC rating counts the current (Max Current, else the current of Max Power), a
+ * DC rating the power. Without it load management can only assume a value, so
+ * the EVSEs of the unit may pass the rating unseen. 0 is no value.
+ */
+export function missesUnitRatingValue(
+  budgetKind: ChargingKind,
+  connector: {
+    maxPowerKw: number | string | null | undefined;
+    maxCurrentAmps: number | string | null | undefined;
+  },
+): boolean {
+  const given = (value: number | string | null | undefined): boolean => Number(value ?? 0) > 0;
+  if (given(connector.maxPowerKw)) return false;
+  return budgetKind === 'dc' || !given(connector.maxCurrentAmps);
+}
+
+/** True when a connector has neither a maximum power nor a maximum current. */
+export function hasNoRating(connector: Parameters<typeof missesUnitRatingValue>[1]): boolean {
+  return missesUnitRatingValue('ac', connector);
 }
 
 export interface ConnectorPowerInput {

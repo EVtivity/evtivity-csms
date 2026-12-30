@@ -111,6 +111,18 @@ describe('evidence packs', () => {
         'vendor',
       ].sort(),
     );
+    // Without the counts (the reservation pack) the fact is not there; with them, numbers only.
+    const others = { total: 3, online: 3, offline: 0, offlineWithinFiveMinutesOfThis: 0 };
+    const withOthers = buildStationEvidence(stationRows, NOW, others);
+    expect(withOthers.facts['otherStationsAtSite']).toEqual(others);
+    expect(renderEvidencePack(withOthers).text).toContain(
+      '"otherStationsAtSite":{"total":3,"online":3,"offline":0,"offlineWithinFiveMinutesOfThis":0}',
+    );
+    // A station without a site has no other stations to compare with.
+    const noSite = { ...stationRows, station: { ...stationRows.station, site_id: null } };
+    expect(buildStationEvidence(noSite, NOW, others).facts).not.toHaveProperty(
+      'otherStationsAtSite',
+    );
     // BootNotification free text and NotifyEvent CiStrings are station supplied.
     expect(JSON.stringify(pack.items)).not.toContain('Connector');
     expect(pack.untrusted.find((u) => u.source === 'station_model')).toEqual({

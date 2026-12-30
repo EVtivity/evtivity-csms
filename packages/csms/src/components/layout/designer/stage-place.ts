@@ -22,6 +22,7 @@ const clamp = (v: number, min: number, max: number): number => Math.max(min, Mat
 /**
  * The top left corner of the bar of a selection drawn in `box`: over it, else
  * under it, else past its handles and labels (`taken`), always inside `free`.
+ * It covers the item only where no place clear of it is left (an item larger than the view).
  * A selection out of sight keeps its bar beside it, out of sight too.
  */
 export function barPlace({
@@ -60,11 +61,11 @@ export function barPlace({
       (a, b) => from(a) - from(b),
     ),
   ];
-  const top = tops.find(
+  const clear = tops.filter(
     (y) =>
       y >= free.top && y + size.height <= free.bottom && !taken.some((r) => rectsMeet(r, at(y))),
   );
-  return { left, top: top ?? free.top };
+  return { left, top: clear.find((y) => !rectsMeet(box, at(y))) ?? clear[0] ?? free.top };
 }
 
 /**

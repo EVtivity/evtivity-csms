@@ -63,7 +63,8 @@ export function openPart(t: TFunction, data: FinanceSessionRevenue): string | un
         count: data.waitingSessionCount,
       }),
   ].filter((part) => part !== false);
-  return parts.length === 0 ? undefined : parts.join('. ');
+  const [first, second] = parts;
+  return second == null ? first : t('common.twoSentences', { first, second });
 }
 
 /**

@@ -21,16 +21,20 @@ export function resetMissingRoleNotes(): void {
 }
 
 /**
- * Says in the sync log, once a day, that a connected partner got nothing
- * because the operator approved no role for it: without a word the operator
- * looks for the fault at the partner. Fail-open: the push was skipped anyway.
+ * Says in the sync log that a connected partner got nothing because the operator
+ * approved no role for it: without a word the operator looks for the fault at
+ * the partner. Once, and again only after the approved roles changed. Fail-open: the push was skipped anyway.
  */
 export async function noteMissingRoles(
   partners: ReadonlyArray<{ id: string; status: string; approvedRoles: unknown }>,
 ): Promise<void> {
   const now = Date.now();
   for (const { id, status, approvedRoles } of partners) {
-    if (status !== 'connected' || roleNamesOf(approvedRoles).length > 0) continue;
+    if (status !== 'connected') continue;
+    if (roleNamesOf(approvedRoles).length > 0) {
+      noted.delete(id);
+      continue;
+    }
     if (now - (noted.get(id) ?? 0) < DAY_MS) continue;
     noted.set(id, now);
     try {
@@ -42,9 +46,10 @@ export async function noteMissingRoles(
           SELECT 1 FROM ocpi_partner_endpoints
           WHERE partner_id = ${id} AND interface_role = 'RECEIVER' AND module <> 'credentials')
         AND NOT EXISTS (
-          SELECT 1 FROM ocpi_sync_log
-          WHERE partner_id = ${id} AND action = 'push_skipped'
-            AND created_at > now() - interval '1 day')
+          SELECT 1 FROM ocpi_sync_log l
+          JOIN ocpi_partners p ON p.id = l.partner_id
+          WHERE l.partner_id = ${id} AND l.action = 'push_skipped'
+            AND l.created_at >= COALESCE(p.roles_approved_at, '-infinity'::timestamptz))
         RETURNING id
       `);
       if (rows.length > 0) announceSyncLogChange();

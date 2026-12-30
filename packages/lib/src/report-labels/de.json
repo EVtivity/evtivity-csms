@@ -10,6 +10,9 @@
     "summaryLabel": "{label}:",
     "noSite": "Kein Standort",
     "unknown": "Unbekannt",
+    "notAvailable": "k. A.",
+    "noData": "Keine Daten für diesen Zeitraum.",
+    "noStations": "Dieser Bericht enthält keine Station. Stationen, die auf ihre Freigabe warten oder gesperrt sind, zählen nicht.",
     "yes": "Ja",
     "no": "Nein",
     "minutes": "{value} Min.",
@@ -186,7 +189,8 @@
     "summary": {
       "averageUptime": "Durchschnittliche Verfügbarkeit",
       "stationsReported": "Erfasste Ladestationen"
-    }
+    },
+    "noUptime": "Für diesen Zeitraum wurde kein Stationsstatus aufgezeichnet. Deshalb gibt es keine Verfügbarkeit."
   },
   "sustainability": {
     "title": "Nachhaltigkeitsbericht",
@@ -346,5 +350,74 @@
       "failed": "Fehlgeschlagen"
     },
     "total": "Summe"
+  },
+  "values": {
+    "paymentStatuses": {
+      "pending": "Ausstehend",
+      "pre_authorized": "Vorautorisiert",
+      "captured": "Eingezogen",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Storniert",
+      "refunded": "Erstattet",
+      "partially_refunded": "Teilweise erstattet"
+    },
+    "sessionStatuses": {
+      "active": "Aktiv",
+      "completed": "Abgeschlossen",
+      "invalid": "Ungültig",
+      "faulted": "Störung",
+      "failed": "Fehlgeschlagen"
+    },
+    "portStatuses": {
+      "faulted": "Störung",
+      "unavailable": "Nicht verfügbar"
+    },
+    "stopReasons": {
+      "DeAuthorized": "RFID-Karte nicht mehr akzeptiert",
+      "EmergencyStop": "Not-Aus gedrückt",
+      "EnergyLimitReached": "Energiegrenze erreicht",
+      "EVDisconnected": "Fahrzeug abgesteckt",
+      "GroundFault": "Erdschluss",
+      "ImmediateReset": "Station neu gestartet",
+      "HardReset": "Station neu gestartet",
+      "SoftReset": "Station neu gestartet",
+      "Reboot": "Station neu gestartet",
+      "MasterPass": "Mit Master-RFID-Karte beendet",
+      "Local": "An der Station beendet",
+      "LocalOutOfCredit": "Guthaben aufgebraucht",
+      "Other": "Anderer Grund",
+      "OvercurrentFault": "Überstrom",
+      "PowerLoss": "Stromausfall an der Station",
+      "PowerQuality": "Schlechte Netzqualität",
+      "Remote": "Aus der Ferne beendet",
+      "SOCLimitReached": "Batteriegrenze erreicht",
+      "StoppedByEV": "Vom Fahrzeug beendet",
+      "TimeLimitReached": "Zeitgrenze erreicht",
+      "Timeout": "Kein Fahrzeug rechtzeitig angeschlossen",
+      "EVConnectTimeout": "Kein Fahrzeug rechtzeitig angeschlossen",
+      "ReqEnergyTransferRejected": "Energieübertragung abgelehnt",
+      "UnlockCommand": "Anschluss entriegelt",
+      "EndRequestFailed": "Vom CSMS ohne Antwort der Station beendet",
+      "OperatorEnded": "Vom Betreiber beendet",
+      "PaymentFailed": "Zahlung fehlgeschlagen",
+      "MissingPaymentMethod": "Keine Zahlungsmethode",
+      "PaymentProviderUnavailable": "Zahlungsanbieter nicht erreichbar",
+      "PreAuthDeclined": "Zahlungsautorisierung abgelehnt",
+      "PreAuthRecordFailed": "Zahlungsautorisierung fehlgeschlagen",
+      "GuestHoldExhausted": "Betrag des Gastes aufgebraucht",
+      "PrepaidCreditExhausted": "Prepaid-Guthaben aufgebraucht",
+      "AccountCreditLimit": "Kreditlimit der Flotte erreicht",
+      "CardMonthlyLimit": "Monatslimit der RFID-Karte erreicht",
+      "UsageLimit": "Nutzungslimit der Flotte erreicht",
+      "AnonymousSession": "Kein Fahrer oder Gast bekannt",
+      "RemoteStartTimeout": "Station startete nicht rechtzeitig",
+      "RemoteStartRejected": "Station lehnte den Start ab",
+      "GhostRecovered": "Nach Verbindungsverlust geschlossen",
+      "StaleSession": "Ohne Meldungen der Station geschlossen",
+      "Superseded": "Durch neuen Ladevorgang ersetzt",
+      "AbnormalCondition": "Störung an der Station",
+      "GuestPaymentNotAuthorized": "Die Gastzahlung wurde nicht autorisiert",
+      "Maintenance": "Die Station ging in Wartung"
+    }
   }
 }

@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   INVOICE_ADDRESS_PRESETS,
@@ -23,6 +22,7 @@ import { LetterheadField } from './LetterheadField';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { LETTERHEAD_MARGIN_INVALID } from '@/lib/invoice-templates';
 
 interface Props {
   document: InvoiceTemplateDocument;
@@ -32,6 +32,10 @@ interface Props {
   /** The invoice language the number format example uses. */
   language: InvoiceLanguage;
   currency: string;
+  /** The typed values the document cannot hold, by their problem code (`TemplateEditor`). */
+  refused: Readonly<Record<string, string>>;
+  /** Hands a refused value to the editor, or null once the field holds an allowed one. */
+  onRefused: (code: string, text: string | null) => void;
   disabled?: boolean;
 }
 
@@ -43,52 +47,56 @@ function toLanguage(value: string): InvoiceLanguage {
     : 'en';
 }
 
-/** A letterhead margin field; the document keeps the last valid whole number. */
+const TOP_MARGIN = `${LETTERHEAD_MARGIN_INVALID}:letterheadTopMm`;
+const BOTTOM_MARGIN = `${LETTERHEAD_MARGIN_INVALID}:letterheadBottomMm`;
+
+/**
+ * A letterhead margin field: the refused text while there is one, else the document's
+ * number. A text that is no whole number in the range goes to the editor, which stops Save.
+ */
 function MarginField({
   id,
   label,
   value,
+  refused,
   onChange,
+  onRefused,
   disabled,
 }: {
   id: string;
   label: string;
   value: number;
+  refused: string | undefined;
   onChange: (value: number) => void;
+  onRefused: (text: string | null) => void;
   disabled: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const [text, setText] = useState(String(value));
-  const parsed = Number(text);
-  const valid =
-    text.trim() !== '' &&
-    Number.isInteger(parsed) &&
-    parsed >= 0 &&
-    parsed <= INVOICE_LETTERHEAD_MARGIN_MAX_MM;
   return (
     <FormField
       id={id}
       label={label}
-      error={!valid ? t('invoiceTemplates.letterheadMarginInvalid') : undefined}
+      error={refused != null ? t('invoiceTemplates.letterheadMarginInvalid') : undefined}
     >
       <Input
         id={id}
         type="number"
         inputMode="numeric"
-        value={text}
+        value={refused ?? String(value)}
         disabled={disabled}
-        invalid={!valid}
         onChange={(e) => {
-          setText(e.target.value);
           const next = Number(e.target.value);
           if (
-            e.target.value.trim() !== '' &&
-            Number.isInteger(next) &&
-            next >= 0 &&
-            next <= INVOICE_LETTERHEAD_MARGIN_MAX_MM
+            e.target.value.trim() === '' ||
+            !Number.isInteger(next) ||
+            next < 0 ||
+            next > INVOICE_LETTERHEAD_MARGIN_MAX_MM
           ) {
-            onChange(next);
+            onRefused(e.target.value);
+            return;
           }
+          if (refused != null) onRefused(null);
+          onChange(next);
         }}
       />
     </FormField>
@@ -109,6 +117,8 @@ export function StyleFields({
   onLetterheadChange,
   language,
   currency,
+  refused,
+  onRefused,
   disabled = false,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -292,6 +302,11 @@ export function StyleFields({
         disabled={disabled}
         onChange={(sha) => {
           onLetterheadChange(sha);
+          if (sha == null) {
+            // The margin fields go with the letterhead, and what was typed in them too.
+            onRefused(TOP_MARGIN, null);
+            onRefused(BOTTOM_MARGIN, null);
+          }
           if (sha == null && document.letterheadCarriesSellerDetails) {
             set('letterheadCarriesSellerDetails', false);
           }
@@ -304,6 +319,10 @@ export function StyleFields({
             id="invoice-letterhead-top"
             label={t('invoiceTemplates.letterheadTopMm')}
             value={document.letterheadTopMm}
+            refused={refused[TOP_MARGIN]}
+            onRefused={(text) => {
+              onRefused(TOP_MARGIN, text);
+            }}
             disabled={disabled}
             onChange={(v) => {
               set('letterheadTopMm', v);
@@ -313,6 +332,10 @@ export function StyleFields({
             id="invoice-letterhead-bottom"
             label={t('invoiceTemplates.letterheadBottomMm')}
             value={document.letterheadBottomMm}
+            refused={refused[BOTTOM_MARGIN]}
+            onRefused={(text) => {
+              onRefused(BOTTOM_MARGIN, text);
+            }}
             disabled={disabled}
             onChange={(v) => {
               set('letterheadBottomMm', v);

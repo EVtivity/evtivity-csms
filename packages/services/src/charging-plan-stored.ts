@@ -40,13 +40,16 @@ export function currentSlotStartMs(nowMs: number): number {
 }
 
 /**
- * The stored plan is missing, marked stale, or planned before the current
- * slot. The plan's first slot starts at the worker time it planned at, so the
+ * The stored plan is missing, marked stale, provisional, or planned before the
+ * current slot. A provisional plan is planned again by every cycle (one every
+ * 10 s, no reply needed), so its held back warnings are judged again on time
+ * even when its stale mark was not stored. The plan's first slot starts at the worker time it planned at, so the
  * comparison never mixes the database clock with the worker clock; a plan
  * without slots falls back to its computed time.
  */
 export function planNeedsRun(stored: StoredSitePlan | null, nowMs: number): boolean {
   if (stored == null || stored.plan == null || stored.staleAt != null) return true;
+  if (stored.provisionalSince != null) return true;
   const first = Array.isArray(stored.slotStarts) ? (stored.slotStarts as unknown[])[0] : undefined;
   const plannedAtMs = typeof first === 'string' ? Date.parse(first) : Number.NaN;
   const at = Number.isFinite(plannedAtMs) ? plannedAtMs : stored.computedAt.getTime();

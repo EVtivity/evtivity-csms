@@ -101,6 +101,7 @@ describe('DetailPage', () => {
     render(
       <MemoryRouter>
         <DetailPage
+          backTo="/stations"
           title="EVSE-1"
           actions={<button type="button">Disable</button>}
           nav={<span data-testid="nav">Prev Next</span>}

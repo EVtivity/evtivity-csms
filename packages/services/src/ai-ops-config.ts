@@ -12,7 +12,7 @@
 
 import { decryptString, validateAiBaseUrl } from '@evtivity/lib';
 import type { AiSettings } from '@evtivity/lib/ai-config';
-import { getProviderEntry } from '@evtivity/ai/core';
+import { resolveModelId } from '@evtivity/ai/core';
 import type { AiAdapter, Effort, ProviderId } from '@evtivity/ai/core';
 import { createGuardedFetch, getProviderRegistry } from '@evtivity/ai/providers';
 import { trackAiProviderCalls } from './ai-alerts.js';
@@ -48,13 +48,11 @@ export function resolveOpsAiConfig(
   if (credentials.apiKeyEnc === '') return null;
   const baseUrl = validateAiBaseUrl(credentials.baseUrl, { allowPrivateHosts });
   if (baseUrl === null) return null;
-  const model =
-    settings.ops.model !== '' ? settings.ops.model : getProviderEntry(provider).routerModel;
   return {
     provider,
     apiKey: decryptString(credentials.apiKeyEnc, encryptionKey),
     baseUrl,
-    model,
+    model: resolveModelId(provider, settings.ops.model, 'ops'),
     effort: settings.ops.effort,
     systemPrompt: settings.ops.systemPrompt.trim(),
     allowPrivateHosts,

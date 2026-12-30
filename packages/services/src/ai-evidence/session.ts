@@ -13,6 +13,7 @@
 import { client, toIsoOrNull } from '@evtivity/database';
 import type { RawTimestamp } from '@evtivity/database';
 import type { EvidenceItem, EvidencePack, UntrustedEvidence } from './pack.js';
+import { capturedCents } from '@evtivity/lib/payment-refundable';
 import { untrustedString } from './pack.js';
 
 export const SESSION_EVENT_LIMIT = 20;
@@ -105,7 +106,10 @@ export function buildSessionEvidence(rows: SessionEvidenceRows): EvidencePack {
         status: p.status,
         source: p.payment_source,
         preAuthAmountCents: p.pre_auth_amount_cents,
-        capturedAmountCents: p.captured_amount_cents,
+        capturedAmountCents: capturedCents({
+          status: p.status,
+          capturedAmountCents: p.captured_amount_cents,
+        }),
       },
     });
     const failure = untrustedString(id, 'payment_failure_reason', p.failure_reason);

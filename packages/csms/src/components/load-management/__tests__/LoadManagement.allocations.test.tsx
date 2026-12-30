@@ -112,7 +112,7 @@ function mockHistory(history: { data: unknown[]; total: number }): void {
 
 async function openHistory(): Promise<void> {
   renderTab();
-  await screen.findByText('loadManagement.noPanels');
+  await screen.findByText('loadManagement.noPanelsView');
   fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.tabs.allocation' }));
   await screen.findByTestId('allocations-history');
 }
@@ -255,29 +255,37 @@ describe('LoadManagement allocations history', () => {
     expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
   });
 
-  it('keeps the strategy badge and the Draw, Available and Site Limit figures', async () => {
-    mockHistory({
-      data: [
-        {
-          id: 1,
-          createdAt: '2026-11-28T10:00:00.000Z',
-          strategy: 'priority_based',
-          totalDrawKw: 12.5,
-          availableKw: 7.5,
-          siteLimitKw: 20,
-          rows: [STATION_ROW('CS-1278', 5.5)],
-        },
-      ],
-      total: 1,
-    });
-    await openHistory();
+  it.each([
+    ['equal_share', 'loadManagement.equalShare'],
+    ['priority_based', 'loadManagement.priorityBased'],
+    ['departure_aware', 'loadManagement.departureAware'],
+  ])(
+    'keeps the strategy badge and the Draw, Available and Site Limit figures (%s)',
+    async (strategy, badge) => {
+      mockHistory({
+        data: [
+          {
+            id: 1,
+            createdAt: '2026-11-28T10:00:00.000Z',
+            strategy,
+            totalDrawKw: 12.5,
+            availableKw: 7.5,
+            siteLimitKw: 20,
+            rows: [STATION_ROW('CS-1278', 5.5)],
+          },
+        ],
+        total: 1,
+      });
+      await openHistory();
 
-    expect(await screen.findByText('loadManagement.priorityBased')).toBeTruthy();
-    const text = document.body.textContent;
-    expect(text).toContain('loadManagement.barDraw12.5 kW');
-    expect(text).toContain('loadManagement.historyAvailableLabel7.5 kW');
-    expect(text).toContain('loadManagement.historySiteLimitLabel20.0 kW');
-  });
+      const panel = await screen.findByTestId('allocations-history');
+      expect(await within(panel).findByText(badge)).toBeTruthy();
+      const text = document.body.textContent;
+      expect(text).toContain('loadManagement.barDraw12.5 kW');
+      expect(text).toContain('loadManagement.historyAvailableLabel7.5 kW');
+      expect(text).toContain('loadManagement.historySiteLimitLabel20.0 kW');
+    },
+  );
 
   it('shows loading, then an error with Retry, never the empty text', async () => {
     let fail: (err: Error) => void = () => undefined;
@@ -290,7 +298,7 @@ describe('LoadManagement allocations history', () => {
       return { config: { strategy: 'equal_share', isEnabled: true }, hierarchy: [], stations: [] };
     });
     renderTab();
-    await screen.findByText('loadManagement.noPanels');
+    await screen.findByText('loadManagement.noPanelsView');
     fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.tabs.allocation' }));
     const panel = await screen.findByTestId('allocations-history');
     expect(await within(panel).findByRole('status')).toBeTruthy();

@@ -24,16 +24,27 @@ import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePrevi
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
-import { useSettingsSave } from '@/hooks/use-settings-save';
+import { useSettingsSave, type SettingsTogether } from '@/hooks/use-settings-save';
+import { api } from '@/lib/api';
 import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type SellerValues = Record<InvoiceSellerSettingKey, string>;
+
+/** The scheme and the ID name one address: they are never stored one without the other. */
+const EINVOICE_ENDPOINT: SettingsTogether = {
+  keys: [COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, COMPANY_EINVOICE_ENDPOINT_ID_KEY],
+  save: (next) =>
+    api.put('/v1/settings/einvoice-endpoint', {
+      scheme: next[COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY],
+      id: next[COMPANY_EINVOICE_ENDPOINT_ID_KEY],
+    }),
+};
 
 interface FieldSpec {
   key: InvoiceSellerSettingKey;
@@ -148,7 +159,7 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
   const [values, setValues, takeNextLoad, base] = useLoadedValues<SellerValues>(loaded, () => {
     setSubmitted(false);
   });
-  const saveSettings = useSettingsSave(base);
+  const saveSettings = useSettingsSave(base, EINVOICE_ENDPOINT);
 
   const mutation = useMutation({
     mutationFn: (next: SellerValues) => saveSettings(next, base),
@@ -162,7 +173,14 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
   for (const key of INVOICE_SELLER_SETTING_KEYS) {
     normalized[key] = normalizeInvoiceSellerSetting(key, values[key]);
   }
-  const invalid = INVOICE_SELLER_SETTING_KEYS.some((key) => normalized[key] == null);
+  // The e-invoice endpoint is a scheme and an ID, both or neither: the empty one is wrong.
+  const scheme = normalized[COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY];
+  const endpointId = normalized[COMPANY_EINVOICE_ENDPOINT_ID_KEY];
+  let missingOfPair: InvoiceSellerSettingKey | null = null;
+  if (scheme === '' && endpointId !== '') missingOfPair = COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY;
+  if (endpointId === '' && scheme !== '') missingOfPair = COMPANY_EINVOICE_ENDPOINT_ID_KEY;
+  const invalid =
+    missingOfPair != null || INVOICE_SELLER_SETTING_KEYS.some((key) => normalized[key] == null);
   const sourcesOverride: Record<string, unknown> = {};
   for (const key of INVOICE_SELLER_SETTING_KEYS) {
     const value = normalized[key];
@@ -170,7 +188,9 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
   }
 
   function errorFor(key: InvoiceSellerSettingKey): string | null {
-    if (!submitted || normalized[key] != null) return null;
+    if (!submitted) return null;
+    if (key === missingOfPair) return t('settings.invoiceSellerEndpointPairMissing');
+    if (normalized[key] != null) return null;
     if (key === COMPANY_VAT_ID_KEY) return t('settings.invoiceSellerVatIdInvalid');
     if (key === COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY) {
       return t('settings.invoiceSellerEndpointSchemeInvalid');
@@ -213,25 +233,23 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
             {FIELDS.map((field) => {
               const error = errorFor(field.key);
               return (
-                <div key={field.key} className="space-y-2">
-                  <Label htmlFor={field.id} className="leading-6">
-                    {t(field.label)}
-                  </Label>
+                <FormField
+                  key={field.key}
+                  id={field.id}
+                  label={t(field.label)}
+                  help={field.help != null ? t(field.help) : undefined}
+                  error={error}
+                >
                   <Input
                     id={field.id}
                     type={field.type ?? 'text'}
                     value={values[field.key]}
                     disabled={!canWrite}
-                    aria-invalid={error != null}
                     onChange={(e) => {
                       setValues((prev) => ({ ...prev, [field.key]: e.target.value }));
                     }}
                   />
-                  {error != null && <FieldError>{error}</FieldError>}
-                  {field.help != null && (
-                    <p className="text-xs text-muted-foreground">{t(field.help)}</p>
-                  )}
-                </div>
+                </FormField>
               );
             })}
           </div>

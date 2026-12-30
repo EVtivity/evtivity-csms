@@ -13,7 +13,7 @@ import {
 } from '@evtivity/lib/departure-values';
 import type { TFunction } from 'i18next';
 import type { BadgeProps } from '@/components/ui/badge';
-import { formatNumber } from '@/lib/formatting';
+import { formatNumber, formatPercentFixed } from '@/lib/formatting';
 import { formatDepotDateTime } from '@/lib/depot-time';
 
 export type DepartureTargetKind = 'energy' | 'soc';
@@ -226,7 +226,7 @@ export function vehicleLabel(vehicle: Partial<FleetVehicleOption> | undefined | 
 
 /** "120 kWh" or "80%" for a departure target. */
 export function targetLabel(target: DepartureTargetFields): string {
-  if (target.targetKind === 'soc') return `${formatNumber(target.targetSocPercent ?? 0, 0)}%`;
+  if (target.targetKind === 'soc') return formatPercentFixed(target.targetSocPercent ?? 0, 0);
   return `${formatNumber(target.targetEnergyKwh ?? 0, 1)} kWh`;
 }
 
@@ -236,7 +236,7 @@ export function targetWithMaxLabel(t: TFunction, target: DepartureTargetFields):
   if (target.targetKind !== 'soc' || target.targetSocMaxPercent == null) return base;
   return t('fleets.departures.targetUpTo', {
     target: base,
-    max: `${formatNumber(target.targetSocMaxPercent, 0)}%`,
+    max: formatPercentFixed(target.targetSocMaxPercent, 0),
   });
 }
 

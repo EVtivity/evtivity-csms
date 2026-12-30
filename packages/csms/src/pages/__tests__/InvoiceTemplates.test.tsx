@@ -53,6 +53,7 @@ vi.mock('@/components/invoice-template/TemplateEditor', () => ({
   TemplateEditor: () => <div data-testid="template-editor" />,
 }));
 
+import { ApiError } from '@/lib/api';
 import { InvoiceTemplates } from '../InvoiceTemplates';
 import { InvoiceTemplateNew } from '../InvoiceTemplateNew';
 import { InvoiceTemplateDetail } from '../InvoiceTemplateDetail';
@@ -185,7 +186,12 @@ describe('InvoiceTemplateDetail', () => {
       expect(putMock).toHaveBeenCalledWith('/v1/invoice-templates/ivt_x/default', {});
     });
     expect(
-      screen.getByText('invoiceTemplates.assignedCount:{"fleets":2,"drivers":1}'),
+      screen.getByText(
+        `invoiceTemplates.assignedCount:${JSON.stringify({
+          fleets: 'invoiceTemplates.assignedFleets:{"count":2}',
+          drivers: 'invoiceTemplates.assignedDrivers:{"count":1}',
+        })}`,
+      ),
     ).toBeTruthy();
   });
 
@@ -199,6 +205,24 @@ describe('InvoiceTemplateDetail', () => {
     fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/invoice-templates/ivt_x/archive', {});
+    });
+  });
+
+  it('shows why the archive was refused after the dialog closed, until the next try', async () => {
+    getMock.mockResolvedValue(detail());
+    postMock.mockRejectedValue(
+      new ApiError(409, { code: 'INVOICE_TEMPLATE_IN_USE', error: 'It is assigned' }),
+    );
+    open();
+    const archive = (): HTMLElement[] =>
+      screen.getAllByRole('button', { name: /invoiceTemplates.archive/ });
+    fireEvent.click(await screen.findByRole('button', { name: /invoiceTemplates.archive/ }));
+    fireEvent.click(archive().at(-1) as HTMLElement);
+    expect((await screen.findByRole('alert')).textContent).toBe('It is assigned');
+    expect(screen.queryByText('invoiceTemplates.archiveConfirm')).toBeNull();
+    fireEvent.click(archive()[0] as HTMLElement);
+    await waitFor(() => {
+      expect(screen.queryByText('It is assigned')).toBeNull();
     });
   });
 

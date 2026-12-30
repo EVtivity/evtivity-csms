@@ -42,4 +42,7 @@ export const ID_PARAMS = {
   departureId: prefixedId('vdp'),
   unitId: prefixedId('unt'),
   depotSystemId: prefixedId('dms'),
+  chargerCertificateAuthorityId: prefixedId('cca'),
+  chargerServerRootId: prefixedId('srt'),
+  certificateBatchId: prefixedId('cba'),
 } as const;

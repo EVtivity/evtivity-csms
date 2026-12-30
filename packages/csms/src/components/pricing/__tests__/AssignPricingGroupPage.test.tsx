@@ -33,10 +33,10 @@ import { StationAssignPricing } from '@/pages/StationAssignPricing';
 useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 const PAGES = [
-  ['sites', SiteAssignPricing, 'sites.siteNotFound'],
-  ['stations', StationAssignPricing, 'stations.stationNotFound'],
-  ['drivers', DriverAssignPricing, 'drivers.driverNotFound'],
-  ['fleets', FleetAssignPricing, 'fleets.fleetNotFound'],
+  ['sites', SiteAssignPricing, 'SITE_NOT_FOUND'],
+  ['stations', StationAssignPricing, 'STATION_NOT_FOUND'],
+  ['drivers', DriverAssignPricing, 'DRIVER_NOT_FOUND'],
+  ['fleets', FleetAssignPricing, 'FLEET_NOT_FOUND'],
 ] as const;
 
 function open(resource: string, Page: () => React.JSX.Element): void {
@@ -58,11 +58,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe.each(PAGES)('Assign Pricing Group of %s', (resource, Page, notFound) => {
+describe.each(PAGES)('Assign Pricing Group of %s', (resource, Page, code) => {
   it('names a missing record at once and shows no form', async () => {
-    getMock.mockRejectedValue(new ApiError(404, { code: 'NOT_FOUND' }));
+    getMock.mockRejectedValue(new ApiError(404, { error: 'Not there', code }));
     open(resource, Page);
-    expect(await screen.findByText(notFound)).toBeTruthy();
+    expect(await screen.findByText('Not there')).toBeTruthy();
     expect(getMock.mock.calls).toEqual([[`/v1/${resource}/x_1`]]);
     expect(screen.queryByLabelText('pricing.pricingGroup')).toBeNull();
   });
@@ -71,7 +71,7 @@ describe.each(PAGES)('Assign Pricing Group of %s', (resource, Page, notFound) =>
     getMock.mockRejectedValue(new ApiError(500, null));
     open(resource, Page);
     expect(await screen.findByRole('button', { name: 'common.retry' })).toBeTruthy();
-    expect(screen.queryByText(notFound)).toBeNull();
+    expect(screen.queryByText('Not there')).toBeNull();
   });
 
   it('shows the form for a record that loads', async () => {

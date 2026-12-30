@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Pagination } from '@/components/ui/pagination';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
 import { useToast } from '@/components/ui/toast';
 import {
   Table,
@@ -21,7 +22,6 @@ import {
 } from '@/components/ui/table';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
 export type FleetInvitationStatus = 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired';
@@ -73,16 +73,12 @@ export function FleetInvitationsCard({
     mutationFn: (invitationId: string) =>
       api.delete(`/v1/fleets/${fleetId}/invitations/${invitationId}`),
     onSuccess: () => {
+      setRevokeId(null);
       toast({ title: t('fleets.invitations.revoked'), variant: 'success' });
-      void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'invitations'] });
     },
-    onError: (err) => {
-      toast({
-        title: t('fleets.invitations.revokeFailed'),
-        description: getErrorMessage(err, t),
-        variant: 'destructive',
-      });
-    },
+    // Also after a refusal: the driver may have answered the invitation meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'invitations'] }),
   });
 
   return (
@@ -155,7 +151,9 @@ export function FleetInvitationsCard({
       <ConfirmDialog
         open={revokeId != null}
         onOpenChange={(open) => {
-          if (!open) setRevokeId(null);
+          if (open) return;
+          setRevokeId(null);
+          revokeMutation.reset();
         }}
         title={t('fleets.invitations.revokeTitle')}
         description={t('fleets.invitations.revokeConfirm')}
@@ -163,12 +161,12 @@ export function FleetInvitationsCard({
         confirmIcon={<Ban className="h-4 w-4" />}
         isPending={revokeMutation.isPending}
         onConfirm={() => {
-          if (revokeId != null) {
-            revokeMutation.mutate(revokeId);
-            setRevokeId(null);
-          }
+          if (revokeId != null) revokeMutation.mutate(revokeId);
+          return false;
         }}
-      />
+      >
+        {revokeMutation.isError && <SaveError error={revokeMutation.error} />}
+      </ConfirmDialog>
     </>
   );
 }

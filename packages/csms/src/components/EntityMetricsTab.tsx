@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useContext } from 'react';
+import { DEFAULT_TIMEZONE } from '@evtivity/lib/timezone';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -19,13 +21,14 @@ import { useDateRange } from '@/hooks/useDateRange';
 import { api, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
+import { SiteTimeZoneContext } from '@/lib/site-timezone';
 import {
   formatCents,
   formatDowntime,
   formatDurationMinutes,
   formatEnergy,
-  formatNumberUpTo,
   sessionSuccessText,
+  formatPercentUpTo,
 } from '@/lib/formatting';
 
 interface EntityMetrics {
@@ -80,19 +83,22 @@ function uptimeTone(pct: number): StatTileTone {
 /** The Metrics tab of a station or a site: the stat tiles, then the charts. */
 export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX.Element {
   const { t } = useTranslation();
+  // The zone the API counts the days and Popular Times in: the site's, and its default for a station without one.
+  const siteTimezone = useContext(SiteTimeZoneContext) ?? DEFAULT_TIMEZONE;
   // Revenue, tax, cost and profit need payments:read, as the API.
   const canReadPayments = useHasPermission('payments:read');
   const canReadSessions = useHasPermission('sessions:read');
   const resource = kind === 'station' ? 'stations' : 'sites';
   const base = `/v1/${resource}/${id}`;
 
-  const energyRange = useDateRange();
-  const revenueRange = useDateRange();
+  const energyRange = useDateRange(7, siteTimezone);
+  const revenueRange = useDateRange(7, siteTimezone);
 
   function dateControl(range: ReturnType<typeof useDateRange>): React.JSX.Element {
     return (
       <DateRangeControl
         days={range.days}
+        timezone={range.timezone}
         from={range.customFrom}
         to={range.customTo}
         maxRangeDays={CHART_MAX_RANGE_DAYS}
@@ -194,13 +200,13 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
               value={
                 metrics.uptimePercent == null
                   ? t('common.na')
-                  : `${formatNumberUpTo(metrics.uptimePercent, 2)}%`
+                  : formatPercentUpTo(metrics.uptimePercent, 2)
               }
               {...(metrics.uptimePercent != null && { tone: uptimeTone(metrics.uptimePercent) })}
             />
             <StatTile
               label={t('metrics.utilization')}
-              value={`${formatNumberUpTo(metrics.utilizationPercent, 2)}%`}
+              value={formatPercentUpTo(metrics.utilizationPercent, 2)}
             />
             <StatTile
               label={t('metrics.sessionSuccess')}
@@ -329,7 +335,7 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
 
       {popularTimes.isLoadingError && failedChart(t('charts.popularTimes'), popularTimes)}
       {popularTimes.data != null && popularTimes.data.length > 0 && (
-        <PopularTimesChart data={popularTimes.data} />
+        <PopularTimesChart data={popularTimes.data} timezone={siteTimezone} />
       )}
     </>
   );

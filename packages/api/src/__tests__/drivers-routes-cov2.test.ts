@@ -68,6 +68,7 @@ vi.mock('@evtivity/database', async () => ({
   stationUnits: {},
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   ACCOUNT_INVOICE_RECIPIENTS: ['fleet', 'member'],
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
   getDriverDefaults: vi.fn(() =>
     Promise.resolve({ timezone: 'America/New_York', distanceUnit: 'miles', language: 'en' }),
   ),
@@ -1194,6 +1195,12 @@ describe('Driver routes (operator), uncovered paths', () => {
         currentCostCents: 100,
         finalCostCents: 120,
         currency: 'EUR',
+        vehicleId: null,
+        vehicleName: '2024 BYD K9',
+        vehicleIdValue: 'WDA00000000000001',
+        vehicleIdType: 'VIN',
+        vehicleIdSource: 'autocharge',
+        autocharge: true,
       };
       setupDbResults([{ id: DRIVER_ID }], [session], [{ count: 31 }]);
       vi.mocked(inOperatorStation).mockClear();
@@ -1204,12 +1211,32 @@ describe('Driver routes (operator), uncovered paths', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().total).toBe(31);
-      expect(res.json().data[0]).toMatchObject({ id: 'ses_000000000001', currency: 'EUR' });
+      expect(res.json().data[0]).toMatchObject({
+        id: 'ses_000000000001',
+        currency: 'EUR',
+        // A deleted vehicle keeps its name, next to the id the station sent.
+        vehicleName: '2024 BYD K9',
+        vehicleCapture: { value: 'WDA00000000000001', type: 'VIN', source: 'autocharge' },
+      });
       const dataChain = chains.filter((c) => c.kind === 'select')[1]?.chain;
       expect(dataChain?.['offset']).toHaveBeenCalledWith(10);
       expect(dataChain?.['limit']).toHaveBeenCalledWith(10);
       // Sessions of conformance test stations are never listed.
       expect(vi.mocked(inOperatorStation)).toHaveBeenCalledTimes(1);
+      // The id can be a VIN: only a reader of the sessions gets it.
+      fleetCardsPerm.denied.add('sessions:read');
+      setupDbResults([{ id: DRIVER_ID }], [session], [{ count: 31 }]);
+      const without = await app.inject({
+        method: 'GET',
+        url: `/drivers/${DRIVER_ID}/sessions?page=2&limit=10`,
+        headers: auth,
+      });
+      fleetCardsPerm.denied.delete('sessions:read');
+      expect(without.json().data[0]).toMatchObject({
+        vehicleName: '2024 BYD K9',
+        vehicleCapture: null,
+      });
+      expect(without.body).not.toContain('WDA00000000000001');
     });
 
     it('returns total 0 when the count row is missing', async () => {
@@ -1422,8 +1449,21 @@ describe('Driver routes (operator), uncovered paths', () => {
       );
     });
 
+    it('names the driver when the driver is gone and the pricing group is there', async () => {
+      pricingGroupExistsMock.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+      setupDbResults([], pgError('23503'));
+      const res = await app.inject({
+        method: 'POST',
+        url: `/drivers/${DRIVER_ID}/pricing-groups`,
+        headers: auth,
+        payload: { pricingGroupId: PG_ID },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().code).toBe('DRIVER_NOT_FOUND');
+    });
+
     it('maps a foreign key violation on insert to 404', async () => {
-      pricingGroupExistsMock.mockResolvedValueOnce(true);
+      pricingGroupExistsMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
       setupDbResults([], pgError('23503'));
       const res = await app.inject({
         method: 'POST',

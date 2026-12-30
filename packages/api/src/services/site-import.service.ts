@@ -24,12 +24,13 @@ import {
   evses,
   connectors,
   vendors,
+  insertAudits,
   writeAudit,
   siteAuditLog,
   stationAuditLog,
   siteLoadManagement,
 } from '@evtivity/database';
-import { connectorNeedsMaxPower, createLogger, csvEscape } from '@evtivity/lib';
+import { connectorNeedsMaxPower, createLogger, csvEscape, hasNoRating } from '@evtivity/lib';
 import {
   readSiteImportRow,
   siteImportProblemText,
@@ -45,6 +46,7 @@ import {
 } from '@evtivity/services/station-data-plan.service';
 import { publishStationStatusChanged } from '../lib/station-status-events.js';
 import { publishOcpiStationSiteMove } from '../lib/ocpi-location-push.js';
+import { announceSiteChanged, announceSitesCreated } from '../lib/site-events.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { invalidateStationSiteCaches } from '../lib/station-site-invalidation.js';
 import { circuitIdAfterSiteChange } from '../lib/station-circuit.js';
@@ -53,6 +55,7 @@ import { applyStationSiteMove } from '@evtivity/services/maintenance.service';
 import { handOffStationSimOnSiteMove } from '@evtivity/services/sim-inventory.service';
 import { initialSiteAiInsightsSelected } from './ai-insight-scope.service.js';
 import { stationUnitsFeatureOffError } from '../lib/station-units-feature.js';
+import { inFileOrder } from '../lib/import-row-order.js';
 import { reportedFieldChange } from '../lib/station-reported-fields.js';
 
 const moduleLogger = createLogger('site-import');
@@ -258,6 +261,64 @@ export function exportSitesTemplateCsv(): string {
   return [CSV_HEADER, ...TEMPLATE_ROWS].join('\n');
 }
 
+/**
+ * The rows that would leave their connector with neither a maximum power nor a maximum current. An
+ * empty cell keeps the stored value, so a row may leave out what an existing connector has.
+ */
+async function rowsWithoutRating(
+  entries: ReadonlyArray<{ index: number; row: ImportRow }>,
+  updateExisting: boolean,
+  allowedSiteIds: string[] | null | undefined,
+): Promise<SiteImportProblem[]> {
+  const open = entries.filter(
+    ({ row }) =>
+      row.connectorId != null &&
+      hasNoRating({ maxPowerKw: row.maxPowerKw, maxCurrentAmps: row.maxCurrentAmps }),
+  );
+  if (open.length === 0) return [];
+  const stationIds = [...new Set(open.flatMap(({ row }) => row.stationId ?? []))];
+  const stored = await db
+    .select({
+      stationId: chargingStations.stationId,
+      evseId: evses.evseId,
+      connectorId: connectors.connectorId,
+      maxPowerKw: connectors.maxPowerKw,
+      maxCurrentAmps: connectors.maxCurrentAmps,
+    })
+    .from(connectors)
+    .innerJoin(evses, eq(evses.id, connectors.evseId))
+    .innerJoin(chargingStations, eq(chargingStations.id, evses.stationId))
+    .where(
+      and(
+        inArray(chargingStations.stationId, stationIds),
+        // A station of another site looks like one that does not exist.
+        allowedSiteIds == null ? undefined : inArray(chargingStations.siteId, allowedSiteIds),
+      ),
+    );
+  return open.flatMap(({ index, row }) => {
+    const before = stored.find(
+      (c) =>
+        c.stationId === row.stationId &&
+        c.evseId === row.evseId &&
+        c.connectorId === row.connectorId,
+    );
+    // Without "update existing" the connector stays as it is, and the import says so.
+    if (before != null && !updateExisting) return [];
+    const after = {
+      maxPowerKw: row.maxPowerKw ?? before?.maxPowerKw,
+      maxCurrentAmps: row.maxCurrentAmps ?? before?.maxCurrentAmps,
+    };
+    if (!hasNoRating(after)) return [];
+    return {
+      row: index + 1,
+      reason: 'ratingNeeded' as const,
+      column: 'maxPowerKw' as const,
+      value: `${row.stationId ?? ''}, EVSE ${String(row.evseId)}`,
+      ...(row.connectorId != null && { limit: row.connectorId }),
+    };
+  });
+}
+
 export async function importSitesCsv(
   rows: SiteImportCells[],
   updateExisting: boolean,
@@ -281,11 +342,10 @@ export async function importSitesCsv(
   };
   const refuse = (problem: SiteImportProblem): void => {
     result.problems.push(problem);
-    result.errors.push(siteImportProblemText(problem));
   };
 
   // Validate rows upfront
-  const validRows: Array<{ index: number; row: ImportRow }> = [];
+  const readRows: Array<{ index: number; row: ImportRow }> = [];
   for (const [i, cells] of rows.entries()) {
     const read = readSiteImportRow(cells);
     if ('problem' in read) {
@@ -321,8 +381,12 @@ export async function importSitesCsv(
       continue;
     }
 
-    validRows.push({ index: i, row });
+    readRows.push({ index: i, row });
   }
+  const withoutRating = await rowsWithoutRating(readRows, updateExisting, allowedSiteIds);
+  for (const problem of withoutRating) refuse(problem);
+  const refusedRows = new Set(withoutRating.map((problem) => problem.row));
+  const validRows = readRows.filter(({ index }) => !refusedRows.has(index + 1));
 
   // Group by siteName
   const siteGroups = new Map<string, Array<{ index: number; row: ImportRow }>>();
@@ -383,6 +447,8 @@ export async function importSitesCsv(
         if (siteWritten && siteId != null) return siteId;
         siteWritten = true;
         if (existing != null) {
+          // Sent when the import commits: its details or its stations changed.
+          announceSiteChanged(existing.id);
           if (updateExisting) {
             const [updated] = await tx
               .update(sites)
@@ -391,8 +457,7 @@ export async function importSitesCsv(
               .returning();
             result.sitesUpdated++;
             if (actor != null && updated != null) {
-              await writeAudit(
-                { table: siteAuditLog, idColumn: 'site_id' },
+              await insertAudits(tx, { table: siteAuditLog, idColumn: 'site_id' }, [
                 {
                   entityId: existing.id,
                   entityIdSnapshot: existing.id,
@@ -402,8 +467,7 @@ export async function importSitesCsv(
                   after: updated,
                   notes: 'CSV import',
                 },
-                tx,
-              );
+              ]);
             }
           }
           return existing.id;
@@ -416,8 +480,7 @@ export async function importSitesCsv(
         siteId = site.id;
         result.sitesCreated++;
         if (actor != null) {
-          await writeAudit(
-            { table: siteAuditLog, idColumn: 'site_id' },
+          await insertAudits(tx, { table: siteAuditLog, idColumn: 'site_id' }, [
             {
               entityId: site.id,
               entityIdSnapshot: site.id,
@@ -426,8 +489,7 @@ export async function importSitesCsv(
               after: site,
               notes: 'CSV import',
             },
-            tx,
-          );
+          ]);
         }
         return site.id;
       };
@@ -817,6 +879,7 @@ export async function importSitesCsv(
 
   // First of all: the next start of a moved station follows its new site.
   if (siteMoves.length > 0) await invalidateStationSiteCaches(logger ?? moduleLogger);
+  if (result.sitesCreated > 0) announceSitesCreated();
   await pushStationDataPlanChanges(planBefore, logger != null ? { log: logger } : {});
   await applyImportedAvailability(
     [...stationUuidByStationId.values()],
@@ -846,14 +909,15 @@ export async function importSitesCsv(
     }
   }
 
-  return result;
+  const problems = inFileOrder(result.problems);
+  return { ...result, problems, errors: problems.map(siteImportProblemText) };
 }
 
 type StationRow = typeof chargingStations.$inferSelect;
 type ImportTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 // A station the import created or changed gets its station audit row, as the
-// station routes write one (writeAudit redacts the password hash).
+// station routes write one (insertAudits redacts the password hash).
 async function auditImportedStation(
   tx: ImportTx,
   actor: ImportActor | undefined,
@@ -861,8 +925,7 @@ async function auditImportedStation(
   after: StationRow,
 ): Promise<void> {
   if (actor == null) return;
-  await writeAudit(
-    { table: stationAuditLog, idColumn: 'station_id' },
+  await insertAudits(tx, { table: stationAuditLog, idColumn: 'station_id' }, [
     {
       entityId: after.id,
       entityIdSnapshot: after.id,
@@ -872,8 +935,7 @@ async function auditImportedStation(
       after,
       notes: 'CSV import',
     },
-    tx,
-  );
+  ]);
 }
 
 // After the import commits: apply each station's stationStatus through the

@@ -21,4 +21,12 @@ describe.each(Object.entries(LOCALES))('reviewed texts in %s', (_language, texts
   it('says only that the report run started, nothing about email (L1)', () => {
     expect(texts.reports.runNowQueued).not.toMatch(/mail|correo|邮件|郵件/i);
   });
+
+  // A driver leaves the fleet and stays in the system: the icon and the question say the same.
+  it('calls taking something off a list Remove, as its question does, never Delete', () => {
+    expect(texts.common.remove).not.toBe(texts.common.delete);
+    const word = texts.common.remove.toLowerCase();
+    expect(texts.fleets.removeDriver.toLowerCase()).toContain(word);
+    expect(texts.fleets.confirmRemoveDriver.toLowerCase()).toContain(word);
+  });
 });

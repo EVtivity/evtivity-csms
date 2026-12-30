@@ -27,10 +27,11 @@ import {
 } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { useHasCompanyWidePermission } from '@/lib/auth';
-import { formatNumber } from '@/lib/formatting';
+import { formatPercentFixed } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { LoadingState, EmptyState } from '@/components/ui/content-state';
+import { LoadingState, EmptyState, ErrorState } from '@/components/ui/content-state';
 import { useListPage } from '@/hooks/use-list-page';
 
 interface OcttRun {
@@ -71,7 +72,7 @@ function statusBadge(t: TFunction, status: string): React.JSX.Element {
 function passRate(run: OcttRun): string {
   const applicable = run.totalTests - run.notApplicable;
   if (applicable <= 0) return '-';
-  return `${formatNumber((run.passed / applicable) * 100, 1)}%`;
+  return formatPercentFixed((run.passed / applicable) * 100, 1);
 }
 
 /** A run creates temporary stations, a test driver and tokens, and changes settings. */
@@ -125,7 +126,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
     enabled: page > 1,
     placeholderData: keepPreviousData,
   });
-  const { data, isLoading } = page > 1 ? laterPage : firstPage;
+  const { data, isLoading, isLoadingError, refetch } = page > 1 ? laterPage : firstPage;
   const totalPages = pageCount(data?.total ?? 0);
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -143,11 +144,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
       void queryClient.invalidateQueries({ queryKey: ['octt-runs'] });
     },
     onError: (err: unknown) => {
-      const message =
-        err != null && typeof err === 'object' && 'body' in err
-          ? ((err as { body: { error?: string } }).body.error ?? t('common.requestFailed'))
-          : t('common.requestFailed');
-      toast({ variant: 'destructive', title: message });
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
 
@@ -229,8 +226,14 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
         <CardContent className="overflow-x-auto p-0">
           {isLoading ? (
             <LoadingState />
+          ) : isLoadingError ? (
+            <ErrorState
+              onRetry={() => {
+                void refetch();
+              }}
+            />
           ) : (data?.data.length ?? 0) === 0 ? (
-            <EmptyState>{t('conformance.noRuns')}</EmptyState>
+            <EmptyState>{t(canRun ? 'conformance.noRuns' : 'conformance.noRunsView')}</EmptyState>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -270,9 +273,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
                       <TableCell>{statusBadge(t, run.status)}</TableCell>
                       <TableCell className="text-right text-success">{run.passed}</TableCell>
                       <TableCell className="text-right text-destructive">{run.failed}</TableCell>
-                      <TableCell className="text-right text-warning-text">
-                        {run.skipped + run.errors}
-                      </TableCell>
+                      <TableCell className="text-right text-warning-text">{run.errors}</TableCell>
                       <TableCell className="text-right text-muted-foreground">
                         {run.notApplicable}
                       </TableCell>

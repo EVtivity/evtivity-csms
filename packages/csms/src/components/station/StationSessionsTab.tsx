@@ -14,6 +14,7 @@ import {
   type SessionSortKey,
 } from '@/components/SessionsTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts } from '@/lib/sort-texts';
 import { ListFilterBar } from '@/components/FilterBar';
 import { api } from '@/lib/api';
 import { useListPage } from '@/hooks/use-list-page';
@@ -35,7 +36,7 @@ export function StationSessionsTab({
     pageCount,
   } = useListPage();
   const [sessionsStatus, setSessionsStatus] = useState('');
-  const listSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
+  const listSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS, sessionSortTexts(t));
   // A new sort starts again at page 1.
   const sessionsSort: ListSort<SessionSortKey> = {
     ...listSort,

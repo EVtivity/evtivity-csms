@@ -24,6 +24,7 @@ import {
   type LcOperatorCa,
 } from '@evtivity/ocpp';
 import { authorize } from '../middleware/rbac.js';
+import { keepCertificatesOnly } from '../lib/certificate-only.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -38,7 +39,7 @@ import {
 } from '../lib/session-proof.js';
 import { config } from '../lib/config.js';
 import { normalizeCsmsRootCa } from '../lib/csms-root-ca.js';
-import { controllerDnsSuffixProblem } from '../lib/local-controller-dns.js';
+import { allServedHosts, controllerDnsSuffixProblem } from '../lib/local-controller-dns.js';
 
 const ALL_SITES_SETTING_NOT_FOUND = {
   error: 'Setting not found',
@@ -149,16 +150,21 @@ async function loadCa(): Promise<LcOperatorCa | null> {
   // A bundle that fails the upload checks (one seeded from seed.config.json)
   // reads as not configured, so the card offers a new CA (AUTH-I2, PL-I4).
   if (ca == null || lcOperatorCaBundleProblem(ca) != null) return null;
-  if (ca.dnsSuffix == null || controllerDnsSuffixProblem(ca.dnsSuffix) != null) return null;
-  return ca;
+  if (ca.dnsSuffix == null) return null;
+  return controllerDnsSuffixProblem(ca.dnsSuffix, await allServedHosts()) == null ? ca : null;
 }
 
 /** The normalized suffix, or the 400 sent. */
 async function readDnsSuffix(raw: string, reply: FastifyReply): Promise<string | null> {
   const suffix = raw.trim().toLowerCase();
-  const problem = lcDnsSuffixProblem(suffix) ?? controllerDnsSuffixProblem(suffix);
+  const problem =
+    lcDnsSuffixProblem(suffix) ?? controllerDnsSuffixProblem(suffix, await allServedHosts());
   if (problem == null) return suffix;
-  await reply.status(400).send({ error: problem, code: 'VALIDATION_ERROR' });
+  await reply.status(400).send({
+    error: problem,
+    code: 'LOCAL_CONTROLLER_DNS_SUFFIX_INVALID',
+    field: 'dnsSuffix',
+  });
   return null;
 }
 
@@ -238,7 +244,11 @@ async function storeCa(request: FastifyRequest, ca: LcOperatorCa): Promise<void>
 const writeErrors = {
   400: errorWith(
     'Invalid CA, or a missing or wrong proof',
-    [...SESSION_PROOF_ERROR_CODES],
+    [
+      ...SESSION_PROOF_ERROR_CODES,
+      ERROR_CODES.CERTIFICATE_ONLY,
+      ERROR_CODES.LOCAL_CONTROLLER_DNS_SUFFIX_INVALID,
+    ],
     sessionProofErrorFields,
   ),
   403: errorWith('API key changing the CA', [
@@ -388,6 +398,7 @@ export function localControllerCaRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const body = request.body as z.infer<typeof uploadBody>;
+      keepCertificatesOnly(body, 'certificate');
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
       const suffix = await readDnsSuffix(body.dnsSuffix, reply);
       if (suffix == null) return;

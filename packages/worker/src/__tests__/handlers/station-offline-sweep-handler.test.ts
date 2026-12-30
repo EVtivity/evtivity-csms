@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   getInstanceId: vi.fn(),
   cancelHolds: vi.fn(),
   notify: vi.fn(),
+  writeAudit: vi.fn(),
+  dropStalePasswords: vi.fn(),
 }));
 
 vi.mock('@evtivity/database', () => ({
@@ -23,6 +25,11 @@ vi.mock('@evtivity/database', () => ({
   markStationOfflineIfStale: h.mark,
   getDataPlanValues: h.getDataPlanValues,
   isRoamingEnabled: vi.fn().mockResolvedValue(false),
+  stationAuditLog: {},
+  writeAudit: h.writeAudit,
+}));
+vi.mock('@evtivity/services/station-security-state', () => ({
+  dropStalePasswords: h.dropStalePasswords,
 }));
 vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -57,6 +64,8 @@ beforeEach(() => {
   h.getInstanceId.mockResolvedValue(null);
   h.cancelHolds.mockResolvedValue(0);
   h.notify.mockResolvedValue(undefined);
+  h.writeAudit.mockReset();
+  h.dropStalePasswords.mockReset().mockResolvedValue([]);
 });
 
 describe('stationOfflineSweepHandler', () => {
@@ -97,5 +106,15 @@ describe('stationOfflineSweepHandler', () => {
       expect.objectContaining({ logger: loud }),
     );
     expect(h.createRedisClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes one audit row for each station whose unconfirmed password ended', async () => {
+    h.find.mockResolvedValue([]);
+    h.dropStalePasswords.mockResolvedValue(['sta_1', 'sta_2']);
+    await stationOfflineSweepHandler(makeLog());
+    expect(h.writeAudit.mock.calls.map((c) => (c[1] as { entityId: string }).entityId)).toEqual([
+      'sta_1',
+      'sta_2',
+    ]);
   });
 });

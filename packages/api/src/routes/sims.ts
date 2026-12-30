@@ -35,8 +35,9 @@ import {
   paginatedResponse,
   successResponse,
 } from '../lib/response-schemas.js';
-import { ERROR_CODES } from '../lib/error-codes.generated.js';
+import { ERROR_CODES, ERROR_MESSAGES } from '../lib/error-codes.generated.js';
 import { ID_PARAMS, prefixedId } from '../lib/id-validation.js';
+import { ROW_IMPORT_BODY_LIMIT } from '../lib/import-limits.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import {
@@ -121,7 +122,7 @@ const labelField = z.string().max(100).describe('Label, at most 100 characters')
 const notesField = z.string().max(2000).describe('Notes, at most 2000 characters');
 
 const listQuery = paginationQuery.extend({
-  search: z.string().max(100).optional().describe('Part of the ICCID, IMSI or label'),
+  search: z.string().optional().describe('Part of the ICCID, IMSI or label'),
   provider: z.string().max(32).optional().describe('The SIM provider, such as hologram or 1nce'),
   attachment: z
     .enum(['attached', 'unattached', 'unconfirmed'])
@@ -164,22 +165,18 @@ const attachBody = z.object({
 
 // The CSV columns the import reads; the export-only columns of a re-imported
 // export (status, provider, providerState, attachedStationId,
-// attachmentConfirmed) are dropped. Cells are checked per row
-// (`Row N: <reason>`), so the caps here only bound the body.
+// attachmentConfirmed) are dropped. The import checks every row by itself
+// (`Row N: <reason>`), so the schema takes any text and a wrong row never
+// refuses the others; the body limit of the route bounds the size.
+const importCell = (description: string) => z.string().nullish().describe(description);
 const importRow = z.object({
-  iccid: z.string().max(64).describe('ICCID: 19 digits with an optional trailing F, or 20 digits'),
-  imsi: z.string().max(64).optional().describe('IMSI, up to 15 digits; empty keeps it'),
-  label: z.string().max(1000).optional().describe('Label, at most 100 characters; empty keeps it'),
-  notes: z
-    .string()
-    .max(10_000)
-    .optional()
-    .describe('Notes, at most 2000 characters; empty keeps them'),
-  stationId: z
-    .string()
-    .max(255)
-    .optional()
-    .describe('OCPP identity of the station to attach the SIM to; empty attaches nothing'),
+  iccid: importCell('ICCID: 19 digits with an optional trailing F, or 20 digits. Required'),
+  imsi: importCell('IMSI, up to 15 digits; empty keeps it'),
+  label: importCell('Label, at most 100 characters; empty keeps it'),
+  notes: importCell('Notes, at most 2000 characters; empty keeps them'),
+  stationId: importCell(
+    'OCPP identity of the station to attach the SIM to, at most 255 characters; empty attaches nothing',
+  ),
 });
 
 const importBody = z.object({
@@ -194,6 +191,7 @@ const importResultResponse = z
     created: z.number().int().describe('SIMs created'),
     updated: z.number().int().describe('Existing SIMs whose IMSI, label or notes changed'),
     attached: z.number().int().describe('Attachments made (source imported)'),
+    unchanged: z.number().int().describe('Existing SIMs that already had every value of their row'),
     errors: z
       .array(z.string())
       .describe('One "Row N: <reason>" per row refused or skipped; such a row changes nothing'),
@@ -449,7 +447,9 @@ const refreshResponse = z
         reason: z
           .string()
           .optional()
-          .describe('provider_off, not_found, backoff or in_progress for a skipped part'),
+          .describe(
+            'provider_off, sim_provider_off (the provider of this SIM is off, another one is on), not_found, backoff or in_progress for a skipped part',
+          ),
         kind: z.string().optional().describe('The error kind of a failed part'),
         provider: z.string().optional().describe('The SIM provider asked'),
         fetchedAt: z.string().optional().describe('When the data was fetched'),
@@ -578,7 +578,7 @@ export function simRoutes(app: FastifyInstance): void {
         await viewerOf(request),
         query.page,
         query.limit,
-        { sort: query.sort, order: query.order },
+        { sort: query.sort, order: query.order, valueOrder: query.valueOrder },
       );
     },
   );
@@ -699,8 +699,7 @@ export function simRoutes(app: FastifyInstance): void {
     '/sims/import',
     {
       onRequest: [authorize('sims:write'), simFeatureOnRequest],
-      // 10000 rows at the widest cells exceed the default 1 MB body limit.
-      bodyLimit: 16 * 1024 * 1024,
+      bodyLimit: ROW_IMPORT_BODY_LIMIT,
       schema: {
         tags: ['SIMs'],
         summary: 'Import SIMs from parsed CSV rows',
@@ -922,13 +921,15 @@ export function simRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof simParams>;
-      const { page, limit, sort, order } = request.query as z.infer<typeof attachmentsQuery>;
+      const { page, limit, sort, order, valueOrder } = request.query as z.infer<
+        typeof attachmentsQuery
+      >;
       const viewer = await viewerOf(request);
       if ((await visibleSim(id, viewer.siteIds)) == null) {
         await sendSimNotFound(reply);
         return;
       }
-      return simAttachmentHistory(id, viewer, page, limit, { sort, order });
+      return simAttachmentHistory(id, viewer, page, limit, { sort, order, valueOrder });
     },
   );
 
@@ -1327,6 +1328,7 @@ export function simRoutes(app: FastifyInstance): void {
           400: errorWith('Bad request', [
             ERROR_CODES.SIM_FEATURE_DISABLED,
             ERROR_CODES.SIM_PROVIDER_NOT_CONFIGURED,
+            ERROR_CODES.SIM_PROVIDER_OFF,
           ]),
           404: simNotFound,
           409: errorWith('Reset not possible', [
@@ -1397,8 +1399,8 @@ export function simRoutes(app: FastifyInstance): void {
           return;
         case 'provider_off':
           await reply.status(400).send({
-            error: 'The provider of this SIM is turned off',
-            code: 'SIM_PROVIDER_NOT_CONFIGURED',
+            error: ERROR_MESSAGES.SIM_PROVIDER_OFF,
+            code: 'SIM_PROVIDER_OFF',
           });
           return;
         case 'unsupported':

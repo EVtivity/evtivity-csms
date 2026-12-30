@@ -28,11 +28,15 @@ import { DriverCombobox } from '@/components/driver-combobox';
 import { SessionExportButton } from '@/components/session-export-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { URL_IDS, urlFilterValue } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { useListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts } from '@/lib/sort-texts';
+import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { api } from '@/lib/api';
 import {
@@ -42,6 +46,22 @@ import {
   useCanPickStations,
 } from '@/components/picker-lookups';
 import { useCanReadSource } from '@/navigation/route-access';
+
+/** The choices of the Status filter; the API also takes `invalid`, which has no choice. */
+const SESSION_STATUS_FILTERS = [
+  'active',
+  'idling',
+  'completed',
+  'invalid',
+  'failed',
+  'faulted',
+  'manual_billing',
+  'uncollected',
+  'check_billing',
+] as const;
+const STATUS_FILTERS_WITHOUT_PAYMENTS = SESSION_STATUS_FILTERS.filter(
+  (status) => status !== 'manual_billing' && status !== 'uncollected',
+);
 
 export function Sessions(): React.JSX.Element {
   const { t } = useTranslation();
@@ -53,11 +73,17 @@ export function Sessions(): React.JSX.Element {
   // link keep them. ?siteId=<id>&costMissing=true lists a site's sessions
   // without an electricity cost.
   const [searchParams, setSearchParams] = useSearchParams();
-  const filterSiteId = searchParams.get('siteId') ?? '';
-  const filterStationId = searchParams.get('stationId') ?? '';
-  const filterStatus = searchParams.get('status') ?? '';
-  const filterDriverId = searchParams.get('driverId') ?? '';
+  const filterSiteId = urlFilterValue(searchParams.get('siteId'), URL_IDS.site);
+  const filterStationId = urlFilterValue(searchParams.get('stationId'), URL_IDS.station);
+  // The API refuses the two filters about payments without payments:read.
+  const canSeePayments = useHasPermission('payments:read');
+  const filterStatus = urlFilterValue(
+    searchParams.get('status'),
+    canSeePayments ? SESSION_STATUS_FILTERS : STATUS_FILTERS_WITHOUT_PAYMENTS,
+  );
+  const filterDriverId = urlFilterValue(searchParams.get('driverId'), URL_IDS.driver);
   const range = useUrlDateRange();
+  const companyTimezone = useCompanyTimezone();
   const filterCostMissing = searchParams.get('costMissing') === 'true';
   const setFilters = useCallback(
     (changes: Record<string, string>) => {
@@ -94,7 +120,7 @@ export function Sessions(): React.JSX.Element {
   });
 
   const { currency: companyCurrency } = useCompanyCurrency();
-  const listSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS);
+  const listSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS, sessionSortTexts(t));
   const extraParams = useMemo(() => {
     const params: Record<string, string> = { ...listSort.params };
     if (filterSiteId !== '') params.siteId = filterSiteId;
@@ -102,7 +128,10 @@ export function Sessions(): React.JSX.Element {
     if (filterStatus !== '') params.status = filterStatus;
     if (filterDriverId !== '') params.driverId = filterDriverId;
     if (filterCostMissing) params.costMissing = 'true';
-    return { ...params, ...range.dayParams };
+    const days: Record<string, string> = { ...range.dayParams };
+    // The Uncollected cards count company days, and the list they open holds the same sessions.
+    if (filterStatus === 'uncollected' && days.timeZone != null) days.timeZone = companyTimezone;
+    return { ...params, ...days };
   }, [
     filterSiteId,
     filterStationId,
@@ -110,6 +139,7 @@ export function Sessions(): React.JSX.Element {
     filterDriverId,
     filterCostMissing,
     range.dayParams,
+    companyTimezone,
     listSort.params,
   ]);
   const filterSiteName = filterSiteId !== '' ? selectedSite?.name : undefined;
@@ -118,6 +148,7 @@ export function Sessions(): React.JSX.Element {
   const listSearch = useUrlSearch();
   const {
     total: listTotal,
+    resultCount,
     data: sessions,
     otherCurrencies,
     isLoading,
@@ -181,7 +212,7 @@ export function Sessions(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('sessions.searchPlaceholder')}
             className="w-full"
           />
@@ -227,6 +258,7 @@ export function Sessions(): React.JSX.Element {
             )}
             <DateRangeControl
               layout="fields"
+              filter
               id="sessions-started"
               labels={{ from: t('sessions.startedFrom'), to: t('sessions.startedTo') }}
               from={range.from}
@@ -249,8 +281,12 @@ export function Sessions(): React.JSX.Element {
                 <option value="completed">{t('status.completed')}</option>
                 <option value="failed">{t('status.failed')}</option>
                 <option value="faulted">{t('status.faulted')}</option>
-                <option value="manual_billing">{t('sessions.manualBilling')}</option>
-                <option value="uncollected">{t('sessions.uncollected')}</option>
+                {canSeePayments && (
+                  <>
+                    <option value="manual_billing">{t('sessions.manualBilling')}</option>
+                    <option value="uncollected">{t('sessions.uncollected')}</option>
+                  </>
+                )}
                 <option value="check_billing">{t('sessions.checkBilling.badge')}</option>
               </Select>
             </FormField>
@@ -307,7 +343,6 @@ export function Sessions(): React.JSX.Element {
                   });
                 }}
                 columns={columnsToggle}
-                gridClassName="md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5"
               />
             </CardContent>
           </Card>

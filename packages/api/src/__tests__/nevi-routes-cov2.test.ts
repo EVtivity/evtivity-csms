@@ -80,6 +80,7 @@ vi.mock('@evtivity/database', async () => ({
     startedAt: 'ned.started_at',
   },
   chargingStations: { id: 'st.id', stationId: 'st.station_id', siteId: 'st.site_id' },
+  evses: { id: 'ev.id', stationId: 'ev.station_id', evseId: 'ev.evse_id' },
 }));
 
 vi.mock('@evtivity/services/port-outages', () => ({
@@ -150,6 +151,8 @@ function downtime(overrides: Record<string, unknown> = {}): Record<string, unkno
     ...overrides,
   };
 }
+
+const EVSE = { id: 'evs_000000000001' };
 
 describe('NEVI routes site access (cov2)', () => {
   let app: FastifyInstance;
@@ -282,8 +285,38 @@ describe('NEVI routes site access (cov2)', () => {
       expect(rec.values).toEqual([]);
     });
 
+    it('404s an EVSE the station does not have and stores nothing', async () => {
+      setupDbResults([{ siteId: 'sit_a' }], []);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/nevi/excluded-downtime',
+        headers: auth,
+        payload: { ...payload, evseId: 99 },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ code: 'EVSE_NOT_FOUND' });
+      expect(rec.values).toEqual([]);
+    });
+
+    it.each([
+      { endedAt: '2025-12-31T00:00:00Z' },
+      { endedAt: '2026-01-01T00:00:00Z' },
+      { startedAt: 'yesterday' },
+      { evseId: 99999999999 },
+    ])('400s %o and stores nothing', async (wrong) => {
+      setupDbResults([{ siteId: 'sit_a' }], [EVSE]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/nevi/excluded-downtime',
+        headers: auth,
+        payload: { ...payload, ...wrong },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(rec.values).toEqual([]);
+    });
+
     it('stores an end time and notes when given', async () => {
-      setupDbResults([{ siteId: 'sit_a' }], [downtime({ reason: 'utility_outage' })]);
+      setupDbResults([{ siteId: 'sit_a' }], [EVSE], [downtime({ reason: 'utility_outage' })]);
       const res = await app.inject({
         method: 'POST',
         url: '/nevi/excluded-downtime',
@@ -304,6 +337,15 @@ describe('NEVI routes site access (cov2)', () => {
   });
 
   describe('PATCH /nevi/excluded-downtime/:id', () => {
+    const EXISTING = {
+      id: 1,
+      stationId: STATION_ID,
+      evseId: 1,
+      siteId: 'sit_a',
+      startedAt: new Date('2026-03-01T00:00:00Z'),
+      endedAt: null,
+    };
+
     it('404s a record at a site the operator cannot see', async () => {
       setupDbResults([{ id: 1, stationId: STATION_ID, siteId: 'sit_other' }]);
       const res = await app.inject({
@@ -317,10 +359,11 @@ describe('NEVI routes site access (cov2)', () => {
       expect(rec.set).toEqual([]);
     });
 
-    it('updates every given field and clears the end time on an empty value', async () => {
+    it('updates every given field and clears the end time on null', async () => {
       setupDbResults(
         [{ id: 1, stationId: STATION_ID, siteId: 'sit_a' }],
         [{ siteId: 'sit_a' }],
+        [EVSE],
         [downtime()],
       );
       const res = await app.inject({
@@ -332,7 +375,7 @@ describe('NEVI routes site access (cov2)', () => {
           evseId: 2,
           reason: 'natural_disaster',
           startedAt: '2026-03-01T00:00:00Z',
-          endedAt: '',
+          endedAt: null,
           notes: 'storm',
         },
       });
@@ -378,8 +421,48 @@ describe('NEVI routes site access (cov2)', () => {
       expect(rec.set).toEqual([]);
     });
 
+    it('refuses an EVSE the station does not have and keeps the record', async () => {
+      setupDbResults([EXISTING], []);
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/nevi/excluded-downtime/1',
+        headers: auth,
+        payload: { evseId: 9 },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ code: 'EVSE_NOT_FOUND' });
+      expect(rec.set).toEqual([]);
+    });
+
+    it.each([{ endedAt: '2026-02-28T00:00:00Z' }, { endedAt: '2026-03-01T00:00:00Z' }])(
+      'refuses an end that is not after the stored start: %o',
+      async (payload) => {
+        setupDbResults([EXISTING], [EVSE]);
+        const res = await app.inject({
+          method: 'PATCH',
+          url: '/nevi/excluded-downtime/1',
+          headers: auth,
+          payload,
+        });
+        expect(res.statusCode).toBe(400);
+        expect(rec.set).toEqual([]);
+      },
+    );
+
+    it('keeps the notes of an older record with a wrong EVSE editable', async () => {
+      setupDbResults([EXISTING], [downtime()]);
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/nevi/excluded-downtime/1',
+        headers: auth,
+        payload: { notes: 'storm' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(rec.set[0]).toEqual({ updatedAt: { sql: 'now()' }, notes: 'storm' });
+    });
+
     it('sets the end time when given', async () => {
-      setupDbResults([{ id: 1, stationId: STATION_ID, siteId: 'sit_a' }], [downtime()]);
+      setupDbResults([EXISTING], [EVSE], [downtime()]);
       const res = await app.inject({
         method: 'PATCH',
         url: '/nevi/excluded-downtime/1',

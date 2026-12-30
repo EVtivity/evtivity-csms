@@ -11,7 +11,7 @@ import { requestHasPermission, requestReachesStationData } from '../middleware/r
  * its history holds what the resource's own routes show only with that permission. A type not listed follows
  * `audit:read` and the site scope alone. AI conversation rows are further
  * limited to the conversation's owner in the audit routes
- * (`auditOwnerCondition`), as the conversation routes are.
+ * (`auditReaderCondition`), as the conversation routes are.
  */
 export const AUDIT_READ_PERMISSION: Readonly<Partial<Record<AuditEntityType, Permission>>> = {
   setting: 'settings.system:read',

@@ -132,6 +132,7 @@ export function DesignerViewer({
       california={site.california}
       insights={insights}
       viewOnly
+      pageScroll
       cameraView="front"
       stageClassName={stageClassName}
       active={active}

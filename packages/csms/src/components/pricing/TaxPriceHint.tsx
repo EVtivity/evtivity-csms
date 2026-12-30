@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { tariffPriceProblem } from '@evtivity/lib/price-display';
 import { formatConvertedPrice } from '@/lib/formatting';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
@@ -19,8 +20,8 @@ export function TaxPriceHint({
   const { t } = useTranslation();
   const { currency } = useCompanyCurrency();
   const taxBasis = useCompanyTaxBasis();
-  // Hidden until the company currency and tax basis have loaded.
-  if (currency == null || taxBasis == null) return null;
+  // Hidden until the company currency and tax basis have loaded, and for a price that is refused.
+  if (currency == null || taxBasis == null || tariffPriceProblem(price) != null) return null;
   const converted = formatConvertedPrice(price, taxRate, taxBasis, currency);
   if (converted == null) return null;
   return (

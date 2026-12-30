@@ -56,6 +56,12 @@ describe('PricingDisplay', () => {
     expect(screen.getByTestId('price-idle').textContent).toContain('0.10');
   });
 
+  it('says that the site is free in place of its prices while Free Vend is on', () => {
+    render(<PricingDisplay pricing={{ ...pricing, isFreeVend: true }} priceDisplay="net" />);
+    expect(screen.getByText('charger.freeVendBadge')).toBeDefined();
+    expect(screen.queryByText(/0\.49|1\.50/)).toBeNull();
+  });
+
   it('shows prices in English format for English', async () => {
     await i18next.changeLanguage('en');
     render(<PricingDisplay pricing={pricing} priceDisplay="net" />);

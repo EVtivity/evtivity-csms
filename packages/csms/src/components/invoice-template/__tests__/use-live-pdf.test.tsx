@@ -104,6 +104,72 @@ describe('useLivePdf', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it('sends the same request again by itself once the Retry-After of a 429 has passed', async () => {
+    const fetcher = vi
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
+      .mockRejectedValueOnce(new PreviewError(429, { code: 'RATE_LIMITED' }, 5))
+      .mockResolvedValue(rendered([3]));
+    const { result } = renderHook(() => useLivePdf(request(1), { fetcher }));
+    await flush(800);
+    expect(result.current.error).toBeInstanceOf(PreviewError);
+    expect(result.current.isUpdating).toBe(false);
+    await flush(4900);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await flush(200);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1]?.[0]).toEqual(request(1));
+    expect(result.current).toEqual({
+      pdf: new Uint8Array([3]),
+      problems: [],
+      isUpdating: false,
+      error: null,
+    });
+  });
+
+  it('sends only the newer request after a 429, and none once the preview is closed', async () => {
+    const fetcher = vi
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
+      .mockRejectedValue(new PreviewError(429, { code: 'RATE_LIMITED' }, 5));
+    const { rerender, unmount } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
+      initialProps: { r: request(1) },
+    });
+    await flush(800);
+    rerender({ r: request(2) });
+    await flush(5100);
+    expect(fetcher.mock.calls.map(([r]) => r)).toEqual([request(1), request(2)]);
+    unmount();
+    await flush(20_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the render in flight and the older PDF when no invoice is picked yet', async () => {
+    const fetcher = vi
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
+      .mockResolvedValueOnce(rendered([1]))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              resolve(rendered([2]));
+            }, 1000);
+          }),
+      );
+    const initialProps: { r: LivePdfRequest | null } = { r: request(1) };
+    const { result, rerender } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
+      initialProps,
+    });
+    await flush(800);
+    rerender({ r: request(2) });
+    await flush(900);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result.current.isUpdating).toBe(true);
+    rerender({ r: null });
+    const cleared = { pdf: null, problems: [], isUpdating: false, error: null };
+    expect(result.current).toEqual(cleared);
+    await flush(2000);
+    expect(result.current).toEqual(cleared);
+  });
+
   it('renders nothing for a null request', async () => {
     const fetcher = vi.fn();
     const { result } = renderHook(() => useLivePdf(null, { fetcher }));

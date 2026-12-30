@@ -133,6 +133,10 @@ function summary(over: Partial<FinanceSummary> = {}): FinanceSummary {
     outstandingCents: 10250,
     overdue: { cents: 7050, count: 3 },
     unpaidCount: 4,
+    otherCurrencies: [
+      { currency: 'GBP', openCount: 1, overdueCount: 0 },
+      { currency: 'USD', openCount: 3, overdueCount: 2 },
+    ],
     partiallyPaid: { count: 1, cents: 3950 },
     refunds: { providerCents: 300, providerCount: 1, recordedCents: 400, recordedCount: 2 },
     notInvoiced: { cents: 48110, count: 12 },
@@ -260,6 +264,20 @@ describe('FinanceSection', () => {
     expect(requested).toContain(PAYMENTS_TO_ASSIGN_URL);
   });
 
+  it('names the previous period with full dates, which end in no dot in German', async () => {
+    answerAll();
+    renderSection(true);
+    const full = (day: string): string =>
+      new Date(`${day}T12:00:00Z`).toLocaleDateString('en', {
+        dateStyle: 'medium',
+        timeZone: 'UTC',
+      });
+    const info = await screen.findByRole('img', { name: /invoicedInfo/ });
+    const label = info.getAttribute('aria-label') ?? '';
+    expect(label).toContain(full(before.from));
+    expect(label).toContain(full(before.to));
+  });
+
   it('shows the change against the previous period in words', async () => {
     answerAll();
     renderSection(true);
@@ -302,6 +320,22 @@ describe('FinanceSection', () => {
       `dashboard.finance.stillOwed {"amount":"${formatCents(3950, 'EUR')}"}`,
     );
     expect(section.textContent).toContain('dashboard.finance.subtitle {"currency":"EUR"}');
+  });
+
+  it('names the other currencies Outstanding and Overdue leave out', async () => {
+    answerAll();
+    renderSection(true);
+    await screen.findByTestId('finance-invoiced-change');
+    const card = (title: string): string =>
+      within(screen.getByTestId('dashboard-finance'))
+        .getByText(`dashboard.finance.${title}`)
+        .closest('.group')?.textContent ?? '';
+    const line = (count: number, currency: string): string =>
+      `dashboard.finance.otherCurrencyInvoices ${JSON.stringify({ count, currency })}`;
+    expect(card('outstanding')).toContain(line(1, 'GBP'));
+    expect(card('outstanding')).toContain(line(3, 'USD'));
+    expect(card('overdue')).toContain(line(2, 'USD'));
+    expect(card('overdue')).not.toContain('GBP');
   });
 
   it('shows no Needs Action label without overdue invoices', async () => {
@@ -360,18 +394,20 @@ describe('FinanceSection', () => {
       '/invoices?paymentState=overdue',
     );
     expect(screen.getByTestId('payments-to-assign-view-all').getAttribute('href')).toBe(
-      '/payments?unassigned=true',
+      '/payments?unassigned=true&currency=EUR',
     );
     const hrefs = screen
       .getAllByRole('link')
       .map((a) => a.getAttribute('href'))
       .filter((h): h is string => h != null);
-    expect(hrefs).toContain('/invoices?paymentState=partially_paid');
-    expect(hrefs).toContain('/invoices?status=issued');
+    expect(hrefs).toContain('/invoices?paymentState=partially_paid&currency=EUR');
+    expect(hrefs).toContain('/invoices?paymentState=open&currency=EUR');
     expect(hrefs).toContain(
-      `/invoices?kind=credit_note&issuedFrom=${period.from}&issuedTo=${period.to}`,
+      `/invoices?kind=credit_note&status=finalized&currency=EUR&issuedFrom=${period.from}&issuedTo=${period.to}`,
     );
-    expect(hrefs).toContain(`/payments?source=refund&from=${period.from}&to=${period.to}`);
+    expect(hrefs).toContain(
+      `/payments?source=refund&status=succeeded&currency=EUR&from=${period.from}&to=${period.to}`,
+    );
   });
 
   // Each tile is one link to its filtered list, named by its title plus where it
@@ -393,10 +429,11 @@ describe('FinanceSection', () => {
       answerAll();
       renderSection(canReadPayments);
       await screen.findByTestId('finance-invoiced-change');
-      const links = financeLinks(period);
+      const links = financeLinks(period, 'EUR');
       for (const [title, target, key] of TILE_LINKS) {
         const name = `dashboard.finance.${title}, dashboard.finance.${target}`;
-        if (key === 'refunds' && !canReadPayments) {
+        // The Payments page needs payments:read: without it neither tile leads there.
+        if ((key === 'refunds' || key === 'received') && !canReadPayments) {
           expect(screen.queryByRole('link', { name })).toBeNull();
           continue;
         }
@@ -455,8 +492,8 @@ describe('FinanceSection', () => {
         .getAllByRole('link')
         .map((link) => link.getAttribute('href')),
     ).toEqual([
-      '/invoices?status=issued&search=Fabrikam%20%26%20Co',
-      '/invoices?status=issued&search=Jane%20Doe',
+      '/invoices?paymentState=open&currency=EUR&search=Fabrikam%20%26%20Co',
+      '/invoices?paymentState=open&currency=EUR&search=Jane%20Doe',
     ]);
   });
 
@@ -560,17 +597,19 @@ describe('FinanceSection', () => {
   });
 
   it('names what waits for the payment provider apart from what is owed', () => {
+    const joined = (key: string, vars: { first?: string; second?: string }) =>
+      vars.first == null ? key : `${vars.first} | ${vars.second ?? ''}`;
     const texts = [
-      openPart(((key: string) => key) as never, SESSION_REVENUE),
-      openPart(((key: string) => key) as never, {
+      openPart(joined as never, SESSION_REVENUE),
+      openPart(joined as never, {
         ...SESSION_REVENUE,
         waitingCents: 500,
         waitingSessionCount: 1,
       }),
-      openPart(((key: string) => key) as never, { ...SESSION_REVENUE, owedCents: 0 }),
+      openPart(joined as never, { ...SESSION_REVENUE, owedCents: 0 }),
     ];
     const [owed, waiting] = ['owed', 'waiting'].map((k) => `dashboard.finance.sessionRevenue.${k}`);
-    expect(texts).toEqual([owed, `${owed ?? ''}. ${waiting ?? ''}`, undefined]);
+    expect(texts).toEqual([owed, `${owed ?? ''} | ${waiting ?? ''}`, undefined]);
   });
 
   it('shows no session revenue card and asks for none without payments:read', async () => {

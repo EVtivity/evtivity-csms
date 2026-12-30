@@ -100,14 +100,19 @@ export function SessionVehicle({
   const vehicleOwnsId = vehicle?.autochargeEnabled === true;
   return (
     <div className="space-y-1">
-      {vehicle != null && driverId != null && (
+      {vehicle != null && (
         <div className="flex flex-wrap items-center gap-2">
-          <EntityLink
-            to={`/drivers/${driverId}/vehicles/${vehicle.id}`}
-            className="text-link hover:underline"
-          >
-            {vehicleDisplayName(vehicle) || vehicle.id}
-          </EntityLink>
+          {driverId != null ? (
+            <EntityLink
+              to={`/drivers/${driverId}/vehicles/${vehicle.id}`}
+              className="text-link hover:underline"
+            >
+              {vehicleDisplayName(vehicle) || vehicle.id}
+            </EntityLink>
+          ) : (
+            // The page of a vehicle belongs to its driver.
+            <span>{vehicleDisplayName(vehicle) || vehicle.id}</span>
+          )}
           {autocharge && (
             <Badge variant="info" className="gap-1">
               <PlugZap className="h-3 w-3" aria-hidden="true" />
@@ -134,14 +139,17 @@ export function SessionVehicle({
               setOpen(true);
             }}
           />
-          <VehicleClaimDialog
-            open={open}
-            onOpenChange={setOpen}
-            sessionId={sessionId}
-            driverId={driverId}
-            capture={capture}
-            linkedVehicleId={vehicle?.id ?? null}
-          />
+          {/* Mounted while it is open, so each time starts with empty fields. */}
+          {open && (
+            <VehicleClaimDialog
+              open
+              onOpenChange={setOpen}
+              sessionId={sessionId}
+              driverId={driverId}
+              capture={capture}
+              linkedVehicleId={vehicle?.id ?? null}
+            />
+          )}
         </div>
       )}
     </div>
@@ -246,6 +254,7 @@ function VehicleClaimDialog({
             <FormField id="claim-make" label={t('vehicles.make')}>
               <Input
                 id="claim-make"
+                maxLength={100}
                 value={make}
                 onChange={(e) => {
                   setMake(e.target.value);
@@ -255,6 +264,7 @@ function VehicleClaimDialog({
             <FormField id="claim-model" label={t('vehicles.model')}>
               <Input
                 id="claim-model"
+                maxLength={100}
                 value={model}
                 onChange={(e) => {
                   setModel(e.target.value);

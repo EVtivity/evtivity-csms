@@ -20,6 +20,7 @@ import { UploadButton } from '@/components/upload-button';
 import { useToast } from '@/components/ui/toast';
 import { proofBody, useProofStep } from '@/components/depot-systems/use-proof-step';
 import { api } from '@/lib/api';
+import { certificateOnlyError } from '@/lib/field-checks';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
@@ -189,6 +190,7 @@ export function LocalControllerCaSettings(): React.JSX.Element {
           if (dialog === 'upload' && (certificate.trim() === '' || privateKey.trim() === '')) {
             return false;
           }
+          if (dialog === 'upload' && certificateOnlyError(t, certificate) != null) return false;
           save.mutate(dialog);
           return false;
         }}
@@ -215,6 +217,11 @@ export function LocalControllerCaSettings(): React.JSX.Element {
             <FormField
               id="lc-ca-certificate"
               label={t('settings.localControllerCa.certificatePem')}
+              error={
+                submitted && certificate.trim() === ''
+                  ? t('validation.required')
+                  : certificateOnlyError(t, certificate)
+              }
               required
             >
               <Textarea
@@ -232,6 +239,7 @@ export function LocalControllerCaSettings(): React.JSX.Element {
               id="lc-ca-private-key"
               label={t('settings.localControllerCa.privateKeyPem')}
               help={t('settings.localControllerCa.privateKeyHelp')}
+              error={submitted && privateKey.trim() === '' ? t('validation.required') : undefined}
               required
             >
               <Textarea

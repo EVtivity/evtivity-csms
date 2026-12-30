@@ -69,6 +69,7 @@ vi.mock('drizzle-orm', () => {
     and: vi.fn(),
     or: vi.fn(),
     ilike: vi.fn(),
+    inArray: vi.fn(),
     sql: Object.assign(vi.fn(sqlFn), { raw: vi.fn(sqlFn) }),
     desc: vi.fn(),
     count: vi.fn(),

@@ -26,6 +26,7 @@ import { api } from '@/lib/api';
 import { FieldLabel } from './FieldHint';
 import { getErrorMessage } from '@/lib/error-message';
 import type { UnitBudgetUnit } from './unit-budget-types';
+import { isUnitRatingMissing, UnitRatingError } from './UnitRatingNotice';
 import { ContinuousLoadField } from './ContinuousLoadField';
 import {
   continuousLoadError,
@@ -304,10 +305,14 @@ export function UnitBudgetDialog({
               defaultPercent={defaultPercent}
               error={percentError}
             />
-            {(fieldError != null || serverError != null) && (
-              <SaveError>
-                {fieldError ?? getErrorMessage(serverError, t, 'loadManagement.saveFailed')}
-              </SaveError>
+            {fieldError == null && isUnitRatingMissing(serverError) ? (
+              <UnitRatingError error={serverError} stationDbId={stationId} />
+            ) : (
+              (fieldError != null || serverError != null) && (
+                <SaveError>
+                  {fieldError ?? getErrorMessage(serverError, t, 'loadManagement.saveFailed')}
+                </SaveError>
+              )
             )}
           </DialogBody>
           <DialogFooter>

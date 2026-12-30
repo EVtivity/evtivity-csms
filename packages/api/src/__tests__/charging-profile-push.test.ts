@@ -169,7 +169,7 @@ describe('load management owns the station limit', () => {
     expect(updateSetMock).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'failed',
-        errorInfo: expect.stringContaining('load management') as unknown,
+        errorInfo: 'load_managed',
       }),
     );
   });
@@ -202,7 +202,7 @@ describe('load management owns the station limit', () => {
     expect(updateSetMock).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'failed',
-        errorInfo: expect.stringContaining('clear') as unknown,
+        errorInfo: 'load_managed_clear',
       }),
     );
   });

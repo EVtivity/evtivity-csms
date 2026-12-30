@@ -149,7 +149,7 @@ describe('injectFault modes', () => {
     expect(lastStatus(h)).toMatchObject({ status: 'Faulted', errorCode: 'GroundFailure' });
   });
 
-  it('2.1 suspend: keeps the transaction, clearFault returns Occupied, resume charges', async () => {
+  it('2.1 suspend: keeps the transaction, clearFault returns Occupied and charges on', async () => {
     const h = await charging('ocpp2.1');
     await h.sim.injectFault(1, 'GroundFailure', 'suspend');
     expect(txEvents(h, 'Ended')).toHaveLength(0);
@@ -160,19 +160,50 @@ describe('injectFault modes', () => {
 
     await h.sim.clearFault(1);
     expect(lastStatus(h)).toMatchObject({ connectorStatus: 'Occupied' });
-    await h.sim.resumeCharging(1);
     expect(infoOf(txEvents(h, 'Updated').at(-1))['chargingState']).toBe('Charging');
   });
 
-  it('1.6 suspend: no StopTransaction, clearFault returns SuspendedEVSE, resume charges', async () => {
+  it('1.6 suspend: no StopTransaction, clearFault returns SuspendedEVSE and charges on', async () => {
     const h = await charging('ocpp1.6');
     await h.sim.injectFault(1, 'OverCurrentFailure', 'suspend');
     expect(h.sent('StopTransaction')).toHaveLength(0);
     expect(lastStatus(h)).toMatchObject({ status: 'Faulted', errorCode: 'OverCurrentFailure' });
     await h.sim.clearFault(1);
-    expect(lastStatus(h)).toMatchObject({ status: 'SuspendedEVSE', errorCode: 'NoError' });
-    await h.sim.resumeCharging(1);
+    expect(h.sent('StatusNotification').at(-2)).toMatchObject({
+      status: 'SuspendedEVSE',
+      errorCode: 'NoError',
+    });
     expect(lastStatus(h)).toMatchObject({ status: 'Charging' });
+  });
+
+  it('suspend: a session the EV had suspended is suspended by the EV again after the fault', async () => {
+    const h = await charging('ocpp2.1');
+    await h.sim.suspendCharging(1, 'EV');
+    await h.sim.injectFault(1, 'GroundFailure', 'suspend');
+    await h.sim.clearFault(1);
+    expect(infoOf(txEvents(h, 'Updated').at(-1))['chargingState']).toBe('SuspendedEV');
+  });
+
+  it('2.1 suspend: a session the EVSE had suspended stays suspended after the fault', async () => {
+    const h = await charging('ocpp2.1');
+    await h.sim.suspendCharging(1, 'EVSE');
+    h.sendCall.mockClear();
+    await h.sim.injectFault(1, 'GroundFailure', 'suspend');
+    await h.sim.clearFault(1);
+    await vi.advanceTimersByTimeAsync(130_000);
+    const states = txEvents(h, 'Updated').map((e) => infoOf(e)['chargingState']);
+    expect(states).not.toContain('Charging');
+    expect(gen(h).currentPowerW).toBe(0);
+    await h.sim.resumeCharging(1);
+    expect(infoOf(txEvents(h, 'Updated').at(-1))['chargingState']).toBe('Charging');
+  });
+
+  it('1.6 suspend: a session the EVSE had suspended stays suspended after the fault', async () => {
+    const h = await charging('ocpp1.6');
+    await h.sim.suspendCharging(1, 'EVSE');
+    await h.sim.injectFault(1, 'OverCurrentFailure', 'suspend');
+    await h.sim.clearFault(1);
+    expect(lastStatus(h)).toMatchObject({ status: 'SuspendedEVSE' });
   });
 
   it.each([

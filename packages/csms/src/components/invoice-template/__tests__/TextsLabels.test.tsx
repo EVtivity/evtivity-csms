@@ -45,12 +45,14 @@ afterEach(() => {
   inserted.length = 0;
 });
 
+const NO_PROBLEMS = { refused: {}, onRefused: vi.fn(), problems: [] };
+
 const doc = (): InvoiceTemplateDocument => structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic);
 
 describe('TextsFields', () => {
   it('stores editor HTML as rich text of the chosen language', () => {
     const onChange = vi.fn();
-    render(<TextsFields document={doc()} onChange={onChange} language="de" />);
+    render(<TextsFields {...NO_PROBLEMS} document={doc()} onChange={onChange} language="de" />);
     fireEvent.change(screen.getAllByTestId('editor')[0] as HTMLElement, {
       target: { value: '<p><strong>Hallo</strong> {{customerName}}</p>' },
     });
@@ -64,18 +66,65 @@ describe('TextsFields', () => {
     expect(next.texts.en.intro).toEqual([]);
   });
 
-  it('refuses HTML the invoice text cannot hold and keeps the document', () => {
+  it('hands HTML the invoice text cannot hold to the editor, keeps the document and shows it', () => {
     const onChange = vi.fn();
-    render(<TextsFields document={doc()} onChange={onChange} language="en" />);
-    fireEvent.change(screen.getAllByTestId('editor')[0] as HTMLElement, {
-      target: { value: '<p><a href="https://x">link</a></p>' },
-    });
+    const onRefused = vi.fn();
+    const code = 'template_not_allowed:en.intro';
+    const link = '<p><a href="https://x">link</a></p>';
+    const fields = (refused: Record<string, string>): React.JSX.Element => (
+      <TextsFields
+        document={doc()}
+        onChange={onChange}
+        language="en"
+        refused={refused}
+        onRefused={onRefused}
+        problems={Object.keys(refused)}
+      />
+    );
+    const { rerender } = render(fields({}));
+    const intro = (): HTMLElement => screen.getAllByTestId('editor')[0] as HTMLElement;
+    fireEvent.change(intro(), { target: { value: link } });
     expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByText('invoiceTemplates.codes.template_not_allowed')).toBeTruthy();
+    expect(onRefused).toHaveBeenLastCalledWith(code, link);
+    rerender(fields({ [code]: link }));
+    expect(intro()).toHaveProperty('value', link);
+    // The mocked t has no text for the code, so the code itself shows at the field.
+    expect(screen.getByText(code)).toBeTruthy();
+    fireEvent.change(intro(), { target: { value: '<p>plain</p>' } });
+    expect(onRefused).toHaveBeenLastCalledWith(code, null);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the text another user saved meanwhile', () => {
+    const { rerender } = render(
+      <TextsFields {...NO_PROBLEMS} document={doc()} onChange={vi.fn()} language="en" />,
+    );
+    const next = doc();
+    next.texts.en.intro = [{ type: 'paragraph', children: [{ text: 'Saved by Ana' }] }];
+    rerender(<TextsFields {...NO_PROBLEMS} document={next} onChange={vi.fn()} language="en" />);
+    expect((screen.getAllByTestId('editor')[0] as HTMLTextAreaElement).value).toContain(
+      'Saved by Ana',
+    );
+  });
+
+  it('shows the limit at a text and a note that are too long', () => {
+    render(
+      <TextsFields
+        {...NO_PROBLEMS}
+        problems={['text_too_long:en.closing', 'text_too_long:en.zeroRateNote']}
+        document={doc()}
+        onChange={vi.fn()}
+        language="en"
+      />,
+    );
+    expect(screen.getAllByText('validation.maxLength')).toHaveLength(2);
+    expect(
+      screen.getByLabelText('invoiceTemplates.zeroRateNote').getAttribute('aria-describedby'),
+    ).toBe('invoice-zero-rate-en-error invoice-zero-rate-en-help');
   });
 
   it('inserts a variable from the picker', () => {
-    render(<TextsFields document={doc()} onChange={vi.fn()} language="en" />);
+    render(<TextsFields {...NO_PROBLEMS} document={doc()} onChange={vi.fn()} language="en" />);
     const picker = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
     fireEvent.change(picker, { target: { value: 'invoiceNumber' } });
     expect(inserted).toEqual(['{{invoiceNumber}}']);
@@ -83,7 +132,7 @@ describe('TextsFields', () => {
 
   it('edits the 0% tax note', () => {
     const onChange = vi.fn();
-    render(<TextsFields document={doc()} onChange={onChange} language="es" />);
+    render(<TextsFields {...NO_PROBLEMS} document={doc()} onChange={onChange} language="es" />);
     fireEvent.change(screen.getByLabelText('invoiceTemplates.zeroRateNote'), {
       target: { value: 'Exento' },
     });
@@ -94,6 +143,17 @@ describe('TextsFields', () => {
 });
 
 describe('LabelsFields', () => {
+  it('shows the limit at a label that is too long, in its own language only', () => {
+    const problems = ['text_too_long:de.period'];
+    render(<LabelsFields document={doc()} onChange={vi.fn()} language="de" problems={problems} />);
+    const field = screen.getByLabelText(INVOICE_LABELS.en.period);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('validation.maxLength').id).toBe('invoice-label-de-period-error');
+    cleanup();
+    render(<LabelsFields document={doc()} onChange={vi.fn()} language="en" problems={problems} />);
+    expect(screen.queryByText('validation.maxLength')).toBeNull();
+  });
+
   it('edits a label and resets it to the standard wording', () => {
     const onChange = vi.fn();
     const document = doc();

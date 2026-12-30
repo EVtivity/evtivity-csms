@@ -50,7 +50,13 @@ import {
   isActionOpen,
   readActionSummary,
 } from '../insights/insight-action';
+import { useDecideInsightAction } from '../insights/insight-api';
 import { AiInsightDetail } from '@/pages/AiInsightDetail';
+
+/** The section with the decision its card holds. */
+function ActionSection({ insight }: { insight: AiInsightView }) {
+  return <InsightActionSection insight={insight} decide={useDecideInsightAction()} />;
+}
 
 const FUTURE = '2099-01-01T00:00:00Z';
 
@@ -149,7 +155,7 @@ afterEach(() => {
 
 describe('Insight action (AI Inbox merged into AI Insights)', () => {
   it('TC-AI-WK-UI-02: leads with the localized sentence, the action, the rationale and the measured values', () => {
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     const section = screen.getByTestId('ai-insight-action');
     expect(screen.getByTestId('ai-insight-action-summary').textContent).toBe(
       'ai.confirmAction.stop(CS-1,tx-9)',
@@ -169,7 +175,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
   });
 
   it('shows the OCPP transaction id once, leaves the record rows to the Details panel, and no raw arguments', () => {
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     const section = screen.getByTestId('ai-insight-action');
     expect(within(section).getAllByText('aiInsights.action.measured.transactionId')).toHaveLength(
       1,
@@ -186,7 +192,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
   });
 
   it('keeps the API request in a closed section that shows the method, path and arguments', () => {
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     const api = screen.getByTestId('ai-insight-action-api');
     expect(api.textContent).toContain('aiInsights.action.apiRequest');
     expect(api.textContent).toContain('/v1/ocpp/commands/');
@@ -201,7 +207,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
 
   it('an OCPP 1.6 stop shows the integer transaction id from the arguments', () => {
     wrap(
-      <InsightActionSection
+      <ActionSection
         insight={insight({
           action: action({
             operationId: 'ocppv16_RemoteStopTransaction',
@@ -232,7 +238,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
           billing: { code, params: { energyWh: 14_800, costCents: null, currency: 'EUR' } },
         },
       });
-    wrap(<InsightActionSection insight={insight({ action: stop('stuckSessionStopOngoing') })} />);
+    wrap(<ActionSection insight={insight({ action: stop('stuckSessionStopOngoing') })} />);
     expect(screen.getByTestId('ai-insight-action-summary').textContent).toBe(
       'ai.confirmAction.stop(CS-1,tx-9)',
     );
@@ -243,14 +249,12 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
       'aiWorkers.billing.stuckSessionStopOngoing',
     );
     cleanup();
-    wrap(
-      <InsightActionSection insight={insight({ action: stop('stuckSessionStopNotOngoing') })} />,
-    );
+    wrap(<ActionSection insight={insight({ action: stop('stuckSessionStopNotOngoing') })} />);
     expect(screen.getByTestId('ai-insight-action-billing').textContent).toMatch(
       /^aiWorkers\.billing\.stuckSessionStopNotOngoing\(14[.,]8 kWh\)$/,
     );
     cleanup();
-    wrap(<InsightActionSection insight={insight({ action: stop('stuckSessionStop') })} />);
+    wrap(<ActionSection insight={insight({ action: stop('stuckSessionStop') })} />);
     expect(screen.getByTestId('ai-insight-action-billing').textContent).toBe(
       'aiWorkers.billing.stuckSessionStop',
     );
@@ -273,7 +277,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
           },
         },
       });
-    wrap(<InsightActionSection insight={insight({ action: end(518) })} />);
+    wrap(<ActionSection insight={insight({ action: end(518) })} />);
     expect(screen.getByTestId('ai-insight-action-summary').textContent).toBe(
       'ai.confirmAction.endSession(CS-1,tx-9)',
     );
@@ -284,7 +288,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
     expect(withCost).toMatch(/^aiWorkers\.billing\.stuckSessionEndWithCost\(14[.,]8 kWh,/);
     expect(withCost).toContain('5');
     cleanup();
-    wrap(<InsightActionSection insight={insight({ action: end(null) })} />);
+    wrap(<ActionSection insight={insight({ action: end(null) })} />);
     expect(screen.getByTestId('ai-insight-action-billing').textContent).toMatch(
       /^aiWorkers\.billing\.stuckSessionEnd\(14[.,]8 kWh\)$/,
     );
@@ -292,7 +296,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
 
   it('shows no billing row for an action without a known billing code', () => {
     wrap(
-      <InsightActionSection
+      <ActionSection
         insight={insight({
           action: action({
             summary: { action: 'stop_transaction', billing: { code: 'other', params: {} } },
@@ -305,7 +309,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
 
   it('a station action has no transaction row', () => {
     wrap(
-      <InsightActionSection
+      <ActionSection
         insight={insight({
           kind: 'station_long_faulted',
           sessionId: null,
@@ -325,7 +329,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
   });
 
   it('item 16: Reject and Confirm sit right-aligned', () => {
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     const row = screen.getByTestId('ai-action-buttons');
     expect(row.className).toContain('justify-end');
     expect(within(row).getByTestId('ai-action-reject')).toBeTruthy();
@@ -336,7 +340,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
     apiMock.post.mockResolvedValue(
       insight({ status: 'done', action: action({ result: { httpStatus: 200 } }) }),
     );
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     fireEvent.click(screen.getByTestId('ai-action-confirm'));
     expect(apiMock.post).not.toHaveBeenCalled();
     await confirmInDialog('aiInsights.action.confirm');
@@ -355,7 +359,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
 
   it('Reject asks in the standard dialog, then posts to the reject endpoint', async () => {
     apiMock.post.mockResolvedValue(insight({ status: 'rejected', action: action() }));
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     fireEvent.click(screen.getByTestId('ai-action-reject'));
     await confirmInDialog('aiInsights.action.reject');
     await waitFor(() => {
@@ -363,26 +367,46 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
     });
   });
 
-  it('a stale action shows its refusal inline, not in a toast', async () => {
-    apiMock.post.mockRejectedValue(
-      new ApiError(409, { error: 'stale', code: 'AI_PROPOSAL_STALE' }),
-    );
-    wrap(<InsightActionSection insight={insight()} />);
-    fireEvent.click(screen.getByTestId('ai-action-confirm'));
-    await confirmInDialog('aiInsights.action.confirm');
-    const alert = await screen.findByTestId('ai-action-error');
-    expect(alert.closest('[data-testid="ai-insight-action"]')).toBeTruthy();
-    expect(toastMock).not.toHaveBeenCalled();
-  });
+  it.each([
+    ['confirm', 409, 'AI_PROPOSAL_STALE'],
+    ['confirm', 404, 'AI_PROPOSAL_NOT_FOUND'],
+    ['reject', 404, 'AI_PROPOSAL_NOT_FOUND'],
+  ] as const)(
+    'a refused %s (%i %s) stays on the card, also without the action, not in a toast',
+    async (verb, status, code) => {
+      let asked = false;
+      const gone = code === 'AI_PROPOSAL_NOT_FOUND';
+      apiMock.get.mockImplementation(() =>
+        Promise.resolve(
+          asked && gone ? insight({ status: 'open', action: null, fixes: [] }) : insight(),
+        ),
+      );
+      apiMock.post.mockImplementation(() => {
+        asked = true;
+        return Promise.reject(new ApiError(status, { error: 'refused', code }));
+      });
+      wrap(<InsightCard insight={insight()} />);
+      fireEvent.click(screen.getByTestId(`ai-action-${verb}`));
+      await confirmInDialog(`aiInsights.action.${verb}`);
+      if (gone) {
+        await waitFor(() => {
+          expect(screen.queryByTestId('ai-insight-action')).toBeNull();
+        });
+      }
+      const alert = await screen.findByTestId('ai-action-error');
+      expect(alert.closest('[data-testid="ai-insight-card"]')).toBeTruthy();
+      expect(toastMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('hides Confirm and Reject without aiInsights:write, and disables them after a decision or once expired', () => {
     perms.delete('aiInsights:write');
-    wrap(<InsightActionSection insight={insight()} />);
+    wrap(<ActionSection insight={insight()} />);
     expect(screen.queryByTestId('ai-action-confirm')).toBeNull();
     cleanup();
     perms.add('aiInsights:write');
     wrap(
-      <InsightActionSection
+      <ActionSection
         insight={insight({ status: 'done', action: action({ result: { httpStatus: 200 } }) })}
       />,
     );
@@ -391,7 +415,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
     expect(screen.getByText('aiInsights.action.executed (HTTP 200)')).toBeTruthy();
     cleanup();
     wrap(
-      <InsightActionSection
+      <ActionSection
         insight={insight({ action: action({ expiresAt: '2020-01-01T00:00:00Z' }) })}
       />,
     );
@@ -399,9 +423,25 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
     expect(screen.getByTestId('ai-action-reject')).toHaveProperty('disabled', true);
   });
 
+  it('says that a confirmed action runs, without its deadline and with both buttons off', () => {
+    const running = insight({ action: action({ decidedAt: '2026-10-10T10:30:00Z' }) });
+    apiMock.get.mockImplementation(() => Promise.resolve(running));
+    wrap(<InsightCard insight={running} />);
+    expect(screen.getByTestId('ai-insight-action-running').textContent).toBe(
+      'aiInsights.action.running',
+    );
+    expect(screen.getByTestId('ai-action-confirm')).toHaveProperty('disabled', true);
+    expect(screen.getByTestId('ai-action-reject')).toHaveProperty('disabled', true);
+    expect(screen.queryByTestId('ai-insight-action-expiry')).toBeNull();
+    cleanup();
+    wrap(<ActionSection insight={insight()} />);
+    expect(screen.queryByTestId('ai-insight-action-running')).toBeNull();
+    expect(screen.getByTestId('ai-action-confirm')).toHaveProperty('disabled', false);
+  });
+
   it('localizes a refusal reason and shows no stored text', () => {
     wrap(
-      <InsightActionSection
+      <ActionSection
         insight={insight({
           status: 'open',
           action: action({
@@ -416,7 +456,7 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
   });
 
   it('shows nothing for an insight without an action', () => {
-    wrap(<InsightActionSection insight={insight({ action: null })} />);
+    wrap(<ActionSection insight={insight({ action: null })} />);
     expect(screen.queryByTestId('ai-insight-action')).toBeNull();
   });
 
@@ -567,8 +607,13 @@ describe('Insight action (AI Inbox merged into AI Insights)', () => {
       actionTransactionId({ args: { stationId: 'CS-1' }, summary: { transactionId: 'tx-1' } }),
     ).toBe('tx-1');
     expect(actionTransactionId({ args: { stationId: 'CS-1' }, summary: {} })).toBeNull();
-    expect(isActionOpen('pending', { expiresAt: FUTURE })).toBe(true);
-    expect(isActionOpen('rejected', { expiresAt: FUTURE })).toBe(false);
-    expect(isActionOpen('pending', { expiresAt: '2020-01-01T00:00:00Z' })).toBe(false);
+    expect(isActionOpen('pending', { decidedAt: null, expiresAt: FUTURE })).toBe(true);
+    expect(isActionOpen('pending', { decidedAt: '2026-10-10T10:30:00Z', expiresAt: FUTURE })).toBe(
+      false,
+    );
+    expect(isActionOpen('rejected', { decidedAt: null, expiresAt: FUTURE })).toBe(false);
+    expect(isActionOpen('pending', { decidedAt: null, expiresAt: '2020-01-01T00:00:00Z' })).toBe(
+      false,
+    );
   });
 });

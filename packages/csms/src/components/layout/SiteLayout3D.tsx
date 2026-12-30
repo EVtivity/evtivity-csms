@@ -103,6 +103,8 @@ export interface SiteLayout3DProps {
   active?: boolean;
   /** View only (the dashboard): the hint names what a click does not do. */
   viewOnly?: boolean;
+  /** One finger on the drawing scrolls the page, two move the view (a card in a page); never in full screen. */
+  pageScroll?: boolean;
   /** A double click or double tap frames a charger or equipment (default); the site layout designer has its own. */
   doubleClickFocus?: boolean;
   /** A click on a charger opens its popup (default); the site layout designer's Edit mode turns it off. */
@@ -248,6 +250,7 @@ export default function SiteLayout3D({
   stageClassName = STAGE_HEIGHT_CLASS,
   active = true,
   viewOnly = false,
+  pageScroll = false,
   doubleClickFocus = true,
   stationPopups = true,
   stationMarkers = true,
@@ -557,6 +560,11 @@ export default function SiteLayout3D({
       [...overheadRef.current.chips.values()].some((chip) => chip === target),
   });
 
+  const fingerScrolls = pageScroll && !isFullScreen;
+  useEffect(() => {
+    sceneRef.current?.setPageScroll(fingerScrolls);
+  }, [fingerScrolls]);
+
   // Two fingers on the view move it, also when one began on a marker.
   const fingers = useTwoFingers();
   // Two-finger swipe pans, pinch and a mouse wheel zoom (capture phase, so
@@ -821,7 +829,13 @@ export default function SiteLayout3D({
         {replaying
           ? t(touchHints ? 'sites.layoutView.hintReplayTouch' : 'sites.layoutView.hintReplay')
           : viewOnly
-            ? t(touchHints ? 'sites.layoutView.hintViewOnlyTouch' : 'sites.layoutView.hintViewOnly')
+            ? t(
+                !touchHints
+                  ? 'sites.layoutView.hintViewOnly'
+                  : fingerScrolls
+                    ? 'sites.layoutView.hintPageScrollTouch'
+                    : 'sites.layoutView.hintViewOnlyTouch',
+              )
             : t(touchHints ? 'sites.layoutView.hintTouch' : 'sites.layoutView.hint')}
       </p>
       {sessionStation != null && popupSession != null && (
@@ -854,6 +868,7 @@ export default function SiteLayout3D({
           allocatedLimitKw={unitOf.has(selected.id) ? undefined : allocatedLimitKw(selected.id)}
           loadStation={powerStations?.find((s) => s.id === layoutStationIdOf(selected.id))}
           terminals={terminals.get(selected.id)}
+          replaying={replaying}
           onClose={() => {
             setSelectedId(null);
           }}

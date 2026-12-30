@@ -10,7 +10,7 @@ import { RefreshButton } from '@/components/refresh-button';
 import { useToast } from '@/components/ui/toast';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorCode } from '@/lib/api';
-import { providerErrorMessage } from './payment-provider-errors';
+import { notConfiguredText, providerErrorMessage } from './payment-provider-errors';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const PATH = '/v1/settings/stripe/payment-method-domain';
@@ -62,11 +62,11 @@ function WalletState({
 /** Registers the portal domain for Apple Pay and Google Pay on the guest checkout. */
 export function StripePaymentMethodDomainCard({
   canWrite,
-  secretKeyConfigured,
+  missingKeys,
 }: {
   canWrite: boolean;
-  /** From GET /v1/settings/stripe; undefined while it loads. */
-  secretKeyConfigured: boolean | undefined;
+  /** The labels of the keys that are not stored; undefined while the settings load. */
+  missingKeys: readonly string[] | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -75,8 +75,8 @@ export function StripePaymentMethodDomainCard({
   const status = useQuery({
     queryKey: QUERY_KEY,
     queryFn: () => api.get<StripePaymentMethodDomain>(PATH),
-    // Without a secret key the API answers 400 PAYMENT_PROVIDER_NOT_CONFIGURED.
-    enabled: secretKeyConfigured === true,
+    // Without both keys the API answers 400 PAYMENT_PROVIDER_NOT_CONFIGURED.
+    enabled: missingKeys?.length === 0,
     staleTime: 30_000,
     retry: false,
   });
@@ -90,7 +90,7 @@ export function StripePaymentMethodDomainCard({
   });
 
   const notConfigured =
-    secretKeyConfigured === false ||
+    (missingKeys != null && missingKeys.length > 0) ||
     getApiErrorCode(status.error) === 'PAYMENT_PROVIDER_NOT_CONFIGURED';
   const data = status.data;
 
@@ -103,16 +103,15 @@ export function StripePaymentMethodDomainCard({
         <p className="text-sm text-muted-foreground">
           {t('settings.stripeWalletDomainDescription')}
         </p>
-        {secretKeyConfigured === undefined || status.isLoading ? (
+        {missingKeys === undefined || status.isLoading ? (
           <LoadingLogo size="inline" />
         ) : notConfigured ? (
           <p className="text-sm text-muted-foreground">
-            {t('settings.stripeWalletDomainNotConfigured')}
+            {notConfiguredText(t, 'settings.stripeWalletDomainNotConfigured', missingKeys)}
           </p>
         ) : status.isLoadingError ? (
           <FieldError>
-            {t('settings.stripeWalletDomainLoadFailed')}
-            {providerErrorMessage(status.error, t)}
+            {t('settings.stripeWalletDomainLoadFailed')} {providerErrorMessage(status.error, t)}
           </FieldError>
         ) : data == null ? null : data.domain == null ? (
           <p className="text-sm text-muted-foreground">

@@ -590,7 +590,7 @@ export class StationPasswordVerifier {
   private readonly stationWideBackoff: StationAuthBackoff | null;
   private readonly storeTimeoutMs: number;
   // The argon2 verify in flight per station database id.
-  private readonly inFlight = new Map<string, Promise<boolean>>();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   // Waiting checks per stationAuthBackoffKey (station and client address).
   private readonly waiters = new Map<string, number>();
   private readonly maxWaiters: number;
@@ -699,14 +699,37 @@ export class StationPasswordVerifier {
     clientIp: string | null,
     stationId?: string,
   ): Promise<PasswordCheck> {
+    const { valid, cached, lockedForMs } = await this.verifyAny(
+      stationDbId,
+      [storedHash],
+      password,
+      clientIp,
+      stationId,
+    );
+    return { valid, cached, ...(lockedForMs != null ? { lockedForMs } : {}) };
+  }
+
+  /**
+   * The same check against every password the station may hold (a new one is on its way). It is one
+   * attempt whatever number of hashes it is compared with: it counts once and takes one place.
+   */
+  async verifyAny(
+    stationDbId: string,
+    storedHashes: readonly string[],
+    password: string,
+    clientIp: string | null,
+    stationId?: string,
+  ): Promise<PasswordCheck & { usedHash?: string }> {
     // Step 1: a known-good credential, proven for this stored hash on this
     // process (cache, recent-success digest) or on any process (the shared
     // store), is accepted at once: no argon2, no wait, no lockout. Nothing
     // else is trusted: not an address, not a header.
-    if (this.isKnownGood(stationDbId, storedHash, password)) return { valid: true, cached: true };
-    if (await this.isSharedKnownGood(stationDbId, storedHash, password)) {
-      this.cache?.remember(stationDbId, storedHash, password, stationId);
-      return { valid: true, cached: true };
+    const known = storedHashes.find((h) => this.isKnownGood(stationDbId, h, password));
+    if (known != null) return { valid: true, cached: true, usedHash: known };
+    const elsewhere = await this.sharedKnownGood(stationDbId, storedHashes, password);
+    if (elsewhere != null) {
+      this.cache?.remember(stationDbId, elsewhere, password, stationId);
+      return { valid: true, cached: true, usedHash: elsewhere };
     }
     const backoffKey = stationAuthBackoffKey(stationDbId, clientIp);
     if ((this.backoff?.lockedForMs(backoffKey) ?? 0) > 0) {
@@ -734,9 +757,8 @@ export class StationPasswordVerifier {
         if (!(await this.waitOnce(backoffKey, running, deadline))) {
           return { valid: false, cached: false, lockedForMs: STATION_AUTH_BUSY_RETRY_MS };
         }
-        if (this.isKnownGood(stationDbId, storedHash, password)) {
-          return { valid: true, cached: true };
-        }
+        const proven = storedHashes.find((h) => this.isKnownGood(stationDbId, h, password));
+        if (proven != null) return { valid: true, cached: true, usedHash: proven };
         running = this.inFlight.get(stationDbId);
       }
       shared = await this.takeSharedCheck(stationDbId, addressKey);
@@ -799,22 +821,27 @@ export class StationPasswordVerifier {
     }
     // No await between the checks above and this set: the next caller for the
     // station sees this verify in flight.
-    const running = this.gate.run(() => verify(storedHash, password));
+    const running = this.gate.run(async () => {
+      for (const candidate of storedHashes) {
+        if (await verify(candidate, password)) return candidate;
+      }
+      return null;
+    });
     this.inFlight.set(stationDbId, running);
-    let valid: boolean;
+    let usedHash: string | null;
     try {
-      valid = await running;
+      usedHash = await running;
     } finally {
       if (this.inFlight.get(stationDbId) === running) this.inFlight.delete(stationDbId);
       if (slow) this.slowActive--;
     }
-    if (valid) {
-      this.cache?.remember(stationDbId, storedHash, password, stationId);
+    if (usedHash != null) {
+      this.cache?.remember(stationDbId, usedHash, password, stationId);
       this.backoff?.recordSuccess(backoffKey);
       // A right password is not a guess: its reserved place goes back.
       if (taken?.kind === 'counted') this.giveBackSharedCheck(stationDbId, addressKey, taken);
       // Not awaited: a slow store never delays the accepted check.
-      void this.shareKnownGood(stationDbId, storedHash, password);
+      void this.shareKnownGood(stationDbId, usedHash, password);
       // A success never clears the address count: one known password must not
       // reset the guesses at other stations from the same address.
     } else {
@@ -824,7 +851,7 @@ export class StationPasswordVerifier {
       if (taken == null) this.stationWideBackoff?.recordFailure(stationDbId);
       if (ipKey != null) this.ipBackoff?.recordFailure(ipKey);
     }
-    return { valid, cached: false };
+    return { valid: usedHash != null, cached: false, ...(usedHash != null ? { usedHash } : {}) };
   }
 
   /**
@@ -909,20 +936,20 @@ export class StationPasswordVerifier {
     );
   }
 
-  private async isSharedKnownGood(
+  private async sharedKnownGood(
     stationDbId: string,
-    storedHash: string,
+    storedHashes: readonly string[],
     password: string,
-  ): Promise<boolean> {
-    if (this.store == null) return false;
-    const stored = await this.readStore(this.store.store, stationDbId);
-    if (stored == null) return false;
-    const expected = Buffer.from(
-      knownGoodDigest(this.store.key, stationDbId, storedHash, password),
-      'hex',
-    );
+  ): Promise<string | undefined> {
+    if (this.store == null) return undefined;
+    const { store, key } = this.store;
+    const stored = await this.readStore(store, stationDbId);
+    if (stored == null) return undefined;
     const actual = Buffer.from(stored, 'hex');
-    return actual.length === expected.length && timingSafeEqual(actual, expected);
+    return storedHashes.find((storedHash) => {
+      const expected = Buffer.from(knownGoodDigest(key, stationDbId, storedHash, password), 'hex');
+      return actual.length === expected.length && timingSafeEqual(actual, expected);
+    });
   }
 
   /** The store's value, or null on a miss, an error, or no answer within the timeout. */
@@ -972,7 +999,7 @@ export class StationPasswordVerifier {
    */
   private async waitOnce(
     waiterKey: string,
-    running: Promise<boolean>,
+    running: Promise<unknown>,
     deadline: number,
   ): Promise<boolean> {
     const waiting = this.waiters.get(waiterKey) ?? 0;

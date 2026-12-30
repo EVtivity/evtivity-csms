@@ -8,10 +8,14 @@ import { useTranslation } from 'react-i18next';
 import { ChartBody, type QueryState } from './ChartBody';
 import { useAuth } from '@/lib/auth';
 import {
-  CHART_COLORS,
+  blueLineColor,
   getGridColor,
   formatChartDateLabel,
   categoryChartResponsive,
+  axisTitle,
+  categoryAxis,
+  lineMarkers,
+  valueAxis,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { ChartCard } from '@/components/charts/ChartCard';
@@ -47,21 +51,17 @@ export function EnergyChart({
       theme: { mode: isDark ? 'dark' : 'light' },
       grid: { borderColor: getGridColor(isDark) },
       stroke: { curve: 'smooth', width: 2 },
+      markers: lineMarkers(data.length),
       xaxis: {
-        // Pin the axis type: line charts otherwise convert date-like string
-        // categories to a numeric axis, which blanks the chart when the
-        // label formatter receives numbers.
-        type: 'category',
-        categories: data.map((d) => d.date),
-        labels: {
-          formatter: formatChartDateLabel,
-        },
+        ...categoryAxis(data.map((d) => d.date)),
+        labels: { formatter: formatChartDateLabel },
       },
       yaxis: {
-        title: { text: t('charts.kWh') },
-        labels: {
-          formatter: (val: number) => formatNumber(val / 1000, 1),
-        },
+        ...valueAxis(
+          data.map((d) => d.energyWh),
+          { smallestStep: 100 },
+        ),
+        ...axisTitle(t('charts.kWh'), (val) => formatNumber(val / 1000, 1)),
       },
       tooltip: {
         y: {
@@ -69,7 +69,7 @@ export function EnergyChart({
             t('charts.energyValue', { value: formatNumber(val / 1000, 2) }),
         },
       },
-      colors: [CHART_COLORS.primary],
+      colors: [blueLineColor(isDark)],
       responsive: categoryChartResponsive(data.length),
     }),
     [isDark, data, t, i18n.language],

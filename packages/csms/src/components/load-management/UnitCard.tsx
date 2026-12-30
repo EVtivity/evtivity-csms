@@ -9,6 +9,7 @@ import { InfoNote } from '@/components/ui/info-note';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { type CircuitStationStatus } from './CircuitStationTable';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
+import { UnitRatingNotice, type UnitWithoutRatings } from './UnitRatingNotice';
 import { UnitBody } from './UnitBody';
 import { useStationUnits } from './use-station-units';
 import { SiblingNavButtons } from './SiblingNavButtons';
@@ -21,12 +22,14 @@ export function UnitCard({
   station,
   unitId,
   canWrite,
+  unitsWithoutRatings,
   onSelect,
 }: {
   siteId: string;
   station: CircuitStationStatus;
   unitId: string;
   canWrite: boolean;
+  unitsWithoutRatings: readonly UnitWithoutRatings[];
   /** The tree's selection setter, for the previous and next unit arrows. */
   onSelect: (selection: InfrastructureSelection) => void;
 }): React.JSX.Element {
@@ -97,6 +100,7 @@ export function UnitCard({
         {unit.budget?.kind === 'ac' && unit.chargingKind === 'dc' && (
           <InfoNote tone="warning">{t('loadManagement.unitBudgetAcOnDc')}</InfoNote>
         )}
+        <UnitRatingNotice units={unitsWithoutRatings.filter((u) => u.unitId === unitId)} />
         <UnitBody unit={unit} />
       </CardContent>
       {editOpen && (

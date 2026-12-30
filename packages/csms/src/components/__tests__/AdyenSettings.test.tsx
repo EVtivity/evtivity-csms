@@ -230,6 +230,53 @@ describe('AdyenSettings', () => {
     expect(screen.getByLabelText('settings.adyenLiveRegion')).toBeTruthy();
   });
 
+  it('goes back to Test with a mistyped live URL prefix without sending it', async () => {
+    mockGets();
+    putMock.mockResolvedValue({ success: true });
+    renderSettings();
+    const environment = await screen.findByLabelText('settings.adyenEnvironment');
+    fireEvent.change(environment, { target: { value: 'live' } });
+    fireEvent.change(screen.getByLabelText('settings.adyenLiveUrlPrefix'), {
+      target: { value: 'https://not a prefix' },
+    });
+    fireEvent.change(environment, { target: { value: 'test' } });
+    fireEvent.change(screen.getByLabelText('settings.adyenClientKey'), {
+      target: { value: 'test_OTHER' },
+    });
+    fireEvent.submit(await form());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    expect(putMock.mock.calls[0]?.[1]).toEqual({ clientKey: 'test_OTHER' });
+  });
+
+  it('refuses an emptied merchant account at its field instead of saying saved', async () => {
+    mockGets();
+    renderSettings();
+    fireEvent.change(await screen.findByLabelText('settings.adyenMerchantAccount'), {
+      target: { value: ' ' },
+    });
+    fireEvent.submit(await form());
+    expect(await screen.findByText('settings.adyenMerchantAccountRequired')).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('saves the other fields while no merchant account was ever stored', async () => {
+    SETTINGS = { ...SETTINGS_WITH_SECRETS, merchantAccount: null };
+    mockGets();
+    putMock.mockResolvedValue({ success: true });
+    renderSettings();
+    await form();
+    fireEvent.change(screen.getByLabelText('settings.adyenClientKey'), {
+      target: { value: 'test_OTHER' },
+    });
+    fireEvent.submit(await form());
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    expect(putMock.mock.calls[0]?.[1]).toEqual({ clientKey: 'test_OTHER' });
+  });
+
   it('shows the credential roles and warns when the webhook role is missing', async () => {
     mockGets();
     postMock.mockResolvedValue({
@@ -281,6 +328,19 @@ describe('AdyenSettings', () => {
     mockGets();
     renderSettings();
     expect(await screen.findByText('settings.adyenWebhookNotConfigured')).toBeTruthy();
+    expect(getMock.mock.calls.some(([url]) => String(url).startsWith(WEBHOOK_GET_PREFIX))).toBe(
+      false,
+    );
+  });
+
+  it('says that the client key is missing when the API key and the account are stored', async () => {
+    SETTINGS = { ...SETTINGS_WITH_SECRETS, clientKey: null };
+    mockGets({
+      providers: [{ id: 'adyen', configured: false, selectable: false, reason: 'not_configured' }],
+    });
+    renderSettings();
+    expect(await screen.findByText('settings.adyenNotConfiguredForPayments')).toBeTruthy();
+    expect(screen.getByText('settings.adyenWebhookNotConfigured')).toBeTruthy();
     expect(getMock.mock.calls.some(([url]) => String(url).startsWith(WEBHOOK_GET_PREFIX))).toBe(
       false,
     );
@@ -395,12 +455,13 @@ describe('AdyenSettings', () => {
     expect(postMock).not.toHaveBeenCalled();
   });
 
-  it('says to save the credentials when the webhook list answers not configured', async () => {
+  it('names no missing field when the webhook list answers not configured', async () => {
     mockGets({
       webhook: () => Promise.reject(new ApiError(400, { code: 'PAYMENT_PROVIDER_NOT_CONFIGURED' })),
     });
     renderSettings();
-    expect(await screen.findByText('settings.adyenWebhookNotConfigured')).toBeTruthy();
+    // Every field is stored, so no field is named as missing.
+    expect(await screen.findByText('errors.PAYMENT_PROVIDER_NOT_CONFIGURED')).toBeTruthy();
   });
 
   describe('without settings.system:read (secrets withheld by the API)', () => {

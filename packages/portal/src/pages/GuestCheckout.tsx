@@ -28,6 +28,7 @@ import {
   useGuestLegalState,
   type GuestLegalState,
 } from '@/components/legal/GuestLegalConsent';
+import { useBackOrTo } from '@/hooks/use-back-to-parent';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { ProviderHost } from '@/payments/ProviderHost';
 import type { GuestStartResponse } from '@/payments/api';
@@ -363,6 +364,7 @@ function CheckoutForm({
 export function GuestCheckout(): React.JSX.Element {
   const { t } = useTranslation();
   const { stationId, evseId } = useParams<{ stationId: string; evseId: string }>();
+  const goBack = useBackOrTo(`/charge/${stationId ?? ''}/${evseId ?? ''}`);
   const navigate = useNavigate();
   const { companyName, companyLogo, branding } = useAuthBranding();
   const [config, setConfig] = useState<ChargerConfig | null>(null);
@@ -437,14 +439,7 @@ export function GuestCheckout(): React.JSX.Element {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('common.back')}
-              onClick={() => {
-                void navigate(-1);
-              }}
-            >
+            <Button variant="ghost" size="icon" aria-label={t('common.back')} onClick={goBack}>
               <ArrowLeft className="h-5 w-5" />
             </Button>
             <div>

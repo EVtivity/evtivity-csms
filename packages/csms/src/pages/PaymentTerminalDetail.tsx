@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +10,6 @@ import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
-import { ErrorState } from '@/components/ui/content-state';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { PaymentTerminalDetailsTab } from '@/components/payment-terminals/PaymentTerminalDetailsTab';
@@ -21,7 +21,7 @@ import {
   type PaymentTerminal,
 } from '@/components/payment-terminals/payment-terminal-types';
 import { useTab } from '@/hooks/use-tab';
-import { api, ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 
@@ -38,21 +38,13 @@ export function PaymentTerminalDetail(): React.JSX.Element {
 
   if (terminal.isLoading) return <LoadingLogo />;
   if (terminal.data == null) {
-    const notFound = terminal.error instanceof ApiError && terminal.error.status === 404;
     return (
-      <DetailPage backTo="/payment-terminals" title={t('paymentTerminals.title')}>
-        {notFound ? (
-          <p className="text-center text-sm text-muted-foreground">
-            {t('paymentTerminals.detail.notFound')}
-          </p>
-        ) : (
-          <ErrorState
-            onRetry={() => {
-              void terminal.refetch();
-            }}
-          />
-        )}
-      </DetailPage>
+      <DetailLoadError
+        backTo="/payment-terminals"
+        title={t('paymentTerminals.title')}
+        error={terminal.error}
+        onRetry={terminal.refetch}
+      />
     );
   }
   return <PaymentTerminalDetailView terminal={terminal.data} />;

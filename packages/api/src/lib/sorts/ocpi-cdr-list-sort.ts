@@ -20,5 +20,6 @@ export const ocpiCdrListSort = defineListSort(
   {
     tieBreaker: ocpiCdrs.id,
     defaultOrder: [desc(ocpiCdrs.createdAt), desc(ocpiCdrs.id)],
+    worded: ['type', 'pushStatus'],
   },
 );

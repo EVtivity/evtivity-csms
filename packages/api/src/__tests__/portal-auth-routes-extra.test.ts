@@ -1721,7 +1721,7 @@ describe('Portal auth routes - extra coverage', () => {
           before: { emailVerified: false, legalAnswersRound: 0 },
           after: { emailVerified: true, legalAnswersRound: 1 },
         }),
-        expect.anything(),
+        db,
         expect.anything(),
       );
     });

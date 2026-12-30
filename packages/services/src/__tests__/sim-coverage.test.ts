@@ -136,8 +136,20 @@ describe('coveredDays', () => {
       'no_sessions',
       'unavailable',
       'not_fetched',
-      'not_fetched',
     ]);
+  });
+
+  it('does not add the day that starts at the end of the range', () => {
+    const dates = (to: string): string[] =>
+      coveredDays({
+        ...base,
+        timeZone: 'America/New_York',
+        from: at('2026-10-15T04:00:00Z'),
+        to: at(to),
+        coverage: [],
+      }).map((day) => day.date);
+    expect(dates('2026-10-17T04:00:00.000Z')).toEqual(['2026-10-15', '2026-10-16']);
+    expect(dates('2026-10-17T04:00:00.001Z')).toEqual(['2026-10-15', '2026-10-16', '2026-10-17']);
   });
 
   it('cuts the days in the station time zone', () => {

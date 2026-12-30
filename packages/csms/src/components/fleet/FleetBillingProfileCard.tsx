@@ -21,7 +21,7 @@ import { changedFields, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
-import { formatCents } from '@/lib/formatting';
+import { formatPercentUpTo, formatCents } from '@/lib/formatting';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { discountFormFrom, discountRuleFromForm, storedDiscountRule } from '@/lib/invoice-discount';
 import type { DiscountForm, StoredDiscount } from '@/lib/invoice-discount';
@@ -185,6 +185,8 @@ export function FleetBillingProfileCard({
       setHasSubmitted(false);
     },
     onError: (err) => {
+      // Somebody else changed the fleet: the fields nobody touched here take its values.
+      void queryClient.invalidateQueries({ queryKey: ['fleets', fleet.id] });
       toast({
         title: t('fleets.billingProfile.updateFailed'),
         description: getErrorMessage(err, t),
@@ -194,8 +196,12 @@ export function FleetBillingProfileCard({
   });
 
   const contacts = parseContactEmails(form.contacts);
-  const errors: Partial<Record<'contacts' | 'paymentTerms' | 'reverseCharge' | 'taxId', string>> =
-    {};
+  const errors: Partial<
+    Record<
+      'contacts' | 'paymentTerms' | 'reverseCharge' | 'taxId' | 'endpointScheme' | 'endpointId',
+      string
+    >
+  > = {};
   if (contacts.some((e) => !isEmailAddress(e))) {
     errors.contacts = t('fleets.billingProfile.contactsInvalid');
   } else if (contacts.length > MAX_BILLING_CONTACTS) {
@@ -230,6 +236,17 @@ export function FleetBillingProfileCard({
 
   if (!managerMode && form.einvoice.reverseCharge && form.taxId.trim() === '') {
     errors.reverseCharge = t('errors.FLEET_REVERSE_CHARGE_NEEDS_VAT_ID');
+  }
+
+  // The endpoint is a scheme and an ID, both or neither, as the API checks it.
+  const endpointScheme = form.einvoice.endpointScheme.trim();
+  const endpointId = form.einvoice.endpointId.trim();
+  if (endpointScheme !== '' || endpointId !== '') {
+    if (!/^\d{4}$/.test(endpointScheme)) {
+      errors.endpointScheme = t('settings.invoiceSellerEndpointSchemeInvalid');
+    } else if (endpointId === '') {
+      errors.endpointId = t('fleets.billingProfile.einvoice.endpointIdMissing');
+    }
   }
 
   const discountInvalid = !managerMode && Object.keys(discount.errors).length > 0;
@@ -445,6 +462,9 @@ export function FleetBillingProfileCard({
             }}
             showReverseCharge={!managerMode}
             reverseChargeError={hasSubmitted ? errors.reverseCharge : undefined}
+            endpointErrors={
+              hasSubmitted ? { scheme: errors.endpointScheme, id: errors.endpointId } : undefined
+            }
           />
           {!managerMode && (
             <FleetDiscountFields
@@ -539,7 +559,7 @@ function discountSummary(stored: StoredDiscount, currency: string, t: TFunction)
   if (rule == null) return t('fleets.billing.discount.none');
   const amount =
     rule.kind === 'percent'
-      ? `${rule.percent} %`
+      ? formatPercentUpTo(Number(rule.percent), 2)
       : `${formatCents(rule.fixedCents, currency)} (${t('fleets.billing.discount.fixed')})`;
   return `${amount}: ${rule.label}`;
 }

@@ -84,6 +84,40 @@ afterEach(() => {
   access.allSites = true;
 });
 
+describe('Users list invitations', () => {
+  it.each([
+    ['never signed in with the invitation', {}, true],
+    ['signed in before and got a password reset', { lastLoginAt: '2026-02-01T00:00:00Z' }, false],
+    ['is inactive', { isActive: false }, false],
+  ])('offers Resend Invite for a user that %s: %j', async (_name, extra, pending) => {
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.startsWith('/v1/users?')
+          ? {
+              data: [user('usr_new', { accessScope: 'sites', mustResetPassword: true, ...extra })],
+              total: 1,
+            }
+          : path === '/v1/roles'
+            ? [{ id: 'rol_operator', name: 'operator' }]
+            : { factorProofKinds: [] },
+      ),
+    );
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <UsersPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = await screen.findByTestId('user-row-usr_new');
+    expect(within(row).queryByRole('button', { name: /users\.resendInvite/ }) != null).toBe(
+      pending,
+    );
+  });
+});
+
 describe('Users list fleet managers', () => {
   it('names the fleets of a fleet user in the access column', async () => {
     renderPage();
@@ -92,6 +126,16 @@ describe('Users list fleet managers', () => {
     expect(names.getAttribute('title')).toBe('Airport Shuttles, City Buses');
     const site = screen.getByTestId('user-row-usr_site');
     expect(within(site).getByText('users.sitesCount')).toBeTruthy();
+  });
+
+  it.each([
+    [true, 'users.subtitle'],
+    [false, 'users.subtitleOwnSites'],
+  ])('names only the filters that are there (all sites: %s)', (allSites, subtitle) => {
+    access.allSites = allSites;
+    renderPage();
+    expect(screen.getByText(subtitle)).toBeTruthy();
+    expect(screen.queryAllByLabelText('users.access.label').length > 0).toBe(allSites);
   });
 
   it('filters the list by access scope', async () => {

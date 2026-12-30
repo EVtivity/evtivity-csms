@@ -28,6 +28,8 @@ describe('quarterProblem', () => {
     expect(quarterProblem('4', '2026', now)).toBeNull();
     expect(quarterProblem('1', '2027', now)).toBe('nevi.quarterNotBegun');
     expect(quarterProblem('1', '', now)).toBe('validation.required');
-    expect(quarterProblem('1', '20', now)).toBe('validation.invalidNumber');
+    for (const year of ['20', '1999', '2020.5']) {
+      expect(quarterProblem('1', year, now)).toBe('validation.wholeNumberRange');
+    }
   });
 });

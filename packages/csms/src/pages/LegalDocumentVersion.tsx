@@ -11,12 +11,12 @@ import {
   isValidLegalDocumentKey,
   legalTextFor,
 } from '@evtivity/lib/legal-documents';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { LoadingLogo } from '@/components/loading-logo';
-import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
-import { ErrorState } from '@/components/ui/content-state';
 import { LanguageSelect } from '@/components/ui/language-select';
+import { LegalRenewalBadge } from '@/components/legal/LegalRenewalBadge';
 import { api } from '@/lib/api';
 import {
   LEGAL_DOCUMENTS_KEY,
@@ -39,12 +39,7 @@ export function LegalDocumentVersion(): React.JSX.Element {
   const valid =
     (isSystemLegalDocumentKey(key) || isValidLegalDocumentKey(key)) && /^[1-9][0-9]*$/.test(number);
   const path = `/v1/legal-documents/${encodeURIComponent(key)}`;
-  const {
-    data,
-    isLoading,
-    isLoadingError: isError,
-    refetch,
-  } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, key, 'versions', number],
     queryFn: () => api.get<LegalVersionDetail>(`${path}/versions/${number}`),
     enabled: valid,
@@ -62,14 +57,8 @@ export function LegalDocumentVersion(): React.JSX.Element {
       ? key
       : legalDocumentName(documentQuery.data.names, i18n.language, key);
   if (isLoading) return <LoadingLogo />;
-  if (isError || data == null) {
-    return (
-      <ErrorState
-        onRetry={() => {
-          void refetch();
-        }}
-      />
-    );
+  if (data == null) {
+    return <DetailLoadError backTo={backTo} title={documentName} error={error} onRetry={refetch} />;
   }
   const html = safeLegalHtml(legalTextFor(data.texts, lang));
 
@@ -90,11 +79,10 @@ export function LegalDocumentVersion(): React.JSX.Element {
         </p>
       }
       badges={
-        data.requiresRenewal ? (
-          <Badge variant="warning">{t('legalDocuments.versions.renewalRequired')}</Badge>
-        ) : (
-          <Badge variant="secondary">{t('legalDocuments.versions.renewalMinor')}</Badge>
-        )
+        <LegalRenewalBadge
+          requiresRenewal={data.requiresRenewal}
+          requirement={documentQuery.data?.requirement}
+        />
       }
     >
       {data.changeNote != null && (

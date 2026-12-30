@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { ErrorState } from '@/components/ui/content-state';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
@@ -46,14 +46,7 @@ export function PricingGroupDetail(): React.JSX.Element {
 
   if (group == null) {
     return (
-      <DetailPage backTo="/pricing" title={t('nav.pricing')}>
-        <ErrorState
-          error={error}
-          onRetry={() => {
-            void refetch();
-          }}
-        />
-      </DetailPage>
+      <DetailLoadError backTo="/pricing" title={t('nav.pricing')} error={error} onRetry={refetch} />
     );
   }
 

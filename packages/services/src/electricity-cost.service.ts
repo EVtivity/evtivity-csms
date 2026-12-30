@@ -318,10 +318,8 @@ export async function replaceSiteElectricityCosts(
       next,
     };
     if (result.replaced > 0) {
+      // A failed insert throws, so the change is rolled back and the caller told.
       await options.audit(tx, result);
-      // The audit writer logs a failed insert and returns; the transaction is broken then,
-      // and this statement throws, so the change is rolled back and the caller told.
-      await tx.execute(sql`SELECT 1`);
     }
     return result;
   });

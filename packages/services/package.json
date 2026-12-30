@@ -205,6 +205,72 @@
     "./maintenance.service": {
       "import": "./src/maintenance.service.ts"
     },
+    "./station-security-state": {
+      "import": "./src/station-security-state.ts"
+    },
+    "./station-security-switch": {
+      "import": "./src/station-security-switch.ts"
+    },
+    "./certificate-devices": {
+      "import": "./src/certificate-devices.ts"
+    },
+    "./charger-address": {
+      "import": "./src/charger-address.ts"
+    },
+    "./charger-authority": {
+      "import": "./src/charger-authority.ts"
+    },
+    "./charger-server-roots": {
+      "import": "./src/charger-server-roots.ts"
+    },
+    "./controller-setup": {
+      "import": "./src/controller-setup.ts"
+    },
+    "./accepted-certificates": {
+      "import": "./src/accepted-certificates.ts"
+    },
+    "./station-certificate-row": {
+      "import": "./src/station-certificate-row.ts"
+    },
+    "./controller-trust": {
+      "import": "./src/controller-trust.ts"
+    },
+    "./root-questions": {
+      "import": "./src/root-questions.ts"
+    },
+    "./server-certificate": {
+      "import": "./src/server-certificate.ts"
+    },
+    "./charger-roots": {
+      "import": "./src/charger-roots.ts"
+    },
+    "./certificate-alerts": {
+      "import": "./src/certificate-alerts.ts"
+    },
+    "./certificate-batch": {
+      "import": "./src/certificate-batch.ts"
+    },
+    "./certificate-batch-sql": {
+      "import": "./src/certificate-batch-sql.ts"
+    },
+    "./certificate-batch-step": {
+      "import": "./src/certificate-batch-step.ts"
+    },
+    "./certificate-gate-sql": {
+      "import": "./src/certificate-gate-sql.ts"
+    },
+    "./certificate-renewal": {
+      "import": "./src/certificate-renewal.ts"
+    },
+    "./certificate-support": {
+      "import": "./src/certificate-support.ts"
+    },
+    "./certificate-install": {
+      "import": "./src/certificate-install.ts"
+    },
+    "./certificate-install-step": {
+      "import": "./src/certificate-install-step.ts"
+    },
     "./ocpp-command": {
       "import": "./src/ocpp-command.ts"
     },
@@ -339,6 +405,8 @@
     "@evtivity/payment-terminals": "*",
     "@evtivity/payments": "*",
     "@evtivity/sim-providers": "*",
+    "@peculiar/asn1-schema": "^2.10.0",
+    "@peculiar/asn1-x509": "^2.10.0",
     "@resvg/resvg-js": "^2.6.2",
     "@smithy/node-http-handler": "^4.14.2",
     "drizzle-orm": "^0.45.4",
@@ -348,9 +416,11 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@peculiar/x509": "^2.1.0",
     "@types/node": "^26.6.12",
     "@types/pdfkit": "^0.17.7",
     "@types/qrcode": "^1.5.6",
+    "reflect-metadata": "^0.2.2",
     "vitest": "^5.1.2"
   }
 }

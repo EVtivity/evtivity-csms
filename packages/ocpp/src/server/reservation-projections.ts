@@ -78,7 +78,10 @@ type UnackedHoldRow = {
  * Accepted records `station_ack_at` on the live hold that has none, so the
  * no-show fee can apply. Any other answer cancels the hold as system, but
  * only a hold the station never accepted: an edit re-sent with the same id
- * that the station refuses keeps its earlier hold. The cancel writes the
+ * that the station refuses keeps its earlier hold. A refusal its caller handles
+ * (`callerSettles`: an edit or a move that asks the station first) cancels
+ * nothing either: the reservation stays as it was. Its Accepted is not compared
+ * with the stored hold, since the change is stored only behind it. The cancel writes the
  * `station_rejected` audit row and the `reservation.changed` SSE, and the
  * driver is told (no fee).
  *
@@ -116,7 +119,9 @@ export async function projectReserveNowResult(
         AND status = 'active' AND station_ack_at IS NULL
       RETURNING id
     `;
-    if (acked.length > 0) return;
+    // An edit that asks first stores its values only after this answer, and tells the station
+    // itself what is stored when it does not (`callerSettles`).
+    if (acked.length > 0 || event.payload.callerSettles === true) return;
     // An accepted hold answering again: an edit re-send. A late Accepted of an
     // edit the database already rolled back leaves the station holding the
     // edit's values, so it gets the stored ones again (the create path's G3).
@@ -128,6 +133,7 @@ export async function projectReserveNowResult(
     `;
     if (held != null && !(await reserveNowMatchesStoredHold(held.id, request))) {
       await resendStoredHold(held.id, {
+        stationDbId: stationUuid,
         stationOcppId: event.aggregateId,
         cause: 'a late Accepted of an edit the database rolled back',
         pubsub: deps.pubsub,
@@ -136,6 +142,7 @@ export async function projectReserveNowResult(
     }
     return;
   }
+  if (event.payload.callerSettles === true) return;
 
   const [row] = await sql<UnackedHoldRow[]>`
     SELECT id, driver_id, expires_at FROM reservations

@@ -295,6 +295,10 @@ export function PaymentWebhookSetup<T>({
               mutation.reset();
             }}
             invalid={showUrlError}
+            aria-describedby={[
+              ...(showUrlError ? [`${idPrefix}-webhook-url-error`] : []),
+              `${idPrefix}-webhook-url-help`,
+            ].join(' ')}
           />
           {canWrite && (
             <Button

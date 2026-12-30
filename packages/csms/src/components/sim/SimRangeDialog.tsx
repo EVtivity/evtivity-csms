@@ -111,6 +111,9 @@ function SimRangeForm({
               ? t('stations.sim.rangeInFuture')
               : null;
 
+  // The two dates do not go together; every other problem is one of them.
+  const bothWrong = range.error === 'reversed' || range.error === 'tooLong';
+
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
@@ -125,10 +128,9 @@ function SimRangeForm({
       </DialogHeader>
       <form onSubmit={handleSubmit} noValidate className="grid min-w-0 gap-4">
         <DialogDescription>
-          {t('stations.sim.customRangeDescription', {
-            days: SIM_RANGE_MAX_DAYS,
-            windowDays,
-          })}
+          {windowDays <= SIM_RANGE_MAX_DAYS
+            ? t('stations.sim.customRangeWithinWindow', { days: windowDays })
+            : t('stations.sim.customRangeDescription', { days: SIM_RANGE_MAX_DAYS, windowDays })}
         </DialogDescription>
         <div className="grid gap-4 sm:grid-cols-2 items-start">
           <DateRangeControl
@@ -140,8 +142,16 @@ function SimRangeForm({
             minDate={earliest}
             maxDate={today}
             invalid={{
-              from: hasSubmitted && errorText != null,
-              to: hasSubmitted && errorText != null,
+              from:
+                hasSubmitted &&
+                (range.error === 'required'
+                  ? fromDate === ''
+                  : bothWrong || range.error === 'beforeWindow'),
+              to:
+                hasSubmitted &&
+                (range.error === 'required'
+                  ? toDate === ''
+                  : bothWrong || range.error === 'inFuture'),
             }}
             onFromChange={setFromDate}
             onToChange={setToDate}

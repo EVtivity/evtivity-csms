@@ -253,12 +253,14 @@ export {
   startTerminalPayment,
   terminalHoldOfGuestSession,
   terminalRegistry,
+  terminalRelease,
   terminalTransactionOfSession,
   terminalWebhookProvider,
   voidTerminalTransaction,
   TERMINAL_CLAIM_STALE_MS,
   TERMINAL_ENDED_SETTLE_DELAY_MS,
   TERMINAL_UNSTARTED_HOLD_MS,
+  VOIDABLE_TERMINAL_STATES,
 } from './terminal-payments.js';
 export type {
   AppliedTerminalEvent,
@@ -266,6 +268,7 @@ export type {
   StartTerminalPaymentInput as StartTerminalPaymentRequest,
   StartTerminalPaymentOutcome,
   TerminalReconcileResult,
+  TerminalRelease,
   TerminalSettlementOutcome,
   TerminalTransaction,
   TerminalTransition,
@@ -383,8 +386,11 @@ export {
   chargeReservationFee,
   driverHasDefaultPaymentMethod,
   priceReservationFee,
+  reservationFeeBlocker,
+  reservationFeeStatus,
 } from './reservation-fees.js';
 export type {
+  ReservationFeeBlocker,
   ReservationFeeInput,
   ReservationFeeResult,
   ReservationFeeType,
@@ -405,6 +411,12 @@ export {
   tooLittleLeft,
 } from './fleet-usage-notices.js';
 export type { FleetUsageNoticeDeps, UsageNoticeSubject } from './fleet-usage-notices.js';
+export {
+  FLEET_CREDIT_THROTTLE_MS,
+  FleetCreditThrottle,
+  sendReachedLimitNotices,
+} from './reached-limit-notice.js';
+export type { ReachedLimitNoticeDeps } from './reached-limit-notice.js';
 export {
   needsOperatorAnswer,
   NOT_TAKEN,

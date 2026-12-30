@@ -239,6 +239,31 @@ async function sendValidationError(
   await reply.status(400).send({ error, code: 'VALIDATION_ERROR', details });
 }
 
+type TariffIdRefusal =
+  | 'OCPI_TARIFF_ID_TAKEN'
+  | 'OCPI_TARIFF_ID_TOO_LONG_FOR_GROUP'
+  | 'OCPI_TARIFF_ID_COLLISION';
+
+/** Refuses the OCPI tariff id with a code of its own, so the form names the real reason. */
+async function refuseTariffId(
+  reply: FastifyReply,
+  error: string,
+  code: TariffIdRefusal,
+): Promise<void> {
+  await reply.status(400).send({ error, code, field: 'ocpiTariffId' });
+}
+
+const mappingRefused = errorWith(
+  'Validation error, or the OCPI tariff id cannot be used',
+  [
+    ERROR_CODES.VALIDATION_ERROR,
+    ERROR_CODES.OCPI_TARIFF_ID_TAKEN,
+    ERROR_CODES.OCPI_TARIFF_ID_TOO_LONG_FOR_GROUP,
+    ERROR_CODES.OCPI_TARIFF_ID_COLLISION,
+  ],
+  { field: z.string().optional().describe('The refused field (ocpiTariffId)') },
+);
+
 /** 404 response sent when the selected source or partner does not exist. */
 async function checkReferences(
   reply: FastifyReply,
@@ -302,7 +327,8 @@ async function ocpiTariffIdTaken(
   return rows.some((r) => r.id !== exceptId);
 }
 
-const OCPI_TARIFF_ID_TAKEN = 'This OCPI tariff id is already published to this partner';
+const OCPI_TARIFF_ID_TAKEN =
+  'This OCPI tariff ID is already in use for this partner, or for all partners. Use another ID.';
 const OCPI_KIND_ID_TOO_LONG = `A pricing group with AC or DC tariffs is published as <id>-AC and <id>-DC, so its OCPI tariff id holds at most ${String(OCPI_KIND_TARIFF_BASE_ID_MAX)} characters`;
 
 /** D-C: a group with AC or DC tariffs needs an OCPI id of at most 33 characters. */
@@ -314,7 +340,7 @@ async function kindIdTooLong(
   return groupHasChargingTypeTariffs(db, pricingGroupId);
 }
 const OCPI_KIND_ID_COLLISION =
-  'This OCPI tariff id collides with the AC or DC id (<id>-AC, <id>-DC) of another pricing group mapping';
+  'This OCPI tariff ID conflicts with another one: a pricing group with AC or DC tariffs is published under its ID with -AC and -DC at the end. Use another ID.';
 const KIND_ID_SUFFIXES = ['-AC', '-DC'] as const;
 
 /**
@@ -354,6 +380,36 @@ async function kindIdCollision(
     (r) => r.id !== exceptId && (r.ocpiTariffId !== base || r.pricingGroupId != null),
   );
 }
+
+/**
+ * The push targets of a created, changed or deleted mapping. A partner's own
+ * mapping replaces the one for every partner with the same id, so that one's
+ * per-kind ids and connector tariffs change for this partner too.
+ */
+async function changedTargets(mapping: OcpiTariffPushTarget): Promise<OcpiTariffPushTarget[]> {
+  const targets = mapping.pricingGroupId != null ? groupMappingTargets(mapping) : [mapping];
+  if (mapping.partnerId == null) return targets;
+  const [general] = await db
+    .select({
+      tariffId: ocpiTariffMappings.tariffId,
+      pricingGroupId: ocpiTariffMappings.pricingGroupId,
+    })
+    .from(ocpiTariffMappings)
+    .where(
+      and(
+        eq(ocpiTariffMappings.ocpiTariffId, mapping.ocpiTariffId),
+        isNull(ocpiTariffMappings.partnerId),
+      ),
+    )
+    .limit(1);
+  if (general == null) return targets;
+  const replaced = { ...mapping, ...general };
+  return [
+    ...targets,
+    ...(general.pricingGroupId != null ? groupMappingTargets(replaced) : [replaced]),
+  ];
+}
+
 const SOURCE_REQUIRED = 'Select exactly one internal tariff or pricing group';
 
 /** Postgres unique violation (a concurrent mapping with the same id won the race). */
@@ -457,7 +513,7 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         body: zodSchema(createTariffMappingBody),
         response: {
           201: itemResponse(tariffMappingItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: mappingRefused,
           404: errorWith('Tariff mapping, tariff, pricing group, or partner not found', [
             ERROR_CODES.MAPPING_NOT_FOUND,
             ERROR_CODES.TARIFF_NOT_FOUND,
@@ -480,21 +536,15 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
       }
       if (!(await checkReferences(reply, { tariffId, pricingGroupId, partnerId }))) return;
       if (await kindIdTooLong(pricingGroupId, body.ocpiTariffId)) {
-        await sendValidationError(reply, OCPI_KIND_ID_TOO_LONG, {
-          ocpiTariffId: OCPI_KIND_ID_TOO_LONG,
-        });
+        await refuseTariffId(reply, OCPI_KIND_ID_TOO_LONG, 'OCPI_TARIFF_ID_TOO_LONG_FOR_GROUP');
         return;
       }
       if (await ocpiTariffIdTaken(body.ocpiTariffId, partnerId)) {
-        await sendValidationError(reply, OCPI_TARIFF_ID_TAKEN, {
-          ocpiTariffId: OCPI_TARIFF_ID_TAKEN,
-        });
+        await refuseTariffId(reply, OCPI_TARIFF_ID_TAKEN, 'OCPI_TARIFF_ID_TAKEN');
         return;
       }
       if (await kindIdCollision(body.ocpiTariffId, partnerId, pricingGroupId)) {
-        await sendValidationError(reply, OCPI_KIND_ID_COLLISION, {
-          ocpiTariffId: OCPI_KIND_ID_COLLISION,
-        });
+        await refuseTariffId(reply, OCPI_KIND_ID_COLLISION, 'OCPI_TARIFF_ID_COLLISION');
         return;
       }
 
@@ -508,16 +558,12 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         createdId = created.id;
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        await sendValidationError(reply, OCPI_TARIFF_ID_TAKEN, {
-          ocpiTariffId: OCPI_TARIFF_ID_TAKEN,
-        });
+        await refuseTariffId(reply, OCPI_TARIFF_ID_TAKEN, 'OCPI_TARIFF_ID_TAKEN');
         return;
       }
 
       const created = { partnerId, ocpiTariffId: body.ocpiTariffId, tariffId, pricingGroupId };
-      await publishOcpiTariffPush({
-        targets: pricingGroupId != null ? groupMappingTargets(created) : [created],
-      });
+      await publishOcpiTariffPush({ targets: await changedTargets(created) });
       await writeTariffMappingAudit(request, null, {
         id: createdId,
         ocpiTariffId: body.ocpiTariffId,
@@ -543,7 +589,7 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         body: zodSchema(updateTariffMappingBody),
         response: {
           200: itemResponse(tariffMappingItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: mappingRefused,
           404: errorWith('Tariff mapping, tariff, pricing group, or partner not found', [
             ERROR_CODES.MAPPING_NOT_FOUND,
             ERROR_CODES.TARIFF_NOT_FOUND,
@@ -598,21 +644,15 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         return;
       }
       if (await kindIdTooLong(pricingGroupId, ocpiTariffId)) {
-        await sendValidationError(reply, OCPI_KIND_ID_TOO_LONG, {
-          ocpiTariffId: OCPI_KIND_ID_TOO_LONG,
-        });
+        await refuseTariffId(reply, OCPI_KIND_ID_TOO_LONG, 'OCPI_TARIFF_ID_TOO_LONG_FOR_GROUP');
         return;
       }
       if (await ocpiTariffIdTaken(ocpiTariffId, partnerId, id)) {
-        await sendValidationError(reply, OCPI_TARIFF_ID_TAKEN, {
-          ocpiTariffId: OCPI_TARIFF_ID_TAKEN,
-        });
+        await refuseTariffId(reply, OCPI_TARIFF_ID_TAKEN, 'OCPI_TARIFF_ID_TAKEN');
         return;
       }
       if (await kindIdCollision(ocpiTariffId, partnerId, pricingGroupId, id)) {
-        await sendValidationError(reply, OCPI_KIND_ID_COLLISION, {
-          ocpiTariffId: OCPI_KIND_ID_COLLISION,
-        });
+        await refuseTariffId(reply, OCPI_KIND_ID_COLLISION, 'OCPI_TARIFF_ID_COLLISION');
         return;
       }
 
@@ -623,9 +663,7 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
           .where(eq(ocpiTariffMappings.id, id));
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        await sendValidationError(reply, OCPI_TARIFF_ID_TAKEN, {
-          ocpiTariffId: OCPI_TARIFF_ID_TAKEN,
-        });
+        await refuseTariffId(reply, OCPI_TARIFF_ID_TAKEN, 'OCPI_TARIFF_ID_TAKEN');
         return;
       }
 
@@ -633,12 +671,7 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
       // partner that no longer gets this id has it deleted, or gets the
       // mapping for every partner it falls back to.
       // A pricing group mapping also pushes its per-kind ids (D-C).
-      const withKinds = (t: OcpiTariffPushTarget, group: boolean): OcpiTariffPushTarget[] =>
-        group ? groupMappingTargets(t) : [t];
-      const targets: OcpiTariffPushTarget[] = withKinds(
-        { partnerId, ocpiTariffId, tariffId, pricingGroupId },
-        pricingGroupId != null,
-      );
+      const targets = await changedTargets({ partnerId, ocpiTariffId, tariffId, pricingGroupId });
       if (
         existing.partnerId !== partnerId ||
         existing.ocpiTariffId !== ocpiTariffId ||
@@ -646,15 +679,12 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         existing.tariffId !== tariffId
       ) {
         targets.push(
-          ...withKinds(
-            {
-              partnerId: existing.partnerId,
-              ocpiTariffId: existing.ocpiTariffId,
-              tariffId: existing.tariffId,
-              pricingGroupId: existing.pricingGroupId,
-            },
-            existing.pricingGroupId != null,
-          ),
+          ...(await changedTargets({
+            partnerId: existing.partnerId,
+            ocpiTariffId: existing.ocpiTariffId,
+            tariffId: existing.tariffId,
+            pricingGroupId: existing.pricingGroupId,
+          })),
         );
       }
       // Each (partner, id, source) once.
@@ -722,9 +752,7 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         tariffId: deleted.tariffId,
         pricingGroupId: deleted.pricingGroupId,
       };
-      await publishOcpiTariffPush({
-        targets: deleted.pricingGroupId != null ? groupMappingTargets(removed) : [removed],
-      });
+      await publishOcpiTariffPush({ targets: await changedTargets(removed) });
       await writeTariffMappingAudit(request, { id, ...deleted }, null);
       return { success: true };
     },

@@ -19,21 +19,22 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { useUrlFilters } from '@/hooks/use-url-filters';
+import { URL_IDS, URL_YES_NO, useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
+import { stationSortTexts } from '@/lib/sort-texts';
 import { useUserTimezone } from '@/lib/timezone';
 import { useCanPickSites } from '@/components/picker-lookups';
 
 /** The filters of the list, under the names `GET /v1/stations` takes. */
-const STATION_FILTERS = [
-  'siteId',
-  'status',
-  'onboardingStatus',
-  'isOnline',
-  'isSimulator',
-  'aiInsights',
-] as const;
+const STATION_FILTERS = {
+  siteId: URL_IDS.site,
+  status: STATION_STATUSES,
+  onboardingStatus: ['pending', 'accepted', 'blocked'],
+  isOnline: URL_YES_NO,
+  isSimulator: URL_YES_NO,
+  aiInsights: ['in_scope', 'suppressed'],
+} as const;
 
 export function Stations(): React.JSX.Element {
   const timezone = useUserTimezone();
@@ -43,7 +44,7 @@ export function Stations(): React.JSX.Element {
   // In the URL, so another page (the Dashboard faults number) can link to the filtered list.
   const filters = useUrlFilters(STATION_FILTERS);
 
-  const listSort = useListSort(STATION_SORT_KEYS);
+  const listSort = useListSort(STATION_SORT_KEYS, stationSortTexts(t));
 
   const extraParams = useMemo(() => {
     const params = { ...listSort.params, ...filters.params };
@@ -52,7 +53,7 @@ export function Stations(): React.JSX.Element {
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: stations,
     isLoading,
     isError,
@@ -63,9 +64,6 @@ export function Stations(): React.JSX.Element {
     search,
     setSearch,
   } = usePaginatedQuery<Station>('stations', '/v1/stations', extraParams, { search: listSearch });
-
-  // Each row names its site; the empty map only turns the site column on.
-  const siteMap = new Map<string, string>();
 
   const { visibility, setVisibility } = useColumnVisibility('stations', STATIONS_COLUMNS);
 
@@ -90,7 +88,7 @@ export function Stations(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('stations.searchPlaceholder')}
             className="w-full"
           />
@@ -211,7 +209,6 @@ export function Stations(): React.JSX.Element {
                 activeCount={activeFilterCount}
                 onClearAll={filters.clear}
                 columns={columnsToggle}
-                gridClassName="md:grid-cols-4 lg:grid-cols-7"
               />
             </CardContent>
           </Card>
@@ -223,7 +220,7 @@ export function Stations(): React.JSX.Element {
           <StationsTable
             stations={stations}
             timezone={timezone}
-            siteMap={siteMap}
+            showSite
             isLoading={isLoading}
             isError={isError}
             onRetry={refetch}

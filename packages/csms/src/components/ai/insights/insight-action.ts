@@ -227,16 +227,27 @@ export function actionLabel(t: TFunction, action: AiInsightActionView): string {
   return kind != null ? t(`aiInsights.action.kind.${kind}`) : t('ai.confirmTitle');
 }
 
+/** Whether somebody confirmed the action and its result is not there yet. */
+export function isActionRunning(
+  insightStatus: string,
+  action: Pick<AiInsightActionView, 'decidedAt'>,
+): boolean {
+  return insightStatus === 'pending' && action.decidedAt != null;
+}
+
 /**
  * Whether the insight's action can still be confirmed or rejected now: the
- * insight's one status is `pending` and the action has not expired.
+ * insight's one status is `pending`, nobody confirmed the action and it has
+ * not expired.
  */
 export function isActionOpen(
   insightStatus: string,
-  action: Pick<AiInsightActionView, 'expiresAt'>,
+  action: Pick<AiInsightActionView, 'decidedAt' | 'expiresAt'>,
   now: number = Date.now(),
 ): boolean {
-  return insightStatus === 'pending' && Date.parse(action.expiresAt) > now;
+  return (
+    insightStatus === 'pending' && action.decidedAt == null && Date.parse(action.expiresAt) > now
+  );
 }
 
 /** Whether the action ran: its stored result answered below 400 (a refusal stores 0). */

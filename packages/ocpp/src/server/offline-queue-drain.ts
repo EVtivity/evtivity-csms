@@ -4,10 +4,18 @@
 import type postgres from 'postgres';
 import { publishOcppCommand } from '@evtivity/lib';
 import type { Logger, PubSubClient } from '@evtivity/lib';
+import {
+  dropCancelledFirmwareOfStation,
+  publishFirmwareCampaignChanges,
+  sendsCancelledCampaignFirmware,
+} from '@evtivity/database';
 
 export interface OfflineQueueDrainResult {
-  /** Older queued screen messages and cost updates expired as superseded. */
+  /** Queued commands expired as superseded: older screen messages and cost updates, and the
+   *  CancelReservation of a reservation the station holds again. */
   superseded: number;
+  /** Firmware updates dropped because their campaign was cancelled. */
+  cancelledFirmware: number;
   /** Commands published to the station. */
   sent: number;
 }
@@ -66,12 +74,43 @@ export async function drainOfflineCommandQueue(
     WHERE q.id = ranked.id AND ranked.rn > 1 AND q.status = 'pending'
   `;
 
+  // A reservation that is active at this station again (moved away and back, or an edit that
+  // was settled) has the same id: the queued cancel of its earlier hold would remove it.
+  const heldAgain = await sql`
+    UPDATE offline_command_queue q
+    SET status = 'expired', failed_reason = 'The station holds this reservation again'
+    WHERE q.station_id = ${stationOcppId} AND q.status = 'pending'
+      AND q.action = 'CancelReservation'
+      AND EXISTS (
+        SELECT 1 FROM reservations r
+        JOIN charging_stations cs ON cs.id = r.station_id
+        WHERE cs.station_id = q.station_id AND r.status = 'active'
+          AND r.reservation_id::text = q.payload ->> 'reservationId'
+      )
+  `;
+
+  // The update of a campaign cancelled before this row was queued, or returned to the queue.
+  let cancelledFirmware = 0;
+  try {
+    const ended = await dropCancelledFirmwareOfStation(sql, stationOcppId, logger);
+    cancelledFirmware = ended.length;
+    await publishFirmwareCampaignChanges(pubsub, ended, logger);
+  } catch (err) {
+    // fail-open for the other commands: the claim below never takes such a row, and the queue
+    // cleanup of the worker drops it.
+    logger.warn(
+      { err, stationOcppId },
+      'Offline queue drain: updates of cancelled campaigns not dropped',
+    );
+  }
+
   const claimed = await sql`
     WITH due AS (
-      SELECT id, payload FROM offline_command_queue
-      WHERE station_id = ${stationOcppId} AND status = 'pending' AND expires_at > now()
-      ORDER BY created_at ASC, id ASC
-      FOR UPDATE SKIP LOCKED
+      SELECT o.id, o.payload FROM offline_command_queue o
+      WHERE o.station_id = ${stationOcppId} AND o.status = 'pending' AND o.expires_at > now()
+        AND NOT ${sendsCancelledCampaignFirmware(sql)}
+      ORDER BY o.created_at ASC, o.id ASC
+      FOR UPDATE OF o SKIP LOCKED
     )
     UPDATE offline_command_queue q
     SET status = 'sent', sent_at = now(),
@@ -120,7 +159,7 @@ export async function drainOfflineCommandQueue(
       }
     }
   }
-  return { superseded: superseded.count, sent };
+  return { superseded: superseded.count + heldAgain.count, cancelledFirmware, sent };
 }
 
 /**

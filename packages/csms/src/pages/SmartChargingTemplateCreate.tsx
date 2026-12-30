@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
@@ -22,9 +23,11 @@ import {
   type SchedulePeriod,
 } from '@/components/smart-charging/TimeSlotEditor';
 import { StopChargingConfirm } from '@/components/smart-charging/StopChargingConfirm';
+import { templateNumberErrors } from '@/components/smart-charging/template-number-errors';
 import { useFormErrors } from '@/hooks/use-form-errors';
 import { api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { TEMPLATE_NAME_MAX_LENGTH, TEMPLATE_PROFILE_ID_MAX } from '@evtivity/lib/template-limits';
 import { zonedDay, zonedInputToIso } from '@evtivity/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { useCreatedToast } from '@/components/saved-message';
@@ -100,7 +103,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   const profileIdText = profileIdInput ?? String(filterOptions?.nextProfileId ?? '');
   const profileId = Number(profileIdText);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api.post<CreatedTemplate>('/v1/smart-charging/templates', body),
     onSuccess: (created) => {
@@ -115,6 +118,9 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!name.trim()) errors.name = t('validation.required');
+    else if (name.length > TEMPLATE_NAME_MAX_LENGTH) {
+      errors.name = t('validation.maxLength', { max: TEMPLATE_NAME_MAX_LENGTH });
+    }
     // A template without a site targets every site.
     if (!hasAllSiteAccess && filterSiteId === '') {
       errors.filterSiteId = t('validation.selectRequired');
@@ -125,33 +131,39 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
     }
     if (endNotAfterStart(validFrom, validTo, timezone))
       errors.validTo = t('validation.endAfterStart');
-    if (profileIdText === '' || !Number.isInteger(profileId) || profileId < 1) {
-      errors.profileId = t('validation.required');
-    }
-    const slotError = timeSlotsError(schedulePeriods);
-    if (slotError != null) errors.schedulePeriods = t(slotError);
-    return errors;
+    const slotError = timeSlotsError(schedulePeriods, ocppVersion, t);
+    if (slotError != null) errors.schedulePeriods = slotError;
+    return {
+      ...errors,
+      ...templateNumberErrors({ profileId: profileIdText, stackLevel, evseId, duration }, t),
+    };
   }
 
   const clientErrors = getValidationErrors();
-  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
-    name,
-    description,
-    ocppVersion,
-    profilePurpose,
-    profileKind,
-    recurrencyKind,
-    profileId,
-    stackLevel,
-    evseId,
-    chargingRateUnit,
-    schedulePeriods,
-    startSchedule,
-    duration,
-    validFrom,
-    validTo,
-    targetFilter: [filterSiteId, filterVendorId, filterModel],
-  });
+  // Access to every site can end while the form is open: the API answers like for an unknown record.
+  const { errors, saveError } = useFormErrors(
+    createMutation,
+    clientErrors,
+    {
+      name,
+      description,
+      ocppVersion,
+      profilePurpose,
+      profileKind,
+      recurrencyKind,
+      profileId,
+      stackLevel,
+      evseId,
+      chargingRateUnit,
+      schedulePeriods,
+      startSchedule,
+      duration,
+      validFrom,
+      validTo,
+      targetFilter: [filterSiteId, filterVendorId, filterModel],
+    },
+    { TEMPLATE_NOT_FOUND: ['targetFilter', t('configTemplates.siteNeeded')] },
+  );
 
   function handleVersionChange(version: OcppVersion): void {
     if (version === ocppVersion) return;
@@ -314,6 +326,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   id="sc-profile-id"
                   type="number"
                   min={1}
+                  max={TEMPLATE_PROFILE_ID_MAX}
                   value={profileIdText}
                   invalid={hasSubmitted && errors.profileId != null}
                   aria-describedby="sc-profile-id-error"
@@ -335,10 +348,15 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   type="number"
                   min={0}
                   value={stackLevel}
+                  invalid={hasSubmitted && errors.stackLevel != null}
+                  aria-describedby="sc-stack-level-error"
                   onChange={(e) => {
                     setStackLevel(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                   }}
                 />
+                {hasSubmitted && errors.stackLevel != null && (
+                  <FieldError id="sc-stack-level-error">{errors.stackLevel}</FieldError>
+                )}
               </div>
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
@@ -350,10 +368,15 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   type="number"
                   min={0}
                   value={evseId}
+                  invalid={hasSubmitted && errors.evseId != null}
+                  aria-describedby="sc-evse-id-error"
                   onChange={(e) => {
                     setEvseId(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                   }}
                 />
+                {hasSubmitted && errors.evseId != null && (
+                  <FieldError id="sc-evse-id-error">{errors.evseId}</FieldError>
+                )}
               </div>
               <FormField
                 id="sc-rate-unit"
@@ -405,7 +428,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                 <Input
                   id="sc-duration"
                   type="number"
-                  min={0}
+                  min={1}
                   value={duration}
                   placeholder="86400"
                   onChange={(e) => {
@@ -420,6 +443,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               onChange={setSchedulePeriods}
               showErrors={hasSubmitted}
               rateUnit={chargingRateUnit}
+              ocppVersion={ocppVersion}
               startSchedule={startSchedule ? zonedInputToIso(startSchedule, timezone) : null}
               timezone={timezone}
             />
@@ -433,7 +457,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               <FormField
                 id="sc-filter-site"
                 label={t('configTemplates.site')}
-                error={hasSubmitted && errors.filterSiteId}
+                error={hasSubmitted && (errors.filterSiteId ?? errors.targetFilter)}
               >
                 <Select
                   id="sc-filter-site"

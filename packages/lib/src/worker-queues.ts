@@ -145,3 +145,33 @@ export const PAYMENT_TERMINAL_EVENTS_JOB_OPTIONS = {
   attempts: 5,
   backoff: { type: 'exponential', delay: 2000 },
 };
+
+/**
+ * Every queue label the worker writes to its job log, by name: the choices of the Queue filter of
+ * the worker logs. `queues.test.ts` of the worker fails when a queue is missing here.
+ */
+export const WORKER_LOG_QUEUES = [
+  'ai-insights',
+  'ai-workers',
+  'certificate-installs',
+  'cron-jobs',
+  'driver-ai',
+  DRIVER_AVATAR_CLEANUP_QUEUE,
+  FLEET_BILLING_FANOUT_QUEUE,
+  'fleet-invoices',
+  'guest-session-events',
+  // The failed write of an allocation log entry (load-management-worker.ts).
+  'load-allocation-log',
+  LOAD_MANAGEMENT_QUEUE,
+  MAINTENANCE_FANOUT_QUEUE,
+  'member-invoices',
+  'octt',
+  PAYMENT_STOP_QUEUE,
+  PAYMENT_TERMINAL_EVENTS_QUEUE,
+  PAYMENT_WEBHOOK_QUEUE,
+  'remote-start-timeouts',
+  'reports',
+  'reservations',
+  STATION_MESSAGE_QUEUE,
+  STATION_WATCH_QUEUE,
+] as const;

@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
@@ -14,12 +15,14 @@ import {
   TariffMappingFields,
   tariffMappingBody,
   tariffMappingErrors,
+  tariffMappingFormValues,
 } from '@/components/roaming/TariffMappingFields';
 import type {
   TariffMappingBody,
   TariffMappingValues,
 } from '@/components/roaming/TariffMappingFields';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { api } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { useCreatedToast } from '@/components/saved-message';
 import { SaveError } from '@/components/ui/field-error';
 
@@ -36,7 +39,7 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
   const [values, setValues] = useState<TariffMappingValues>(EMPTY_TARIFF_MAPPING);
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: (body: TariffMappingBody) =>
       api.post<TariffMapping>('/v1/ocpi/tariff-mappings', body),
     onSuccess: (created) => {
@@ -46,14 +49,17 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
     },
   });
 
-  const errors = tariffMappingErrors(values, createMutation.error, t);
-  // Field errors from the API show next to their field.
-  const fieldError = Object.keys(getApiErrorFieldDetails(createMutation.error)).length > 0;
+  const clientErrors = tariffMappingErrors(values, t);
+  const { errors, saveError } = useFormErrors(
+    createMutation,
+    clientErrors,
+    tariffMappingFormValues(values),
+  );
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(tariffMappingErrors(values, null, t)).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     createMutation.mutate(tariffMappingBody(values));
   }
 
@@ -65,13 +71,10 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
             <TariffMappingFields
               idPrefix="mapping"
               values={values}
-              onChange={(next) => {
-                createMutation.reset();
-                setValues(next);
-              }}
+              onChange={setValues}
               errors={hasSubmitted ? errors : {}}
             />
-            {createMutation.isError && !fieldError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

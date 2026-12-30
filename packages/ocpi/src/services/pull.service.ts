@@ -8,6 +8,7 @@ import { createInFlightTracker, createLogger, tryParseJson, withLock } from '@ev
 import type { PubSubClient, Subscription } from '@evtivity/lib';
 import { drainListener, trackListenerWork } from '../lib/listener-drain.js';
 import { OcpiClient } from '../lib/ocpi-client.js';
+import { unansweredCode } from '../lib/registration-failure.js';
 import { getOutboundToken } from '../lib/outbound-token.js';
 import { config } from '../lib/config.js';
 import { partnerMayUse } from '../lib/partner-roles.js';
@@ -295,7 +296,7 @@ async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
     await logSync(partnerId, 'locations', 'pull_full', 'completed', count);
     return { module: 'locations', objectsCount: count, status: 'completed' };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Pull failed';
+    const message = unansweredCode(err) ?? (err instanceof Error ? err.message : 'Pull failed');
     logger.error({ partnerId, err }, 'Failed to pull locations');
     await logSync(partnerId, 'locations', 'pull_full', 'failed', 0, message);
     return { module: 'locations', objectsCount: 0, status: 'failed', errorMessage: message };
@@ -367,7 +368,7 @@ async function pullTariffsInner(partnerId: string): Promise<SyncResult> {
     await logSync(partnerId, 'tariffs', 'pull_full', 'completed', count);
     return { module: 'tariffs', objectsCount: count, status: 'completed' };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Pull failed';
+    const message = unansweredCode(err) ?? (err instanceof Error ? err.message : 'Pull failed');
     logger.error({ partnerId, err }, 'Failed to pull tariffs');
     await logSync(partnerId, 'tariffs', 'pull_full', 'failed', 0, message);
     return { module: 'tariffs', objectsCount: 0, status: 'failed', errorMessage: message };
@@ -506,7 +507,7 @@ async function pullCdrsInner(partnerId: string): Promise<SyncResult> {
     await logSync(partnerId, 'cdrs', 'pull_full', 'completed', count);
     return { module: 'cdrs', objectsCount: count, status: 'completed' };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Pull failed';
+    const message = unansweredCode(err) ?? (err instanceof Error ? err.message : 'Pull failed');
     logger.error({ partnerId, err }, 'Failed to pull CDRs');
     await logSync(partnerId, 'cdrs', 'pull_full', 'failed', 0, message);
     return { module: 'cdrs', objectsCount: 0, status: 'failed', errorMessage: message };

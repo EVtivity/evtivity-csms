@@ -742,7 +742,7 @@ describe('edit checks', () => {
     );
     mocks.getVehicleBatteryCapacity.mockResolvedValue(null);
     await expect(updateDepartureSchedule('vds_1', { priority: 7 }, ctx())).rejects.toMatchObject({
-      details: { field: 'targetSoc' },
+      details: { field: 'batteryCapacityKwh' },
     });
     expect(mocks.updateDepartureSchedule).not.toHaveBeenCalled();
   });
@@ -771,7 +771,7 @@ describe('edit checks', () => {
     mocks.getVehicleBatteryCapacity.mockResolvedValue(0);
     await expect(
       updateDeparture('vdp_1', { target: { kind: 'soc', targetSoc: 90 } }, ctx()),
-    ).rejects.toMatchObject({ details: { field: 'targetSoc' } });
+    ).rejects.toMatchObject({ details: { field: 'batteryCapacityKwh' } });
     expect(mocks.updateScheduledDeparture).not.toHaveBeenCalled();
   });
 

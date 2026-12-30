@@ -27,10 +27,19 @@ const ALLOWED: Record<string, string> = {
     'writes ev_connected when a transaction starts with the cable in',
   'ocpp/src/server/event-projections.ts': 'asks whether the car itself paused (suspended_ev)',
   'api/src/lib/session-list-state.ts': 'asks whether the charger itself paused (suspended_evse)',
+  'api/src/lib/sorts/session-list-sort.ts': 'sorts a session that the charger itself paused',
+  'csms/src/lib/sort-texts.ts': 'the sort order of the layout states and of a paused session',
   'csms/src/lib/session-status-label.ts': 'names a session that the charger itself paused',
   'csms/src/components/layout/site-layout-grid.ts': 'the car of a layout state',
   'csms/src/components/layout/site-layout-legend.ts': 'the states of the legend',
   'csms/src/components/layout/site-layout-replay.ts': 'the state of a replayed station',
+  'database/src/schema/certificate-installs.ts':
+    'the step `preparing` of a certificate installation',
+  'services/src/certificate-install-step.ts': 'the step `preparing` of a certificate installation',
+  'services/src/root-install-step.ts': 'the step `preparing` of a certificate installation',
+  'api/src/routes/station-certificate.ts': 'the step `preparing` of a certificate installation',
+  'csms/src/components/charger-certificates/station-certificate.ts':
+    'the step `preparing` of a certificate installation',
 };
 
 // The simulator and the conformance tests are the station side: they speak OCPP, not

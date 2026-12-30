@@ -14,6 +14,9 @@ import {
 } from '@evtivity/lib/legal-acceptance';
 import type { LegalDocumentKey, LegalRequirement } from '@evtivity/lib/legal-documents';
 import { db } from '../config.js';
+import { drivers } from '../schema/drivers.js';
+import { driverLegalAcceptances } from '../schema/legal-documents.js';
+import { inCurrentAnswersRound } from './legal-acceptances.js';
 import { getLegalDocument } from './legal-documents.js';
 import { currentLegalDocumentState } from './legal-document-state.js';
 
@@ -88,7 +91,8 @@ export function countDriversAsked(
  * The impact of a change of one document (an archived one too: bringing it
  * back asks what it would owe then). Reads the document state fresh (never
  * the cache) and groups the active drivers by their newest answered and newest
- * agreed version of this document, so the count costs one grouped query.
+ * agreed version of this document in their current round of answers, so the
+ * count costs one grouped query.
  */
 export async function legalPublishImpact(
   key: LegalDocumentKey,
@@ -107,16 +111,18 @@ export async function legalPublishImpact(
     drivers: number;
   }>(sql`
     SELECT a.answered, a.accepted, count(*)::int AS drivers
-    FROM drivers d
+    FROM ${drivers}
     LEFT JOIN LATERAL (
       SELECT
         max(v.number)::int AS answered,
-        max(v.number) FILTER (WHERE dla.kind = 'accepted')::int AS accepted
-      FROM driver_legal_acceptances dla
-      JOIN legal_document_versions v ON v.id = dla.version_id
-      WHERE dla.driver_id = d.id AND dla.document_id = ${doc.id}
+        max(v.number) FILTER (WHERE ${driverLegalAcceptances.kind} = 'accepted')::int AS accepted
+      FROM ${driverLegalAcceptances}
+      JOIN legal_document_versions v ON v.id = ${driverLegalAcceptances.versionId}
+      WHERE ${driverLegalAcceptances.driverId} = ${drivers.id}
+        AND ${driverLegalAcceptances.documentId} = ${doc.id}
+        AND ${inCurrentAnswersRound()}
     ) a ON true
-    WHERE d.is_active AND d.erased_at IS NULL
+    WHERE ${drivers.isActive} AND ${drivers.erasedAt} IS NULL
     GROUP BY a.answered, a.accepted
   `);
   const groups: AcceptanceGroup[] = [...rows].map((r) => ({

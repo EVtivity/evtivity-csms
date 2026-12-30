@@ -11,9 +11,19 @@ import { buttonVariants } from '@/components/ui/button';
 import { CardFooter } from '@/components/ui/card';
 import { ChartCard } from './ChartCard';
 import { ChartBody, CHART_HEIGHT, type QueryState } from './ChartBody';
-import { formatCents } from '@/lib/formatting';
+import { formatCents, formatNumber } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  getGridColor,
+  phoneValueAxis,
+  unitAxisLabel,
+  valueAxis,
+  COMPACT_CHART_BREAKPOINT,
+  COMPACT_CHART_HEIGHT,
+  PHONE_CHART_BREAKPOINT,
+  PHONE_BAR_TOOLTIP,
+} from '@/lib/chart-theme';
 
 export { AGE_BUCKETS, type AgeBucket };
 
@@ -75,24 +85,45 @@ export function OutstandingByAgeChart({
       dataLabels: { enabled: false },
       xaxis: {
         type: 'category',
+        ...valueAxis(
+          rows.map((r) => r.cents),
+          { smallestStep: 100, maxTicks: 3 },
+        ),
         categories: rows.map((r) => t(`dashboard.finance.ageBuckets.${r.bucket}`)),
-        labels: { formatter: (val: string) => money(Number(val)) },
+        labels: { formatter: unitAxisLabel(money) },
       },
       yaxis: { labels: { maxWidth: 140 } },
       tooltip: {
         y: {
-          formatter: (val: number, opts?: { dataPointIndex?: number }) =>
-            t('dashboard.finance.ageTooltip', {
+          formatter: (val: number, opts?: { dataPointIndex?: number }) => {
+            const count = rows[opts?.dataPointIndex ?? -1]?.count ?? 0;
+            return t('dashboard.finance.ageTooltip', {
               amount: money(val),
-              count: rows[opts?.dataPointIndex ?? -1]?.count ?? 0,
-            }),
+              count,
+              formatted: formatNumber(count, 0),
+            });
+          },
         },
       },
       colors: [CHART_COLORS.warning],
-      // Money labels on the value axis need room: fewer ticks on a phone, so
-      // "$50.00" and "$100.00" never overlap.
+      // Money labels need room: fewer steps on a phone, so "$50.00" and "$100.00" never overlap.
       responsive: [
-        { breakpoint: 768, options: { chart: { height: 250 }, xaxis: { tickAmount: 2 } } },
+        {
+          breakpoint: COMPACT_CHART_BREAKPOINT,
+          options: { chart: { height: COMPACT_CHART_HEIGHT } },
+        },
+        {
+          breakpoint: PHONE_CHART_BREAKPOINT,
+          options: {
+            chart: { height: COMPACT_CHART_HEIGHT },
+            tooltip: PHONE_BAR_TOOLTIP,
+            xaxis: phoneValueAxis(
+              rows.map((r) => r.cents),
+              100,
+              money,
+            ),
+          },
+        },
       ],
     };
   }, [isDark, rows, currency, t, i18n.language]);

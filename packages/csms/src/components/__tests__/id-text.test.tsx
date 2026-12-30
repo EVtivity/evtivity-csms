@@ -44,6 +44,23 @@ describe('IdText', () => {
   });
 });
 
+describe('IdText with wrap', () => {
+  it('shows the whole value, with a line break offered after each slash only', () => {
+    const url = 'https://portal.example.com/qr/{station}/{totp}';
+    render(<IdText value={url} wrap />);
+    const shown = screen.getByTestId('id-text');
+    expect(shown.textContent).toBe(url);
+    expect(shown.className).not.toContain('truncate');
+    expect([...shown.children].map((part) => part.textContent)).toEqual([
+      'https://',
+      'portal.example.com/',
+      'qr/',
+      '{station}/',
+      '{totp}',
+    ]);
+  });
+});
+
 describe('CopyableId', () => {
   it('copies the ID and shows a check and Copied', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);

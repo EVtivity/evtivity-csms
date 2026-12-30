@@ -32,7 +32,9 @@ export function LocalControllerDelegationTab({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const canWrite = useHasPermission('loadManagement:write') && useHasPermission('stations:write');
+  const canWriteLoadManagement = useHasPermission('loadManagement:write');
+  const canWriteStations = useHasPermission('stations:write');
+  const canWrite = canWriteLoadManagement && canWriteStations;
   const [{ panelId }, setForm, takeNextLoad] = useLoadedValues(
     { panelId: controller.delegatedPanelId ?? '' },
     undefined,

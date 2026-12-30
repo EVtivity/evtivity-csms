@@ -26,6 +26,7 @@ import {
   formatTimestamp,
   formatRecipient,
   NOTIFICATION_SORT_KEYS,
+  notificationSortTexts,
 } from './shared';
 import { StatusCell } from './StatusCell';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -49,13 +50,14 @@ export function EmailLogTab(): React.JSX.Element {
   const [eventType, setEventType] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
-  const listSort = useListSort(NOTIFICATION_SORT_KEYS);
+  const listSort = useListSort(NOTIFICATION_SORT_KEYS, notificationSortTexts(t));
   const extraParams = useMemo(() => {
     const params: Record<string, string> = { channel: 'email', ...listSort.params };
+    if (eventCategory) params.category = eventCategory;
     if (eventType) params.eventType = eventType;
     if (statusFilter) params.status = statusFilter;
     return params;
-  }, [eventType, statusFilter, listSort.params]);
+  }, [eventCategory, eventType, statusFilter, listSort.params]);
 
   const eventNames = eventCategory ? (EVENT_CATEGORIES[eventCategory] ?? []) : [];
   const activeFilterCount = (eventCategory ? 1 : 0) + (eventType ? 1 : 0) + (statusFilter ? 1 : 0);
@@ -63,7 +65,7 @@ export function EmailLogTab(): React.JSX.Element {
   const listSearch = useUrlSearch();
   const {
     data: emails,
-    total,
+    resultCount,
     isLoading,
     isError,
     refetch,
@@ -84,8 +86,8 @@ export function EmailLogTab(): React.JSX.Element {
             className="flex-1 md:max-w-xs"
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={total}
-            placeholder={t('logs.searchPlaceholder')}
+            resultCount={resultCount}
+            placeholder={t('notifications.logSearchPlaceholder')}
           />
         }
         layout="inline"
@@ -162,11 +164,9 @@ export function EmailLogTab(): React.JSX.Element {
           </TableHeader>
           <TableBody>
             {isLoading && (
-              <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground">
-                  <LoadingLogo size="inline" />
-                </TableCell>
-              </TableRow>
+              <TableStateRow colSpan={5}>
+                <LoadingLogo size="inline" />
+              </TableStateRow>
             )}
             {isError && (
               <TableStateRow colSpan={5}>

@@ -28,6 +28,7 @@ import {
   type DepotSystem,
 } from '@evtivity/database';
 import {
+  VDV463_CONNECTION_SEEN_MS,
   VDV463_INFO_INTERVAL_SECONDS,
   VDV463_KEEPALIVE_TIMEOUT_SECONDS,
   VDV463_MAX_RETRIES,
@@ -39,7 +40,7 @@ import {
   chargingPointId,
 } from '@evtivity/lib/vdv463';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -178,6 +179,9 @@ const depotSystemItem = z
     lastConnectedAt: z.coerce.date().nullable().describe('Last successful sign-in'),
     lastBootAt: z.coerce.date().nullable().describe('Last accepted BootNotification'),
     lastMessageAt: z.coerce.date().nullable().describe('Last message received'),
+    connected: z
+      .boolean()
+      .describe('A connection is open now, also while the depot system sends nothing'),
     createdAt: z.coerce.date().describe('When it was created'),
     updatedAt: z.coerce.date().describe('When it last changed'),
     refusedRequests: z
@@ -294,6 +298,10 @@ function view(system: DepotSystem, siteIds: string[], now: Date): Record<string,
     lastConnectedAt: system.lastConnectedAt,
     lastBootAt: system.lastBootAt,
     lastMessageAt: system.lastMessageAt,
+    connected:
+      system.isEnabled &&
+      system.connectionSeenAt != null &&
+      now.getTime() - system.connectionSeenAt.getTime() <= VDV463_CONNECTION_SEEN_MS,
     createdAt: system.createdAt,
     updatedAt: system.updatedAt,
   };
@@ -509,7 +517,7 @@ export function depotSystemRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof createBody>;
+      const body = parseZodRequest(createBody, request.body);
       if (!(await sessionOnly(request, reply, body.proof))) return;
       const { userId } = request.user as JwtPayload;
       const created = await createDepotSystem(
@@ -558,7 +566,7 @@ export function depotSystemRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof params>;
-      const body = request.body as z.infer<typeof updateBody>;
+      const body = parseZodRequest(updateBody, request.body);
       if ((await getDepotSystem(id)) == null) return reply.status(404).send(NOT_FOUND);
       // Whether the proof is needed is decided on the locked row in the
       // service, never on this unlocked read.

@@ -136,9 +136,10 @@ export function ocppCommandRoutePermissions(action: string): Permission[] {
 
 /**
  * The permission a command body needs beyond its route permissions, or null:
- * a trigger of a certificate signing request, and a DataTransfer of the OCPP
+ * a trigger of a certificate signing request, a DataTransfer of the OCPP
  * 1.6 Plug and Charge application note (vendorId `PNC16_VENDOR_ID`), which
- * carries certificate messages.
+ * carries certificate messages, and the certificate a station signs in with
+ * (CertificateSigned, also without a type), as signing it by hand.
  */
 export function ocppCommandPayloadPermission(
   action: string,
@@ -150,6 +151,10 @@ export function ocppCommandPayloadPermission(
       vendorId.trim().toLowerCase() === PNC16_VENDOR_ID.toLowerCase()
       ? 'certificates:write'
       : null;
+  }
+  if (action === 'CertificateSigned') {
+    const type = payload['certificateType'] ?? 'ChargingStationCertificate';
+    return type === 'ChargingStationCertificate' ? 'settings.stationConfig:write' : null;
   }
   if (action !== 'ExtendedTriggerMessage' && action !== 'TriggerMessage') return null;
   const requested = payload['requestedMessage'];

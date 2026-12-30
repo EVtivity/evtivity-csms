@@ -95,8 +95,9 @@ function blockedReasonText(session: SessionRebillCardProps['session'], t: TFunct
       return t('sessions.rebill.inProgress');
     case 'payment_pending':
       return t('sessions.rebill.paymentPending');
+    // The reply leaves the reason out for a person who may not see payments.
     case null:
-      return t('sessions.rebill.notEligible.status');
+      return t('sessions.rebill.notEligible.hidden');
     default:
       return t(`sessions.rebill.notEligible.${session.rebillBlockedReason}`);
   }

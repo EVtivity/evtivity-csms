@@ -134,6 +134,40 @@ describe('AC EVSE below 6 A (2.1)', () => {
     expect(powerW(h)).toBe(0);
   });
 
+  it('stays paused by its limit after a fault, and charges once the limit rises', async () => {
+    const h = await liveHarness('ocpp2.1');
+    const txId = await charging(h);
+    await h.invoke('SetChargingProfile', txProfile21(txId, 5));
+    await vi.advanceTimersByTimeAsync(10_000);
+    h.sendCall.mockClear();
+    await h.sim.injectFault(1, 'GroundFailure', 'suspend');
+    await h.sim.clearFault(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chargingStates(h)).toEqual([]);
+    expect(powerW(h)).toBe(0);
+
+    await h.invoke('SetChargingProfile', txProfile21(txId, 16));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chargingStates(h)).toEqual(['Charging']);
+    expect(powerW(h)).toBeGreaterThan(0);
+  });
+
+  it('takes a limit that rose during the fault only once the fault is cleared', async () => {
+    const h = await liveHarness('ocpp2.1');
+    const txId = await charging(h);
+    await h.invoke('SetChargingProfile', txProfile21(txId, 5));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await h.sim.injectFault(1, 'GroundFailure', 'suspend');
+    h.sendCall.mockClear();
+    await h.invoke('SetChargingProfile', txProfile21(txId, 16));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chargingStates(h)).toEqual([]);
+    await h.sim.clearFault(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chargingStates(h)).toEqual(['Charging']);
+    expect(powerW(h)).toBeGreaterThan(0);
+  });
+
   it('never pauses a DC EVSE on a low limit', async () => {
     const h = await liveHarness('ocpp2.1');
     (h.p['config'] as StationConfig).evses = [

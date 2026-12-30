@@ -102,6 +102,33 @@ describe('PaymentReturn', () => {
     expect(await screen.findByRole('button', { name: 'common.retry' })).toBeTruthy();
   });
 
+  it('says that no card was saved when the link is refused, without Retry', async () => {
+    postMock.mockRejectedValue(
+      new ApiError(400, {
+        error: 'Validation error',
+        code: 'VALIDATION_ERROR',
+        details: [{ path: '/attemptId', message: 'must match format "uuid"' }],
+      }),
+    );
+    renderAt(url);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('paymentProviders.adyen.return.notSaved');
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
+    expect(screen.getByText('paymentProviders.adyen.return.backToDriver')).toBeTruthy();
+  });
+
+  it.each([
+    [400, 'PAYMENT_SETUP_FAILED', false],
+    [404, 'DRIVER_NOT_FOUND', false],
+    [429, 'RATE_LIMITED', true],
+    [502, 'BAD_GATEWAY', true],
+  ])('after %i %s offers Retry: %s', async (status, code, offered) => {
+    postMock.mockRejectedValue(new ApiError(status, { error: 'Why', code }));
+    renderAt(url);
+    expect((await screen.findByRole('alert')).textContent).toBe('Why');
+    expect(screen.queryByRole('button', { name: 'common.retry' }) != null).toBe(offered);
+  });
+
   it('explains an incomplete link', () => {
     renderAt('/payments/return?flow=method&provider=adyen');
     expect(screen.getByText('paymentProviders.adyen.return.invalid')).toBeTruthy();

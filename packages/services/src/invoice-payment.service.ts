@@ -7,6 +7,7 @@
 // then the payment, FOR UPDATE, so concurrent writers see each other's sums. Audit rows
 // are written after the commit and never undo a money change.
 
+import { createHash } from 'node:crypto';
 import { PAYMENT_MAX_CENTS } from '@evtivity/lib/finance-lists';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -736,7 +737,10 @@ async function loadLedger(payment: ReceivedPayment): Promise<LedgerResult> {
 /** A hand write on a payment that takes a client request id. */
 type LedgerRequestAction = 'allocate' | 'release' | 'reverse' | 'refund';
 
-/** The client's id of a hand write: a repeat returns the payment as it is and records nothing. */
+/**
+ * The client's id of a hand write: a repeat returns the payment as it is and records nothing;
+ * the id sent with other values is 409 PAYMENT_REQUEST_ID_REUSED.
+ */
 export interface LedgerRequestOptions {
   requestId?: string | null;
 }
@@ -744,18 +748,43 @@ export interface LedgerRequestOptions {
 /** The options of an allocation of a recorded payment. */
 export type AllocatePaymentOptions = LedgerRequestOptions & AllocationOptions;
 
+/** A hand write as its request id stores it: a repeat must carry the same content. */
+interface LedgerRequest {
+  requestId: string | null;
+  paymentId: string;
+  action: LedgerRequestAction;
+  contentHash: string;
+}
+
+/** `content` is what the write does, already cleaned, in one order. */
+function ledgerRequest(
+  requestId: string | null | undefined,
+  paymentId: string,
+  action: LedgerRequestAction,
+  content: readonly (string | number | null)[],
+): LedgerRequest {
+  return {
+    requestId: requestId ?? null,
+    paymentId,
+    action,
+    contentHash: createHash('sha256').update(JSON.stringify(content)).digest('hex'),
+  };
+}
+
 /** Thrown inside a transaction when a concurrent request with the same id committed first. */
 class RepeatedRequest extends Error {}
 
 /**
- * True when the request id recorded this action on this payment. The same id used for
- * another payment or action is a client error (400 VALIDATION_ERROR).
+ * True when the request id recorded this request. The same id used for another payment or
+ * action is a client error (400 VALIDATION_ERROR), with other content 409
+ * PAYMENT_REQUEST_ID_REUSED. A row of an earlier release holds no hash and replays.
  */
-async function isRepeatedRequest(
-  requestId: string | null,
-  paymentId: string,
-  action: LedgerRequestAction,
-): Promise<boolean> {
+async function isRepeatedRequest({
+  requestId,
+  paymentId,
+  action,
+  contentHash,
+}: LedgerRequest): Promise<boolean> {
   if (requestId == null) return false;
   const [row] = await db
     .select()
@@ -764,6 +793,13 @@ async function isRepeatedRequest(
   if (row == null) return false;
   if (row.paymentId !== paymentId || row.action !== action) {
     refuse('validation', 400, 'requestId was already used for another request');
+  }
+  if (row.contentHash != null && row.contentHash !== contentHash) {
+    refuse(
+      'requestIdReused',
+      409,
+      'requestId was already used with other values: send a new requestId for a new request',
+    );
   }
   return true;
 }
@@ -774,14 +810,12 @@ async function isRepeatedRequest(
  */
 async function claimRequest(
   tx: LedgerTx,
-  requestId: string | null,
-  paymentId: string,
-  action: LedgerRequestAction,
+  { requestId, paymentId, action, contentHash }: LedgerRequest,
 ): Promise<void> {
   if (requestId == null) return;
   const [claimed] = await tx
     .insert(receivedPaymentRequests)
-    .values({ requestId, paymentId, action })
+    .values({ requestId, paymentId, action, contentHash })
     .onConflictDoNothing({ target: receivedPaymentRequests.requestId })
     .returning();
   if (claimed == null) throw new RepeatedRequest();
@@ -793,9 +827,7 @@ async function claimRequest(
  * rolls back and returns `replay()`, writing nothing.
  */
 async function oncePerRequest<T>(
-  requestId: string | null,
-  paymentId: string,
-  action: LedgerRequestAction,
+  request: LedgerRequest,
   write: () => Promise<T>,
   replay: () => Promise<T>,
 ): Promise<T> {
@@ -803,7 +835,7 @@ async function oncePerRequest<T>(
     return await write();
   } catch (err: unknown) {
     if (!(err instanceof RepeatedRequest)) throw err;
-    if (!(await isRepeatedRequest(requestId, paymentId, action))) {
+    if (!(await isRepeatedRequest(request))) {
       throw new Error('The request id of a repeated request was not found', { cause: err });
     }
     return replay();
@@ -829,11 +861,14 @@ export async function allocatePayment(
 ): Promise<LedgerResult> {
   if (requests.length === 0) refuse('validation', 400, 'At least one allocation is required');
   assertAllocationRequests(requests);
-  const requestId = options.requestId ?? null;
-  return oncePerRequest(
-    requestId,
+  const request = ledgerRequest(
+    options.requestId,
     paymentId,
     'allocate',
+    requests.map((r) => `${r.invoiceId}:${String(r.amountCents)}`).sort(),
+  );
+  return oncePerRequest(
+    request,
     async () => {
       const audit: LedgerAuditEntry[] = [];
       const result = await db.transaction(async (tx) => {
@@ -842,7 +877,7 @@ export async function allocatePayment(
           requests.map((request) => request.invoiceId),
         );
         const payment = await lockPayment(tx, paymentId);
-        await claimRequest(tx, requestId, paymentId, 'allocate');
+        await claimRequest(tx, request);
         assertNotProviderPayment(payment);
         const allocated = await allocateLocked(tx, payment, locked, requests, audit, {
           confirmOtherPayerInvoiceIds: options.confirmOtherPayerInvoiceIds ?? [],
@@ -908,12 +943,10 @@ export async function releaseAllocation(
   options: LedgerRequestOptions = {},
 ): Promise<LedgerResult> {
   const why = requiredReason(reason, 'reason');
-  const requestId = options.requestId ?? null;
+  const request = ledgerRequest(options.requestId, paymentId, 'release', [allocationId, why]);
   return oncePerRequest(
-    requestId,
-    paymentId,
-    'release',
-    () => releaseOnce(paymentId, allocationId, why, actor, log, requestId),
+    request,
+    () => releaseOnce(paymentId, allocationId, why, actor, log, request),
     () => currentLedger(paymentId),
   );
 }
@@ -924,7 +957,7 @@ async function releaseOnce(
   why: string,
   actor: LedgerActor,
   log: ServiceLogger,
-  requestId: string | null,
+  request: LedgerRequest,
 ): Promise<LedgerResult> {
   const audit: LedgerAuditEntry[] = [];
   const result = await withPaymentInvoicesLocked(
@@ -955,7 +988,7 @@ async function releaseOnce(
           ),
         );
       if (row == null) refuse('paymentNotFound', 404, 'Payment allocation not found');
-      await claimRequest(tx, requestId, paymentId, 'release');
+      await claimRequest(tx, request);
       assertNotProviderPayment(payment);
       // A released allocation is refused by the guarded update in releaseLocked.
       if (!locked.has(row.invoiceId)) throw new LockSetChanged();
@@ -981,12 +1014,10 @@ export async function reversePayment(
   options: LedgerRequestOptions = {},
 ): Promise<LedgerResult> {
   const why = requiredReason(reason, 'reason');
-  const requestId = options.requestId ?? null;
+  const request = ledgerRequest(options.requestId, paymentId, 'reverse', [why]);
   return oncePerRequest(
-    requestId,
-    paymentId,
-    'reverse',
-    () => reverseOnce(paymentId, why, actor, log, requestId),
+    request,
+    () => reverseOnce(paymentId, why, actor, log, request),
     () => currentLedger(paymentId),
   );
 }
@@ -996,14 +1027,14 @@ async function reverseOnce(
   why: string,
   actor: LedgerActor,
   log: ServiceLogger,
-  requestId: string | null,
+  request: LedgerRequest,
 ): Promise<LedgerResult> {
   const audit: LedgerAuditEntry[] = [];
   const result = await withPaymentInvoicesLocked(
     paymentId,
     activeInvoiceIds,
     async (tx, payment, locked) => {
-      await claimRequest(tx, requestId, paymentId, 'reverse');
+      await claimRequest(tx, request);
       assertNotProviderPayment(payment);
       // A reversed payment holds no active allocation; the guarded update below refuses it.
       const rows = await activeAllocations(tx, payment.id);
@@ -1058,12 +1089,15 @@ export async function recordRefund(
 ): Promise<ReceivedPayment> {
   assertCents(input.amountCents, 'amountCents');
   assertDate(input.refundedAt, 'refundedAt');
-  const requestId = input.requestId ?? null;
+  const reference = cleanText(input.reference, MAX_REFERENCE_LENGTH, 'reference');
+  const request = ledgerRequest(input.requestId, paymentId, 'refund', [
+    input.amountCents,
+    input.refundedAt.toISOString(),
+    reference,
+  ]);
   return oncePerRequest(
-    requestId,
-    paymentId,
-    'refund',
-    () => refundOnce(paymentId, input, actor, log, requestId),
+    request,
+    () => refundOnce(paymentId, { ...input, reference }, actor, log, request),
     async () => (await currentLedger(paymentId)).payment,
   );
 }
@@ -1073,13 +1107,13 @@ async function refundOnce(
   input: RecordRefundInput,
   actor: LedgerActor,
   log: ServiceLogger,
-  requestId: string | null,
+  request: LedgerRequest,
 ): Promise<ReceivedPayment> {
-  const reference = cleanText(input.reference, MAX_REFERENCE_LENGTH, 'reference');
+  const reference = input.reference ?? null;
   const audit: LedgerAuditEntry[] = [];
   const result = await db.transaction(async (tx) => {
     const payment = await lockPayment(tx, paymentId);
-    await claimRequest(tx, requestId, paymentId, 'refund');
+    await claimRequest(tx, request);
     assertNotProviderPayment(payment);
     if (payment.reversedAt != null) refuse('alreadyReversed', 409, 'The payment was reversed');
     if (input.refundedAt.getTime() < payment.receivedAt.getTime()) {

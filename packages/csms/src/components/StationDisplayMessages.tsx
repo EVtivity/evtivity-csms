@@ -31,7 +31,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
-import { api } from '@/lib/api';
+import { stateTexts } from '@/lib/sort-texts';
+import { api, getApiErrorCode } from '@/lib/api';
+import { wholeNumberError } from '@/lib/field-checks';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { Select } from '@/components/ui/select';
@@ -76,6 +78,8 @@ interface StationDisplayMessagesProps {
   ocppProtocol?: string | null;
 }
 
+const TRANSACTION_NOT_RUNNING = 'MESSAGE_TRANSACTION_NOT_RUNNING';
+
 const PRIORITIES = ['AlwaysFront', 'InFront', 'NormalCycle'] as const;
 const FORMATS = ['ASCII', 'HTML', 'URI', 'UTF8', 'QRCODE'] as const;
 const STATES = ['Charging', 'Faulted', 'Idle', 'Unavailable', 'Suspended', 'Discharging'] as const;
@@ -110,6 +114,7 @@ export const DISPLAY_MESSAGE_SORT_KEYS = [
   'content',
   'format',
   'state',
+  'evseId',
   'status',
   'createdAt',
 ] as const;
@@ -142,7 +147,11 @@ export function StationDisplayMessages({
   const [evseId, setEvseId] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
-  const messagesListSort = useListSort(DISPLAY_MESSAGE_SORT_KEYS);
+  const messagesListSort = useListSort(DISPLAY_MESSAGE_SORT_KEYS, {
+    priority: null,
+    state: null,
+    status: stateTexts(t, ['pending', 'accepted', 'rejected', 'cleared', 'expired']),
+  });
   // A new sort starts again at page 1.
   const messagesSort: ListSort<DisplayMessageSortKey> = {
     ...messagesListSort,
@@ -181,6 +190,8 @@ export function StationDisplayMessages({
         toast({ title: t('stations.messageCommandQueued'), variant: 'warning' });
     },
     onError: (err: unknown) => {
+      // Shown at its field.
+      if (getApiErrorCode(err) === TRANSACTION_NOT_RUNNING) return;
       toast({ title: getErrorMessage(err, t), variant: 'destructive' });
     },
   });
@@ -191,12 +202,15 @@ export function StationDisplayMessages({
         `/v1/stations/${stationId}/display-messages/${String(messageId)}`,
       ),
     onSuccess: (result) => {
-      void queryClient.invalidateQueries({ queryKey: ['display-messages', stationId] });
       if (isQueued(result))
         toast({ title: t('stations.messageCommandQueued'), variant: 'warning' });
     },
     onError: (err: unknown) => {
       toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+    },
+    // Also after a refusal: another person may have cleared the message meanwhile.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['display-messages', stationId] });
     },
   });
 
@@ -209,7 +223,14 @@ export function StationDisplayMessages({
         toast({ title: t('stations.messageCommandQueued'), variant: 'warning' });
     },
     onError: (err: unknown) => {
-      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
+      toast({
+        // Nothing was shown or cleared, so the text of a sent message does not fit.
+        title:
+          getApiErrorCode(err) === 'MESSAGE_TIMEOUT'
+            ? t('errors.COMMAND_TIMEOUT')
+            : getErrorMessage(err, t),
+        variant: 'destructive',
+      });
     },
   });
 
@@ -234,6 +255,10 @@ export function StationDisplayMessages({
     }
     if (endNotAfterStart(startDateTime, endDateTime, timezone)) {
       errors.endDateTime = t('validation.endAfterStart');
+    }
+    if (evseId !== '') {
+      const evseError = wholeNumberError(t, evseId, 0, 9999);
+      if (evseError != null) errors.evseId = evseError;
     }
     return errors;
   }
@@ -287,6 +312,8 @@ export function StationDisplayMessages({
               label={t('stations.sendMessage')}
               disabled={!isOnline}
               onClick={() => {
+                resetForm();
+                createMutation.reset();
                 setHasSubmitted(false);
                 setCreateOpen(true);
               }}
@@ -313,6 +340,9 @@ export function StationDisplayMessages({
                 <SortableTableHead sortKey="state" sort={messagesSort}>
                   {t('stations.messageState')}
                 </SortableTableHead>
+                <SortableTableHead sortKey="evseId" sort={messagesSort}>
+                  EVSE
+                </SortableTableHead>
                 <SortableTableHead sortKey="status" sort={messagesSort}>
                   {t('common.status')}
                 </SortableTableHead>
@@ -330,6 +360,7 @@ export function StationDisplayMessages({
                   <TableCell className="max-w-[200px] truncate">{msg.content}</TableCell>
                   <TableCell>{msg.format}</TableCell>
                   <TableCell>{msg.state ?? '-'}</TableCell>
+                  <TableCell>{msg.evseId != null ? String(msg.evseId) : '-'}</TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANTS[msg.status] ?? 'outline'}>
                       {stateText(t, msg.status)}
@@ -343,6 +374,7 @@ export function StationDisplayMessages({
                       <RemoveIconButton
                         access="stations:write"
                         title={t('stations.clearMessage')}
+                        subject={String(msg.ocppMessageId)}
                         disabled={clearMutation.isPending}
                         onClick={() => {
                           setClearTarget(msg);
@@ -456,7 +488,15 @@ export function StationDisplayMessages({
               labels={{ from: t('stations.messageStartTime'), to: t('stations.messageEndTime') }}
             />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="msg-transaction-id" label={t('stations.messageTransactionId')}>
+              <FormField
+                id="msg-transaction-id"
+                label={t('stations.messageTransactionId')}
+                error={
+                  getApiErrorCode(createMutation.error) === TRANSACTION_NOT_RUNNING &&
+                  createMutation.variables?.['transactionId'] === transactionId &&
+                  getErrorMessage(createMutation.error, t)
+                }
+              >
                 <Input
                   id="msg-transaction-id"
                   value={transactionId}
@@ -466,7 +506,11 @@ export function StationDisplayMessages({
                   maxLength={36}
                 />
               </FormField>
-              <FormField id="msg-evse-id" label={t('stations.messageEvseId')}>
+              <FormField
+                id="msg-evse-id"
+                label={t('stations.messageEvseId')}
+                error={hasSubmitted && errors.evseId}
+              >
                 <Input
                   id="msg-evse-id"
                   type="number"

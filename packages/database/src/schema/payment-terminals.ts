@@ -119,6 +119,8 @@ export const paymentTerminalTransactions = pgTable(
     stationId: text('station_id').references(() => chargingStations.id, { onDelete: 'set null' }),
     /** The OCPP EVSE id the start went to; 0 for a station-wide start the station decides. */
     evseNumber: integer('evse_number'),
+    /** The OCPP EVSE ids the payment offered; a pick of another one is refused. Null: none offered. */
+    offeredEvses: integer('offered_evses').array(),
     guestSessionId: integer('guest_session_id').references(() => guestSessions.id, {
       onDelete: 'set null',
     }),

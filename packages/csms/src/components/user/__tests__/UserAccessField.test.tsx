@@ -56,8 +56,8 @@ describe('UserAccessField and the Finance Manager role (D6)', () => {
 
   it('gives the Finance Manager role All Sites, whatever the access before', () => {
     expect(accessKindForRole('finance_manager', 'sites')).toBe('all');
-    expect(accessKindForRole('finance_manager', 'fleets')).toBe('all');
     expect(accessKindForRole('operator', 'sites')).toBe('sites');
+    expect(accessKindForRole('operator', 'all')).toBe('all');
   });
 
   it('forces All Sites, offers no site list and says why', () => {

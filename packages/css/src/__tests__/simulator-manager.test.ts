@@ -793,6 +793,27 @@ describe('SimulatorManager station sync', () => {
     expect((manager.simulators.get('CS-1') as unknown as SimStub).cssStationId).toBe('pk-new');
   });
 
+  it('boots stations with long IDs with serial numbers BootNotification takes, all different', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const state = {
+      rows: [
+        { id: 'pk1', station_id: 'BERLIN-HAUPTBAHNHOF-NORD-1' },
+        { id: 'pk2', station_id: 'BERLIN-HAUPTBAHNHOF-NORD-2' },
+        // Stored before the default was cut.
+        { id: 'pk3', station_id: 'S3', serial_number: 'SN-BERLIN-HAUPTBAHNHOF-NORD-3' },
+      ] as Row[],
+      evses: [],
+    };
+    const serials: string[] = [];
+    const factory = vi.fn((config: StationConfig) => {
+      serials.push(config.serialNumber);
+      return makeSim(config) as unknown as StationSimulator;
+    });
+    await sync(new SimulatorManager(makeSql(state), undefined, factory));
+    expect(new Set(serials).size).toBe(3);
+    for (const serial of serials) expect(serial).toHaveLength(25);
+  });
+
   it('restarts a running station whose model or serial number changed, with the new ones', async () => {
     const SimulatorManager = await loadManagerClass();
     const state = {
@@ -849,6 +870,18 @@ describe('SimulatorManager station sync', () => {
 
     await sync(manager);
     expect(factory).toHaveBeenCalledTimes(2);
+
+    // So does another behavior while a certificate is installed on it.
+    state.rows[0] = { ...state.rows[0], certificate_behavior: 'lose_answer' } as Row;
+    await sync(manager);
+    expect(created[1]?.stop).toHaveBeenCalledTimes(1);
+    expect(created[2]?.config.certificateBehavior).toBe('lose_answer');
+
+    // And another treatment of its roots; a value nobody knows is left out.
+    state.rows[0] = { ...state.rows[0], root_behaviors: ['lists_none', 'x'] } as Row;
+    await sync(manager);
+    expect(created[2]?.stop).toHaveBeenCalledTimes(1);
+    expect(created[3]?.config.rootBehaviors).toEqual(['lists_none']);
   });
 
   it('boots with the identity stored at its start, not the one read when the sync began', async () => {

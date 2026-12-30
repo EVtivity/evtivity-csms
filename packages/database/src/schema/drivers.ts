@@ -682,9 +682,9 @@ export const FLEET_CREDIT_LIMIT_NOTICE_KINDS = ['warning', 'reached'] as const;
 export type FleetCreditLimitNoticeKind = (typeof FLEET_CREDIT_LIMIT_NOTICE_KINDS)[number];
 
 /**
- * One row per fleet, calendar month (system timezone) and notice kind: the
- * claim that sends fleet.CreditLimitWarning and fleet.CreditLimitReached once
- * per month (P7).
+ * One row per fleet, calendar month (system timezone), notice kind and limit:
+ * the claim that sends fleet.CreditLimitWarning and fleet.CreditLimitReached
+ * once per month and limit (P7), so a changed limit notifies again.
  */
 export const fleetCreditLimitNotices = pgTable(
   'fleet_credit_limit_notices',
@@ -701,7 +701,7 @@ export const fleetCreditLimitNotices = pgTable(
   (table) => [
     primaryKey({
       name: 'fleet_credit_limit_notices_pkey',
-      columns: [table.fleetId, table.periodStart, table.kind],
+      columns: [table.fleetId, table.periodStart, table.kind, table.limitCents],
     }),
     check('fleet_credit_limit_notices_kind_check', sql`${table.kind} IN ('warning', 'reached')`),
   ],

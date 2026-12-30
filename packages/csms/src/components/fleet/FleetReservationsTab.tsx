@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
@@ -18,7 +18,6 @@ import { useToast } from '@/components/ui/toast';
 import {
   BulkReservationSlotRow,
   emptyBulkReservationSlot,
-  parseSlotEvseId,
   type BulkReservationSlotState,
 } from '@/components/fleet/BulkReservationSlotRow';
 import {
@@ -37,7 +36,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { getErrorMessage } from '@/lib/error-message';
+import { refusalMessage } from '@/lib/error-message';
 import { api } from '@/lib/api';
 import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { SiteTimeZone } from '@/lib/site-timezone';
@@ -52,15 +51,23 @@ import {
 } from '@/lib/reservation-datetime';
 import { useHasPermission } from '@/lib/auth';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useListPage } from '@/hooks/use-list-page';
+import { evseIdOfChoice, stationConnectorsKey } from '@/hooks/use-connector-choices';
 import { fleetReservationsKey } from '@/lib/list-query-keys';
+import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { ReservationsOffNote } from '@/components/reservation/ReservationsOffNote';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
 /** The API accepts at most this many slots per bulk reservation. */
 export const MAX_BULK_RESERVATION_SLOTS = 100;
+/** The longest name the API accepts. */
+const NAME_MAX_LENGTH = 255;
 
 /** The sort keys of `GET /v1/fleets/:fleetId/reservations` (`fleetReservationListSort` in the API). */
 export const FLEET_RESERVATION_SORT_KEYS = [
@@ -84,6 +91,8 @@ interface FleetReservation {
   createdAt: string;
   updatedAt: string;
   reservationCount: number;
+  /** Those that wait for their start or hold a station now: what Cancel All cancels. */
+  openReservationCount: number;
   /** The slots whose own times differ from the booking's (one was moved by itself). */
   movedSlots?: Array<{
     id: string;
@@ -107,6 +116,9 @@ interface CreateResult {
     reservationId: string | null;
     status: string;
     error: string | null;
+    /** The code a single reservation is refused with, and the values its text names. */
+    code?: string | null;
+    details?: Record<string, string | number> | null;
   }>;
 }
 
@@ -119,16 +131,48 @@ function defaultStartInstant(timezone: string): Date {
   return fromZonedInput(getDefaultStartsAt(timezone), timezone);
 }
 
+const NO_EVSES: ReadonlySet<number> = new Set();
+
+/** The rows of the form by the station they name. */
+function slotsByStation(
+  slots: readonly BulkReservationSlotState[],
+): Map<string, BulkReservationSlotState[]> {
+  const byStation = new Map<string, BulkReservationSlotState[]>();
+  for (const slot of slots) {
+    if (slot.station == null) continue;
+    const rows = byStation.get(slot.station.id);
+    if (rows == null) byStation.set(slot.station.id, [slot]);
+    else rows.push(slot);
+  }
+  return byStation;
+}
+
+/** The other rows of the form that name the station of this row. */
+function otherSlotsAtStation(
+  byStation: ReadonlyMap<string, BulkReservationSlotState[]>,
+  slot: BulkReservationSlotState,
+): BulkReservationSlotState[] {
+  if (slot.station == null) return [];
+  return (byStation.get(slot.station.id) ?? []).filter((other) => other.id !== slot.id);
+}
+
+/** The EVSEs those rows picked. One set for "none", so most rows need no new render. */
+function pickedEvses(slots: readonly BulkReservationSlotState[]): ReadonlySet<number> {
+  const evseIds = slots.flatMap((slot) => evseIdOfChoice(slot.connectorKey) ?? []);
+  return evseIds.length === 0 ? NO_EVSES : new Set(evseIds);
+}
+
 export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): React.JSX.Element {
   const { t } = useTranslation();
   const userTimezone = useUserTimezone();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const canWrite = useHasPermission('reservations:write');
+  const { reservationEnabled } = useFeatureFlags().flags;
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [cancelId, setCancelId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<FleetReservation | null>(null);
   // Per-slot outcome of a create with rejected slots, shown until dismissed.
   const [createResult, setCreateResult] = useState<CreateResult | null>(null);
 
@@ -141,7 +185,10 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
   const [defaultStart, setDefaultStart] = useState(() => defaultStartInstant(userTimezone));
   const [startsAtPick, setStartsAt] = useState<string | null>(null);
   const [expiresAtPick, setExpiresAt] = useState<string | null>(null);
-  const [slots, setSlots] = useState<BulkReservationSlotState[]>([emptyBulkReservationSlot()]);
+  const [slots, setSlots] = useState<BulkReservationSlotState[]>(() => [
+    emptyBulkReservationSlot(),
+  ]);
+  const stationSlots = slotsByStation(slots);
   // The times are in the zone of the sites when all chosen stations share one,
   // else in the user's; the form always names it.
   const slotZones = new Set(
@@ -179,7 +226,11 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     tooLong: t('reservations.tooLongError', { hours: maxHours }),
   };
 
-  const listSort = useListSort(FLEET_RESERVATION_SORT_KEYS);
+  const listSort = useListSort(
+    FLEET_RESERVATION_SORT_KEYS,
+    { status: textsAt(t, 'fleets.bookingStatus') },
+    { name: t('common.unnamedReservation') },
+  );
   // A new sort starts again at page 1.
   const sort: ListSort<FleetReservationSortKey> = {
     ...listSort,
@@ -223,13 +274,6 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
       });
       if (data.failed > 0) setCreateResult(data);
     },
-    onError: (error) => {
-      toast({
-        title: t('common.error'),
-        description: getErrorMessage(error, t),
-        variant: 'destructive',
-      });
-    },
   });
 
   const cancelMutation = useMutation({
@@ -237,18 +281,11 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
       api.delete<{ status: string; cancelledCount: number }>(`/v1/fleet-reservations/${id}`),
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: fleetReservationsKey(fleetId) });
-      setCancelId(null);
+      setCancelling(null);
       toast({
         title: t('fleets.cancelFleetReservation'),
         description: `${String(data.cancelledCount)} ${t('reservations.cancelled')}`,
         variant: 'success',
-      });
-    },
-    onError: (error) => {
-      toast({
-        title: t('common.error'),
-        description: getErrorMessage(error, t),
-        variant: 'destructive',
       });
     },
   });
@@ -262,13 +299,13 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     setHasSubmitted(false);
   }
 
-  function updateSlot(index: number, next: BulkReservationSlotState): void {
-    setSlots((prev) => prev.map((s, i) => (i === index ? next : s)));
-  }
-
-  function removeSlot(index: number): void {
-    setSlots((prev) => prev.filter((_, i) => i !== index));
-  }
+  // The same functions on every render, so a change renders its own row only.
+  const updateSlot = useCallback((next: BulkReservationSlotState): void => {
+    setSlots((prev) => prev.map((s) => (s.id === next.id ? next : s)));
+  }, []);
+  const removeSlot = useCallback((id: number): void => {
+    setSlots((prev) => prev.filter((s) => s.id !== id));
+  }, []);
 
   function addSlot(): void {
     setSlots((prev) =>
@@ -276,31 +313,45 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
     );
   }
 
+  const nameError =
+    name.length > NAME_MAX_LENGTH ? t('validation.maxLength', { max: NAME_MAX_LENGTH }) : undefined;
+
   function handleSubmit(): void {
     setHasSubmitted(true);
     if (
       dateValidation.startsAtError != null ||
       dateValidation.expiresAtError != null ||
-      slots.every((s) => s.station == null)
+      nameError != null ||
+      slots.some((s) => s.station == null)
     ) {
       return;
     }
     if (expiresAt === '') return;
+    // Two rows of one station each need a connector: the server refuses the whole station beside one.
+    if (
+      slots.some(
+        (slot) => slot.connectorKey === '' && otherSlotsAtStation(stationSlots, slot).length > 0,
+      )
+    ) {
+      return;
+    }
+    // A row whose connectors are still loading or failed (it shows that) would reserve the
+    // whole station.
+    const connectorsUnknown = slots.some((slot) => {
+      if (slot.station == null) return false;
+      const state = queryClient.getQueryState(stationConnectorsKey(slot.station.id));
+      return state != null && state.data === undefined;
+    });
+    if (connectorsUnknown) return;
 
-    const slotPayload = slots
-      .filter((s) => s.station != null)
-      .map((s) => {
-        const station = s.station;
-        if (station == null) return null;
-        const entry: Record<string, unknown> = { stationOcppId: station.stationId };
-        const evseId = parseSlotEvseId(s.connectorKey);
-        if (evseId != null) entry['evseId'] = evseId;
-        if (s.driver != null) entry['driverId'] = s.driver.id;
-        return entry;
-      })
-      .filter((e): e is Record<string, unknown> => e != null);
-
-    if (slotPayload.length === 0) return;
+    const slotPayload = slots.flatMap((s) => {
+      if (s.station == null) return [];
+      const entry: Record<string, unknown> = { stationOcppId: s.station.stationId };
+      const evseId = evseIdOfChoice(s.connectorKey);
+      if (evseId != null) entry['evseId'] = evseId;
+      if (s.driver != null) entry['driverId'] = s.driver.id;
+      return [entry];
+    });
 
     const body: Record<string, unknown> = {
       slots: slotPayload,
@@ -339,18 +390,20 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
       <TabPanel
         title={t('fleets.bulkReservations')}
         actions={
-          canWrite ? (
+          canWrite && reservationEnabled ? (
             <CreateButton
               access="reservations:write"
               label={t('fleets.newBulkReservation')}
               onClick={() => {
                 resetForm();
+                createMutation.reset();
                 setDialogOpen(true);
               }}
             />
           ) : undefined
         }
       >
+        <ReservationsOffNote className="mb-3" />
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -394,7 +447,9 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
               {response?.data.map((fr) => (
                 <TableRow key={fr.id}>
                   <TableCell className="whitespace-nowrap">
-                    {fr.name != null && fr.name !== '' ? fr.name : t('common.unnamedReservation')}
+                    <span className="block max-w-xs truncate" title={fr.name ?? undefined}>
+                      {fr.name != null && fr.name !== '' ? fr.name : t('common.unnamedReservation')}
+                    </span>
                     {fr.movedSlots != null && fr.movedSlots.length > 0 && (
                       <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
                         {fr.movedSlots.map((slot) => (
@@ -423,11 +478,8 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                   </TableCell>
                   <TableCell>{fr.reservationCount}</TableCell>
                   <TableCell>
-                    {fr.startsAt != null ? (
-                      formatDateTime(fr.startsAt, userTimezone)
-                    ) : (
-                      <span className="text-muted-foreground">{t('common.na')}</span>
-                    )}
+                    {/* Without a start time the booking starts when it is made. */}
+                    {formatDateTime(reservationStart(fr), userTimezone)}
                   </TableCell>
                   <TableCell>{formatDateTime(fr.expiresAt, userTimezone)}</TableCell>
                   <TableCell>{formatDateTime(fr.createdAt, userTimezone)}</TableCell>
@@ -437,7 +489,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                         access="reservations:write"
                         title={t('fleets.cancelFleetReservation')}
                         onClick={() => {
-                          setCancelId(fr.id);
+                          setCancelling(fr);
                         }}
                       />
                     )}
@@ -476,7 +528,11 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
               handleSubmit();
             }}
           >
-            <FormField id="fleet-reservation-name" label={t('fleets.fleetReservationName')}>
+            <FormField
+              id="fleet-reservation-name"
+              label={t('fleets.fleetReservationName')}
+              error={hasSubmitted ? nameError : undefined}
+            >
               <Input
                 id="fleet-reservation-name"
                 value={name}
@@ -519,36 +575,20 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
             {/* Station slots */}
             <FormField id="field-fleets-stations" label={t('fleets.stations')} as="group">
               <div className="grid gap-3">
-                {slots.map((slot, index) => {
+                {slots.map((slot) => {
                   // A station can appear in several slots, but each connector
                   // only once: hide the connectors other slots picked here.
-                  const others = new Set<string>();
-                  for (let j = 0; j < slots.length; j++) {
-                    if (j === index) continue;
-                    const other = slots[j];
-                    if (
-                      other?.station != null &&
-                      other.station.id === slot.station?.id &&
-                      other.connectorKey !== ''
-                    ) {
-                      others.add(other.connectorKey);
-                    }
-                  }
+                  const others = otherSlotsAtStation(stationSlots, slot);
                   return (
                     <BulkReservationSlotRow
-                      key={index}
+                      key={slot.id}
+                      fleetId={fleetId}
                       slot={slot}
-                      onChange={(next) => {
-                        updateSlot(index, next);
-                      }}
-                      onRemove={
-                        slots.length > 1
-                          ? () => {
-                              removeSlot(index);
-                            }
-                          : null
-                      }
-                      excludeConnectorKeys={others}
+                      onChange={updateSlot}
+                      onRemove={slots.length > 1 ? removeSlot : null}
+                      takenEvses={pickedEvses(others)}
+                      stationShared={others.length > 0}
+                      submitted={hasSubmitted}
                     />
                   );
                 })}
@@ -570,6 +610,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
               )}
             </FormField>
 
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <DialogFooter>
               <CancelButton
                 onClick={() => {
@@ -615,7 +656,9 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                     {r.evseId != null ? ` (${t('reservations.evse')} ${String(r.evseId)})` : ''}
                   </div>
                   {r.error != null && (
-                    <div className="text-muted-foreground wrap-anywhere">{r.error}</div>
+                    <div className="text-muted-foreground wrap-anywhere">
+                      {refusalMessage({ code: r.code, error: r.error, details: r.details }, t)}
+                    </div>
                   )}
                 </li>
               ))}
@@ -635,21 +678,27 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
 
       {/* Cancel Confirmation Dialog */}
       <ConfirmDialog
-        open={cancelId != null}
+        open={cancelling != null}
         onOpenChange={(open) => {
-          if (!open) setCancelId(null);
+          if (open) return;
+          setCancelling(null);
+          cancelMutation.reset();
         }}
         title={t('fleets.cancelFleetReservation')}
-        description={t('reservations.confirmCancel')}
+        description={t('fleets.confirmCancelBooking', {
+          count: cancelling?.openReservationCount ?? 0,
+        })}
         confirmLabel={t('fleets.cancelFleetReservation')}
+        cancelLabel={t('fleets.keepBooking')}
         confirmIcon={<Trash2 className="h-4 w-4" />}
         isPending={cancelMutation.isPending}
         onConfirm={() => {
-          if (cancelId != null) {
-            cancelMutation.mutate(cancelId);
-          }
+          if (cancelling != null) cancelMutation.mutate(cancelling.id);
+          return false;
         }}
-      />
+      >
+        {cancelMutation.isError && <SaveError error={cancelMutation.error} />}
+      </ConfirmDialog>
     </>
   );
 }

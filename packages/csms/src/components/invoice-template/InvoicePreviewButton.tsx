@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useHasPermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 
 // Loaded on first open, so settings pages do not pull in the preview and pdf.js.
 const DefaultTemplatePreview = lazy(() =>
@@ -26,10 +26,14 @@ interface Props {
   sourcesOverride: Record<string, unknown>;
 }
 
-/** Opens the invoice preview of a settings card; shown with `settings.invoiceTemplates:read`. */
+/**
+ * Opens the invoice preview of a settings card, also when the card is read-only: it stores
+ * nothing. Shown with `settings.invoiceTemplates:read` and access to every site, as the API asks.
+ */
 export function InvoicePreviewButton({ sourcesOverride }: Props): React.JSX.Element | null {
   const { t } = useTranslation();
-  const allowed = useHasPermission('settings.invoiceTemplates:read');
+  const canRead = useHasPermission('settings.invoiceTemplates:read');
+  const allowed = useHasAllSiteAccess() && canRead;
   const [open, setOpen] = useState(false);
   if (!allowed) return null;
   return (

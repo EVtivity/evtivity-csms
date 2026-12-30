@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -22,6 +22,7 @@ import { AiModelField } from '@/components/ai/AiModelField';
 import { AiSystemPromptField } from '@/components/ai/AiSystemPromptField';
 import { AI_STATUS_KEY } from '@/components/ai/use-ai-status';
 import { isCustomModel, isDefaultPrompt, useAiDefaults } from '@/components/ai/use-ai-defaults';
+import { useSettingSwitch } from '@/hooks/use-setting-switch';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -91,12 +92,11 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
   const loaded = useMemo(() => loadDriverAiValues(settings), [settings]);
   // A refetch (the switch, another card's save, window focus) keeps edits in progress.
   const [values, setValues, , base] = useLoadedValues<Values>(loaded);
-  // The switch saves on change; a settings reload puts the stored value back.
-  const enabledStored = settings?.[K.enabled] === true;
-  const [enabled, setEnabled] = useState(enabledStored);
-  useEffect(() => {
-    setEnabled(enabledStored);
-  }, [enabledStored]);
+  const enabled = useSettingSwitch({
+    stored: settings?.[K.enabled] === true,
+    save: K.enabled,
+    refresh: [AI_STATUS_KEY],
+  });
 
   const set = (key: string) => (value: string) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -110,13 +110,6 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
     parseAiLimitValue(key as AiDriverNumberSettingKey, v),
   );
 
-  const toggle = useMutation({
-    mutationFn: (next: boolean) => api.put(`/v1/settings/${K.enabled}`, { value: next }),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-      void queryClient.invalidateQueries({ queryKey: AI_STATUS_KEY });
-    },
-  });
   const resetPrompt = useMutation({
     mutationFn: () => api.put(`/v1/settings/${K.systemPrompt}`, { value: '' }),
     onSuccess: () => {
@@ -150,20 +143,10 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
           <SettingToggleRow
             id="driverAi-enabled"
             label={t('settings.aiSurface.driver.enabled')}
-            checked={enabled}
-            disabled={!canWrite || toggle.isPending}
-            onCheckedChange={
-              canWrite
-                ? (checked) => {
-                    setEnabled(checked);
-                    toggle.mutate(checked);
-                  }
-                : undefined
-            }
+            checked={enabled.checked}
+            disabled={!canWrite || enabled.isPending}
+            onCheckedChange={canWrite ? enabled.change : undefined}
           />
-          {toggle.isError && (
-            <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
-          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
             <FormField id="driverAi-provider" label={t('settings.aiProvider')} as="custom">
               <AiProviderSelect
@@ -188,6 +171,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
                 key={provider}
                 id="driverAi-model"
                 provider={provider}
+                surface="driver"
                 defaults={aiDefaults}
                 disabled={!canWrite}
                 value={values[K.model] ?? ''}

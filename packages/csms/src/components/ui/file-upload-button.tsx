@@ -4,6 +4,7 @@
 import { useRef } from 'react';
 import { Paperclip } from 'lucide-react';
 import { Button, type ButtonProps } from '@/components/ui/button';
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { cn } from '@/lib/utils';
 
 interface FileUploadButtonProps extends Omit<ButtonProps, 'onChange'> {
@@ -25,6 +26,7 @@ export function FileUploadButton({
   children,
   ...buttonProps
 }: FileUploadButtonProps): React.JSX.Element {
+  const disabled = useFieldDisabled(buttonProps.disabled);
   const inputRef = useRef<HTMLInputElement>(null);
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>): void {
@@ -48,6 +50,7 @@ export function FileUploadButton({
       <Button
         type="button"
         {...buttonProps}
+        disabled={disabled}
         className={cn('gap-2', buttonProps.className)}
         onClick={(e) => {
           const openPicker = (): void => {

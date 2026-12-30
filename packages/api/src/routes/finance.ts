@@ -33,6 +33,7 @@ import {
   FINANCE_PAYMENT_STATUSES,
   listFinancePayments,
 } from '@evtivity/services/finance-payments.service';
+import { LIST_SEARCH_MAX } from '@evtivity/lib/list-search';
 import { escapeLikePattern } from '@evtivity/lib';
 import { RECEIVED_PAYMENT_METHODS } from '@evtivity/lib/invoice-payment-state';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
@@ -97,7 +98,14 @@ const paymentsQuery = pageQuery.extend({
   status: z
     .enum(FINANCE_PAYMENT_STATUSES)
     .optional()
-    .describe('Only rows in this status (each source has its own status values)'),
+    .describe(
+      'Only rows in this status (each source has its own status values); not_reversed: every status but reversed',
+    ),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .optional()
+    .describe('Only rows in this ISO 4217 currency'),
   from: z.iso
     .datetime({ offset: true })
     .optional()
@@ -108,7 +116,7 @@ const paymentsQuery = pageQuery.extend({
     .describe('Only rows dated at or before this time (ISO 8601)'),
   search: z
     .string()
-    .max(200)
+    .max(LIST_SEARCH_MAX)
     .optional()
     .describe('Part of the payer name or the reference, ignoring case'),
   unassigned: z
@@ -230,6 +238,17 @@ const summaryResponse = z
       .describe(
         'Invoices of every period with money outstanding now (unpaid, partly paid, overdue)',
       ),
+    otherCurrencies: z
+      .array(
+        z
+          .object({
+            currency: z.string().describe('ISO 4217 currency'),
+            openCount: z.number().int().describe('Its invoices with money outstanding now'),
+            overdueCount: z.number().int().describe('Those past their due date'),
+          })
+          .loose(),
+      )
+      .describe('Open invoices in another currency, in none of these amounts and counts'),
     partiallyPaid: z
       .object({
         count: z
@@ -674,6 +693,7 @@ export function financeRoutes(app: FastifyInstance): void {
         source: query.source,
         method: query.method,
         status: query.status,
+        currency: query.currency,
         from,
         to,
         searchPattern: term === '' ? undefined : `%${escapeLikePattern(term)}%`,

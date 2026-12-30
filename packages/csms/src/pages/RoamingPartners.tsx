@@ -14,6 +14,7 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { roamingPartnerStatusVariant } from '@/lib/status-variants';
 import { useRoamingTabAction } from './RoamingLayout';
@@ -46,11 +47,13 @@ export function RoamingPartners(): React.JSX.Element {
   const canWrite = useHasPermission('roaming:write');
   const navigate = useNavigate();
   const timezone = useUserTimezone();
-  const listSort = useListSort(ROAMING_PARTNER_SORT_KEYS);
+  const listSort = useListSort(ROAMING_PARTNER_SORT_KEYS, {
+    status: textsAt(t, 'roaming.partnerStatuses'),
+  });
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: partners,
     isLoading,
     isError,
@@ -86,7 +89,7 @@ export function RoamingPartners(): React.JSX.Element {
         <SearchInput
           value={search}
           onDebouncedChange={setSearch}
-          resultCount={listTotal}
+          resultCount={resultCount}
           placeholder={t('common.search')}
           className="w-full sm:max-w-half-vw"
         />
@@ -125,7 +128,9 @@ export function RoamingPartners(): React.JSX.Element {
                 </TableStateRow>
               ) : partners == null || partners.length === 0 ? (
                 <TableStateRow colSpan={5}>
-                  <EmptyState>{t('roaming.partners.noPartners')}</EmptyState>
+                  <EmptyState>
+                    {t(search !== '' ? 'common.noSearchMatches' : 'roaming.partners.noPartners')}
+                  </EmptyState>
                 </TableStateRow>
               ) : (
                 partners.map((partner) => (

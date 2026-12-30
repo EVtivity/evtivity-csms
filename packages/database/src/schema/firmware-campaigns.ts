@@ -72,7 +72,9 @@ export const firmwareCampaigns = pgTable(
  * One PublishFirmware per campaign and Local Controller: the controller
  * downloads the campaign firmware once and serves it to its members.
  * `status` is the last PublishFirmwareStatus (`Pending` before any report,
- * `CommandFailed` when the command never reached the controller).
+ * `CommandFailed` when the command never reached the controller, and
+ * `ControllerOffline`, `ControllerTimeout` or `CampaignCanceled` when the CSMS
+ * ended it, `firmware-campaign-endings.ts`).
  */
 export const firmwareCampaignPublications = pgTable(
   'firmware_campaign_publications',

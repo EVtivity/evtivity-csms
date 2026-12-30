@@ -18,9 +18,14 @@ export interface AiModelOption {
   pdf: boolean;
 }
 
+/** The parts of the AI that have a model setting, as the API names them. */
+export type AiModelSurface = 'chatbot' | 'support' | 'ops' | 'driver';
+
 export interface AiProviderModels {
   id: string;
   defaultModel: string;
+  /** The model each surface uses for an empty model setting; an older API leaves it out. */
+  defaultModels?: Record<AiModelSurface, string>;
   modelsDocsUrl: string;
   models: AiModelOption[];
 }

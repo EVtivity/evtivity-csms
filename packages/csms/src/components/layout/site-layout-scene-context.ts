@@ -404,8 +404,11 @@ export interface SceneCtx {
   focusStation: (stationId: string, sizeM?: number | null) => void;
   /** What panels cover of the stage: Fit to View and a focus use the rest. */
   setFreeArea: (insets: StageInsets) => void;
-  /** Makes a point the orbit center, easing in to frame `heightM` when given (`site-layout-camera-nav.ts`). */
-  focusAt: (point: THREE.Vector3, heightM: number | null) => void;
+  /**
+   * Makes a point the orbit center, easing in to frame `heightM` when given
+   * (`site-layout-camera-nav.ts`), far enough off to show every point of `whole`.
+   */
+  focusAt: (point: THREE.Vector3, heightM: number | null, whole?: readonly THREE.Vector3[]) => void;
   /** One frame of a camera move in progress; true while it runs. */
   stepCameraEase: (nowMs: number) => boolean;
   /** Ends a camera move in progress (wheel, drag or key input took over). */

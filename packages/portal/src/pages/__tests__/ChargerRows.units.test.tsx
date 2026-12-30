@@ -135,7 +135,7 @@ describe('charger rows of a station with units', () => {
   it('titles a unit charger on the location page by its box', async () => {
     getMock.mockImplementation((u: string) =>
       Promise.resolve(
-        u.startsWith('/v1/portal/chargers/location/')
+        /^\/v1\/portal\/chargers\/location\/[^/]+$/.test(u)
           ? {
               siteId: 'sit_1',
               name: 'Parkhaus',

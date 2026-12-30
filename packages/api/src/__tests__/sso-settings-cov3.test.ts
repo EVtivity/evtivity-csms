@@ -53,6 +53,7 @@ const proofState = vi.hoisted(() => ({ allow: true, apiKey: false, calls: 0 }));
 // The certificate itself is checked in sso-certificate.test.ts.
 vi.mock('../lib/sso-certificate.js', () => ({
   readSsoCertificate: () => ({ expiresAt: new Date('2126-01-01T00:00:00Z') }),
+  ssoCertificateText: (value: string) => value,
 }));
 vi.mock('../lib/mfa-factor-proof.js', async () => {
   const { z } = await import('zod');

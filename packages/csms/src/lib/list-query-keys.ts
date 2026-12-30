@@ -46,6 +46,12 @@ export function fleetInvoicesKey(fleetId: string): string[] {
   return ['invoices', 'fleet', fleetId];
 }
 
+/** The Sites page. It starts with `sites`, so what refreshes every site refreshes the list. */
+export const SITES_LIST_KEY = ['sites', 'list'];
+
+/** The city and state choices of the Sites page. */
+export const SITES_FILTER_OPTIONS_KEY = ['sites-filter-options'];
+
 /** The dynamic QR code status of the stations of a site (its QR Codes tab). */
 export function siteWebPaymentsKey(siteId: string): string[] {
   return ['sites', siteId, 'web-payments'];

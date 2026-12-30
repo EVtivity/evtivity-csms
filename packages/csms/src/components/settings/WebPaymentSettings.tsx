@@ -27,7 +27,7 @@ import { SectionHeading } from '@/components/ui/section-heading';
 import { Select } from '@/components/ui/select';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
-import { useHasCompanyWidePermission } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasCompanyWidePermission } from '@/lib/auth';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -56,6 +56,7 @@ function wholeNumberIn(value: string, range: { min: number; max: number }): numb
  */
 export function WebPaymentSettings({ settings, readOnly = false }: Props): React.JSX.Element {
   const { t } = useTranslation();
+  const hasAllSiteAccess = useHasAllSiteAccess();
   const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const stored = useMemo(() => resolveWebPaymentSettings(settings ?? {}), [settings]);
@@ -237,7 +238,9 @@ export function WebPaymentSettings({ settings, readOnly = false }: Props): React
 
           {readOnly ? (
             <p className="text-sm text-muted-foreground">
-              {t('settings.companyWideSettingsReadOnly')}
+              {hasAllSiteAccess
+                ? t('settings.systemSettingsReadOnly')
+                : t('settings.companyWideSettingsReadOnly')}
             </p>
           ) : (
             <SaveButton access={canWriteSystem} isPending={mutation.isPending} />

@@ -18,6 +18,8 @@ export const CONNECTION_EVENTS = [
   'security_profile_upgraded',
   'simulator_self_healed',
   'simulator_conflict',
+  'certificate_request_refused',
+  'alternating_certificates',
   'connected',
   'disconnected',
 ] as const;

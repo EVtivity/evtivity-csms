@@ -56,6 +56,7 @@ vi.mock('@evtivity/database', () => {
     chargingSessions: {},
     chargingStations: {},
     drivers: {},
+    loadFleetBillingContacts: vi.fn(() => Promise.resolve({ emails: [], language: 'en' })),
     invoiceOutstandingCentsSql: vi.fn(() => ({})),
     invoicePaymentStateSql: vi.fn(() => ({})),
     invoicePaymentMethodSql: vi.fn(() => ({})),
@@ -109,7 +110,10 @@ vi.mock('@evtivity/services/invoice-pdf.service', () => ({
 
 vi.mock('@evtivity/services/template-dirs', () => ({ ALL_TEMPLATES_DIRS: [] }));
 vi.mock('@evtivity/services/fleet-invoice-notice', () => ({
-  sendAccountInvoiceEmail: vi.fn().mockResolvedValue({ status: 'sent', recipients: 1 }),
+  sendAccountInvoiceEmail: vi
+    .fn()
+    .mockResolvedValue({ status: 'sent', recipients: 1, emailed: true }),
+  wasEmailed: (delivered: { channel: string }[]) => delivered.some((m) => m.channel === 'email'),
 }));
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: vi.fn() }));
 
@@ -712,6 +716,7 @@ describe('POST /invoices/:id/credit-note', () => {
 });
 
 describe('POST /invoices/:id/send', () => {
+  const driver = { id: 'drv_000000000001', email: 'driver@example.test' };
   let app: FastifyInstance;
   let token: string;
 
@@ -737,7 +742,7 @@ describe('POST /invoices/:id/send', () => {
   });
 
   it('sends the invoice.CreditNote notification for a credit note', async () => {
-    vi.mocked(getInvoice).mockResolvedValue(creditNoteDetail() as never);
+    vi.mocked(getInvoice).mockResolvedValue({ ...creditNoteDetail(), driver } as never);
 
     const res = await app.inject({
       method: 'POST',
@@ -768,7 +773,7 @@ describe('POST /invoices/:id/send', () => {
         dueAt: new Date('2026-07-30T10:00:00.000Z'),
       }),
       lineItems: [],
-      driver: null,
+      driver,
       fleet: null,
       taxBreakdown: [],
       creditedInvoice: null,
@@ -854,6 +859,42 @@ describe('POST /invoices/:id/send', () => {
       expect.anything(),
     );
   });
+
+  it.each([
+    ['an email went out', [{ channel: 'email', recipient: 'driver@example.test' }], true],
+    ['only an SMS went out', [{ channel: 'sms', recipient: '+15550100' }], false],
+    ['the notice is turned off', [], false],
+  ])('says whether an email went out: %s', async (_case, delivered, emailed) => {
+    vi.mocked(getInvoice).mockResolvedValue(driverInvoiceDetail() as never);
+    vi.mocked(dispatchDriverNotification).mockResolvedValueOnce({ delivered } as never);
+    const res = await app.inject({
+      method: 'POST',
+      url: `/invoices/${INVOICE_ID}/send`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ success: true, emailed });
+  });
+
+  it.each(['invoice', 'credit note'])(
+    'answers 400 for the %s of a driver without an email address before anything goes out',
+    async (kind) => {
+      const detail = kind === 'invoice' ? driverInvoiceDetail() : creditNoteDetail();
+      vi.mocked(getInvoice).mockResolvedValue({
+        ...detail,
+        driver: { id: 'drv_000000000001', email: null },
+      } as never);
+      const res = await app.inject({
+        method: 'POST',
+        url: `/invoices/${INVOICE_ID}/send`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'INVOICE_NO_DRIVER_EMAIL' });
+      // No push and no SMS either: each new try would tell the driver again.
+      expect(dispatchDriverNotification).not.toHaveBeenCalled();
+    },
+  );
 
   it('marks a send of an invoice sent before as a resend', async () => {
     vi.mocked(getInvoice).mockResolvedValue(driverInvoiceDetail() as never);

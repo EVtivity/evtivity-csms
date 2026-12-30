@@ -452,6 +452,54 @@ describe('Payment routes - handler logic', () => {
       expect(mockRevokePayoutInvites).not.toHaveBeenCalled();
     });
 
+    describe('the first save of a page that saw no settings (create true)', () => {
+      const save = (payload: Record<string, unknown>) =>
+        app.inject({
+          method: 'PUT',
+          url: `/sites/${VALID_SITE_ID}/payment-config`,
+          headers: { authorization: 'Bearer ' + token },
+          payload,
+        });
+      const typed = { payoutAccountId: null, preAuthAmountCents: 5000, platformFeePercent: 3 };
+      const refused = (response: { statusCode: number; json: () => unknown }): void => {
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toMatchObject({ code: 'SITE_PAYMENT_CONFIG_EXISTS' });
+        expect(db.update).not.toHaveBeenCalled();
+        expect(mockSetSitePayoutAccountId).not.toHaveBeenCalled();
+      };
+
+      it('saves nothing over the settings another person made meanwhile', async () => {
+        setupDbResults([{ id: VALID_SITE_ID }], [{ id: 'pc-1', preAuthAmountCents: 12000 }]);
+        refused(await save({ create: true, ...typed }));
+        expect(db.insert).not.toHaveBeenCalled();
+      });
+
+      it('saves nothing when another first save wins at the same moment', async () => {
+        // No row when it looks, and the insert finds one.
+        setupDbResults([{ id: VALID_SITE_ID }], [], []);
+        refused(await save({ create: true, ...typed }));
+        expect(db.insert).toHaveBeenCalledTimes(1);
+      });
+
+      it('without the marker saves as before', async () => {
+        const row = {
+          id: 'pc-1',
+          siteId: VALID_SITE_ID,
+          ...typed,
+          platformFeePercent: '3',
+          isEnabled: true,
+          payoutAccountStatus: null,
+          payoutAccountDetails: null,
+          payoutAccountCheckedAt: null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        setupDbResults([{ id: VALID_SITE_ID }], [row], [], [row]);
+        expect((await save({ preAuthAmountCents: 5000 })).statusCode).toBe(200);
+        expect(db.update).toHaveBeenCalled();
+      });
+    });
+
     // The site hold has the bounds of the default hold.
     it.each([0, 1_000_001])('refuses a site hold of %i cents', async (cents) => {
       const response = await app.inject({
@@ -1666,6 +1714,8 @@ describe('Payment routes - handler logic', () => {
 
   // --- POST /v1/sessions/:id/refund ---
 
+  const REFUND_REQUEST_ID = '6f0d1c1e-0000-4000-8000-000000000001';
+
   describe('POST /v1/sessions/:id/refund', () => {
     async function refund(payload: Record<string, unknown> = {}) {
       return app.inject({
@@ -1775,6 +1825,41 @@ describe('Payment routes - handler logic', () => {
           "The payment has an operation waiting for the provider's confirmation. Try again later.",
         code: 'PAYMENT_OPERATION_PENDING',
       });
+    });
+
+    it('passes the request id with the reason, and tells the driver of a repeat nothing', async () => {
+      setupDbResults([{ siteId: VALID_SITE_ID }]);
+      mockRefundPaymentRecord.mockResolvedValueOnce({
+        status: 'refunded',
+        record: paymentRecord({ status: 'refunded', driverId: VALID_DRIVER_ID }),
+        refundedNowCents: 0,
+        pendingCents: 0,
+        refundStatus: 'succeeded',
+        repeated: true,
+        full: true,
+      });
+
+      const response = await refund({ requestId: REFUND_REQUEST_ID, reason: 'Goodwill' });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ status: 'refunded', refundStatus: 'succeeded' });
+      expect(mockRefundPaymentRecord.mock.calls[0]?.[0]).toMatchObject({
+        requestId: REFUND_REQUEST_ID,
+        reason: 'Goodwill',
+      });
+      expect(dispatchDriverNotification).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 for a request id of another refund, and 400 for one that is no id', async () => {
+      setupDbResults([{ siteId: VALID_SITE_ID }]);
+      mockRefundPaymentRecord.mockResolvedValueOnce({ status: 'request_id_reused' });
+      const reused = await refund({ requestId: REFUND_REQUEST_ID });
+      expect(reused.statusCode).toBe(409);
+      expect(reused.json().code).toBe('PAYMENT_REQUEST_ID_REUSED');
+
+      mockRefundPaymentRecord.mockClear();
+      expect((await refund({ requestId: 'again' })).statusCode).toBe(400);
+      expect(mockRefundPaymentRecord).not.toHaveBeenCalled();
     });
 
     it('defaults the action reason to full or partial refund', async () => {
@@ -1979,6 +2064,29 @@ describe('Payment routes - handler logic', () => {
         ...overrides,
       });
     }
+
+    it('passes the request id, and sends no second notice for a repeat', async () => {
+      setupDbResults([{ id: 7 }], [{ siteId: VALID_SITE_ID }]);
+      mockRefundPaymentRecord.mockResolvedValueOnce({
+        status: 'refunded',
+        record: feeRecord({ status: 'partially_refunded', refundedAmountCents: 200 }),
+        refundedNowCents: 0,
+        pendingCents: 0,
+        refundStatus: 'succeeded',
+        repeated: true,
+        full: false,
+      });
+
+      const response = await refundFee({ requestId: REFUND_REQUEST_ID, amountCents: 200 });
+
+      expect(response.statusCode).toBe(200);
+      expect(mockRefundPaymentRecord.mock.calls[0]?.[0]).toMatchObject({
+        feeRecordId: 7,
+        requestId: REFUND_REQUEST_ID,
+        reason: null,
+      });
+      expect(mockDispatchFeeRefundNotification).not.toHaveBeenCalled();
+    });
 
     it('refunds the fee through the refund service and sends the fee refund notice', async () => {
       setupDbResults([{ id: 7 }], [{ siteId: VALID_SITE_ID }]);

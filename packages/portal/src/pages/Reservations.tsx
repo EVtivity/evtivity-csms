@@ -14,6 +14,8 @@ import { CreateButton } from '@/components/create-button';
 import { Badge } from '@/components/ui/badge';
 import { Pagination } from '@/components/ui/pagination';
 import { api } from '@/lib/api';
+import { InfoNote } from '@/components/ui/info-note';
+import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { useReservationCancel } from '@/hooks/use-reservation-cancel';
 import { formatDate } from '@/lib/utils';
 import type { ReservationFee } from '@/lib/reservation-fee';
@@ -25,6 +27,7 @@ import {
 import { useDriverTimezone } from '@/lib/timezone';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { useListPage } from '@/hooks/use-list-page';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
 interface Reservation {
   charges?: ReservationCharge[];
@@ -52,6 +55,8 @@ export function Reservations(): React.JSX.Element {
   const timezone = useDriverTimezone();
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const { page, setPage, pageSize, pageCount } = useListPage();
+  const { data: features } = usePortalFeatures();
+  const newTurnedOff = features?.reservationEnabled === false;
 
   // The server splits Upcoming (scheduled, active) from Past and pages each.
   const {
@@ -82,14 +87,17 @@ export function Reservations(): React.JSX.Element {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">{t('reservations.title')}</h1>
-        <CreateButton
-          label={t('reservations.newReservation')}
-          size="sm"
-          onClick={() => {
-            void navigate('/reservations/new');
-          }}
-        />
+        {!newTurnedOff && (
+          <CreateButton
+            label={t('reservations.newReservation')}
+            size="sm"
+            onClick={() => {
+              void navigate('/reservations/new');
+            }}
+          />
+        )}
       </div>
+      {newTurnedOff && <InfoNote>{t('reservations.newTurnedOff')}</InfoNote>}
 
       <SegmentedControl
         aria-label={t('reservations.viewLabel')}
@@ -153,12 +161,10 @@ export function Reservations(): React.JSX.Element {
                 </Badge>
               </div>
               <div className="space-y-0.5">
-                {reservation.startsAt != null && (
-                  <p className="text-sm text-muted-foreground">
-                    {t('reservations.startsAt')}:{' '}
-                    {formatDate(reservation.startsAt, reservation.siteTimezone ?? timezone)}
-                  </p>
-                )}
+                <p className="text-sm text-muted-foreground">
+                  {t('reservations.startsAt')}:{' '}
+                  {formatDate(reservationStart(reservation), reservation.siteTimezone ?? timezone)}
+                </p>
                 <p className="text-sm text-muted-foreground">
                   {t('reservations.expiresAt')}:{' '}
                   {formatDate(reservation.expiresAt, reservation.siteTimezone ?? timezone)}

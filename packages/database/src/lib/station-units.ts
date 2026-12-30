@@ -15,6 +15,7 @@ import { evseChargingKind } from '@evtivity/lib';
 import { db } from '../config.js';
 import { chargingStations, connectors, evses, stationUnits } from '../schema/assets.js';
 import { stationUnitLoadBudgets } from '../schema/load-management.js';
+import { evsesWithoutUnitRating } from './load-management-unit-budgets.js';
 import { pgErrorCode, PG_UNIQUE_VIOLATION } from './pg-errors.js';
 import { stationUnitsFeatureOnInTx } from './station-units-setting.js';
 
@@ -89,7 +90,9 @@ export type UnitWriteResult<T> =
        */
       left?: { before: UnitSnapshot; after: UnitSnapshot }[];
     }
-  | { ok: false; reason: UnitWriteFailure };
+  | { ok: false; reason: UnitWriteFailure }
+  /** The unit has a load budget, and these EVSEs lack the value it counts them by. */
+  | { ok: false; reason: 'rating_missing'; evseNumbers: number[] };
 
 export type StationUnitTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Tx = StationUnitTx;
@@ -207,35 +210,35 @@ export interface UnitDetailsInput {
 }
 
 /**
- * Whether one of the EVSEs cannot join the unit because of its load budget:
- * the budget is AC or DC, and an EVSE of the other kind, or one that holds
- * both, would break it. A unit without a budget and an EVSE without a typed
- * connector take anything.
+ * Why the EVSE cannot join the unit because of its load budget: the budget is
+ * AC or DC, and an EVSE of the other kind, or one that holds both, would break
+ * it; and an EVSE without the value the budget counts it by could pass it
+ * unseen. A unit without a budget takes anything, one with a budget also an
+ * EVSE without a typed connector.
  */
-async function budgetKindConflict(tx: Tx, unitId: string, evseIds: string[]): Promise<boolean> {
-  if (evseIds.length === 0) return false;
+async function budgetRefusal(
+  tx: Tx,
+  unitId: string,
+  evseId: string,
+): Promise<Extract<UnitWriteResult<never>, { ok: false }> | null> {
   const [budget] = await tx
     .select({ kind: stationUnitLoadBudgets.kind })
     .from(stationUnitLoadBudgets)
     .where(eq(stationUnitLoadBudgets.unitId, unitId));
-  if (budget == null) return false;
+  if (budget == null) return null;
   const rows = await tx
     .select({
-      evseId: connectors.evseId,
       connectorType: connectors.connectorType,
       maxPowerKw: connectors.maxPowerKw,
     })
     .from(connectors)
-    .where(and(inArray(connectors.evseId, evseIds), isNull(connectors.retiredAt)));
-  const byEvse = new Map<string, { connectorType: string | null; maxPowerKw: string | null }[]>();
-  for (const row of rows) {
-    byEvse.set(row.evseId, [...(byEvse.get(row.evseId) ?? []), row]);
-  }
-  for (const list of byEvse.values()) {
-    const kind = evseChargingKind(list);
-    if (kind != null && kind !== budget.kind) return true;
-  }
-  return false;
+    .where(and(eq(connectors.evseId, evseId), isNull(connectors.retiredAt)));
+  const kind = evseChargingKind(rows);
+  if (kind != null && kind !== budget.kind) return { ok: false, reason: 'budget_kind_mismatch' };
+  const evseNumbers = await evsesWithoutUnitRating(tx, budget.kind === 'dc' ? 'dc' : 'ac', [
+    evseId,
+  ]);
+  return evseNumbers.length > 0 ? { ok: false, reason: 'rating_missing', evseNumbers } : null;
 }
 
 /**
@@ -464,9 +467,8 @@ export async function setEvseUnit(
       // A unit of another station answers like an unknown one, so a
       // caller learns nothing about units outside its station.
       if (unit == null || unit.stationId !== stationUuid) return { ok: false, reason: 'not_found' };
-      if (evse.unitId !== unitId && (await budgetKindConflict(tx, unit.id, [evse.id]))) {
-        return { ok: false, reason: 'budget_kind_mismatch' };
-      }
+      const refused = evse.unitId === unitId ? null : await budgetRefusal(tx, unit.id, evse.id);
+      if (refused != null) return refused;
       target = unit;
     }
     const previous =

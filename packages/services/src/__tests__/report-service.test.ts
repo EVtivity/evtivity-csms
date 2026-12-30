@@ -74,6 +74,7 @@ vi.mock('@evtivity/database', () => ({
   },
   reports: {},
   reportSchedules: {},
+  reportScheduleAuditLog: {},
   users: {},
   cronjobs: {},
   invoices: {},

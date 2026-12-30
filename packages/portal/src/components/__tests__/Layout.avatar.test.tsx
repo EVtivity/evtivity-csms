@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -11,9 +11,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
-const { avatarState } = vi.hoisted(() => {
+const { avatarState, reservations } = vi.hoisted(() => {
   const state: { value: unknown } = { value: null };
-  return { avatarState: state };
+  return { avatarState: state, reservations: { enabled: true, open: 0, asked: 0 } };
 });
 
 vi.mock('@/lib/api', () => ({
@@ -22,7 +22,11 @@ vi.mock('@/lib/api', () => ({
       if (url === '/v1/portal/driver/avatar') return Promise.resolve({ avatar: avatarState.value });
       if (url.endsWith('unread-count')) return Promise.resolve({ count: 0 });
       if (url === '/v1/portal/features') {
-        return Promise.resolve({ reservationEnabled: true, supportEnabled: true });
+        return Promise.resolve({ reservationEnabled: reservations.enabled, supportEnabled: true });
+      }
+      if (url.startsWith('/v1/portal/reservations')) {
+        reservations.asked += 1;
+        return Promise.resolve({ data: [], total: reservations.open });
       }
       return Promise.resolve([]);
     }),
@@ -86,5 +90,32 @@ describe('Portal header avatar', () => {
     }
     renderLayout('/start');
     expect(tab()).toContain('text-muted-foreground');
+  });
+});
+
+describe('Reservations entry', () => {
+  const entry = (): Element | null => document.querySelector('nav a[href="/reservations"]');
+
+  afterEach(() => {
+    Object.assign(reservations, { enabled: true, open: 0, asked: 0 });
+  });
+
+  it('shows while reservations are on, without asking for open ones', async () => {
+    renderLayout();
+    await screen.findByLabelText('nav.account', { selector: 'button' });
+    expect(entry()).not.toBeNull();
+    expect(reservations.asked).toBe(0);
+  });
+
+  it.each([
+    [0, false],
+    [1, true],
+  ])('with reservations off and %i open ones, shown is %s', async (open, shown) => {
+    Object.assign(reservations, { enabled: false, open });
+    renderLayout();
+    await waitFor(() => {
+      expect(reservations.asked).toBe(1);
+      expect(entry() != null).toBe(shown);
+    });
   });
 });

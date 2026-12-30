@@ -11,13 +11,20 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { useToast } from '@/components/ui/toast';
 import { InvoiceCombobox, type PayableInvoice } from '@/components/payments/invoice-combobox';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
+import { NothingLeftDialog } from '@/components/payments/NothingLeftDialog';
 import {
   invalidateLedgerViews,
+  isLedgerConflict,
   isPayerMismatch,
+  readOutstandingCents,
 } from '@/components/payments/received-payment-types';
 import { CheckboxField } from '@/components/ui/checkbox-field';
+import {
+  ledgerErrorMessage,
+  useLedgerTries,
+  type LedgerTry,
+} from '@/components/payments/use-ledger-try';
 import { FormField } from '@/components/ui/form-field';
 
 interface AllocatePaymentDialogProps {
@@ -53,6 +60,11 @@ export function AllocatePaymentDialog({
   const cents = parseMajorInputToCents(amount);
   const errors: Record<string, string> = {};
   if (invoice == null) errors['invoice'] = t('finance.payments.allocationInvoiceRequired');
+  else if (excludeInvoiceIds.includes(invoice.id)) {
+    errors['invoice'] = t('errors.PAYMENT_ALLOCATION_EXISTS');
+  } else if (invoice.outstandingCents <= 0) {
+    errors['invoice'] = t('finance.payments.invoiceChanged');
+  }
   if (amount === '') errors['amount'] = t('validation.required');
   else if (cents == null || cents < 1) {
     errors['amount'] = t('validation.min', { min: formatCents(1, currency) });
@@ -60,32 +72,49 @@ export function AllocatePaymentDialog({
     errors['amount'] = t('finance.payments.allocationOverRemainder', {
       amount: formatCents(remainderCents, currency),
     });
-  } else if (invoice != null && cents > invoice.outstandingCents) {
+  } else if (invoice != null && invoice.outstandingCents > 0 && cents > invoice.outstandingCents) {
     errors['amount'] = t('finance.payments.allocationOverOutstanding', {
       amount: formatCents(invoice.outstandingCents, currency),
     });
   }
-  const shown = hasSubmitted ? errors : {};
+  const confirmed = otherPayer && confirmOtherPayer && invoice != null;
+  const tries = useLedgerTries<object>([invoice?.id, amount, confirmed]);
+  const shown = hasSubmitted && !tries.repeats ? errors : {};
 
   const mutation = useMutation({
-    mutationFn: () =>
-      api.post(`/v1/received-payments/${encodeURIComponent(paymentId)}/allocations`, {
-        requestId,
-        allocations: [{ invoiceId: invoice?.id ?? '', amountCents: cents }],
-        ...(otherPayer && confirmOtherPayer && invoice != null
-          ? { confirmOtherPayerInvoiceIds: [invoice.id] }
-          : {}),
-      }),
+    mutationFn: (sent: LedgerTry<object>) =>
+      api.post(`/v1/received-payments/${encodeURIComponent(paymentId)}/allocations`, sent.body),
     onSuccess: () => {
       toast({ variant: 'success', title: t('finance.payments.allocateSuccess') });
       invalidateLedgerViews(queryClient);
       onOpenChange(false);
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, sent) => {
+      tries.failed(err, sent);
       if (isPayerMismatch(err)) setOtherPayer(true);
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      else if (isLedgerConflict(err)) {
+        // Somebody else was first: show what the payment and the invoice have left now.
+        invalidateLedgerViews(queryClient);
+        if (invoice != null) {
+          void readOutstandingCents(invoice.id).then((outstandingCents) => {
+            if (outstandingCents == null) return;
+            setInvoice((now) => (now?.id === invoice.id ? { ...now, outstandingCents } : now));
+          });
+        }
+      }
+      toast({ variant: 'destructive', title: ledgerErrorMessage(err, t) });
     },
   });
+
+  if (remainderCents <= 0 && !mutation.isPending && !mutation.isSuccess) {
+    return (
+      <NothingLeftDialog
+        title={t('finance.payments.allocateTitle')}
+        maybeSaved={tries.maybeSaved}
+        onOpenChange={onOpenChange}
+      />
+    );
+  }
 
   return (
     <ConfirmDialog
@@ -102,7 +131,15 @@ export function AllocatePaymentDialog({
       isPending={mutation.isPending}
       onConfirm={() => {
         setHasSubmitted(true);
-        if (Object.keys(errors).length === 0 && !mutation.isPending) mutation.mutate();
+        if ((tries.repeats || Object.keys(errors).length === 0) && !mutation.isPending) {
+          mutation.mutate(
+            tries.next(() => ({
+              requestId,
+              allocations: [{ invoiceId: invoice?.id ?? '', amountCents: cents }],
+              ...(confirmed ? { confirmOtherPayerInvoiceIds: [invoice.id] } : {}),
+            })),
+          );
+        }
         return false;
       }}
     >

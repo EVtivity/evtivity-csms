@@ -147,7 +147,7 @@ export function SceneLabels({
     depot,
   } = view;
   return (
-    <div className="pointer-events-none absolute inset-0">
+    <div className="pointer-events-none absolute inset-0 select-none">
       {links.labels.map((label) => (
         <div
           key={label.id}

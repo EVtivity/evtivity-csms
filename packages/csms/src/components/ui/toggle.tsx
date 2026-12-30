@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { cn } from '@/lib/utils';
 
 const toggleVariants = cva(
@@ -47,6 +48,7 @@ export interface ToggleProps
 
 const Toggle = React.forwardRef<HTMLButtonElement, ToggleProps>(
   ({ className, size, checked = false, onCheckedChange, disabled, ...props }, ref) => {
+    const off = useFieldDisabled(disabled);
     const translateClass =
       size === 'sm' ? 'translate-x-3' : size === 'lg' ? 'translate-x-5' : 'translate-x-4';
 
@@ -55,7 +57,7 @@ const Toggle = React.forwardRef<HTMLButtonElement, ToggleProps>(
         type="button"
         role="switch"
         aria-checked={checked}
-        disabled={disabled}
+        disabled={off}
         className={cn(toggleVariants({ size }), checked ? 'bg-primary' : 'bg-muted', className)}
         onClick={() => onCheckedChange?.(!checked)}
         ref={ref}

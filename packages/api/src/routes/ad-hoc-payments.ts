@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { z } from 'zod';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
@@ -54,7 +55,7 @@ const adHocPaymentBody = z.object({
     .min(1)
     .optional()
     .describe('Duration limit in seconds. Returned as transactionLimit.maxTime'),
-  email: z.email().max(255).optional().describe('EV driver email for the receipt'),
+  email: z.email().max(EMAIL_ADDRESS_MAX).optional().describe('EV driver email for the receipt'),
 });
 
 const adHocPaymentResponse = z

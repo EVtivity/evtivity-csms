@@ -57,7 +57,7 @@ useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true 
 
 const SESSION = {
   id: 'ses_1',
-  stationId: 'sta_1',
+  stationId: 'sta_000000000001',
   stationName: 'CS-1',
   siteName: null,
   driverId: null,
@@ -133,6 +133,31 @@ describe('Sessions list', () => {
     expect(within(row).queryByText(formatCents(300, 'USD'))).toBeNull();
   });
 
+  it('counts the days of the uncollected list in the company time zone, as the card that opens it', async () => {
+    apiMock.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/v1/portal/branding' ? { timezone: 'Asia/Tokyo' } : { data: [], total: 0 },
+      ),
+    );
+    const asked = (zone: string): boolean =>
+      apiMock.get.mock.calls.some(
+        ([url]) =>
+          String(url).startsWith('/v1/sessions?') &&
+          new URLSearchParams(String(url).split('?')[1]).get('timeZone') === zone,
+      );
+    renderPage('/sessions?status=uncollected&from=2026-06-01&to=2026-06-02');
+    await waitFor(() => {
+      expect(asked('Asia/Tokyo')).toBe(true);
+    });
+    cleanup();
+    apiMock.get.mockClear();
+    renderPage('/sessions?status=completed&from=2026-06-01&to=2026-06-02');
+    await waitFor(() => {
+      expect(asked('UTC')).toBe(true);
+    });
+    expect(asked('Asia/Tokyo')).toBe(false);
+  });
+
   it('names the currencies the uncollected list leaves out', async () => {
     apiMock.get.mockImplementation((url: string) =>
       Promise.resolve(
@@ -145,6 +170,27 @@ describe('Sessions list', () => {
     expect((await screen.findByTestId('sessions-other-currencies')).textContent).toBe(
       'sessions.uncollectedOtherCurrencies',
     );
+  });
+
+  it('has no filter about payments without payments:read, also from a link', async () => {
+    const all = permissionCatalog.all();
+    useAuth.setState({ permissions: all.filter((p) => !p.startsWith('payments:')) });
+    try {
+      renderPage('/sessions?status=uncollected');
+      const status = await screen.findByRole('combobox', { name: 'common.status' });
+      expect((status as HTMLSelectElement).value).toBe('');
+      const values = [...status.querySelectorAll('option')].map((o) => o.value);
+      expect(values).toContain('check_billing');
+      expect(values).not.toContain('manual_billing');
+      expect(values).not.toContain('uncollected');
+      const lists = apiMock.get.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.startsWith('/v1/sessions?'));
+      expect(lists.length).toBeGreaterThan(0);
+      expect(lists.some((url) => url.includes('status='))).toBe(false);
+    } finally {
+      useAuth.setState({ permissions: all });
+    }
   });
 
   it('tells of sessions without an electricity cost only while the list has some', async () => {
@@ -197,15 +243,25 @@ describe('Sessions list', () => {
     });
   });
 
+  it('loads the list without a filter value the API would refuse', async () => {
+    renderPage('/sessions?status=broken&siteId=nonsense');
+    await waitFor(() => {
+      expect(listUrls()).toContain('/v1/sessions?page=1&limit=10');
+    });
+    expect(listUrls().filter((url) => /broken|nonsense/.test(url))).toEqual([]);
+  });
+
   it('reads the filters from the URL and writes a changed one back', async () => {
     apiMock.get.mockImplementation((url: string) => {
       if (url.startsWith('/v1/sites?'))
-        return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
+        return Promise.resolve({ data: [{ id: 'sit_000000000001', name: 'North' }], total: 1 });
       return Promise.resolve({ data: [], total: 0 });
     });
-    renderPage('/sessions?siteId=sit_1&status=completed');
+    renderPage('/sessions?siteId=sit_000000000001&status=completed');
     await waitFor(() => {
-      expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_1&status=completed');
+      expect(listUrls()).toContain(
+        '/v1/sessions?page=1&limit=10&siteId=sit_000000000001&status=completed',
+      );
     });
     fireEvent.change(screen.getAllByLabelText('common.status')[0] as HTMLElement, {
       target: { value: 'faulted' },
@@ -213,16 +269,18 @@ describe('Sessions list', () => {
     await waitFor(() => {
       expect(lastSearch).toContain('status=faulted');
     });
-    expect(lastSearch).toContain('siteId=sit_1');
+    expect(lastSearch).toContain('siteId=sit_000000000001');
     await waitFor(() => {
-      expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_1&status=faulted');
+      expect(listUrls()).toContain(
+        '/v1/sessions?page=1&limit=10&siteId=sit_000000000001&status=faulted',
+      );
     });
   });
 
   it('keeps the search in the URL when a filter changes right after the debounced search', async () => {
     apiMock.get.mockImplementation((url: string) => {
       if (url.startsWith('/v1/sites?'))
-        return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
+        return Promise.resolve({ data: [{ id: 'sit_000000000001', name: 'North' }], total: 1 });
       return Promise.resolve({ data: [], total: 0 });
     });
     renderPage('/sessions');
@@ -254,11 +312,12 @@ describe('Sessions list', () => {
   it('shows a selected site past the first page of results by its name, read by id', async () => {
     apiMock.get.mockImplementation((url: string) => {
       if (url.startsWith('/v1/sites?'))
-        return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 150 });
-      if (url === '/v1/sites/sit_150') return Promise.resolve({ id: 'sit_150', name: 'Far' });
+        return Promise.resolve({ data: [{ id: 'sit_000000000001', name: 'North' }], total: 150 });
+      if (url === '/v1/sites/sit_000000000150')
+        return Promise.resolve({ id: 'sit_000000000150', name: 'Far' });
       return Promise.resolve({ data: [], total: 0 });
     });
-    renderPage('/sessions?siteId=sit_150');
+    renderPage('/sessions?siteId=sit_000000000150');
     await waitFor(() => {
       const field = screen.getAllByLabelText('sites.title')[0] as HTMLInputElement;
       expect(field.value).toBe('Far');
@@ -268,8 +327,9 @@ describe('Sessions list', () => {
   it('searches the sites of the site filter and filters the list by the pick', async () => {
     apiMock.get.mockImplementation((url: string) => {
       if (url.startsWith('/v1/sites?'))
-        return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
-      if (url === '/v1/sites/sit_1') return Promise.resolve({ id: 'sit_1', name: 'North' });
+        return Promise.resolve({ data: [{ id: 'sit_000000000001', name: 'North' }], total: 1 });
+      if (url === '/v1/sites/sit_000000000001')
+        return Promise.resolve({ id: 'sit_000000000001', name: 'North' });
       return Promise.resolve({ data: [], total: 0 });
     });
     renderPage('/sessions');
@@ -280,16 +340,16 @@ describe('Sessions list', () => {
     });
     fireEvent.click((await screen.findAllByRole('option', { name: 'North' }))[0] as HTMLElement);
     await waitFor(() => {
-      expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_1');
+      expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_000000000001');
     });
   });
 });
 
 describe('Sessions list filters and export', () => {
   it('lists and exports the sessions of a driver and a start day of the URL', async () => {
-    renderPage('/sessions?driverId=drv_1&from=2026-03-05&to=2026-03-05&search=cs%20955');
+    renderPage('/sessions?driverId=drv_000000000001&from=2026-03-05&to=2026-03-05&search=cs%20955');
     const wanted = {
-      driverId: 'drv_1',
+      driverId: 'drv_000000000001',
       fromDay: '2026-03-05',
       toDay: '2026-03-05',
       timeZone: 'UTC',
@@ -326,7 +386,7 @@ describe('Sessions list filters and export', () => {
 });
 
 describe('Sessions list links by role', () => {
-  const row = { ...SESSION, driverId: 'drv_1', driverName: 'Ada Driver' };
+  const row = { ...SESSION, driverId: 'drv_000000000001', driverName: 'Ada Driver' };
   afterEach(() => {
     useAuth.setState({ permissions: [], hasAllSiteAccess: false });
   });
@@ -349,7 +409,7 @@ describe('Sessions list links by role', () => {
       within(tr)
         .queryAllByRole('link')
         .map((a) => a.getAttribute('href')),
-    ).toEqual(['/drivers/drv_1']);
+    ).toEqual(['/drivers/drv_000000000001']);
   });
 
   it('shows the station as plain text for a Finance Manager, who only searches stations (D28)', async () => {
@@ -368,6 +428,8 @@ describe('Sessions list links by role', () => {
     answerOneRow();
     renderPage('/sessions');
     const tr = await screen.findByTestId('session-row-ses_1');
-    expect(within(tr).getByText('CS-1').closest('a')?.getAttribute('href')).toBe('/stations/sta_1');
+    expect(within(tr).getByText('CS-1').closest('a')?.getAttribute('href')).toBe(
+      '/stations/sta_000000000001',
+    );
   });
 });

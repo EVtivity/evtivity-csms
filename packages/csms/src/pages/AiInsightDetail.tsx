@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useParams } from 'react-router';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { isVisibleInsightStatus } from '@evtivity/lib/ai-insights';
@@ -24,7 +25,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { insightStatusVariant } from '@/lib/status-variants';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { FieldError } from '@/components/ui/field-error';
 
 /** "Ask a follow-up" opens the assistant about the insight itself ("Insight ain_..."). */
 function explainContext(insight: AiInsightView): AiPanelContext {
@@ -45,16 +45,20 @@ export function AiInsightDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const { t } = useTranslation();
   const timezone = useUserTimezone();
-  const { insight, isLoading, error } = useInsight(id ?? null);
+  const { insight, isLoading, error, refetch } = useInsight(id ?? null);
   const canExplain = useCanExplain();
   const open = useOpenExplain();
 
   if (isLoading) return <LoadingLogo />;
   if (insight == null) {
     return (
-      <DetailPage backTo="/ai/insights" title={t('aiInsights.list.title')}>
-        <FieldError>{aiRequestErrorText(error, t)}</FieldError>
-      </DetailPage>
+      <DetailLoadError
+        backTo="/ai/insights"
+        title={t('aiInsights.list.title')}
+        error={error}
+        onRetry={refetch}
+        message={aiRequestErrorText(error, t)}
+      />
     );
   }
   const context = explainContext(insight);

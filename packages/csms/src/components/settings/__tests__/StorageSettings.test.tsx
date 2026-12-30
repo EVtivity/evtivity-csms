@@ -549,8 +549,29 @@ describe('S3-compatible tab', () => {
     await within(panel('compatible')).findByText('settings.storage.allowedHostsRefused');
   });
 
-  it('shows the generic message for other save errors', async () => {
-    apiMock.put.mockRejectedValue(new Error('boom'));
+  it('names a region and an endpoint that are too long and saves nothing', () => {
+    renderStorage(MINIO);
+    type('compatible', 'region', 'r'.repeat(64));
+    expect(saveButton('compatible').disabled).toBe(false);
+    type('compatible', 'region', 'r'.repeat(65));
+    expect(within(panel('compatible')).getAllByText('validation.maxLength')).toHaveLength(1);
+    expect(saveButton('compatible').disabled).toBe(true);
+    type('compatible', 'endpoint', `https://${'e'.repeat(2041)}`);
+    expect(within(panel('compatible')).getAllByText('validation.maxLength')).toHaveLength(2);
+    expect(field('compatible', 'endpoint').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('shows the reason of any other refused save', async () => {
+    apiMock.put.mockRejectedValue(
+      new ApiError(500, { error: 'No encryption key', code: 'ENCRYPTION_KEY_MISSING' }),
+    );
+    renderStorage(MINIO);
+    save('compatible');
+    await within(panel('compatible')).findByText('No encryption key');
+  });
+
+  it('shows the generic message for a failed save without a reason', async () => {
+    apiMock.put.mockRejectedValue(new ApiError(500, {}));
     renderStorage(MINIO);
     save('compatible');
     await within(panel('compatible')).findByText('settings.storage.saveFailed');

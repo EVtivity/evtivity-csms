@@ -20,5 +20,6 @@ export const workerLogListSort = defineListSort(
   {
     tieBreaker: workerJobLogs.id,
     defaultOrder: [desc(workerJobLogs.startedAt)],
+    worded: ['status'],
   },
 );

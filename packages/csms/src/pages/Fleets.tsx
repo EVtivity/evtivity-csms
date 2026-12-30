@@ -42,7 +42,7 @@ export function Fleets(): React.JSX.Element {
 
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: fleets,
     isLoading,
     isError,
@@ -75,7 +75,7 @@ export function Fleets(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={listTotal}
+            resultCount={resultCount}
             placeholder={t('fleets.searchPlaceholder')}
             className="w-full sm:max-w-half-vw"
           />
@@ -125,9 +125,18 @@ export function Fleets(): React.JSX.Element {
                   }}
                 >
                   <TableCell className="font-medium text-link" data-testid="row-click-target">
-                    {fleet.name}
+                    <span className="block max-w-xs truncate" title={fleet.name}>
+                      {fleet.name}
+                    </span>
                   </TableCell>
-                  <TableCell>{fleet.description ?? '-'}</TableCell>
+                  <TableCell>
+                    <span
+                      className="block max-w-md truncate"
+                      title={fleet.description ?? undefined}
+                    >
+                      {fleet.description === '' ? '-' : (fleet.description ?? '-')}
+                    </span>
+                  </TableCell>
                   <TableCell>{fleet.driverCount}</TableCell>
                   <TableCell>{fleet.stationCount}</TableCell>
                   <TableCell>{formatDate(fleet.createdAt, timezone)}</TableCell>

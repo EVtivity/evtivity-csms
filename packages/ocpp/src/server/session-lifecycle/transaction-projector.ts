@@ -41,7 +41,7 @@ import {
   withBookedReservationFee,
 } from '@evtivity/database';
 import type { RegisterSample, TariffPriceSnapshot } from '@evtivity/database';
-import { recordReportedPhaseCount, requestLoadManagementRecompute } from '@evtivity/database';
+import { recordReportedPhaseCount } from '@evtivity/database';
 import {
   isStartableOcpiToken,
   OCPI_START_CONTEXT_MINUTES,
@@ -606,7 +606,7 @@ export class TransactionProjector {
       );
     }
     if (placed && stage === 'updated') {
-      await this.requestRecompute(stationId, 'session_evse_named');
+      this.requestRecompute(stationId, 'session_evse_named');
       await this.markDepotPlanStale(
         await this.deps.lookups.resolveSiteId(stationUuid),
         'session_evse_named',
@@ -1333,18 +1333,11 @@ export class TransactionProjector {
   }
 
   /**
-   * Asks for a load management recompute of the station's site. Never throws
-   * (the periodic cycle covers a lost request).
+   * Asks for a load management recompute of the station's site. Not awaited: a
+   * held site row must not hold up a session start before its payment gate.
    */
-  private async requestRecompute(stationOcppId: string, trigger: string): Promise<void> {
-    try {
-      await requestLoadManagementRecompute(this.deps.sql, { stationOcppId }, trigger);
-    } catch (err) {
-      this.deps.logger.warn(
-        { err, stationId: stationOcppId, trigger },
-        'Asking for a load management recompute failed, the periodic cycle covers it',
-      );
-    }
+  private requestRecompute(stationOcppId: string, trigger: string): void {
+    this.deps.siteRows.requestRecompute(stationOcppId, trigger);
   }
 
   /**
@@ -1913,7 +1906,7 @@ export class TransactionProjector {
     // The cycle reads only the stored session: ask for it now, not after the
     // gate and the notices, so a start gets its limit soon. The request at
     // the end of the projection queues the follow-up that sees the gate.
-    await this.requestRecompute(stationId, 'session_started');
+    this.requestRecompute(stationId, 'session_started');
 
     const siteId = await this.deps.lookups.resolveSiteId(stationUuid);
     await this.deps.notify.notifyChange('session.started', stationUuid, siteId, sessionId);

@@ -9,7 +9,6 @@ const mockResolveRecipients = vi.fn();
 const mockRenderTemplate = vi.fn();
 const mockSendEmail = vi.fn();
 const mockSendWebhook = vi.fn();
-const mockLogNotification = vi.fn();
 const mockWrapEmailHtml = vi.fn();
 const mockDispatchDriverNotification = vi.fn();
 const mockRecordNotificationAttempt = vi.fn();
@@ -75,7 +74,6 @@ vi.mock('@evtivity/lib', async () => {
     renderTemplate: mockRenderTemplate,
     sendEmail: mockSendEmail,
     sendWebhook: mockSendWebhook,
-    logNotification: mockLogNotification,
     wrapEmailHtml: mockWrapEmailHtml,
     recordNotificationAttempt: mockRecordNotificationAttempt,
     dispatchDriverNotification: mockDispatchDriverNotification,
@@ -232,6 +230,8 @@ describe('dispatchOcppNotification', () => {
     mockGetWebhookAllowedPrivateHosts.mockResolvedValueOnce(['n8n']);
     await dispatchOcppNotification(sql as never, makeEvent('ocpp.StatusNotification'));
 
+    // The text saved for the webhook comes before the one of the email (`renderTemplate`).
+    expect(mockRenderTemplate.mock.lastCall?.[0]).toBe('webhook');
     // The signing secret goes with every webhook.
     expect(mockSendWebhook).toHaveBeenCalledWith(
       'https://hook.test.com',
@@ -243,7 +243,7 @@ describe('dispatchOcppNotification', () => {
     );
   });
 
-  it('falls back to log when SMTP not configured', async () => {
+  it('records a failed email when the email server is not set up', async () => {
     const { dispatchOcppNotification } = notificationDispatcherModule;
 
     setupSqlResults(
@@ -272,8 +272,16 @@ describe('dispatchOcppNotification', () => {
     const sql = createSqlMock();
     await dispatchOcppNotification(sql as never, makeEvent('ocpp.StatusNotification'));
 
-    expect(mockLogNotification).toHaveBeenCalled();
     expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(mockRecordNotificationAttempt).toHaveBeenCalledWith(
+      sql,
+      expect.objectContaining({
+        channel: 'email',
+        recipient: 'admin@test.com',
+        status: 'failed',
+        metadata: { failureReason: 'smtp_not_configured' },
+      }),
+    );
   });
 
   it('dispatches to both email and webhook when both rows exist', async () => {
@@ -410,9 +418,10 @@ describe('dispatchOcppNotification', () => {
     await dispatchOcppNotification(sql as never, makeEvent('ocpp.StatusNotification'));
 
     // renderTemplate is called with the recipient's language ('es') because the
-    // setting carried no language override.
+    // setting carried no language override. A web call asks for its own template first
+    // (renderTemplate then falls back to the email one).
     expect(mockRenderTemplate).toHaveBeenCalledWith(
-      'email',
+      'webhook',
       'ocpp.StatusNotification',
       'es',
       expect.anything(),

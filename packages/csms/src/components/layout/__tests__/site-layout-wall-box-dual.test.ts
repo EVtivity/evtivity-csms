@@ -316,6 +316,23 @@ describe('per-port status lights', () => {
     }
   });
 
+  it('lights each box of a shared post in its own EVSE state', () => {
+    const colors = ['#22c55e', '#ef4444'];
+    const built = buildIdleChargerModel('style:ac_twin_post:1-1', {
+      plateColor: '#336699',
+      dark: false,
+      evseColors: colors,
+    });
+    const rings = portLights(built.group).map((m) => m.material as THREE.MeshStandardMaterial);
+    expect(rings.map((m) => m.emissive.getHexString()).sort()).toEqual(
+      colors.map((c) => new THREE.Color(c).getHexString()).sort(),
+    );
+    // The materials of the plate lights, so each box pulses and blinks with its EVSE.
+    const plates = plateLights(built.group);
+    for (const ring of rings) expect(plates).toContain(ring);
+    built.dispose();
+  });
+
   it('keeps one station-colored light and no plate on a one-EVSE charger', () => {
     for (const model of ['ac-pedestal', 'wall-box', 'curb-post'] as const) {
       const built = buildIdleChargerModel(model, { plateColor: '#336699', dark: false });

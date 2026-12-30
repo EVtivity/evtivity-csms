@@ -6,13 +6,20 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
-const h = vi.hoisted(() => ({ get: vi.fn(), fleetUser: true, payments: false, erased: false }));
+const h = vi.hoisted(() => ({
+  get: vi.fn(),
+  fleetUser: true,
+  payments: false,
+  sessions: true,
+  erased: false,
+}));
 
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = {
     useIsFleetUser: () => h.fleetUser,
-    useHasPermission: (p: string) => (p === 'payments:read' ? h.payments : true),
+    useHasPermission: (p: string) =>
+      p === 'payments:read' ? h.payments : p === 'sessions:read' ? h.sessions : true,
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
@@ -121,6 +128,7 @@ afterEach(() => {
   h.get.mockReset();
   h.fleetUser = true;
   h.payments = false;
+  h.sessions = true;
   h.erased = false;
 });
 
@@ -138,6 +146,17 @@ describe('FleetSessionsTab for a fleet user', () => {
     expect(within(dialog).queryByText('payments.cost')).toBeNull();
     expect(screen.queryByText('session page')).toBeNull();
     expect(h.get).toHaveBeenCalledWith('/v1/fleets/flt_1/sessions/ses_1');
+  });
+
+  it('does not open a session for a reader without sessions:read', async () => {
+    h.sessions = false;
+    renderTab();
+    const row = await screen.findByTestId('session-row-ses_1');
+    expect(row.className).not.toContain('cursor-pointer');
+    expect(within(row).getByText('ses_1').className).not.toContain('text-link');
+    fireEvent.click(within(row).getByTestId('row-click-target'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('session page')).toBeNull();
   });
 
   it('shows an erased member as Erased Driver in the session view', async () => {

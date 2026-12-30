@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { cn } from '@/lib/utils';
 import { reservationStatusLabel } from '@/lib/reservation-status-label';
 import { operatorTone } from '@evtivity/lib/record-status';
 import { useNavigate } from 'react-router';
@@ -24,9 +25,11 @@ import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime } from '@/lib/timezone';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
+import { reservationStatusTexts } from '@/lib/reservation-status-label';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useState } from 'react';
 import { ListFilterBar } from '@/components/FilterBar';
+import { reservationStart } from '@evtivity/lib/reservation-window';
 
 /** The sort keys of `GET /v1/reservations` (`reservationListSort` in the API). */
 export const RESERVATION_SORT_KEYS = [
@@ -76,7 +79,7 @@ export function ReservationsTable({
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
   const [statusFilter, setStatusFilter] = useState('');
-  const sort = useListSort(RESERVATION_SORT_KEYS);
+  const sort = useListSort(RESERVATION_SORT_KEYS, { status: reservationStatusTexts(t) });
 
   const extraParams: Record<string, string> = { ...sort.params };
   if (siteId != null) extraParams.siteId = siteId;
@@ -178,7 +181,12 @@ export function ReservationsTable({
                     : undefined
                 }
               >
-                <TableCell className="whitespace-nowrap font-medium text-link">
+                <TableCell
+                  className={cn(
+                    'whitespace-nowrap font-medium',
+                    canOpen(`/reservations/${r.id}`) && 'text-link',
+                  )}
+                >
                   #{r.reservationId}
                 </TableCell>
                 {hideStationName !== true && (
@@ -234,11 +242,7 @@ export function ReservationsTable({
                   )}
                 </TableCell>
                 <TableCell>
-                  {r.startsAt != null ? (
-                    formatDateTime(r.startsAt, r.siteTimezone ?? timezone)
-                  ) : (
-                    <span className="text-muted-foreground">-</span>
-                  )}
+                  {formatDateTime(reservationStart(r), r.siteTimezone ?? timezone)}
                 </TableCell>
                 <TableCell>{formatDateTime(r.expiresAt, r.siteTimezone ?? timezone)}</TableCell>
                 <TableCell>{formatDateTime(r.createdAt, r.siteTimezone ?? timezone)}</TableCell>

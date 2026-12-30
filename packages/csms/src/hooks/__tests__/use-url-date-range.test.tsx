@@ -65,6 +65,61 @@ describe('useUrlDateRange', () => {
   });
 });
 
+describe('a filter whose last day is before its first', () => {
+  function Filter(): React.JSX.Element {
+    const range = useUrlDateRange();
+    return (
+      <>
+        <DateRangeControl
+          layout="fields"
+          filter
+          id="range"
+          from={range.from}
+          to={range.to}
+          onFromChange={range.setFrom}
+          onToChange={range.setTo}
+          onClear={range.clear}
+        />
+        <output>{JSON.stringify(range.dayParams)}</output>
+      </>
+    );
+  }
+  const type = (label: string, day: string): void => {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: day } });
+  };
+
+  it('says so, keeps the typed day and asks for nothing until the order is right', () => {
+    render(<Filter />, { wrapper: BrowserRouter });
+    type('common.from', '2026-12-27');
+    type('common.to', '2026-12-26');
+    expect(screen.getByText('validation.endBeforeStart')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('common.to').value).toBe('2026-12-26');
+    expect(window.location.search).toBe('?from=2026-12-27');
+    type('common.from', '2026-12-25');
+    expect(screen.queryByText('validation.endBeforeStart')).toBeNull();
+    expect(window.location.search).toBe('?from=2026-12-25&to=2026-12-26');
+  });
+
+  it('forgets the wrong day with Clear Dates', () => {
+    render(<Filter />, { wrapper: BrowserRouter });
+    type('common.from', '2026-12-27');
+    type('common.to', '2026-12-26');
+    fireEvent.click(screen.getByText('common.clearDates'));
+    expect(screen.getByLabelText<HTMLInputElement>('common.to').value).toBe('');
+    expect(screen.queryByText('validation.endBeforeStart')).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
+  it('loads an address with a wrong order without its last day', () => {
+    window.history.replaceState(null, '', '/?from=2026-12-27&to=2026-12-26');
+    const { result } = renderHook(() => useUrlDateRange(), { wrapper: BrowserRouter });
+    expect(result.current.dayParams).toEqual({
+      fromDay: '2026-12-27',
+      timeZone: 'America/New_York',
+    });
+  });
+});
+
 describe('log date range filter (DateRangeControl fields)', () => {
   function Harness(): React.JSX.Element {
     const range = useUrlDateRange();

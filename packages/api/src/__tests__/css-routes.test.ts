@@ -62,6 +62,11 @@ vi.hoisted(() => {
 const { mockAuditStationChange } = vi.hoisted(() => ({
   mockAuditStationChange: vi.fn(() => Promise.resolve()),
 }));
+vi.mock('@evtivity/services/certificate-install', () => ({
+  certificateSignIn: vi.fn(() => Promise.resolve('no')),
+  mayStillSwitch: vi.fn(() => Promise.resolve(false)),
+  openCertificateInstall: vi.fn(() => Promise.resolve(null)),
+}));
 vi.mock('../lib/station-audit.js', () => ({ auditStationChange: mockAuditStationChange }));
 
 vi.mock('@evtivity/database', () => {
@@ -80,6 +85,7 @@ vi.mock('@evtivity/database', () => {
     cssConfigVariables: {},
     cssTransactions: {},
     chargingStations: {},
+    stationAuditLog: {},
   };
 });
 
@@ -940,6 +946,27 @@ describe('CSS routes', () => {
       expect(response.statusCode).toBe(409);
       const body = JSON.parse(response.payload);
       expect(body.code).toBe('DUPLICATE_STATION_ID');
+    });
+
+    // L1
+    it('refuses a new simulator on profile 3 without a client certificate', async () => {
+      const { db } = await import('@evtivity/database');
+      setupDbResults([], []);
+      mockState.reply = () => ({ success: true, data: { available: false } });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/css/stations',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          stationId: 'SIM-3',
+          securityProfile: 3,
+          targetUrl: 'ws://localhost:3003',
+          evses: [{ evseId: 1 }],
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().code).toBe('SIMULATOR_CLIENT_CERTIFICATE_REQUIRED');
+      expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
     });
   });
 

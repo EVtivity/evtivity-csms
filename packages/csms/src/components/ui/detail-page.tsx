@@ -4,11 +4,14 @@
 import type * as React from 'react';
 import { BackButton } from '@/components/back-button';
 
-export interface DetailPageProps {
-  /** Default Back target when there is no browser history (`BackButton` `to`). */
-  backTo?: string;
-  /** Back target that always wins over the browser history (`BackButton` `forceTo`). */
-  backForceTo?: string;
+/** Where Back leads. Every page names its parent, so none opened by its address leads nowhere. */
+export type DetailPageBack =
+  /** The page before, or this one when the page was opened by its address (`BackButton` `to`). */
+  | { backTo: string; backForceTo?: never }
+  /** Always this page (`BackButton` `forceTo`). */
+  | { backForceTo: string; backTo?: never };
+
+export type DetailPageProps = DetailPageBack & {
   /** Before the title, after Back: an avatar or an entity image. */
   leading?: React.ReactNode;
   /** The page title, drawn as the page `h1`. */
@@ -22,7 +25,7 @@ export interface DetailPageProps {
   /** Header action buttons (`size="header"`), right-aligned from `sm`, full width on phones. */
   actions?: React.ReactNode;
   children?: React.ReactNode;
-}
+};
 
 /**
  * The shell of a detail, create or edit page: no padding of its own (the

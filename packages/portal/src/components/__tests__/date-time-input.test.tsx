@@ -13,6 +13,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { DateTimeInput } from '../ui/date-time-input';
+import { TimeInput } from '../ui/time-input';
 
 afterEach(cleanup);
 
@@ -49,5 +50,10 @@ describe('portal DateTimeInput', () => {
     expect(onValue).toHaveBeenLastCalledWith('2026-11-02T17:05');
     fireEvent.change(screen.getByLabelText('Starts'), { target: { value: '2026-11-03' } });
     expect(onValue).toHaveBeenLastCalledWith('2026-11-03T17:05');
+  });
+
+  it('has no time without an hour: the minute is off until one is chosen', () => {
+    render(<TimeInput value="" onChange={vi.fn()} aria-label="Start" />);
+    expect(screen.getByLabelText<HTMLSelectElement>('Start common.minute').disabled).toBe(true);
   });
 });

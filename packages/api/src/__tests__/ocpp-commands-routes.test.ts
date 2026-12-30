@@ -19,6 +19,7 @@ vi.mock('../middleware/rbac.js', () => ({
       }
     },
   invalidatePermissionCache: vi.fn(),
+  requestHasPermission: vi.fn(() => Promise.resolve(true)),
 }));
 
 // Mock the pubsub singleton used by ocpp-commands route
@@ -147,6 +148,26 @@ describe('OCPP command routes', () => {
     });
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).code).toBe('VALIDATION_ERROR');
+  });
+
+  it.each([
+    ['v21/InstallCertificate', 'certificate', 'CSMSRootCertificate'],
+    ['v16/InstallCertificate', 'certificate', 'CentralSystemRootCertificate'],
+    ['v21/CertificateSigned', 'certificateChain', 'ChargingStationCertificate'],
+    ['v16/CertificateSigned', 'certificateChain', undefined],
+  ])('%s refuses a text with a private key', async (command, field, certificateType) => {
+    const response = await app.inject({
+      method: 'POST',
+      url: `/ocpp/commands/${command}`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        stationId: 'STATION-001',
+        certificateType,
+        [field]: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe('CERTIFICATE_ONLY');
   });
 
   it('returns 404 for unknown v21 action (no route)', async () => {

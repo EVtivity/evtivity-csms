@@ -93,31 +93,29 @@ describe('refreshRootCertificates', () => {
     });
   });
 
-  it('adds nothing for the manual provider, whose roots are already stored', async () => {
+  it('says for Hubject that nothing was new', async () => {
     existingRows.push({ certificate: root.pem });
-    getPkiProviderMock.mockResolvedValue({
-      getRootCertificates: vi.fn(async () => [root.pem]),
-    });
+    getPkiProviderMock.mockResolvedValue(hubjectProvider([root.pem]));
 
     await expect(refreshRootCertificates()).resolves.toEqual({ fetched: 1, added: 0 });
     expect(insertedRows).toHaveLength(0);
   });
 
-  it('marks roots from a non-Hubject provider as manual uploads', async () => {
-    getPkiProviderMock.mockResolvedValue({
-      getRootCertificates: vi.fn(async () => [otherRoot.pem]),
-    });
+  it('fetches nothing from Manual and Local Contract CA, which publish no roots', async () => {
+    const getRootCertificates = vi.fn(async () => [otherRoot.pem]);
+    getPkiProviderMock.mockResolvedValue({ getRootCertificates });
 
-    await expect(refreshRootCertificates()).resolves.toEqual({ fetched: 1, added: 1 });
-    expect(insertedRows[0]).toMatchObject({ source: 'manual_upload' });
+    await expect(refreshRootCertificates()).resolves.toEqual({ fetched: 0, added: 0 });
+    expect(getRootCertificates).not.toHaveBeenCalled();
+    expect(insertedRows).toHaveLength(0);
   });
 
   it('propagates a provider failure without touching the table', async () => {
-    getPkiProviderMock.mockResolvedValue({
-      getRootCertificates: vi.fn(async () => {
-        throw new Error('Hubject root cert fetch failed: 503');
-      }),
-    });
+    const provider = hubjectProvider([]);
+    vi.mocked(provider.getRootCertificates).mockRejectedValue(
+      new Error('Hubject root cert fetch failed: 503'),
+    );
+    getPkiProviderMock.mockResolvedValue(provider);
 
     await expect(refreshRootCertificates()).rejects.toThrow('Hubject root cert fetch failed');
     expect(executeMock).not.toHaveBeenCalled();

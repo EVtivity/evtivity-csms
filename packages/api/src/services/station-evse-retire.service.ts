@@ -129,7 +129,7 @@ async function assertRetirable(evseDbId: string, connectorDbId?: string): Promis
     .limit(1);
   if (held != null) {
     throw new AppError(
-      'The EVSE has an active or upcoming reservation. Cancel it before retiring the EVSE.',
+      'The EVSE has an active or upcoming reservation. Cancel it before you retire the EVSE or one of its connectors.',
       409,
       'EVSE_RESERVED',
     );

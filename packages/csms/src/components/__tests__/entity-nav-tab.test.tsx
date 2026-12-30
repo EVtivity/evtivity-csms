@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useParams } from 'react-router';
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -30,6 +30,23 @@ import { useTab } from '@/hooks/use-tab';
 afterEach(() => {
   cleanup();
 });
+
+function WithBack(): React.JSX.Element {
+  const navigate = useNavigate();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          void navigate(-1);
+        }}
+      >
+        back
+      </button>
+      <DetailPage />
+    </>
+  );
+}
 
 /** A detail page whose record `b` lacks the `events` tab (like a 1.6 station). */
 function DetailPage(): React.JSX.Element {
@@ -77,6 +94,21 @@ describe('Prev and Next keep the open tab (ISSUES item 6)', () => {
     renderAt('/stations/a');
     const link = screen.getByRole('link', { name: 'common.next' });
     expect(link.getAttribute('href')).toBe('/stations/b');
+  });
+
+  it('steps in place, so Back returns to the list', () => {
+    render(
+      <MemoryRouter initialEntries={['/stations', '/stations/a?tab=events']}>
+        <Routes>
+          <Route path="/stations" element={<p>the list</p>} />
+          <Route path="/stations/:id" element={<WithBack />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('link', { name: 'common.next' }));
+    fireEvent.click(screen.getByRole('link', { name: 'common.prev' }));
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    expect(screen.getByText('the list')).toBeTruthy();
   });
 
   it('shows the same tab on the next record', () => {

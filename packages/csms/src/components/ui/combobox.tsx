@@ -5,12 +5,15 @@ import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useFieldDisabled } from './field-lock';
 import { Input, type InputProps } from './input';
 import { PopoverListbox, popoverOptionClass } from './popover-listbox';
 
 interface ComboboxProps extends Omit<InputProps, 'onChange'> {
   value: string;
   onChange: (value: string) => void;
+  /** A changed value is final: picked from the list, or typed and left or sent with Enter. */
+  onCommit?: ((value: string) => void) | undefined;
   options: string[];
 }
 
@@ -22,18 +25,36 @@ interface ComboboxProps extends Omit<InputProps, 'onChange'> {
  * Esc closes.
  */
 export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
-  ({ value, onChange, options, className, disabled, onFocus, onBlur, ...props }, ref) => {
+  (
+    {
+      value,
+      onChange,
+      onCommit,
+      options,
+      className,
+      disabled: ownDisabled,
+      onFocus,
+      onBlur,
+      ...props
+    },
+    ref,
+  ) => {
+    const disabled = useFieldDisabled(ownDisabled);
     const { t } = useTranslation();
     const [open, setOpen] = React.useState(false);
     const [highlight, setHighlight] = React.useState(-1);
     const containerRef = React.useRef<HTMLDivElement>(null);
     const listRef = React.useRef<HTMLUListElement>(null);
+    const listId = React.useId();
+    const committed = React.useRef(value);
 
     const filtered = React.useMemo(() => {
       const q = value.trim().toLowerCase();
       if (q === '') return options;
       return options.filter((o) => o.toLowerCase().includes(q));
     }, [options, value]);
+
+    const shown = open && filtered.length > 0;
 
     React.useEffect(() => {
       if (!open) return;
@@ -55,10 +76,21 @@ export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
       el?.scrollIntoView({ block: 'nearest' });
     }, [highlight, open]);
 
-    function selectOption(opt: string): void {
-      onChange(opt);
+    function closeList(): void {
       setOpen(false);
       setHighlight(-1);
+    }
+
+    function commit(next: string): void {
+      if (next === committed.current) return;
+      committed.current = next;
+      onCommit?.(next);
+    }
+
+    function selectOption(opt: string): void {
+      onChange(opt);
+      commit(opt);
+      closeList();
     }
 
     function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
@@ -80,10 +112,14 @@ export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
           e.preventDefault();
           selectOption(opt);
         }
-      } else if (e.key === 'Escape' && open) {
+      } else if (e.key === 'Enter') {
+        commit(value);
+        // The form is sent with the typed text: the list would cover an error under the field.
+        if (open) closeList();
+      } else if (e.key === 'Escape' && shown) {
         e.preventDefault();
-        setOpen(false);
-        setHighlight(-1);
+        e.stopPropagation();
+        closeList();
       }
     }
 
@@ -100,44 +136,51 @@ export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
             setHighlight(-1);
           }}
           onFocus={(e) => {
+            committed.current = value;
             setOpen(true);
             onFocus?.(e);
           }}
           onBlur={(e) => {
-            window.setTimeout(() => {
-              setOpen(false);
-            }, 150);
+            closeList();
+            commit(value);
             onBlur?.(e);
           }}
           onKeyDown={handleKeyDown}
           disabled={disabled}
           autoComplete="off"
           role="combobox"
-          aria-expanded={open}
+          aria-expanded={shown}
+          aria-controls={listId}
           aria-autocomplete="list"
+          aria-activedescendant={
+            shown && filtered[highlight] != null ? `${listId}-${String(highlight)}` : undefined
+          }
         />
         <button
           type="button"
           tabIndex={-1}
           aria-label={t('common.toggleSuggestions')}
+          onMouseDown={(e) => {
+            // The focus stays in the field, or the press would close the list before the click.
+            e.preventDefault();
+          }}
           onClick={() => {
             if (disabled === true) return;
-            setOpen((prev) => !prev);
+            containerRef.current?.querySelector('input')?.focus();
+            setOpen(!open);
           }}
           className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground"
         >
           <ChevronDown className="h-4 w-4" />
         </button>
-        {open && filtered.length > 0 && (
-          <PopoverListbox ref={listRef} anchorRef={containerRef}>
+        {shown && (
+          <PopoverListbox ref={listRef} anchorRef={containerRef} id={listId}>
             {filtered.map((opt, i) => (
               <li
                 key={opt}
+                id={`${listId}-${String(i)}`}
                 role="option"
                 aria-selected={i === highlight}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                }}
                 onClick={() => {
                   selectOption(opt);
                 }}

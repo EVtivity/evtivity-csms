@@ -10,6 +10,7 @@ import { Trash2 } from 'lucide-react';
 import { EditButton } from '@/components/edit-button';
 import { RemoveButton } from '@/components/remove-button';
 import { CancelButton } from '@/components/cancel-button';
+import { MAX_PREPAID_CENTS } from '@evtivity/lib/prepaid-balance';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
@@ -22,6 +23,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
+import { tokenValueError } from '@/lib/token-value-error';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
@@ -215,22 +217,38 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     concurrentSessionLimit: parseSessionsAtOnceInput(values.sessionsAtOnce) ?? null,
   });
 
+  const balanceUntouched =
+    loadedBalanceCents != null &&
+    isPrepaid &&
+    prepaidBalance === centsToMajorInput(loadedBalanceCents);
+
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
-    if (idToken.trim() === '') {
-      errors.idToken = t('validation.required');
-    }
+    // A value stored before the check stays: only a new value or type is checked.
+    const changed = idToken !== base.idToken || form.tokenType !== base.tokenType;
+    const valueError = changed ? tokenValueError(form.tokenType, idToken) : null;
+    if (valueError != null) errors.idToken = t(valueError);
     if (expiresAt.trim() !== '' && Number.isNaN(fromZonedInput(expiresAt, timezone).getTime())) {
       errors.expiresAt = t('validation.invalidValue');
     }
     if (parseSessionsAtOnceInput(sessionsAtOnce) === undefined) {
       errors.sessionsAtOnce = t('tokens.sessionsAtOnceInvalid');
     }
-    if (isPrepaid) {
+    // The stored balance can be below zero (the last session cost more than was
+    // left). Untouched it is kept, so the RFID card can always be saved and blocked.
+    if (isPrepaid && !balanceUntouched) {
+      const balanceCents = parseMajorInputToCents(prepaidBalance);
       if (prepaidBalance.trim() === '') {
         errors.prepaidBalance = t('validation.required');
-      } else if (parseMajorInputToCents(prepaidBalance) == null) {
+      } else if (balanceCents == null) {
         errors.prepaidBalance = t('validation.invalidNumber');
+      } else if (balanceCents > MAX_PREPAID_CENTS) {
+        errors.prepaidBalance = t('validation.max', {
+          max:
+            currency != null
+              ? formatCents(MAX_PREPAID_CENTS, currency)
+              : centsToMajorInput(MAX_PREPAID_CENTS),
+        });
       }
     }
     return errors;
@@ -242,7 +260,11 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
-    const balanceCents = isPrepaid ? parseMajorInputToCents(prepaidBalance) : null;
+    const balanceCents = balanceUntouched
+      ? loadedBalanceCents
+      : isPrepaid
+        ? parseMajorInputToCents(prepaidBalance)
+        : null;
     const { revokedReason, ...edited } = changedFields(tokenBody(form), tokenBody(base));
     updateMutation.mutate({
       ...edited,
@@ -518,10 +540,10 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
         )}
       </TabPanel>
 
-      {addMoneyOpen && token.prepaidBalanceCents != null && currency != null && (
+      {addMoneyOpen && currency != null && (
         <AddPrepaidMoneyDialog
           tokenId={token.id}
-          balanceCents={token.prepaidBalanceCents}
+          balanceCents={token.prepaidBalanceCents ?? null}
           currency={currency}
           onOpenChange={setAddMoneyOpen}
         />

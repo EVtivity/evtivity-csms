@@ -97,6 +97,7 @@ export function AiInsightsSuppressDialog({
       confirmLabel={t(`${keys}.suppress`)}
       variant="default"
       isPending={mutation.isPending}
+      asForm
       onConfirm={() => {
         const missing = reason.trim() === '';
         // The API refuses an end that is not in the future.

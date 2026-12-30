@@ -3,7 +3,20 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, isNotNull, asc, inArray, ne, not, max, exists, sql } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  count,
+  ilike,
+  isNotNull,
+  asc,
+  inArray,
+  ne,
+  not,
+  max,
+  exists,
+  sql,
+} from 'drizzle-orm';
 import {
   db,
   chargingProfileTemplates,
@@ -19,7 +32,14 @@ import {
   PG_UNIQUE_VIOLATION,
   isOperatorStation,
 } from '@evtivity/database';
-import { isLimitCheckProfileId } from '@evtivity/lib/charging-limit-check';
+import {
+  OCPP_INTEGER_MAX,
+  TEMPLATE_NAME_MAX_LENGTH,
+  TEMPLATE_PROFILE_ID_MAX,
+  TEMPLATE_SCHEDULE_PERIODS_MAX,
+  templateCopyName,
+} from '@evtivity/lib/template-limits';
+import { PUSH_INTERRUPTED } from '@evtivity/lib';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -42,6 +62,8 @@ import {
   processChargingProfileClear,
 } from '../lib/charging-profile-push.js';
 import { getUserSiteIds } from '../lib/site-access.js';
+import { containsPattern } from '../lib/like-pattern.js';
+import type { SQL } from 'drizzle-orm';
 import {
   chargingProfileTemplateInScopeSql,
   findScopedChargingProfileTemplate,
@@ -52,10 +74,13 @@ import {
   TEMPLATE_NOT_FOUND,
 } from '../lib/fleet-operation-scope.js';
 import { authorize } from '../middleware/rbac.js';
-import { templateStateError } from '../lib/charging-profile-template-rules.js';
+import {
+  templateProblemReply,
+  templateStateProblem,
+} from '../lib/charging-profile-template-rules.js';
 import { chargingProfileTemplateCondition } from '../lib/template-protocols.js';
 import {
-  assertNotLimitCheckProfileId,
+  assertTemplateProfileIdAllowed,
   loadManagedStationCondition,
 } from '../lib/charging-profile-id.js';
 
@@ -124,7 +149,7 @@ async function beginTemplateOperation(
       }
       await tx
         .update(chargingProfilePushStations)
-        .set({ status: 'failed', errorInfo: 'Interrupted', updatedAt: new Date() })
+        .set({ status: 'failed', errorInfo: PUSH_INTERRUPTED, updatedAt: new Date() })
         .where(
           and(
             eq(chargingProfilePushStations.pushId, op.id),
@@ -154,7 +179,11 @@ async function beginTemplateOperation(
 const templateOperationResponse = z
   .object({
     success: z.boolean().describe('True when the request was taken'),
-    pushId: z.string().describe('The operation ID, empty when no station matched the template'),
+    pushId: z
+      .string()
+      .describe(
+        'The operation ID, empty when no station the template targets is online: nothing was sent',
+      ),
     alreadyRunning: z
       .boolean()
       .optional()
@@ -228,7 +257,7 @@ const matchingStationItem = z
     id: z.string().describe('Station UUID'),
     stationId: z.string().describe('OCPP station identifier'),
     model: z.string().nullable().describe('Station model'),
-    isOnline: z.boolean().describe('Whether the station is connected (always true here)'),
+    isOnline: z.boolean().describe('Whether the station is connected'),
     siteName: z.string().nullable().describe('Site name'),
     vendorName: z.string().nullable().describe('Vendor name'),
   })
@@ -271,7 +300,12 @@ const pushDetailItem = z
             stationId: z.string().describe('Station UUID'),
             stationName: z.string().describe('OCPP station identifier'),
             status: z.string().describe('Per-station push status'),
-            errorInfo: z.string().nullable().describe('Error info when failed/rejected'),
+            errorInfo: z
+              .string()
+              .nullable()
+              .describe(
+                'Error info when failed/rejected; a lower case code (push_interrupted, load_managed) when the CSMS itself ended the push for the station',
+              ),
             updatedAt: z.string().describe('Updated timestamp (ISO 8601)'),
           })
           .loose(),
@@ -340,14 +374,14 @@ async function resolveTemplateTargetStations(
 
 const FIRST_TEMPLATE_PROFILE_ID = 100;
 
-/** The lowest profile id from 100 on that no template uses and no limit check reserves. */
+/** The lowest profile id from 100 on that no template uses. */
 async function nextFreeProfileId(): Promise<number> {
   const rows = await db
     .select({ profileId: chargingProfileTemplates.profileId })
     .from(chargingProfileTemplates);
   const used = new Set(rows.map((r) => r.profileId));
   let next = FIRST_TEMPLATE_PROFILE_ID;
-  while (used.has(next) || isLimitCheckProfileId(next)) next += 1;
+  while (used.has(next)) next += 1;
   return next;
 }
 
@@ -356,11 +390,12 @@ const schedulePeriodSchema = z.object({
     .number()
     .int()
     .min(0)
+    .max(OCPP_INTEGER_MAX)
     .describe('Seconds from the start of the schedule. Must be a non-negative integer.'),
   limit: z
     .number()
     .describe(
-      'Charging rate limit. Negative values are permitted only for V2G discharge profiles per OCPP 2.1.',
+      'Charging rate limit. Negative values are permitted only for V2G discharge profiles per OCPP 2.1; an OCPP 1.6 template with one answers 400.',
     ),
   numberPhases: z
     .number()
@@ -371,24 +406,39 @@ const schedulePeriodSchema = z.object({
     .describe('Number of phases (1-3). Optional.'),
 });
 
+// The limits of the columns and of the OCPP messages, the same on create and update.
+const templateName = z.string().min(1).max(TEMPLATE_NAME_MAX_LENGTH);
+const templateProfileId = z
+  .number()
+  .int()
+  .min(1)
+  .max(OCPP_INTEGER_MAX)
+  .describe(
+    `OCPP charging profile ID, 1 to ${String(TEMPLATE_PROFILE_ID_MAX)}. The CSMS uses the higher ones itself: 400 CHARGING_PROFILE_ID_RESERVED`,
+  );
+const templateStackLevel = z.number().int().min(0).max(OCPP_INTEGER_MAX);
+const templateEvseId = z.number().int().min(0).max(OCPP_INTEGER_MAX);
+const templateDuration = z.number().int().min(1).max(OCPP_INTEGER_MAX);
+
 const createTemplateBody = z
   .object({
-    name: z.string().min(1).describe('Template name'),
+    name: templateName.describe('Template name'),
     description: z.string().optional().describe('Template description'),
     ocppVersion: z.enum(['2.1', '1.6']).default('2.1').describe('OCPP version'),
-    profileId: z.number().int().default(100).describe('OCPP charging profile ID'),
+    profileId: templateProfileId.default(100),
     profilePurpose: z.enum(TEMPLATE_PROFILE_PURPOSES).describe('Charging profile purpose'),
     profileKind: z.enum(['Absolute', 'Recurring']).describe('Charging profile kind'),
     recurrencyKind: z
       .enum(['Daily', 'Weekly'])
       .optional()
       .describe('Recurrency kind (required if Recurring)'),
-    stackLevel: z.number().int().min(0).default(0).describe('Stack level'),
-    evseId: z.number().int().min(0).default(0).describe('EVSE ID (0 for station-wide)'),
+    stackLevel: templateStackLevel.default(0).describe('Stack level'),
+    evseId: templateEvseId.default(0).describe('EVSE ID (0 for station-wide)'),
     chargingRateUnit: z.enum(['W', 'A']).default('W').describe('Charging rate unit'),
     schedulePeriods: z
       .array(schedulePeriodSchema)
       .min(1, 'At least one schedule period is required')
+      .max(TEMPLATE_SCHEDULE_PERIODS_MAX)
       .refine(
         (periods) => {
           // OCPP 2.1 chargingSchedulePeriod requires startPeriod values to be
@@ -413,7 +463,7 @@ const createTemplateBody = z
       .describe(
         'Schedule start time (ISO 8601). Required: Absolute and Recurring profiles carry a start (OCPP 2.1 K01.FR.40)',
       ),
-    duration: z.number().int().optional().describe('Schedule duration in seconds'),
+    duration: templateDuration.optional().describe('Schedule duration in seconds'),
     validFrom: z.iso.datetime().optional().describe('Profile validity start (ISO 8601)'),
     validTo: z.iso.datetime().optional().describe('Profile validity end (ISO 8601)'),
     targetFilter: targetFilterSchema.describe('Filter to select target stations'),
@@ -450,19 +500,23 @@ const createTemplateBody = z
 
 const updateTemplateBody = z
   .object({
-    name: z.string().min(1).optional(),
+    name: templateName.optional(),
     description: z.string().nullable().optional(),
     ocppVersion: z.enum(['2.1', '1.6']).optional(),
-    profileId: z.number().int().optional(),
+    profileId: templateProfileId.optional(),
     profilePurpose: z.enum(TEMPLATE_PROFILE_PURPOSES).optional(),
     profileKind: z.enum(['Absolute', 'Recurring']).optional(),
     recurrencyKind: z.enum(['Daily', 'Weekly']).optional().nullable(),
-    stackLevel: z.number().int().min(0).optional(),
-    evseId: z.number().int().min(0).optional(),
+    stackLevel: templateStackLevel.optional(),
+    evseId: templateEvseId.optional(),
     chargingRateUnit: z.enum(['W', 'A']).optional(),
-    schedulePeriods: z.array(schedulePeriodSchema).min(1).optional(),
+    schedulePeriods: z
+      .array(schedulePeriodSchema)
+      .min(1)
+      .max(TEMPLATE_SCHEDULE_PERIODS_MAX)
+      .optional(),
     startSchedule: z.iso.datetime().optional().nullable(),
-    duration: z.number().int().optional().nullable(),
+    duration: templateDuration.optional().nullable(),
     validFrom: z.iso.datetime().optional().nullable(),
     validTo: z.iso.datetime().optional().nullable(),
     targetFilter: targetFilterSchema,
@@ -477,9 +531,13 @@ const updateTemplateBody = z
     { error: 'validFrom must be strictly before validTo' },
   );
 
-const templateListQuery = paginationQuery.extend(chargingProfileTemplateListSort.query);
+const templateListQuery = paginationQuery.extend({
+  ocppVersion: z.enum(['2.1', '1.6']).optional().describe('Filter by OCPP version'),
+  ...chargingProfileTemplateListSort.query,
+});
 
 const matchingStationsQuery = paginationQuery.extend({
+  status: z.enum(['online', 'offline']).optional().describe('Filter by online status'),
   ...matchingStationListSort.query,
   loadManaged: z
     .enum(['true', 'false'])
@@ -564,10 +622,17 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       // A restricted user does not see templates that target another site.
       const { userId } = request.user as { userId: string };
       const accessibleSiteIds = await getUserSiteIds(userId);
-      const scope =
-        accessibleSiteIds != null
-          ? chargingProfileTemplateInScopeSql(accessibleSiteIds)
-          : undefined;
+      const conditions: SQL[] = [];
+      if (accessibleSiteIds != null) {
+        conditions.push(chargingProfileTemplateInScopeSql(accessibleSiteIds));
+      }
+      if (query.ocppVersion != null) {
+        conditions.push(eq(chargingProfileTemplates.ocppVersion, query.ocppVersion));
+      }
+      if (query.search != null && query.search !== '') {
+        conditions.push(ilike(chargingProfileTemplates.name, containsPattern(query.search)));
+      }
+      const scope = and(...conditions);
 
       const [rows, countResult] = await Promise.all([
         db
@@ -680,9 +745,9 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       // schema layer; the prior runtime guard against TxProfile and
       // ChargingStationExternalConstraints is unreachable.
 
-      const createError = templateStateError(body);
-      if (createError != null) {
-        await reply.status(400).send({ error: createError, code: 'VALIDATION_ERROR' });
+      const createProblem = templateStateProblem(body);
+      if (createProblem != null) {
+        await reply.status(400).send(templateProblemReply(createProblem));
         return;
       }
 
@@ -691,7 +756,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       // any shared station. The DB has a UNIQUE constraint on profile_id which
       // is the source of truth under concurrency; we still pre-check for a fast
       // 409 response and rely on the constraint to backstop races.
-      assertNotLimitCheckProfileId(body.profileId);
+      assertTemplateProfileIdAllowed(body.profileId);
       const existingByProfileId = await db
         .select({ id: chargingProfileTemplates.id })
         .from(chargingProfileTemplates)
@@ -810,7 +875,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
 
       // Validate the template as it will be stored: the body merged over the
       // existing row, so a partial PATCH cannot leave an invalid combination.
-      const patchError = templateStateError({
+      const patchProblem = templateStateProblem({
         ocppVersion: body.ocppVersion ?? existing.ocppVersion,
         profilePurpose: body.profilePurpose ?? existing.profilePurpose,
         profileKind: body.profileKind ?? existing.profileKind,
@@ -819,15 +884,16 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         schedulePeriods: body.schedulePeriods ?? existing.schedulePeriods,
         startSchedule:
           body.startSchedule !== undefined ? body.startSchedule : existing.startSchedule,
+        duration: body.duration !== undefined ? body.duration : existing.duration,
         validFrom: body.validFrom !== undefined ? body.validFrom : existing.validFrom,
         validTo: body.validTo !== undefined ? body.validTo : existing.validTo,
       });
-      if (patchError != null) {
-        await reply.status(400).send({ error: patchError, code: 'VALIDATION_ERROR' });
+      if (patchProblem != null) {
+        await reply.status(400).send(templateProblemReply(patchProblem));
         return;
       }
 
-      if (body.profileId !== undefined) assertNotLimitCheckProfileId(body.profileId);
+      if (body.profileId !== undefined) assertTemplateProfileIdAllowed(body.profileId);
       // Reject profileId collisions with other templates.
       if (body.profileId !== undefined && body.profileId !== existing.profileId) {
         const collision = await db
@@ -945,22 +1011,18 @@ export function smartChargingRoutes(app: FastifyInstance): void {
 
       // Allocate a fresh profileId so each duplicate is uniquely addressable
       // when pushed to a station (OCPP profile.id is the per-station unique
-      // key). Concurrent duplicates can compute the same max+1, so retry on
-      // unique-violation, bumping until the insert succeeds. Bounded so a
-      // pathological state can't loop forever.
-      let nextProfileId: number;
+      // key): the lowest free one, as the create form offers. Concurrent
+      // duplicates can compute the same id, so retry on unique-violation.
+      // Bounded so a pathological state can't loop forever.
       let duplicate: typeof chargingProfileTemplates.$inferSelect | undefined;
       const MAX_ALLOC_RETRIES = 10;
       for (let attempt = 0; attempt < MAX_ALLOC_RETRIES; attempt++) {
-        const [maxRow] = await db
-          .select({ maxId: max(chargingProfileTemplates.profileId) })
-          .from(chargingProfileTemplates);
-        nextProfileId = (maxRow?.maxId ?? 0) + 1 + attempt;
+        const nextProfileId = await nextFreeProfileId();
         try {
           const [row] = await db
             .insert(chargingProfileTemplates)
             .values({
-              name: `${original.name} (Copy)`,
+              name: templateCopyName(original.name),
               description: original.description,
               ocppVersion: original.ocppVersion,
               profileId: nextProfileId,
@@ -982,7 +1044,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
           break;
         } catch (err) {
           if (!isProfileIdUniqueViolation(err)) throw err;
-          // Lost the race; loop to recompute max and retry.
+          // Lost the race; loop to read the next free id and retry.
         }
       }
       if (duplicate == null) {
@@ -1001,7 +1063,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
           action: 'created',
           ...actor,
           after: duplicate,
-          notes: `Duplicated from ${id}`,
+          notes: `Duplicated from "${original.name}"`,
         },
         db,
         request.log,
@@ -1096,11 +1158,12 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       }
 
       const filter = template.targetFilter as Record<string, string> | null;
-      const conditions = [
-        eq(chargingStations.isOnline, true),
-        chargingProfileTemplateCondition(template),
-        isOperatorStation(),
-      ];
+      // Every station the template targets, online or not, like the count of the
+      // list. A push or clear reaches the online ones (resolveTemplateTargetStations).
+      const conditions = [chargingProfileTemplateCondition(template), isOperatorStation()];
+      if (query.status != null) {
+        conditions.push(eq(chargingStations.isOnline, query.status === 'online'));
+      }
       if (filter?.siteId) conditions.push(eq(chargingStations.siteId, filter.siteId));
       if (filter?.vendorId) conditions.push(eq(chargingStations.vendorId, filter.vendorId));
       if (filter?.model) conditions.push(eq(chargingStations.model, filter.model));
@@ -1155,7 +1218,10 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         params: zodSchema(templateParams),
         response: {
           200: itemResponse(templateOperationResponse),
-          400: errorWith('Template is not valid', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Template is not valid', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
+          ]),
           404: errorWith('Template not found', [ERROR_CODES.TEMPLATE_NOT_FOUND]),
         },
       },
@@ -1176,10 +1242,12 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // A template stored before these rules were checked is not sent as is.
-      const stateError = templateStateError(template);
-      if (stateError != null) {
-        await reply.status(400).send({ error: stateError, code: 'VALIDATION_ERROR' });
+      // A template stored before these rules were checked is not sent as is: the push clears
+      // the old profile of the station first, which then would have no limit.
+      assertTemplateProfileIdAllowed(template.profileId);
+      const stateProblem = templateStateProblem(template);
+      if (stateProblem != null) {
+        await reply.status(400).send(templateProblemReply(stateProblem));
         return;
       }
 
@@ -1288,16 +1356,12 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       });
 
       const actor = getAuditActor(request);
-      // The smart_charging_template_audit_action enum only has
-      // created/updated/deleted/pushed. Reuse 'pushed' for clear too — the
-      // operation type lives on chargingProfilePushes.operation='clear' and
-      // the notes here distinguish the intent for log readers.
       await writeAudit(
         { table: smartChargingTemplateAuditLog, idColumn: 'template_id' },
         {
           entityId: id,
           entityIdSnapshot: id,
-          action: 'pushed',
+          action: 'cleared',
           ...actor,
           notes: `Cleared from ${String(targetStations.length)} station(s)`,
         },

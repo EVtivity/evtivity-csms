@@ -20,6 +20,7 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { FleetsOffPage } from '@/components/FleetsOffPage';
 import { NoFleetsPage } from '@/components/NoFleetsPage';
 import { useSimsExist } from '@/hooks/use-sims-exist';
+import { useReservationsShown } from '@/hooks/use-reservations-shown';
 import { visibleNavEntries, type NavEntry } from '@/navigation/registry';
 import { usePaymentTerminalFeature } from '@/components/payment-terminals/payment-terminal-types';
 import { CloseIconButton } from '@/components/close-icon-button';
@@ -152,9 +153,10 @@ export function Layout(): React.JSX.Element {
   const fleetIds = useAuth((s) => s.fleetIds);
   const { available: paymentTerminalsEnabled } = usePaymentTerminalFeature();
   const simsExist = useSimsExist(featureFlags.simEnabled);
+  const reservationsShown = useReservationsShown();
   const visibleNavItems = visibleNavEntries(
     permissions,
-    { ...featureFlags, paymentTerminalsEnabled, simsExist },
+    { ...featureFlags, paymentTerminalsEnabled, simsExist, reservationsShown },
     hasAllSiteAccess,
     undefined,
     isFleetUser,

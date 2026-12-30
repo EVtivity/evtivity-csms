@@ -461,13 +461,13 @@ describe('MessageCorrelator', () => {
       expect(order).toEqual(['first:0', 'second:1']);
     });
 
-    it('tells onSend the message id of the frame it writes', async () => {
+    it('tells onSend the message id, the action and the payload of the frame it writes', async () => {
       correlator = new MessageCorrelator(logger);
       const ws = mockWs();
       const session = createSessionState('CS-001');
       const onSend = vi.fn();
       const call = correlator.sendCall(ws, session, 'Reset', {}, { onSend });
-      expect(onSend).toHaveBeenCalledExactlyOnceWith(sentId(ws, 0));
+      expect(onSend).toHaveBeenCalledExactlyOnceWith(sentId(ws, 0), 'Reset', {});
       correlator.handleResponse(session, [3, sentId(ws, 0), { status: 'Accepted' }]);
       await call;
     });

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,8 @@ interface AccessRefusedProps {
 /** The one access refused state, shown in place of a page the viewer cannot open. */
 export function AccessRefused({ reason }: AccessRefusedProps): React.JSX.Element {
   const navigate = useNavigate();
+  // In place of the Dashboard itself the button would lead back here.
+  const onHome = useLocation().pathname === '/';
   const { t } = useTranslation();
 
   return (
@@ -33,13 +35,15 @@ export function AccessRefused({ reason }: AccessRefusedProps): React.JSX.Element
           ? t('common.allSiteAccessRequiredDescription')
           : t('common.noAccessDescription')}
       </p>
-      <Button
-        onClick={() => {
-          void navigate('/');
-        }}
-      >
-        {t('common.backToHome')}
-      </Button>
+      {!onHome && (
+        <Button
+          onClick={() => {
+            void navigate('/');
+          }}
+        >
+          {t('common.backToHome')}
+        </Button>
+      )}
     </div>
   );
 }

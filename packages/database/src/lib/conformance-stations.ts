@@ -65,6 +65,38 @@ export function inOperatorStation(column: AnyPgColumn | SQL): SQL {
   return sql`NOT EXISTS (SELECT 1 FROM charging_stations conf_st WHERE conf_st.id = ${column} AND (conf_st.is_conformance OR conf_st.kind <> 'station'))`;
 }
 
+/**
+ * Stations that count: the operator stations that were accepted. A station that
+ * waits for approval is not in service yet, a blocked (removed) one is not any
+ * more. Every station, port, uptime and utilization figure of the Dashboard, its
+ * daily snapshot, the site metrics and the station health and utilization reports
+ * uses one of the predicates below, so the figures agree. Sessions, energy
+ * and revenue are history: they keep the operator station predicates above.
+ *
+ * SQL text: station row `alias` (a charging_stations alias) counts.
+ */
+export function countedStationSql(alias: string): string {
+  return `(${operatorStationSql(alias)} AND ${alias}.onboarding_status = 'accepted')`;
+}
+
+/**
+ * SQL text: `column` (a reference to a charging_stations.id value) is a station
+ * that counts.
+ */
+export function countedStationIdSql(column: string): string {
+  return `EXISTS (SELECT 1 FROM charging_stations count_st WHERE count_st.id = ${column} AND ${countedStationSql('count_st')})`;
+}
+
+/** Drizzle: `column` (holds a charging_stations.id) is a station that counts. */
+export function inCountedStation(column: AnyPgColumn | SQL): SQL {
+  return sql`EXISTS (SELECT 1 FROM charging_stations count_st WHERE count_st.id = ${column} AND ${sql.raw(countedStationSql('count_st'))})`;
+}
+
+/** Drizzle: the row of `charging_stations` the query selects from counts. */
+export function isCountedStation(): SQL {
+  return and(isOperatorStation(), eq(chargingStations.onboardingStatus, 'accepted')) as SQL;
+}
+
 // Deleting conformance data. The conformance runners and the worker sweep
 // (`conformance-station-sweep`) call these; nothing else deletes it.
 

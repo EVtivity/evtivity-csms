@@ -123,7 +123,9 @@ export function SimStationCard({
         {station.deviceModel === 'unread' && (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">
-              {t('stations.sim.station.deviceModelUnread')}
+              {canWrite
+                ? t('stations.sim.station.deviceModelUnread')
+                : t('stations.sim.station.deviceModelUnreadReadOnly')}
             </p>
             {canWrite && (
               <Button

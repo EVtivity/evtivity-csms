@@ -29,3 +29,21 @@ export function providerErrorMessage(err: unknown, t: TFunction): string {
   }
   return message;
 }
+
+/**
+ * Why a card of a payment provider has nothing to show yet: the fields that must be saved first,
+ * by their labels. With every field stored the provider refused for another reason.
+ */
+export function notConfiguredText(
+  t: TFunction,
+  key:
+    | 'settings.stripeWebhookNotConfigured'
+    | 'settings.stripeWalletDomainNotConfigured'
+    | 'settings.adyenWebhookNotConfigured'
+    | 'settings.adyenNotConfiguredForPayments',
+  missing: readonly string[],
+): string {
+  return missing.length === 0
+    ? t('errors.PAYMENT_PROVIDER_NOT_CONFIGURED')
+    : t(key, { fields: missing.join(', ') });
+}

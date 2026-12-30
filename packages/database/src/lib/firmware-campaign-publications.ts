@@ -15,15 +15,25 @@ export const FIRMWARE_PUBLICATION_TERMINAL_STATUSES = [
   'PublishFailed',
   'Rejected',
   'CommandFailed',
+  'ControllerOffline',
+  'ControllerTimeout',
+  'CampaignCanceled',
 ] as const;
 
-/** Publication statuses that fail the members waiting for it. */
+/**
+ * Publication statuses that fail the members waiting for it. The last three are set by the CSMS
+ * (`firmware-campaign-endings.ts`): the queued command expired, it was lost, or the campaign was
+ * cancelled before it was sent.
+ */
 export const FIRMWARE_PUBLICATION_FAILED_STATUSES = [
   'DownloadFailed',
   'InvalidChecksum',
   'PublishFailed',
   'Rejected',
   'CommandFailed',
+  'ControllerOffline',
+  'ControllerTimeout',
+  'CampaignCanceled',
 ] as const;
 
 export function isFailedFirmwarePublicationStatus(status: string): boolean {
@@ -99,7 +109,14 @@ export interface PublicationStatusChange {
  */
 export async function recordFirmwarePublicationStatus(
   sql: FirmwareSql,
-  args: { controllerStationId: string; requestId: number; status: string; location: unknown },
+  args: {
+    controllerStationId: string;
+    requestId: number;
+    status: string;
+    location: unknown;
+    /** Leave a publication the controller has reported on. */
+    onlyUnreported?: boolean;
+  },
 ): Promise<PublicationStatusChange | null> {
   if (args.status === 'Idle') return null;
   const location = args.status === 'Published' ? publicationHttpsLocation(args.location) : null;
@@ -114,6 +131,7 @@ export async function recordFirmwarePublicationStatus(
     WHERE controller_station_id = ${args.controllerStationId}
       AND request_id = ${args.requestId}
       AND status NOT IN ${sql(FIRMWARE_PUBLICATION_TERMINAL_STATUSES)}
+      AND (${args.onlyUnreported !== true} OR status = 'Pending')
     RETURNING id, campaign_id, status, location
   `;
   const row = rows[0];
@@ -130,16 +148,17 @@ export async function recordFirmwarePublicationStatus(
 export async function failFirmwarePublicationMembers(
   sql: postgres.Sql,
   args: { publicationId: number; campaignId: string; errorInfo: string },
-): Promise<{ stationUuid: string; campaignCompleted: boolean }[]> {
-  const waiting = await sql<{ station_id: string }[]>`
-    SELECT station_id FROM firmware_campaign_stations
-    WHERE publication_id = ${args.publicationId}
-      AND dispatched_at IS NULL
-      AND status NOT IN ('installed', 'failed')
-    ORDER BY id
+): Promise<{ stationUuid: string; siteId: string | null; campaignCompleted: boolean }[]> {
+  const waiting = await sql<{ station_id: string; site_id: string | null }[]>`
+    SELECT fcs.station_id, cs.site_id FROM firmware_campaign_stations fcs
+    JOIN charging_stations cs ON cs.id = fcs.station_id
+    WHERE fcs.publication_id = ${args.publicationId}
+      AND fcs.dispatched_at IS NULL
+      AND fcs.status NOT IN ('installed', 'failed')
+    ORDER BY fcs.id
   `;
-  const failed: { stationUuid: string; campaignCompleted: boolean }[] = [];
-  for (const { station_id } of waiting) {
+  const failed: { stationUuid: string; siteId: string | null; campaignCompleted: boolean }[] = [];
+  for (const { station_id, site_id } of waiting) {
     const result = await applyFirmwareCampaignStationStatus(sql, {
       campaignId: args.campaignId,
       stationUuid: station_id,
@@ -149,7 +168,11 @@ export async function failFirmwarePublicationMembers(
       actorLabel: 'Firmware publication failed',
     });
     if (result.changed)
-      failed.push({ stationUuid: station_id, campaignCompleted: result.campaignCompleted });
+      failed.push({
+        stationUuid: station_id,
+        siteId: site_id,
+        campaignCompleted: result.campaignCompleted,
+      });
   }
   return failed;
 }

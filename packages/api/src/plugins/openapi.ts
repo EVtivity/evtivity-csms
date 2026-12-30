@@ -4,9 +4,31 @@
 import type { FastifyInstance } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
+import { OPTIONAL_BODY } from '../lib/zod-schema.js';
 
 export async function registerOpenApi(app: FastifyInstance): Promise<void> {
   await app.register(swagger, {
+    transform: ({ schema, url }) => {
+      const body = (schema as Record<string, unknown> | undefined)?.[OPTIONAL_BODY];
+      return {
+        schema: body == null ? schema : { ...schema, body, [OPTIONAL_BODY]: true },
+        url,
+      };
+    },
+    transformObject: (document) => {
+      if (!('openapiObject' in document)) return document.swaggerObject;
+      for (const path of Object.values(document.openapiObject.paths ?? {})) {
+        for (const operation of Object.values(path ?? {}) as unknown[]) {
+          if (operation == null || typeof operation !== 'object' || !(OPTIONAL_BODY in operation)) {
+            continue;
+          }
+          const { requestBody } = operation as { requestBody?: { required?: boolean } };
+          if (requestBody != null) requestBody.required = false;
+          Reflect.deleteProperty(operation, OPTIONAL_BODY);
+        }
+      }
+      return document.openapiObject;
+    },
     openapi: {
       info: {
         title: 'EVtivity CSMS API',
@@ -90,6 +112,10 @@ export async function registerOpenApi(app: FastifyInstance): Promise<void> {
         { name: 'Events', description: 'Server-sent event stream' },
         { name: 'Webhooks', description: 'Webhook integrations' },
         { name: 'OCPI', description: 'OCPI roaming partner management' },
+        {
+          name: 'Certificates',
+          description: 'Certificates chargers and Local Controllers sign in with',
+        },
         { name: 'PnC', description: 'Plug and Charge certificate management' },
         { name: 'Local Auth List', description: 'Station local authorization list management' },
         {

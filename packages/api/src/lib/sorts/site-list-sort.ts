@@ -21,5 +21,6 @@ export const siteListSort = defineListSort(
   {
     tieBreaker: sites.id,
     defaultOrder: [desc(sites.createdAt), desc(sites.id)],
+    worded: ['loadManagement'],
   },
 );

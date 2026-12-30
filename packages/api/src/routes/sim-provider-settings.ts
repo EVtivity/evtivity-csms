@@ -106,7 +106,7 @@ const simProviderSettingsResponse = z
     signalFairDbm: z.number().describe('At or above this dBm the signal is fair, below it poor'),
   })
   .describe(
-    'SIM provider and station signal settings. The Hologram API key and the 1NCE client secret are returned decrypted only to callers that also hold settings.system:read.',
+    'SIM provider and station signal settings. The Hologram API key and the 1NCE client secret are never returned: they are null, and each `*Configured` flag says whether one is stored.',
   );
 
 const updateSimProviderSettingsBody = z.object({
@@ -229,6 +229,7 @@ const PROVIDER_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   auth: 'The SIM provider refused the credentials',
   not_found: 'The SIM provider does not know the organization',
   unsupported: 'The SIM provider refused the request',
+  bad_reply: 'The SIM provider answered with an error',
   unavailable: 'The SIM provider did not answer',
 };
 

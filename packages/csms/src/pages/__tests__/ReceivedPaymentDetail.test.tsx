@@ -131,7 +131,7 @@ function payment(overrides: Partial<Payment> = {}): Payment {
   };
 }
 
-function renderPage(data: Payment = payment()): void {
+function renderPage(data: Payment = payment()): QueryClient {
   // The links read the signed-in user's access from the auth store.
   useAuth.setState({ permissions: [...h.permissions], hasAllSiteAccess: h.allSites });
   h.get.mockResolvedValue(data);
@@ -152,6 +152,7 @@ function renderPage(data: Payment = payment()): void {
       </BrowserRouter>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 /** The confirm button of the open dialog (its label repeats the header action). */
@@ -202,7 +203,9 @@ describe('Received payment page', () => {
 
   it('says when the payment is not found', async () => {
     const { ApiError } = await import('@/lib/api');
-    h.get.mockRejectedValue(new ApiError(404, { code: 'RECEIVED_PAYMENT_NOT_FOUND' }));
+    h.get.mockRejectedValue(
+      new ApiError(404, { error: 'Not there', code: 'RECEIVED_PAYMENT_NOT_FOUND' }),
+    );
     window.history.replaceState(null, '', '/payments/received/rpy_x');
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -213,7 +216,7 @@ describe('Received payment page', () => {
         </BrowserRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('finance.payments.notFound')).toBeTruthy();
+    expect(await screen.findByText('Not there')).toBeTruthy();
   });
 
   it('hides every action without payments:write on every site', async () => {
@@ -382,7 +385,194 @@ describe('Received payment page', () => {
     expect(other?.['requestId']).not.toBe(first?.['requestId']);
   });
 
-  it('shows the API error of a failed action', async () => {
+  /** The API as it answers after somebody else changed the payment and invoice inv_2. */
+  function changedMeanwhile(remainderCents: number, invoicePaidCents: number): void {
+    h.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/v1/invoices/inv_2'
+          ? {
+              invoice: {
+                status: invoicePaidCents < 400 ? 'issued' : 'paid',
+                kind: 'invoice',
+                totalCents: 400,
+                amountPaidCents: invoicePaidCents,
+                dueAt: null,
+              },
+            }
+          : payment({ remainderCents }),
+      ),
+    );
+  }
+
+  async function refusedAllocation(
+    code: string,
+    remainderCents: number,
+    paid: number,
+  ): Promise<void> {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValue(new ApiError(409, { code }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.allocate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick invoice' }));
+    changedMeanwhile(remainderCents, paid);
+    confirm('finance.payments.allocate');
+  }
+
+  it('shows what the invoice owes now when somebody else paid a part of it', async () => {
+    await refusedAllocation('INVOICE_PAYMENT_EXCEEDS_OUTSTANDING', 600, 100);
+    expect(await screen.findByText('finance.payments.allocationOverOutstanding')).toBeTruthy();
+    expect(screen.queryByText('finance.payments.invoiceChanged')).toBeNull();
+    fireEvent.change(screen.getByLabelText('finance.payments.allocationAmount'), {
+      target: { value: '3' },
+    });
+    expect(screen.queryByText('finance.payments.allocationOverOutstanding')).toBeNull();
+    confirm('finance.payments.allocate');
+    await waitFor(() => {
+      expect(h.post).toHaveBeenLastCalledWith(
+        '/v1/received-payments/rpy_1/allocations',
+        expect.objectContaining({ allocations: [{ invoiceId: 'inv_2', amountCents: 300 }] }),
+      );
+    });
+  });
+
+  it('asks for another invoice when somebody else paid all of it', async () => {
+    await refusedAllocation('INVOICE_NOT_PAYABLE', 600, 400);
+    expect(await screen.findByText('finance.payments.invoiceChanged')).toBeTruthy();
+    confirm('finance.payments.allocate');
+    expect(h.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that nothing is left once somebody else assigned the money', async () => {
+    await refusedAllocation('PAYMENT_ALLOCATION_EXCEEDS_REMAINDER', 0, 0);
+    expect(await screen.findByText('finance.payments.nothingLeft')).toBeTruthy();
+    expect(
+      within(screen.getByRole('dialog')).queryByRole('button', {
+        name: 'finance.payments.allocate',
+      }),
+    ).toBeNull();
+  });
+
+  it('shows what is left to refund after a refusal, and says when it is nothing', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValue(new ApiError(409, { code: 'PAYMENT_REFUND_EXCEEDS_REMAINDER' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.refund' }));
+    changedMeanwhile(200, 0);
+    confirm('finance.payments.refund');
+    expect(await screen.findByText('finance.payments.refundOver')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('finance.payments.refundAmount'), {
+      target: { value: '2' },
+    });
+    changedMeanwhile(0, 0);
+    confirm('finance.payments.refund');
+    expect(await screen.findByText('finance.payments.nothingLeft')).toBeTruthy();
+  });
+
+  it('says that nothing is left once somebody else reversed the payment', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValue(new ApiError(409, { code: 'PAYMENT_ALREADY_REVERSED' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.refund' }));
+    h.get.mockResolvedValue(
+      payment({ reversedAt: '2026-06-03T10:00:00.000Z', reversedReason: 'Booked twice' }),
+    );
+    confirm('finance.payments.refund');
+    expect(await screen.findByText('finance.payments.nothingLeft')).toBeTruthy();
+  });
+
+  it('keeps the request as it is after a lost answer', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValue(new ApiError(504, null));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.refund' }));
+    h.get.mockClear();
+    confirm('finance.payments.refund');
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalled();
+    });
+    expect(h.get).not.toHaveBeenCalledWith('/v1/received-payments/rpy_1');
+  });
+
+  it('repeats a refund whose answer was lost, also when less is left by then', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValueOnce(new ApiError(504, null)).mockResolvedValue({});
+    const client = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.refund' }));
+    confirm('finance.payments.refund');
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalled();
+    });
+    // The refund was saved: another tab or the event of the change reads the payment again.
+    changedMeanwhile(100, 0);
+    await client.refetchQueries();
+    expect(screen.queryByText('finance.payments.refundOver')).toBeNull();
+    confirm('finance.payments.refund');
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(2);
+    });
+    expect(h.post.mock.calls[1]).toEqual(h.post.mock.calls[0]);
+  });
+
+  it('says that the change may be saved when nothing is left after a lost answer', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post
+      .mockRejectedValueOnce(new ApiError(504, null))
+      .mockRejectedValue(new ApiError(409, { code: 'PAYMENT_REQUEST_ID_REUSED' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.allocate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick invoice' }));
+    confirm('finance.payments.allocate');
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.change(screen.getByLabelText('finance.payments.allocationAmount'), {
+      target: { value: '3' },
+    });
+    changedMeanwhile(0, 400);
+    confirm('finance.payments.allocate');
+    expect(await screen.findByText('finance.payments.maybeSaved')).toBeTruthy();
+    expect(h.toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'finance.payments.firstTrySaved' }),
+    );
+  });
+
+  it('names an invoice that got money of this payment meanwhile', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValue(new ApiError(409, { code: 'PAYMENT_ALLOCATION_EXISTS' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'finance.payments.allocate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick invoice' }));
+    const now = payment({ remainderCents: 300 });
+    now.allocations = now.allocations.map((a) => (a.id === 11 ? { ...a, invoiceId: 'inv_2' } : a));
+    h.get.mockImplementation((url: string) =>
+      url === '/v1/invoices/inv_2' ? Promise.reject(new Error('down')) : Promise.resolve(now),
+    );
+    confirm('finance.payments.allocate');
+    expect(await screen.findByText('errors.PAYMENT_ALLOCATION_EXISTS')).toBeTruthy();
+    confirm('finance.payments.allocate');
+    expect(h.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the dialog and reads the payment again when somebody else released it', async () => {
+    const { ApiError } = await import('@/lib/api');
+    h.post.mockRejectedValue(new ApiError(409, { code: 'PAYMENT_ALLOCATION_ALREADY_RELEASED' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'finance.payments.allocationsTab' }));
+    fireEvent.click(screen.getByRole('button', { name: 'finance.payments.release' }));
+    fireEvent.change(screen.getByLabelText('finance.payments.reason'), {
+      target: { value: 'Twice' },
+    });
+    confirm('finance.payments.release');
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(h.invalidated).toContainEqual(['received-payments']);
+  });
+
+  it('closes the dialog and reads the payment again when somebody else reversed it', async () => {
     const { ApiError } = await import('@/lib/api');
     h.post.mockRejectedValue(new ApiError(409, { code: 'PAYMENT_ALREADY_REVERSED' }));
     renderPage();
@@ -394,7 +584,10 @@ describe('Received payment page', () => {
     await waitFor(() => {
       expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
     });
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(h.invalidated).toContainEqual(['received-payments']);
   });
 
   it('lists the allocations with their invoices and states', async () => {

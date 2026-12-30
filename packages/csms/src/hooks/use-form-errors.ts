@@ -24,6 +24,16 @@ export interface FormErrors {
   saveError: unknown;
 }
 
+/** An error code to the field it belongs to and the text it shows there. */
+type OwnTexts = Partial<Record<string, [field: string, message: string]>>;
+
+function errorCode(error: unknown): string | null {
+  if (error == null) return null;
+  const body = error instanceof ApiError ? error.body : null;
+  const code = body != null && typeof body === 'object' ? (body as { code?: unknown }).code : null;
+  return typeof code === 'string' ? code : null;
+}
+
 /**
  * The refused fields of a failed save with the reason in the language of the page. A
  * refusal with a code of its own and the `field` it is about gives the text of that code;
@@ -52,11 +62,14 @@ function refusedFields(error: unknown, t: TFunction): Array<[string, string]> {
  *
  * @param clientErrors the form's own checks on the current values
  * @param values the current value of each field, by its name in the request body
+ * @param ownTexts codes the form explains itself: the field and the text, in place of the text of
+ * the code, so nothing else stands beside the buttons
  */
 export function useFormErrors(
   mutation: FormMutation,
   clientErrors: Record<string, string>,
   values: Record<string, unknown>,
+  ownTexts: OwnTexts = {},
 ): FormErrors {
   const { t } = useTranslation();
   // The values of the last submit, read in the render the submit causes.
@@ -65,7 +78,8 @@ export function useFormErrors(
     setSubmitted({ at: mutation.submittedAt, values });
   }
 
-  const refused = refusedFields(mutation.error, t);
+  const own = ownTexts[errorCode(mutation.error) ?? ''];
+  const refused = own != null ? [own] : refusedFields(mutation.error, t);
   const unchanged = (path: string): boolean => {
     // `schedulePeriods/0/limit` belongs to the field `schedulePeriods`.
     const [field = path] = path.split('/');
@@ -81,7 +95,7 @@ export function useFormErrors(
   }
   return {
     errors: { ...serverErrors, ...clientErrors },
-    saveError: refused.length > 0 && current.length === 0 ? null : mutation.error,
+    saveError: own != null || (refused.length > 0 && current.length === 0) ? null : mutation.error,
   };
 }
 

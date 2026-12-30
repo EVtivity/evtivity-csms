@@ -11,9 +11,11 @@ import {
   logoDataUri,
   logoSourceFromSetting,
   readSnapshotSourcesFromSettings,
+  storedSnapshotFromRow,
   SNAPSHOT_SETTING_KEYS,
   widenServicePeriod,
 } from '../invoice-snapshot.js';
+import { INVOICE_TABLE_LAYOUT } from '@evtivity/lib/invoice-table-layout';
 import { billToFromDriver } from '../invoice-bill-to.js';
 import { GOLDEN_SETTINGS } from './fixtures/invoice-golden/cases.js';
 
@@ -160,6 +162,18 @@ describe('invoice snapshot', () => {
       ctx({ numberFormat: 'apostropheDot' }),
     );
     expect(snapshot.numberFormat).toBe('apostropheDot');
+  });
+
+  it('names the current table layout, and none for an invoice issued before layouts were named', () => {
+    const issued = buildInvoiceSnapshot(readSnapshotSourcesFromSettings({}), ctx());
+    expect(issued.tableLayout).toBe(INVOICE_TABLE_LAYOUT);
+    const row = (tableLayout: number | null) =>
+      storedSnapshotFromRow({
+        ...issued,
+        tableLayout,
+      } as unknown as Parameters<typeof storedSnapshotFromRow>[0]);
+    expect(row(null).tableLayout).toBeNull();
+    expect(row(2).tableLayout).toBe(2);
   });
 
   it('normalizes the payment QR fallback and drops an invalid one', () => {

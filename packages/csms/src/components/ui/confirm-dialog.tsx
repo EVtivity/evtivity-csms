@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import {
@@ -16,6 +17,7 @@ import {
 import { Button } from './button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -30,6 +32,8 @@ interface ConfirmDialogProps {
   /** A second way to answer, between Cancel and the confirm button ("Open Their Version"). */
   alternative?: { label: string; onClick: () => void } | undefined;
   isPending?: boolean;
+  /** There is nothing to confirm (the action is not possible): the dialog has only Close. */
+  closeOnly?: boolean;
   /** Why it cannot be confirmed now: disables the confirm button, which tells the reason. */
   confirmDisabledReason?: string | null | undefined;
   /** Puts the children in a form whose submit is the confirm button, so Enter in a field confirms. */
@@ -49,12 +53,16 @@ export function ConfirmDialog({
   cancelLabel,
   alternative,
   isPending = false,
+  closeOnly = false,
   confirmDisabledReason,
   asForm = false,
   children,
 }: ConfirmDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   const blocked = confirmDisabledReason != null;
+  // Confirmed without a connection: the notice of the caller goes away, the window says it itself.
+  const [notSent, setNotSent] = useState(false);
+  if (!open && notSent) setNotSent(false);
 
   function confirm(): void {
     if (blocked || isPending) return;
@@ -62,6 +70,7 @@ export function ConfirmDialog({
     if (result !== false) {
       onOpenChange(false);
     }
+    setNotSent(result === false && !navigator.onLine);
   }
 
   const confirmButton = (
@@ -83,9 +92,19 @@ export function ConfirmDialog({
 
   const body = (
     <>
-      <DialogBody className="space-y-4">
+      <DialogBody className="group/confirm space-y-4">
         <DialogDescription>{description}</DialogDescription>
         {children}
+        {notSent && !isPending && (
+          // A window that shows the failed request itself says it once.
+          <div
+            role="alert"
+            data-testid="confirm-not-sent"
+            className="group-has-[[data-slot=save-error]]/confirm:hidden"
+          >
+            <FieldError>{t('common.notSent')}</FieldError>
+          </div>
+        )}
       </DialogBody>
       <DialogFooter
         // Three long answers do not fit in one row: they wrap instead of leaving the dialog.
@@ -100,7 +119,7 @@ export function ConfirmDialog({
           }}
         >
           <X className="h-4 w-4" />
-          {cancelLabel ?? t('common.cancel')}
+          {closeOnly ? t('common.close') : (cancelLabel ?? t('common.cancel'))}
         </Button>
         {alternative != null && (
           <Button
@@ -116,13 +135,15 @@ export function ConfirmDialog({
             {alternative.label}
           </Button>
         )}
-        <DisabledWithReason
-          reason={confirmDisabledReason ?? ''}
-          active={blocked}
-          className="w-full md:w-auto"
-        >
-          {confirmButton}
-        </DisabledWithReason>
+        {!closeOnly && (
+          <DisabledWithReason
+            reason={confirmDisabledReason ?? ''}
+            active={blocked}
+            className="w-full md:w-auto"
+          >
+            {confirmButton}
+          </DisabledWithReason>
+        )}
       </DialogFooter>
     </>
   );

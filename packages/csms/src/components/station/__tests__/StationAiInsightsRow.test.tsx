@@ -175,6 +175,7 @@ describe('StationAiInsightsRow', () => {
       aiInsightsSuppressedAt: null,
     });
     expect(screen.getByText('stations.aiInsights.maintenance')).toBeDefined();
+    expect(screen.getByText('stations.aiInsights.suppressOutlasts')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'stations.aiInsights.resume' })).toBeNull();
   });
 

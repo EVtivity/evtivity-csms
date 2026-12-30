@@ -303,6 +303,44 @@ describe('ColumnList', () => {
   });
 });
 
+describe('text limits', () => {
+  it('opens the column whose cell text or caption is too long and shows the error at the field', () => {
+    const document = doc();
+    document.columns = [defaultInvoiceColumn('description'), newCustomInvoiceColumn('custom')];
+    const list = (problems: string[]): React.JSX.Element => (
+      <ColumnList document={document} onChange={vi.fn()} language="en" problems={problems} />
+    );
+    const { rerender } = render(list([]));
+    expect(screen.queryByLabelText('invoiceTemplates.customColumn.text')).toBeNull();
+    rerender(list(['text_too_long:custom.text']));
+    const cell = screen.getByLabelText('invoiceTemplates.customColumn.text');
+    expect(cell.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('validation.maxLength', { selector: '[data-slot]' }).id).toBe(
+      'invoice-column-custom-text-error',
+    );
+    // The column stays open while the text is corrected.
+    rerender(list([]));
+    expect(screen.getByLabelText('invoiceTemplates.customColumn.text')).toBe(cell);
+    rerender(list(['text_too_long:en.columns.description']));
+    expect(screen.getByText('validation.maxLength', { selector: '[data-slot]' }).id).toBe(
+      'invoice-column-description-caption-en-error',
+    );
+  });
+
+  it('shows the limit at a separator that is too long', () => {
+    render(
+      <DescriptionPartsField
+        document={doc()}
+        onChange={vi.fn()}
+        problems={['text_too_long:description.separator']}
+      />,
+    );
+    const field = screen.getByLabelText('invoiceTemplates.descriptionSeparator');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('validation.maxLength')).toBeTruthy();
+  });
+});
+
 describe('DescriptionPartsField', () => {
   it('adds a part at the end, removes one and keeps the last one', () => {
     const onChange = vi.fn();

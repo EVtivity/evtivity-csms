@@ -275,6 +275,12 @@ const draftConflict = {
   description:
     'Another user saved, discarded or published the draft since it was loaded (LEGAL_DOCUMENT_DRAFT_CHANGED), or the document is archived (LEGAL_DOCUMENT_ARCHIVED)',
 };
+const discardQuery = z.object({
+  baseUpdatedAt: z.iso
+    .datetime()
+    .optional()
+    .describe('The draftUpdatedAt of the draft to discard; left out: no draft was loaded'),
+});
 const archivedConflict = {
   ...errorResponse,
   description:
@@ -600,6 +606,10 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
       const { key, number } = request.params as z.infer<typeof versionParams>;
       const version = await getLegalDocumentVersion(key, number);
       if (version == null) {
+        if ((await getLegalDocument(key)) == null) {
+          await reply.status(404).send(DOCUMENT_NOT_FOUND);
+          return;
+        }
         await reply
           .status(404)
           .send({ error: 'Legal document version not found', code: 'NOT_FOUND' });
@@ -717,19 +727,31 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Settings'],
         summary: 'Discard the draft of a legal document',
-        description: 'Removes the stored draft. Needs access to every site.',
+        description:
+          'Removes the stored draft. baseUpdatedAt names the draft the caller loaded: any other stored draft, also when it is left out, answers 409 LEGAL_DOCUMENT_DRAFT_CHANGED with the stored draftUpdatedAt and nothing is removed. Needs access to every site.',
         operationId: 'discardLegalDocumentDraft',
         security: [{ bearerAuth: [] }],
         params: zodSchema(keyParams),
-        response: { 200: itemResponse(changedItem), 404: notFound, 409: archivedConflict },
+        querystring: zodSchema(discardQuery),
+        response: { 200: itemResponse(changedItem), 404: notFound, 409: draftConflict },
       },
     },
     async (request, reply) => {
       if (!(await allSites(request, reply))) return;
       const { key } = request.params as z.infer<typeof keyParams>;
+      const { baseUpdatedAt } = request.query as z.infer<typeof discardQuery>;
+      const base = baseUpdatedAt == null ? null : new Date(baseUpdatedAt);
       try {
-        return await discardLegalDocumentDraft(key, getAuditActor(request));
+        return await discardLegalDocumentDraft(key, base, getAuditActor(request));
       } catch (err) {
+        if (err instanceof LegalDocumentDraftChangedError) {
+          await reply.status(409).send({
+            error: 'The draft changed since it was loaded: reload it before discarding it',
+            code: 'LEGAL_DOCUMENT_DRAFT_CHANGED',
+            draftUpdatedAt: iso(err.draftUpdatedAt),
+          });
+          return;
+        }
         if (err instanceof LegalDocumentArchivedError) {
           await reply.status(409).send(DOCUMENT_ARCHIVED);
           return;

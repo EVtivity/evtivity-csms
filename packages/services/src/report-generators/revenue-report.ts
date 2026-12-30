@@ -27,7 +27,7 @@ import {
   sumRevenue,
   type RevenueTotals,
 } from '../session-revenue.js';
-import { MoneyCell, moneyCell, csvRows, dateCell, pdfRows } from './report-cells.js';
+import { MoneyCell, codeCell, moneyCell, csvRows, dateCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
 import { reportFileName } from './report-dates.js';
 import {
@@ -261,7 +261,11 @@ export async function generateRevenueReport(
     columns.count,
     rl.moneyHeader(columns.total, currency),
   ];
-  const paymentRows = payments.map((r) => [r.status, r.count, money(r.totalCents)]);
+  const paymentRows = payments.map((r) => [
+    codeCell(r.status, rl.labels.values.paymentStatuses),
+    r.count,
+    money(r.totalCents),
+  ]);
 
   if (format === 'csv') {
     const rows: unknown[][] = [...dayRows, [], siteHeaders, ...siteRows, [], paymentHeaders];

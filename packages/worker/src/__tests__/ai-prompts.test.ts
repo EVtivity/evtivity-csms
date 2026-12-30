@@ -9,6 +9,8 @@ import {
 import {
   INSIGHT_SUMMARY_TARGET_LENGTH,
   INSIGHT_CATEGORY_RULE,
+  INSIGHT_OTHER_STATIONS_RULE,
+  INSIGHT_WORDING_RULE,
   insightAnswerContract,
   insightFeedbackBlock,
   insightRepairRequest,
@@ -55,6 +57,9 @@ describe('insight prompt', () => {
   it('asks for the most likely root cause and keeps unknown for no evidence', () => {
     const contract = insightAnswerContract('en');
     expect(contract).toContain(INSIGHT_CATEGORY_RULE);
+    expect(contract).toContain(INSIGHT_WORDING_RULE);
+    expect(INSIGHT_WORDING_RULE).toContain('never write a clock time');
+    expect(INSIGHT_WORDING_RULE).toContain('raw value such as null');
     expect(INSIGHT_CATEGORY_RULE).toContain('Answer "unknown" only when no evidence item');
   });
 
@@ -62,6 +67,18 @@ describe('insight prompt', () => {
     expect(insightRepairRequest('summary has 700 characters, at most 600 are allowed')).toContain(
       'summary has 700 characters, at most 600 are allowed',
     );
+  });
+
+  it('explains the counts of the other stations to the kinds whose evidence is a station', () => {
+    expect(INSIGHT_OTHER_STATIONS_RULE).toContain('a failure of the whole site from one of this');
+    const text = (kind: Parameters<typeof insightSystemBlocks>[0]): string =>
+      insightSystemBlocks(kind, 'en', '')[0]?.text ?? '';
+    for (const kind of ['station_offline', 'station_faulted', 'station_alert'] as const) {
+      expect(text(kind)).toContain(INSIGHT_OTHER_STATIONS_RULE);
+    }
+    for (const kind of ['session_failed', 'site_incident', 'reservation_no_show'] as const) {
+      expect(text(kind)).not.toContain('otherStationsAtSite');
+    }
   });
 
   it('gives the platform Chinese terms to insights, translations and workers', () => {

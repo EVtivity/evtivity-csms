@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { EntityLink } from '@/components/entity-link';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -37,6 +37,16 @@ function FleetLink({ fleet, none }: { fleet: FleetRef | null; none: string }): R
   );
 }
 
+/** Takes the group as a value: a name inside the text of `Trans` would be read as markup. */
+function PricingGroupLink({ group }: { group: FleetRef | null }): React.JSX.Element | null {
+  if (group == null) return null;
+  return (
+    <EntityLink to={`/pricing/${group.id}`} className="text-link hover:underline">
+      {group.name}
+    </EntityLink>
+  );
+}
+
 /** The billing mode with the billing fleet and the pricing fleet, which can differ. */
 export function DriverBillingCard({ billing }: DriverBillingCardProps): React.JSX.Element | null {
   const { t } = useTranslation();
@@ -61,9 +71,10 @@ export function DriverBillingCard({ billing }: DriverBillingCardProps): React.JS
         <DescriptionItem label={t('drivers.billing.pricingFleet')}>
           {billing.pricingSource === 'driver' ? (
             <span data-testid="driver-pricing-override">
-              {t('drivers.billing.pricingDriverGroup', {
-                group: billing.pricingGroup?.name ?? '',
-              })}
+              <Trans
+                i18nKey="drivers.billing.pricingDriverGroup"
+                components={{ group: <PricingGroupLink group={billing.pricingGroup ?? null} /> }}
+              />
             </span>
           ) : (
             <FleetLink fleet={billing.pricingFleet} none={t('drivers.billing.none')} />

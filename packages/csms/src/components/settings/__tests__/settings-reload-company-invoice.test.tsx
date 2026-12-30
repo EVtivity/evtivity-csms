@@ -25,6 +25,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({
   api: { get, put, post, delete: del },
   getApiErrorFieldDetails: () => ({}),
+  getApiErrorCode: () => null,
 }));
 
 vi.mock('@/lib/auth', async () => {
@@ -32,6 +33,7 @@ vi.mock('@/lib/auth', async () => {
   const mocked = {
     useHasCompanyWidePermission: () => true,
     useHasPermission: () => false,
+    useHasAllSiteAccess: () => true,
   };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });

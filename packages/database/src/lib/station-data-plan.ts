@@ -64,6 +64,8 @@ export interface StationDataPlanState {
   stationPlan: DataPlan | null;
   sitePlan: DataPlan | null;
   hasConfirmedSim: boolean;
+  /** A Local Controller measures nothing: it gets no metering settings. */
+  isLocalController: boolean;
   plan: DataPlan;
   source: DataPlanSource;
   chargingKind: ChargingKind;
@@ -87,6 +89,7 @@ export async function readStationDataPlans(
       siteId: chargingStations.siteId,
       isOnline: chargingStations.isOnline,
       ocppProtocol: chargingStations.ocppProtocol,
+      kind: chargingStations.kind,
       stationPlan: chargingStations.dataPlan,
       sitePlan: sites.dataPlan,
       hasConfirmedSim: sql<boolean>`${sql.raw(hasConfirmedSimSqlText())}`,
@@ -128,6 +131,7 @@ export async function readStationDataPlans(
       stationPlan,
       sitePlan,
       hasConfirmedSim,
+      isLocalController: r.kind === 'local_controller',
       plan,
       source,
       chargingKind: stationChargingKind(byStation.get(r.id) ?? []),

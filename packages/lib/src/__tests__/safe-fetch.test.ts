@@ -437,3 +437,16 @@ describe('readCappedBody', () => {
     expect(written).toBeLessThan(8 * 1024 * 1024);
   });
 });
+
+describe('an address safeFetch refuses', () => {
+  it.each(['https://user:s771@hook.test/s771', 'https://user@hook.test/s771', 'no address s771'])(
+    'is not in the error: %s',
+    async (address) => {
+      const error: unknown = await safeFetch(address).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(TypeError);
+      const shown = JSON.stringify(error, Object.getOwnPropertyNames(error));
+      expect(shown).not.toContain('s771');
+      expect(shown).not.toContain('user@');
+    },
+  );
+});

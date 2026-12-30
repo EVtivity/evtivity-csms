@@ -43,16 +43,18 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderPage(): void {
+function renderPage(sub = 'smtp'): void {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={['/settings?sub=smtp']}>
+      <MemoryRouter initialEntries={[`/settings?sub=${sub}`]}>
         <NotificationSettings
           settings={{
             'smtp.host': 'smtp.example.com',
             'smtp.port': 587,
             'smtp.username': 'mailer',
             'smtp.from': 'noreply@example.com',
+            'twilio.accountSid': 'AC1',
+            'twilio.fromNumber': '+12015550111',
           }}
         />
       </MemoryRouter>
@@ -95,5 +97,46 @@ describe('result of the test email', () => {
       expect(screen.queryByText('settings.testSuccess')).toBeNull();
     });
     expect(screen.getByText('settings.smtpSaved')).toBeTruthy();
+  });
+});
+
+describe('result of the test SMS', () => {
+  it('says what Twilio said', async () => {
+    apiMock.post.mockRejectedValueOnce(
+      new ApiError(500, { code: 'SMS_SEND_FAILED', error: 'Invalid To number' }),
+    );
+    renderPage('twilio');
+    fireEvent.change(screen.getByLabelText('settings.testRecipientLabel'), {
+      target: { value: '+12015550134' },
+    });
+    sendTest();
+    expect(await screen.findByText(/Invalid To number/)).toBeTruthy();
+  });
+});
+
+describe('email layout without the text of the email', () => {
+  it('is refused at its field and not saved', async () => {
+    apiMock.post.mockRejectedValue(
+      new ApiError(400, { code: 'EMAIL_LAYOUT_CONTENT_MISSING', error: 'no content' }),
+    );
+    renderPage('emailLayout');
+    const field = await screen.findByLabelText('HTML Template');
+    fireEvent.change(field, { target: { value: '<h1>Hi</h1>' } });
+    expect(await screen.findByText('errors.EMAIL_LAYOUT_CONTENT_MISSING')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    expect(apiMock.put).not.toHaveBeenCalled();
+  });
+
+  it('is named at the field when only the save refused it', async () => {
+    apiMock.post.mockResolvedValue({ html: '<p>ok</p>' });
+    apiMock.put.mockRejectedValue(
+      new ApiError(400, { code: 'EMAIL_LAYOUT_CONTENT_MISSING', error: 'no content' }),
+    );
+    renderPage('emailLayout');
+    fireEvent.change(await screen.findByLabelText('HTML Template'), {
+      target: { value: '<h1>Hi</h1>' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    expect(await screen.findAllByText('errors.EMAIL_LAYOUT_CONTENT_MISSING')).toHaveLength(1);
   });
 });

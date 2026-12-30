@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
 import pino from 'pino';
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { createLogger, logFormatOptions } from '../logger.js';
 
 describe('createLogger', () => {
@@ -119,5 +121,89 @@ describe('logFormatOptions', () => {
     expect(line.level).toBe('warn');
     expect(typeof line.time).toBe('string');
     expect(new Date(line.time as string).toISOString()).toBe(line.time);
+  });
+
+  describe('a failed database query', () => {
+    function lineOf(write: (log: pino.Logger) => void): { text: string; line: LoggedError } {
+      const lines: string[] = [];
+      const sink = new Writable({
+        write(chunk: Buffer, _encoding, callback) {
+          lines.push(chunk.toString());
+          callback();
+        },
+      });
+      write(pino({ level: 'info', ...logFormatOptions }, sink));
+      expect(lines).toHaveLength(1);
+      const text = lines[0] ?? '{}';
+      return { text, line: JSON.parse(text) as LoggedError };
+    }
+    interface LoggedError {
+      msg: string;
+      err: Record<string, unknown>;
+      error: unknown;
+    }
+    const postgres = Object.assign(new Error('invalid input syntax for type uuid: "SECRET"'), {
+      name: 'PostgresError',
+      code: '23505',
+      detail: 'Key (email)=(SECRET@example.com) already exists.',
+      constraint_name: 'users_email_unique',
+    });
+    const query = 'insert into "users" ("email") values ($1)';
+    const failed = new DrizzleQueryError(query, ['SECRET@example.com', 'a "SECRET"\nb'], postgres);
+
+    it.each<[string, (log: pino.Logger) => void]>([
+      ['as the error alone', (log) => log.error(failed)],
+      ['as err', (log) => log.error({ err: failed }, 'Save failed')],
+      ['as err without a text', (log) => log.error({ err: failed })],
+      ['as error', (log) => log.error({ error: failed }, 'Save failed')],
+      ['as the message in error', (log) => log.error({ error: failed.message }, 'Save failed')],
+      ['as the message in the text', (log) => log.error(`Save failed: ${failed.message}`)],
+      ['as the message in another field', (log) => log.error({ reason: failed.message }, 'x')],
+      ['as a cause', (log) => log.error({ err: new Error('Save', { cause: failed }) }, 'x')],
+      ['in several errors', (log) => log.error({ err: new AggregateError([failed], 'x') }, 'x')],
+      ['of Postgres itself', (log) => log.error(postgres)],
+    ])('is logged without its values %s', (_name, write) => {
+      expect(lineOf(write).text).not.toContain('SECRET');
+    });
+
+    it('keeps the query, the code and the calls of the stack', () => {
+      const { line } = lineOf((log) => {
+        log.error(failed);
+      });
+      expect(line.msg).toBe(`Failed query: ${query}: Postgres error 23505`);
+      expect(line.err).toMatchObject({
+        type: 'DrizzleQueryError',
+        message: line.msg,
+        code: '23505',
+        constraint_name: 'users_email_unique',
+      });
+      expect(line.err['stack']).toMatch(/\n\s+at .*logger\.test/);
+    });
+
+    it('leaves another error as it is', () => {
+      const err = Object.assign(new Error('refused'), { statusCode: 503, detail: 'try later' });
+      const { line } = lineOf((log) => {
+        log.error({ err }, 'Call failed');
+      });
+      expect(line.msg).toBe('Call failed');
+      expect(line.err).toMatchObject({
+        type: 'Error',
+        message: 'refused',
+        statusCode: 503,
+        detail: 'try later',
+      });
+    });
+  });
+
+  it('is what the API and OCPI request loggers use, their own serializers beside it', () => {
+    for (const service of ['api', 'ocpi']) {
+      const source = readFileSync(
+        new URL(`../../../${service}/src/index.ts`, import.meta.url),
+        'utf8',
+      );
+      expect(source).toMatch(
+        /\.\.\.logFormatOptions,\s+serializers: \{\s+\.\.\.logFormatOptions\.serializers,/,
+      );
+    }
   });
 });

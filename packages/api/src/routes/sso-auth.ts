@@ -143,7 +143,7 @@ export function ssoAuthRoutes(app: FastifyInstance): void {
           302: {
             type: 'null' as const,
             description:
-              'To the identity provider, or back to /login?error=sso_config_error when single sign-on is off or cannot start',
+              'To the identity provider, or back to /login?error=sso_disabled when single sign-on is off, or to /login?error=sso_config_error when it cannot start',
           },
         },
       },
@@ -152,7 +152,7 @@ export function ssoAuthRoutes(app: FastifyInstance): void {
       const config = await getSsoConfig();
       if (config == null) {
         // The browser came here by itself: an error page of the API would be a dead end.
-        await reply.redirect('/login?error=sso_config_error');
+        await reply.redirect('/login?error=sso_disabled');
         return;
       }
 
@@ -197,7 +197,7 @@ export function ssoAuthRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const config = await getSsoConfig();
       if (config == null) {
-        await reply.redirect('/login?error=sso_config_error');
+        await reply.redirect('/login?error=sso_disabled');
         return;
       }
 

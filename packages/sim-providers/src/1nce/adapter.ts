@@ -430,7 +430,7 @@ export class OneNceProvider implements SimProvider {
     const header = reply.headers.get('x-total-count')?.trim() ?? '';
     const count = /^\d{1,15}$/.test(header) ? Number(header) : Number.NaN;
     if (!Number.isSafeInteger(count)) {
-      throw new SimProviderError('unavailable', '1NCE answered the SIM list without a count');
+      throw new SimProviderError('bad_reply', '1NCE answered the SIM list without a count');
     }
     return { deviceCount: count, otherOrganizations: [] };
   }
@@ -452,7 +452,7 @@ export class OneNceProvider implements SimProvider {
     } catch (err: unknown) {
       if (
         err instanceof SimProviderError &&
-        (err.kind === 'unavailable' || err.kind === 'not_found')
+        (err.kind === 'unavailable' || err.kind === 'bad_reply' || err.kind === 'not_found')
       ) {
         return { endedAt: null, apn: null };
       }
@@ -482,7 +482,7 @@ export class OneNceProvider implements SimProvider {
         })
       ).body,
     );
-    if (sim == null) throw new SimProviderError('unavailable', '1NCE returned no SIM');
+    if (sim == null) throw new SimProviderError('bad_reply', '1NCE returned no SIM');
     return sim;
   }
 
@@ -530,7 +530,6 @@ export class OneNceProvider implements SimProvider {
       path: `/v2/sims/${iccid}/events`,
       label: '/v2/sims/{iccid}/events',
       query: { page, pageSize: ONENCE_EVENT_PAGE_SIZE },
-      badRequest: 'unavailable',
     });
     return {
       ...pickEvents(reply.body),

@@ -3,6 +3,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import i18next, { type TFunction } from 'i18next';
+import { DISPLAY_LABEL_PATTERN } from '@evtivity/lib/display-label';
 import { ApiError } from '../api';
 import { getErrorMessage, rateLimitedMessage } from '../error-message';
 
@@ -29,6 +30,7 @@ beforeAll(async () => {
               default: 'The card was refused.',
             },
           },
+          validation: { invisibleCharacters: 'Contains invisible characters.' },
           favorites: { removeFailed: 'Could not remove favorite' },
         },
       },
@@ -47,6 +49,15 @@ describe('getErrorMessage', () => {
     expect(getErrorMessage(err, t)).toBe(
       'Total connected capacity (45 kW) exceeds panel effective capacity (19.2 kW)',
     );
+  });
+
+  it('names invisible characters in a label instead of the pattern of the schema', () => {
+    const err = new ApiError(400, {
+      error: 'body/label must match pattern',
+      code: 'VALIDATION_ERROR',
+      details: { label: `must match pattern "${DISPLAY_LABEL_PATTERN.source}"` },
+    });
+    expect(getErrorMessage(err, t)).toBe('Contains invisible characters.');
   });
 
   it.each([

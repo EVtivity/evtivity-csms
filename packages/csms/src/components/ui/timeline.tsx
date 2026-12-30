@@ -55,6 +55,8 @@ interface TimelineItemProps {
   detail?: React.ReactNode;
   /** More lines under the detail, such as a hint. */
   children?: React.ReactNode;
+  /** The event goes on now: its icon turns. */
+  busy?: boolean;
   /** A control on the right of the row (on its own line on phones). */
   action?: React.ReactNode;
   testId?: string;
@@ -72,6 +74,7 @@ export function TimelineItem({
   badges,
   detail,
   children,
+  busy = false,
   action,
   testId,
 }: TimelineItemProps): React.JSX.Element {
@@ -84,7 +87,15 @@ export function TimelineItem({
         {time}
       </span>
       <span className="flex shrink-0 flex-col items-center" aria-hidden="true">
-        <IconBadge icon={icon} tone={tone} size="sm" className="rounded-full" />
+        <IconBadge
+          icon={icon}
+          tone={tone}
+          size="sm"
+          className={cn(
+            'rounded-full',
+            busy && '[&>svg]:animate-spin motion-reduce:[&>svg]:animate-none',
+          )}
+        />
         <span className="w-px flex-1 bg-border group-last/timeline-item:hidden" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-2 pb-5 group-last/timeline-item:pb-0 sm:flex-row sm:items-start sm:justify-between">

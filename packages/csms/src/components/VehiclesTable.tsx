@@ -57,8 +57,10 @@ interface VehiclesTableProps {
   isError?: boolean;
   onRetry?: (() => void) | undefined;
   emptyMessage?: string;
-  onDelete?: (vehicle: Vehicle) => void;
-  /** Who may use the delete button (the permission of the caller's route); hidden without it. */
+  /** The row's button; the caller says with `removeLabel` what it does. */
+  onRemove?: (vehicle: Vehicle) => void;
+  removeLabel?: string;
+  /** Who may use the button (the permission of the caller's route); hidden without it. */
   actionAccess?: WriteAccess;
   onRowClick?: (vehicle: Vehicle) => void;
   /** The Autocharge columns: EVCCID, Autocharge and Last Seen (a driver's vehicles). */
@@ -81,7 +83,8 @@ export function VehiclesTable({
   isError = false,
   onRetry,
   emptyMessage,
-  onDelete,
+  onRemove,
+  removeLabel,
   actionAccess = false,
   onRowClick,
   showAutocharge = false,
@@ -91,7 +94,7 @@ export function VehiclesTable({
 }: VehiclesTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
-  const hasActions = onDelete != null;
+  const hasActions = onRemove != null;
   const baseCols = hideVin ? 4 : 5;
   const colSpan = baseCols + (showDriver ? 1 : 0) + (hasActions ? 1 : 0) + (showAutocharge ? 3 : 0);
 
@@ -198,15 +201,15 @@ export function VehiclesTable({
                     </TableCell>
                   </>
                 )}
-                {onDelete != null && (
+                {onRemove != null && (
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
                       <RemoveIconButton
                         access={actionAccess}
-                        title={t('vehicles.deleteVehicle')}
+                        title={removeLabel ?? t('common.remove')}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onDelete(v);
+                          onRemove(v);
                         }}
                       />
                     </div>

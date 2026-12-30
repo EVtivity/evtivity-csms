@@ -8,10 +8,10 @@ import { Badge } from '@/components/ui/badge';
 import { EmailButton } from '@/components/email-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 
@@ -46,13 +46,9 @@ export function DriverPortalAccessCard({
       void queryClient.invalidateQueries({ queryKey: ['drivers', driver.id] });
       setConfirmOpen(false);
     },
-    onError: (err) => {
-      toast({
-        title: t('drivers.portalInviteFailed'),
-        description: getErrorMessage(err, t),
-        variant: 'destructive',
-      });
-      setConfirmOpen(false);
+    // Somebody else changed the driver: the page behind the dialog shows it too.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ['drivers', driver.id] });
     },
   });
 
@@ -106,7 +102,10 @@ export function DriverPortalAccessCard({
       <p className="text-muted-foreground">{t(`drivers.portalStatusHelp.${access.status}`)}</p>
       <ConfirmDialog
         open={confirmOpen}
-        onOpenChange={setConfirmOpen}
+        onOpenChange={(open) => {
+          setConfirmOpen(open);
+          if (!open) inviteMutation.reset();
+        }}
         title={inviteLabel}
         description={t('drivers.portalInviteConfirm', { email: driver.email ?? '' })}
         confirmLabel={t('drivers.sendInvite')}
@@ -116,7 +115,9 @@ export function DriverPortalAccessCard({
           inviteMutation.mutate();
           return false;
         }}
-      />
+      >
+        <SaveError error={inviteMutation.error} />
+      </ConfirmDialog>
     </TabPanel>
   );
 }

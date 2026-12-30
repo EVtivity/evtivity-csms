@@ -77,6 +77,10 @@ import {
   verifySignature,
 } from './lib/station-pki.js';
 import type { X509Certificate } from 'node:crypto';
+import type {
+  CertificateBehavior,
+  RootBehavior,
+} from '@evtivity/lib/simulator-certificate-behavior';
 import { readMemberControllerUrl } from './member-controller-url.js';
 import { resumedChargingState } from './lib/resumed-charging-state.js';
 import {
@@ -237,6 +241,13 @@ export interface StationConfig {
    * the specification of the station's OCPP version.
    */
   deviceProfile?: string;
+  /**
+   * How the station departs from the standard while a client certificate is installed on it;
+   * css_stations.certificate_behavior, tests and the demo only.
+   */
+  certificateBehavior?: CertificateBehavior;
+  /** How it treats its CSMS roots; css_stations.root_behaviors, tests and the demo only. */
+  rootBehaviors?: readonly RootBehavior[];
   /**
    * The SIM card the modem holds, reported in BootNotification (2.x
    * `chargingStation.modem`, 1.6 `iccid` and `imsi`). SimulatorManager sets it
@@ -524,10 +535,14 @@ export class StationSimulator {
   private readonly jammedLocks = new Set<number>();
   // EVSEs faulted with HighTemperature (2.0.1 and 2.1 report the temperature by NotifyEvent).
   private readonly overheatedEvses = new Set<number>();
+  /** Who had suspended the kept session of a faulted EVSE before the fault. */
+  private readonly suspendedBeforeFault = new Map<number, 'SuspendedEV' | 'SuspendedEVSE'>();
   private offlineFlag = false;
   // A reboot or power cycle dropped the connection: the next connection boots
   // (BootNotification). A plain connection loss does not (1.6 4.2, 2.1 B01/B04).
   private rebootOnReconnect = false;
+  /** A CSMS root was installed or deleted since the last start. */
+  private rootsChanged = false;
   // start() finished its boot sequence once. When the first connection failed,
   // the reconnect that eventually succeeds runs it instead.
   private initialBootDone = false;
@@ -1448,6 +1463,13 @@ export class StationSimulator {
   // Group 1: Driver simulation actions
   // ---------------------------------------------------------------------------
 
+  /** The state of an EVSE; an action for one the station does not have is refused in words. */
+  private evseContext(evseId: number): EvseContext {
+    const ctx = this.evseContexts.get(evseId);
+    if (ctx == null) throw new Error(`This station has no EVSE ${String(evseId)}`);
+    return ctx;
+  }
+
   /**
    * Force the answer of the next ReserveNow (one-shot). 'Rejected' and 'Occupied'
    * answer that status without holding the EVSE, 'NoReply' sends no CALLRESULT so
@@ -1466,7 +1488,7 @@ export class StationSimulator {
    */
   async plugInEv(evseId: number, ev: PluggedInEv): Promise<AutochargeResult | null> {
     await this.plugIn(evseId, ev);
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     if (ev.autocharge == null || ctx.transactionId != null || ctx.state !== 'Preparing') {
       return null;
     }
@@ -1474,7 +1496,7 @@ export class StationSimulator {
   }
 
   async plugIn(evseId: number, ev?: PluggedInEv): Promise<void> {
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     if (ev != null) this.pluggedInEvs.set(evseId, ev);
 
     // No-op if cable is already plugged AND a transaction is active. Without
@@ -1618,7 +1640,7 @@ export class StationSimulator {
       | Record<string, unknown>
       | undefined;
     const status = typeof info?.['status'] === 'string' ? info['status'] : 'Unknown';
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     return { idToken, tokenType, status, transactionId: ctx.transactionId };
   }
 
@@ -1644,7 +1666,7 @@ export class StationSimulator {
     }
 
     const result = await this.sendAuthorize(idToken, tokenType);
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
 
     // Feature 3+4: GroupId and MasterPass stop (2.1 only)
     if (!this.is16) {
@@ -1680,7 +1702,7 @@ export class StationSimulator {
         }
 
         // Regular GroupId: stop the transaction on this EVSE if groupId matches
-        const ctx = this.evseContexts.get(evseId) as EvseContext;
+        const ctx = this.evseContext(evseId);
         if (ctx.transactionId != null) {
           const startInfo = this.transactionStartTokens.get(ctx.transactionId);
           if (startInfo != null && startInfo.groupIdToken != null) {
@@ -1800,7 +1822,7 @@ export class StationSimulator {
     tokenType: string = 'ISO14443',
     remoteStartId?: number,
   ): Promise<string> {
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     if (ctx.transactionId != null) {
       // Idempotent: if a transaction is already running for the same token
       // (e.g. plugIn auto-started after authorize), return its id rather than
@@ -1944,7 +1966,7 @@ export class StationSimulator {
     _consumedReservationId?: number,
     customTriggerReason?: string,
   ): Promise<string> {
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
 
     // Reset meter generator for this EVSE with the plugged-in EV's battery
     const gen = this.meterGens.get(evseId);
@@ -2274,7 +2296,7 @@ export class StationSimulator {
     this.evseLastLocalCost.delete(evseId);
 
     // Update EvseContext
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     ctx.transactionId = null;
     ctx.authorizedToken = null;
     ctx.authorizedTokenType = null;
@@ -2338,7 +2360,7 @@ export class StationSimulator {
   }
 
   async unplug(evseId: number): Promise<void> {
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
 
     // No-op only when there is genuinely nothing to do: no cable, no active
     // transaction, AND the connector is already reporting Available. After a
@@ -2449,7 +2471,7 @@ export class StationSimulator {
    */
   async departParkingBay(evseId: number): Promise<void> {
     if (this.is16) return;
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     if (ctx.transactionId == null) return;
     await this.stopCharging(evseId, 'Local', 'EVDeparted');
   }
@@ -2599,7 +2621,7 @@ export class StationSimulator {
     errorCode: string,
     mode: 'end' | 'suspend' = 'end',
   ): Promise<void> {
-    const faultCtx = this.evseContexts.get(evseId) as EvseContext;
+    const faultCtx = this.evseContext(evseId);
 
     // No-op if connector is already Faulted. Re-firing would duplicate the
     // StatusNotification and re-stop a transaction that no longer exists.
@@ -2609,6 +2631,9 @@ export class StationSimulator {
 
     const keepTransaction = mode === 'suspend' && faultCtx.transactionId != null;
     if (keepTransaction) {
+      const before = this.suspendedState(evseId);
+      if (before == null) this.suspendedBeforeFault.delete(evseId);
+      else this.suspendedBeforeFault.set(evseId, before);
       this.evseIdle.set(evseId, true);
       if (!this.is16 && this.evseChargingState.get(evseId) !== 'SuspendedEVSE') {
         await this.reportChargingState(evseId, faultCtx.transactionId as string, 'SuspendedEVSE');
@@ -2663,7 +2688,7 @@ export class StationSimulator {
    * does not start the transaction a pending authorization was waiting for.
    */
   async plugInHalfway(evseId: number): Promise<void> {
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     ctx.cablePlugged = true;
     ctx.authorizedToken = null;
     ctx.authorizedTokenType = null;
@@ -2687,11 +2712,11 @@ export class StationSimulator {
     }
 
     const connectorId = this.getConnectorId(evseId);
-    const clearCtx = this.evseContexts.get(evseId) as EvseContext;
-    // A transaction kept through the fault stays suspended by the EVSE: the connector
-    // is occupied again (1.6 SuspendedEVSE) and resumeCharging restarts the energy. A
-    // fault that ended the transaction leaves a plugged cable in: Occupied (1.6
-    // Finishing) until the EV unplugs.
+    const clearCtx = this.evseContext(evseId);
+    // A transaction kept through the fault: the connector is occupied again (1.6
+    // SuspendedEVSE), then the session goes on as before the fault (below). A fault that
+    // ended the transaction leaves a plugged cable in: Occupied (1.6 Finishing) until the
+    // EV unplugs.
     const cleared =
       clearCtx.transactionId != null
         ? this.is16
@@ -2712,6 +2737,31 @@ export class StationSimulator {
     if (this.overheatedEvses.delete(evseId)) {
       await this.sendTemperatureEvent(evseId, false);
     }
+    await this.continueAfterFault(evseId);
+  }
+
+  /**
+   * The EVSE offers energy again once its fault is cleared, as a real station does: the kept
+   * session charges on, or stays suspended by whoever had suspended it before the fault: the EV,
+   * the EVSE, or a limit below 6 A until the limit rises. A transaction whose limit was reached
+   * or whose cable is out stays suspended by the EVSE.
+   */
+  private async continueAfterFault(evseId: number): Promise<void> {
+    const ctx = this.evseContext(evseId);
+    if (ctx.transactionId == null || !ctx.cablePlugged) return;
+    if (this.evseLimitReached.get(evseId) ?? false) return;
+    const before = this.suspendedBeforeFault.get(evseId);
+    this.suspendedBeforeFault.delete(evseId);
+    if (before === 'SuspendedEV') {
+      await this.reportChargingState(evseId, ctx.transactionId, 'SuspendedEV');
+      return;
+    }
+    if (before == null) await this.resumeCharging(evseId);
+    else if (this.evseMinCurrentPaused.has(evseId)) this.evseIdle.set(evseId, false);
+    else return;
+    // The limit may have changed during the fault, which left it alone.
+    this.evseAppliedLimits.delete(evseId);
+    this.scheduleLimitRecheck();
   }
 
   // ---------------------------------------------------------------------------
@@ -2857,7 +2907,7 @@ export class StationSimulator {
     this.requirePnc(evseId);
     const contract = this.pncEvs.get(evseId)?.contract;
     if (contract == null) throw new Error('No contract installed, install one first');
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     if (!ctx.cablePlugged) throw new Error('Plug and Charge needs the cable plugged in');
     if (ctx.transactionId != null) {
       if (ctx.authorizedToken === contract.emaid) return ctx.transactionId;
@@ -3003,23 +3053,34 @@ export class StationSimulator {
       return { status: 'Rejected' };
     }
 
-    const installSerial = randomUUID().slice(0, 8);
-    const issuerNameHash = randomUUID().replace(/-/g, '').slice(0, 40);
-    const issuerKeyHash = randomUUID().replace(/-/g, '').slice(0, 40);
     const parsed = parseCertificateChain(certPem)?.[0];
     // A real certificate must be within its validity period.
     if (parsed != null && !isWithinValidity(parsed)) {
       return { status: 'Rejected' };
     }
+    if (installType === 'CSMSRootCertificate' && parsed != null && !this.makeRoomForRoot(parsed)) {
+      return { status: 'Rejected' };
+    }
 
+    // The issuer of a certificate that is no root is in the store, or its own hash data stands in.
+    const issuer =
+      parsed == null || isSelfSigned(parsed)
+        ? parsed
+        : (this.storedCertificates(installType).find((c) => isIssuedBy(parsed, c)) ?? parsed);
+    const hashData =
+      parsed != null && issuer != null
+        ? { ...certificateHashData(parsed, issuer) }
+        : {
+            hashAlgorithm: 'SHA256',
+            issuerNameHash: randomUUID().replace(/-/g, '').slice(0, 40),
+            issuerKeyHash: randomUUID().replace(/-/g, '').slice(0, 40),
+            serialNumber: randomUUID().slice(0, 8),
+          };
+    const installSerial = hashData.serialNumber;
+    // One already present is replaced (M05.FR.17).
     this.installedCertificatesCache.set(installSerial, {
       certificateType: installType,
-      certificateHashData: {
-        hashAlgorithm: 'SHA256',
-        issuerNameHash,
-        issuerKeyHash,
-        serialNumber: installSerial,
-      },
+      certificateHashData: hashData,
       ...(parsed != null ? { certificate: parsed.toString() } : {}),
     });
 
@@ -3041,7 +3102,7 @@ export class StationSimulator {
     if (this.is16 && this.getConfigValue('ISO15118PnCEnabled') === 'false') {
       throw new Error('Plug and Charge is off on this OCPP 1.6 station (ISO15118PnCEnabled)');
     }
-    if (!this.evseContexts.has(evseId)) throw new Error(`Unknown EVSE ${String(evseId)}`);
+    this.evseContext(evseId);
   }
 
   /**
@@ -3405,7 +3466,7 @@ export class StationSimulator {
     desired: string,
   ): Promise<string> {
     const applied = clampStatusForAdminAvailability(desired, this.isEvseAdminUnavailable(evseId));
-    const ctx = this.evseContexts.get(evseId) as EvseContext;
+    const ctx = this.evseContext(evseId);
     ctx.state = applied;
     this.evseConnectorStatus.set(evseId, applied);
     try {
@@ -4973,6 +5034,9 @@ export class StationSimulator {
       }
     }
 
+    const special = this.certificateBehaviorAnswer(action, payload);
+    if (special != null) return special;
+
     switch (action) {
       case 'RequestStartTransaction': {
         const idToken = payload['idToken'] as Record<string, unknown>;
@@ -5015,7 +5079,7 @@ export class StationSimulator {
         }
 
         try {
-          const evseCtx = this.evseContexts.get(evseId) as EvseContext;
+          const evseCtx = this.evseContext(evseId);
 
           // Store charging profile if provided (stamp _evseId for GetChargingProfiles filtering)
           const chargingProfile = payload['chargingProfile'] as Record<string, unknown> | undefined;
@@ -5840,9 +5904,12 @@ export class StationSimulator {
         // Only an upgrade is allowed; it applies after the next reset.
         if (cfgKey === 'SecurityProfile') {
           const next = Number(cfgValue);
-          const current = Number(this.getConfigValue('SecurityProfile') ?? '0');
+          // A05.FR.01: also refused when it is the value that waits for the next start.
+          const current =
+            this.pendingSecurityProfile16 ?? Number(this.getConfigValue('SecurityProfile') ?? '0');
           if (!Number.isInteger(next) || next <= current || next > 3) return { status: 'Rejected' };
           this.pendingSecurityProfile16 = next;
+          this.reconnectWithNewProfile16();
           return { status: 'Accepted' };
         }
 
@@ -6453,11 +6520,13 @@ export class StationSimulator {
       }
 
       case 'CertificateSigned': {
-        if (this.is16) return this.certificateSigned16(payload);
         const certType =
           (payload['certificateType'] as string | undefined) ?? 'ChargingStationCertificate';
         console.log(`[${this.config.stationId}] CertificateSigned: ${certType}`);
-        return this.handleCertificateSigned(payload);
+        const answer = this.is16
+          ? this.certificateSigned16(payload)
+          : this.handleCertificateSigned(payload);
+        return this.config.certificateBehavior === 'lose_answer' ? null : answer;
       }
 
       case 'DeleteCertificate': {
@@ -7522,7 +7591,10 @@ export class StationSimulator {
   private centralSystemRoots16(): X509Certificate[] {
     const provisioned =
       this.config.caCert != null ? (parseCertificateChain(this.config.caCert) ?? []) : [];
-    return [...this.storedCertificates('CentralSystemRootCertificate'), ...provisioned];
+    const stored = this.storedCertificates('CentralSystemRootCertificate');
+    // The first root it installs replaces the one it came with.
+    const onlyNewest = this.treatsRoots('keeps_newest') && stored.length > 0;
+    return onlyNewest ? stored : [...stored, ...provisioned];
   }
 
   // Factory state of a 1.6 station: the CA it was provisioned with is its
@@ -7569,6 +7641,9 @@ export class StationSimulator {
         sameCertificateHashData(entry.certificateHashData, { ...hashData }),
     );
     if (!alreadyInstalled) {
+      if (certificateType === 'CentralSystemRootCertificate' && !this.makeRoomForRoot(cert)) {
+        return { status: 'Rejected' };
+      }
       if (
         this.installedCertificatesCache.size >= this.configInt16('CertificateStoreMaxLength', 10)
       ) {
@@ -7579,6 +7654,7 @@ export class StationSimulator {
         certificateHashData: { ...hashData },
         certificate: cert.toString(),
       });
+      if (certificateType === 'CentralSystemRootCertificate') this.refreshTrustAnchors();
     }
     console.log(
       `[${this.config.stationId}] InstallCertificate: ${certificateType} (${hashData.serialNumber})`,
@@ -7676,6 +7752,7 @@ export class StationSimulator {
   // New key pair and CSR: CN is the serial number, O the CpoName.
   private async requestChargePointCertificate16(): Promise<void> {
     const { csrPem, privateKeyPem } = await generateKeyPairAndCsr({
+      rsa: this.config.certificateBehavior === 'rsa_only',
       commonName: this.config.serialNumber,
       organizationName: this.getConfigValue('CpoName') ?? this.config.vendorName,
     });
@@ -7705,18 +7782,135 @@ export class StationSimulator {
       return { status: 'Rejected' };
     }
 
-    // The new certificate replaces the old one from the next connection.
     this.pendingChargePointKey16 = null;
+    // The new certificate replaces the old one from the next connection.
+    if (this.config.certificateBehavior === 'keep_old_certificate') {
+      this.reconnectForCertificate16();
+      return { status: 'Accepted' };
+    }
     this.config.clientCert = chainPem;
     this.config.clientKey = privateKey;
     this.client.updateConnection({ clientCert: chainPem, clientKey: privateKey });
     void this.persistClientCertificate();
-    if (this.client.connection.securityProfile === 3) {
-      setTimeout(() => {
-        if (!this.destroyed) this.client.simulateConnectionLoss();
-      }, 2000);
-    }
+    this.reconnectForCertificate16();
     return { status: 'Accepted' };
+  }
+
+  private reconnectForCertificate16(): void {
+    if (this.client.connection.securityProfile !== 3) return;
+    if (this.config.certificateBehavior === 'wait_for_close') return;
+    setTimeout(() => {
+      if (this.destroyed || this.stayAway()) return;
+      this.client.simulateConnectionLoss();
+    }, 2000);
+  }
+
+  /**
+   * OCPP 1.6 A05.FR.06 and 07: the station disconnects and reconnects with the new security
+   * profile by itself. A reset that comes first applies it too.
+   */
+  private reconnectWithNewProfile16(): void {
+    if (this.config.certificateBehavior === 'needs_reset') return;
+    setTimeout(() => {
+      if (this.destroyed || this.pendingSecurityProfile16 == null) return;
+      if (this.rebootCandidates != null || this.stayAway()) return;
+      this.rebootCandidates = this.rebootConnections();
+      this.client.reconnectNow();
+    }, 2000);
+  }
+
+  /** `never_back`: the station is gone from here on. */
+  private stayAway(): boolean {
+    if (this.config.certificateBehavior !== 'never_back') return false;
+    this.client.disconnect();
+    return true;
+  }
+
+  /**
+   * AdditionalRootCertificateCheck (2.x M05.FR.09 to 12, 1.6 M05.FR.08 to 11): a new CSMS root
+   * must be signed by the one the station has, which it then replaces. True when it may be stored.
+   * Two certificate behaviors decide in their own way.
+   */
+  private makeRoomForRoot(root: X509Certificate): boolean {
+    const type = this.is16 ? 'CentralSystemRootCertificate' : 'CSMSRootCertificate';
+    const { certificateBehavior } = this.config;
+    if (certificateBehavior === 'rsa_only') return root.publicKey.asymmetricKeyType === 'rsa';
+    if (this.treatsRoots('keeps_newest')) {
+      this.dropRoots(type);
+      return true;
+    }
+    if (certificateBehavior !== 'one_root_only') return true;
+    const held = this.is16 ? this.centralSystemRoots16() : this.csmsRootCertificates();
+    if (held.length === 0 || held.some((c) => c.raw.equals(root.raw))) return true;
+    if (!held.some((c) => isIssuedBy(root, c))) return false;
+    this.dropRoots(type);
+    return true;
+  }
+
+  private treatsRoots(behavior: RootBehavior): boolean {
+    return this.config.rootBehaviors?.includes(behavior) === true;
+  }
+
+  private dropRoots(type: string): void {
+    for (const [key, entry] of this.installedCertificatesCache) {
+      if (entry.certificateType === type) this.installedCertificatesCache.delete(key);
+    }
+  }
+
+  /** The answer of a station whose certificate behavior departs from the standard, else null. */
+  private certificateBehaviorAnswer(
+    action: string,
+    payload: Record<string, unknown>,
+  ): Record<string, unknown> | null {
+    if (action === 'GetInstalledCertificateIds' && this.treatsRoots('lists_none')) {
+      throw new Error('NotImplemented');
+    }
+    switch (this.config.certificateBehavior) {
+      case 'not_supported':
+        if (
+          action === 'CertificateSigned' ||
+          action === 'InstallCertificate' ||
+          action === 'GetInstalledCertificateIds' ||
+          action === 'DeleteCertificate'
+        ) {
+          throw new Error('NotImplemented');
+        }
+        if (action === 'ExtendedTriggerMessage' || action === 'TriggerMessage') {
+          const message = payload['requestedMessage'];
+          if (typeof message === 'string' && /^Sign.*Certificate$/.test(message)) {
+            return { status: 'NotImplemented' };
+          }
+        }
+        return null;
+      case 'refuse_root': {
+        const type = payload['certificateType'];
+        const isRoot = type === 'CSMSRootCertificate' || type === 'CentralSystemRootCertificate';
+        return action === 'InstallCertificate' && isRoot ? { status: 'Rejected' } : null;
+      }
+      case 'refuse_certificate':
+        if (action !== 'CertificateSigned') return null;
+        void this.sendSecurityEventNotification(
+          this.is16 ? 'InvalidChargePointCertificate' : 'InvalidChargingStationCertificate',
+        ).catch(() => {});
+        return { status: 'Rejected' };
+      default:
+        return null;
+    }
+  }
+
+  /** The configuration of a station whose certificate behavior departs from the standard. */
+  private applyCertificateBehavior(): void {
+    const { certificateBehavior } = this.config;
+    if (certificateBehavior === 'not_supported') {
+      const unknown = this.is16
+        ? ['SecurityProfile', 'CpoName', 'AdditionalRootCertificateCheck']
+        : ['SecurityCtrlr.OrganizationName', 'SecurityCtrlr.AdditionalRootCertificateCheck'];
+      for (const key of unknown) this.configVariables.delete(key);
+    } else if (certificateBehavior === 'one_root_only') {
+      const name = 'AdditionalRootCertificateCheck';
+      const key = this.is16 ? name : `SecurityCtrlr.${name}`;
+      this.configVariables.set(key, { value: 'true', readonly: true });
+    }
   }
 
   private async persistClientCertificate(): Promise<void> {
@@ -8285,8 +8479,11 @@ export class StationSimulator {
     // destroyed may change during the await (stop() while the read runs).
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (this.destroyed) return;
+    const newRoots = this.rootsChanged;
+    this.refreshTrustAnchors(true);
     const candidates = this.rebootConnections();
     if (candidates != null) {
+      if (this.stayAway()) return;
       this.rebootCandidates = candidates;
       this.rebootOnReconnect = true;
       this.client.reconnectNow();
@@ -8294,8 +8491,9 @@ export class StationSimulator {
     }
 
     // OCPP 1.6: a Hard or Soft reset reboots the Charge Point, so it opens a new
-    // connection and boots on it, reporting connector 0 and its connectors.
-    if (this.is16) {
+    // connection and boots on it, reporting connector 0 and its connectors. A 2.x station does
+    // with new CSMS roots, which count from a new connection on.
+    if (this.is16 || newRoots) {
       for (const evse of this.config.evses) {
         this.evseConnectorStatus.set(evse.evseId, 'Available');
         const ctx = this.evseContexts.get(evse.evseId) as EvseContext;
@@ -8387,6 +8585,14 @@ export class StationSimulator {
   // The connections to try after a reboot when a security change is pending,
   // or null when the station reconnects as before.
   private rebootConnections(): ConnectionCandidate[] | null {
+    const candidates = this.pendingConnections();
+    if (candidates == null || this.config.certificateBehavior !== 'fall_back') return candidates;
+    // The attempts with the new profile are left out: the station cannot connect with it.
+    this.pendingSecurityProfile16 = null;
+    return [this.client.connection];
+  }
+
+  private pendingConnections(): ConnectionCandidate[] | null {
     const current = this.client.connection;
     if (this.is16) {
       const next = this.pendingSecurityProfile16;
@@ -9507,13 +9713,21 @@ export class StationSimulator {
   private csmsRootCertificates(): X509Certificate[] {
     const provisioned =
       this.config.caCert != null ? (parseCertificateChain(this.config.caCert) ?? []) : [];
-    return [...this.storedCertificates('CSMSRootCertificate'), ...provisioned];
+    const stored = this.storedCertificates('CSMSRootCertificate');
+    // The first root it installs replaces the one it came with.
+    const onlyNewest = this.treatsRoots('keeps_newest') && stored.length > 0;
+    return onlyNewest ? stored : [...stored, ...provisioned];
   }
 
-  /** OCPP 2.1: the TLS trust store follows the installed CSMS root certificates. */
-  private refreshTrustAnchors(): void {
-    if (this.is16) return;
-    this.client.setTrustAnchors(this.csmsRootCertificates().map((cert) => cert.toString()));
+  /**
+   * The TLS trust store follows the installed CSMS root certificates, on a station that reads them
+   * at its start only from its next start on.
+   */
+  private refreshTrustAnchors(start = false): void {
+    this.rootsChanged = !start;
+    if (!start && this.treatsRoots('reads_at_start')) return;
+    const roots = this.is16 ? this.centralSystemRoots16() : this.csmsRootCertificates();
+    this.client.setTrustAnchors(roots.map((cert) => cert.toString()));
   }
 
   /** A05.FR.02: a valid CSMSRootCertificate is installed. */
@@ -9546,6 +9760,7 @@ export class StationSimulator {
       this.getConfigValue('SecurityCtrlr.OrganizationName') ?? this.config.vendorName;
     // A00.FR.511: CN of the Charging Station certificate is its serial number.
     const { csrPem, privateKeyPem } = await generateKeyPairAndCsr({
+      rsa: this.config.certificateBehavior === 'rsa_only',
       iso15118: v2g,
       commonName: v2g ? this.config.stationId : this.config.serialNumber,
       organizationName,
@@ -9663,14 +9878,20 @@ export class StationSimulator {
       return { status: 'Accepted' };
     }
     // Switch to the new certificate by reconnecting (A02.FR.08).
-    this.config.clientCert = chainPem;
-    this.config.clientKey = privateKey;
-    this.client.updateConnection({ clientCert: chainPem, clientKey: privateKey });
-    void this.persistClientCertificate();
+    if (this.config.certificateBehavior !== 'keep_old_certificate') {
+      this.config.clientCert = chainPem;
+      this.config.clientKey = privateKey;
+      this.client.updateConnection({ clientCert: chainPem, clientKey: privateKey });
+      void this.persistClientCertificate();
+    }
     if (this.certificateReconnectTimer != null) clearTimeout(this.certificateReconnectTimer);
+    const waits = this.config.certificateBehavior === 'wait_for_close';
+    if (waits && this.client.connection.securityProfile === 3) return { status: 'Accepted' };
     this.certificateReconnectTimer = setTimeout(() => {
       this.certificateReconnectTimer = null;
-      if (!this.destroyed) this.client.reconnectNow();
+      if (this.destroyed) return;
+      if (this.client.connection.securityProfile === 3 && this.stayAway()) return;
+      this.client.reconnectNow();
     }, 2000);
     return { status: 'Accepted' };
   }
@@ -10115,6 +10336,17 @@ export class StationSimulator {
       }
     }
     // Drop the connection and come back up: the reconnect boots.
+    this.powerUp(powerOffMs);
+  }
+
+  /** Comes back from a power loss, on the pending security or network profile if there is one. */
+  private powerUp(powerOffMs: number): void {
+    this.refreshTrustAnchors(true);
+    const candidates = this.rebootConnections();
+    if (candidates != null) {
+      if (this.stayAway()) return;
+      this.rebootCandidates = candidates;
+    }
     this.rebootOnReconnect = true;
     this.client.reconnectNow(powerOffMs);
   }
@@ -10137,8 +10369,7 @@ export class StationSimulator {
           this.stopMeterLoop(evse.evseId);
         }
       }
-      this.rebootOnReconnect = true;
-      this.client.reconnectNow(powerOffMs);
+      this.powerUp(powerOffMs);
       return Promise.resolve();
     }
 
@@ -10185,8 +10416,7 @@ export class StationSimulator {
     this.preservedTransactions = preservedTransactions;
 
     // Drop the connection and come back up: the reconnect boots.
-    this.rebootOnReconnect = true;
-    this.client.reconnectNow(powerOffMs);
+    this.powerUp(powerOffMs);
     return Promise.resolve();
   }
 
@@ -11078,6 +11308,8 @@ export class StationSimulator {
    * fault is left alone.
    */
   private followMinimumCurrent(evseId: number, belowMinimum: boolean): void {
+    // A faulted connector follows its limit once the fault is cleared (`continueAfterFault`).
+    if (this.evseConnectorStatus.get(evseId) === 'Faulted') return;
     const txId = this.getActiveTransactionSync(evseId);
     if (txId == null) {
       this.evseMinCurrentPaused.delete(evseId);
@@ -11087,7 +11319,6 @@ export class StationSimulator {
     let state: 'SuspendedEVSE' | 'Charging' | null = null;
     if (belowMinimum && !paused) {
       if (this.suspendedState(evseId) != null || (this.evseIdle.get(evseId) ?? false)) return;
-      if (this.evseConnectorStatus.get(evseId) === 'Faulted') return;
       this.evseMinCurrentPaused.add(evseId);
       state = 'SuspendedEVSE';
     } else if (!belowMinimum && paused) {
@@ -11177,6 +11408,13 @@ export class StationSimulator {
     // variable existed get it with its default (like a firmware update adding
     // a device model variable); stored values are never overwritten.
     this.seedDefaultConfigVariables();
+    // A priority names configuration slots. Older versions stored an interface name ("Wired0"), with
+    // which no change of the address or the security profile finds the slot in use.
+    const priorityKey = 'OCPPCommCtrlr.NetworkConfigurationPriority';
+    const priority = this.configVariables.get(priorityKey);
+    if (!this.is16 && priority != null && !/^\s*\d+\s*(,\s*\d+\s*)*$/.test(priority.value)) {
+      this.configVariables.set(priorityKey, { ...priority, value: '1' });
+    }
     // Stations provisioned before these variables existed get them on boot.
     if (!this.is16 && !this.configVariables.has(CSS_STATUS_REPORTING_KEY)) {
       this.configVariables.set(CSS_STATUS_REPORTING_KEY, {
@@ -11191,6 +11429,7 @@ export class StationSimulator {
         }
       }
     }
+    this.applyCertificateBehavior();
     // The file transfer protocols are a property of the firmware (ReadOnly): a station
     // provisioned with an older list reports the protocols it implements now.
     this.configVariables.set(
@@ -11208,7 +11447,7 @@ export class StationSimulator {
         this.seedDefaultCertificates();
       }
     }
-    this.refreshTrustAnchors();
+    this.refreshTrustAnchors(true);
     // No factory charging profiles: a station leaves the factory without any,
     // so the composite schedule is the local limit until the CSMS sets one (K08).
     await this.chargingProfilesCache.load();

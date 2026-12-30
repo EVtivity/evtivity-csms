@@ -3,7 +3,8 @@
 
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
@@ -14,12 +15,13 @@ import { SaveError } from '@/components/ui/field-error';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { permissionCatalog } from '@evtivity/lib/permissions';
-import { accessScopeForRole } from '@evtivity/lib/user-access-scope';
+import { accessScopeForRole, requiresAllSites } from '@evtivity/lib/user-access-scope';
 import {
   UserAccessField,
   accessKindForRole,
   offeredRoles,
   userAccessBody,
+  type SiteAccessChoice,
   type UserAccessKind,
 } from '@/components/user/UserAccessField';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
@@ -27,10 +29,10 @@ import { roleLabel } from '@/lib/role-label';
 import { PermissionEditor } from '@/components/PermissionEditor';
 import { rolePermissionCeiling } from '@/lib/permission-ceiling';
 import { isSubsetOf } from '@evtivity/lib/permissions';
+import { emailError } from '@/lib/field-checks';
 import { useAuth, useHasAllSiteAccess } from '@/lib/auth';
 import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { createUserNeedsProof } from '@evtivity/lib/admin-equivalent';
 import {
   FactorProofField,
@@ -42,7 +44,12 @@ import { useMfaStatus } from '@/components/profile/mfa-status';
 import { PendingAvatarField } from '@/components/avatar/PendingAvatarField';
 import { useToast } from '@/components/ui/toast';
 import { useCreatedToast } from '@/components/saved-message';
-import { applyAvatarChoice, userAvatarPath, type AvatarChoice } from '@/lib/avatar';
+import {
+  applyAvatarChoice,
+  avatarErrorText,
+  userAvatarPath,
+  type AvatarChoice,
+} from '@/lib/avatar';
 
 interface User {
   id: string;
@@ -79,6 +86,7 @@ export function UserCreate(): React.JSX.Element {
   const [accessKind, setAccessKind] = useState<UserAccessKind>(
     presetFleetId != null ? 'fleets' : 'sites',
   );
+  const [siteAccessChoice, setSiteAccessChoice] = useState<SiteAccessChoice>('sites');
   const [selectedSiteIds, setSelectedSiteIds] = useState<string[]>([]);
   const [selectedFleetIds, setSelectedFleetIds] = useState<string[]>(
     presetFleetId != null && presetFleetId !== '' ? [presetFleetId] : [],
@@ -117,20 +125,20 @@ export function UserCreate(): React.JSX.Element {
   const fleetManagerRole =
     selectedRoleName != null && accessScopeForRole(selectedRoleName) === 'fleets';
 
-  // A role change sets its access (Fleets for the Fleet Manager role, else the
-  // site access chosen, Sites by default) and restores the role defaults, the
+  // A role change sets its access (Fleets for the Fleet Manager role, All Sites for the
+  // Finance Manager role, else the site access chosen before, Sites by default) and restores the role defaults, the
   // seven fleet user permissions for the Fleet Manager role. Leaving the Fleet
   // Manager role clears the fleets picked for it.
   useEffect(() => {
     if (selectedRoleName == null) return;
-    const kind = accessKindForRole(selectedRoleName, accessKind);
+    const kind = accessKindForRole(selectedRoleName, siteAccessChoice);
     if (accessKind === 'fleets' && kind !== 'fleets') setSelectedFleetIds([]);
     setAccessKind(kind);
     setSelectedPermissions(permissionCatalog.defaultsFor(selectedRoleName));
     // By name, not by the roles list: a list read again must not undo the
     // permissions the user picked.
   }, [selectedRoleName]);
-  const createMutation = useMutation({
+  const createMutation = useCreateMutation({
     mutationFn: async (body: {
       email: string;
       firstName?: string;
@@ -163,7 +171,7 @@ export function UserCreate(): React.JSX.Element {
       if (avatarError != null) {
         toast({
           title: t('avatar.applyFailed'),
-          description: getErrorMessage(avatarError, t, 'avatar.saveFailed'),
+          description: avatarErrorText(avatarError, t),
           variant: 'destructive',
         });
       }
@@ -179,6 +187,10 @@ export function UserCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!email.trim()) errors.email = t('validation.required');
+    else {
+      const wrong = emailError(t, email);
+      if (wrong != null) errors.email = wrong;
+    }
     if (!firstName.trim()) errors.firstName = t('validation.required');
     if (!lastName.trim()) errors.lastName = t('validation.required');
     if (!roleId) errors.roleId = t('validation.selectRequired');
@@ -208,14 +220,14 @@ export function UserCreate(): React.JSX.Element {
     if (needsProof && proof == null) return;
     // One request: the user with its final permissions, and one proof (a TOTP code works once).
     createMutation.mutate({
-      email,
+      email: email.trim(),
       roleId,
       ...userAccessBody(accessKind, selectedSiteIds, selectedFleetIds),
       permissions: selectedPermissions,
       ...(needsProof && proof != null ? { proof } : {}),
-      ...(firstName.trim() !== '' ? { firstName } : {}),
-      ...(lastName.trim() !== '' ? { lastName } : {}),
-      ...(phone.trim() !== '' ? { phone } : {}),
+      ...(firstName.trim() !== '' ? { firstName: firstName.trim() } : {}),
+      ...(lastName.trim() !== '' ? { lastName: lastName.trim() } : {}),
+      ...(phone.trim() !== '' ? { phone: phone.trim() } : {}),
     });
   }
 
@@ -257,6 +269,7 @@ export function UserCreate(): React.JSX.Element {
                 <Input
                   id="user-first"
                   value={firstName}
+                  maxLength={100}
                   onChange={(e) => {
                     setFirstName(e.target.value);
                   }}
@@ -270,6 +283,7 @@ export function UserCreate(): React.JSX.Element {
                 <Input
                   id="user-last"
                   value={lastName}
+                  maxLength={100}
                   onChange={(e) => {
                     setLastName(e.target.value);
                   }}
@@ -285,6 +299,7 @@ export function UserCreate(): React.JSX.Element {
                 id="user-phone"
                 type="tel"
                 value={phone}
+                maxLength={50}
                 onChange={(e) => {
                   setPhone(e.target.value);
                 }}
@@ -339,7 +354,10 @@ export function UserCreate(): React.JSX.Element {
             <UserAccessField
               idPrefix="create"
               kind={accessKind}
-              onKindChange={setAccessKind}
+              onKindChange={(kind) => {
+                setAccessKind(kind);
+                if (kind !== 'fleets') setSiteAccessChoice(kind);
+              }}
               siteIds={selectedSiteIds}
               onSiteIdsChange={setSelectedSiteIds}
               fleetIds={selectedFleetIds}
@@ -354,7 +372,11 @@ export function UserCreate(): React.JSX.Element {
                 kinds={proofKinds}
                 codeMethod={mfaStatus?.mfaMethod ?? null}
                 description={t(
-                  fleetManagerRole ? 'users.fleetManagerProofHint' : 'users.adminProofHint',
+                  fleetManagerRole
+                    ? 'users.fleetManagerProofHint'
+                    : selectedRoleName != null && requiresAllSites(selectedRoleName)
+                      ? 'users.financeManagerProofHint'
+                      : 'users.adminProofHint',
                 )}
                 onChange={setProof}
                 rejection={proofFailure}

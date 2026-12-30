@@ -46,7 +46,10 @@ export function invoiceRulesChecklist(
   });
 }
 
-/** The missing items: `blocking` ones refuse the save or the issue, the others are warnings. */
+/**
+ * The missing items: `blocking` ones refuse the save or the issue (a missing exemption
+ * note the save only, `assertInvoiceRulesMet`), the others are warnings.
+ */
 export function invoiceRulesProblems(
   document: InvoiceTemplateDocument,
   profile: InvoiceRulesProfile,

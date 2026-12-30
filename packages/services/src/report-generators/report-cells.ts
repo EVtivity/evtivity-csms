@@ -32,6 +32,23 @@ export class PercentCell {
   constructor(readonly value: number) {}
 }
 
+/**
+ * A stored code such as a status or a stop reason. CSV and XLSX the code, the PDF its name in
+ * the report language.
+ */
+export class CodeCell {
+  constructor(
+    readonly code: string,
+    readonly names: Readonly<Record<string, string>>,
+  ) {}
+
+  /** A code without a name, for example one of a station maker, reads as words. */
+  get name(): string {
+    if (Object.hasOwn(this.names, this.code)) return this.names[this.code] ?? this.code;
+    return this.code.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+  }
+}
+
 /** A calendar date or wall-clock date and time. CSV and XLSX the text as stored. */
 export class DateCell {
   constructor(readonly value: string) {}
@@ -47,6 +64,10 @@ export function fixedCell(value: number, digits: number): FixedCell {
 
 export function percentCell(value: number): PercentCell {
   return new PercentCell(value);
+}
+
+export function codeCell(code: string, names: Readonly<Record<string, string>>): CodeCell {
+  return new CodeCell(code, names);
 }
 
 export function dateCell(value: string): DateCell {
@@ -68,6 +89,7 @@ export function csvRows(rows: readonly unknown[][]): unknown[][] {
       if (cell instanceof FixedCell) return cell.value.toFixed(cell.digits);
       if (cell instanceof PercentCell) return cell.value;
       if (cell instanceof DateCell) return cell.value;
+      if (cell instanceof CodeCell) return cell.code;
       return cell;
     }),
   );
@@ -81,6 +103,7 @@ export function pdfRows(rows: readonly unknown[][], rl: ReportLocale): unknown[]
       if (cell instanceof FixedCell) return rl.number(cell.value, cell.digits);
       if (cell instanceof PercentCell) return rl.percent(cell.value);
       if (cell instanceof DateCell) return rl.date(cell.value);
+      if (cell instanceof CodeCell) return cell.name;
       if (typeof cell === 'number') return rl.number(cell);
       return cell;
     }),

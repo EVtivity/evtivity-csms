@@ -16,11 +16,15 @@ import type {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { FieldError } from '@/components/ui/field-error';
+import { templateTextError } from '@/lib/invoice-templates';
 
 interface Props {
   document: InvoiceTemplateDocument;
   onChange: (document: InvoiceTemplateDocument) => void;
   language: InvoiceLanguage;
+  /** The editor's save problems: each label shows its own. */
+  problems?: readonly string[];
   disabled?: boolean;
 }
 
@@ -40,6 +44,7 @@ export function LabelsFields({
   document,
   onChange,
   language,
+  problems = [],
   disabled = false,
 }: Props): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -59,6 +64,7 @@ export function LabelsFields({
       {INVOICE_TEMPLATE_LABEL_KEYS.map((key) => {
         const id = `invoice-label-${language}-${key.replace('.', '-')}`;
         const value = labels[key];
+        const error = templateTextError(problems, `${language}.${key}`, t);
         return (
           <div key={key} className="space-y-2">
             <Label htmlFor={id}>{names[key]}</Label>
@@ -68,6 +74,8 @@ export function LabelsFields({
                 value={value}
                 placeholder={defaults[key]}
                 disabled={disabled}
+                invalid={error != null}
+                aria-describedby={error != null ? `${id}-error` : undefined}
                 onChange={(e) => {
                   setLabel(key, e.target.value);
                 }}
@@ -86,6 +94,7 @@ export function LabelsFields({
                 <RotateCcw className="h-4 w-4" />
               </Button>
             </div>
+            {error != null && <FieldError id={`${id}-error`}>{error}</FieldError>}
           </div>
         );
       })}

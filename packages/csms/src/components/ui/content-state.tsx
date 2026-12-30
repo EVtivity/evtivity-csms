@@ -1,13 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { getErrorMessage } from '@/lib/error-message';
+import { isMissingRecord, missingRecordMessage } from '@/lib/error-message';
 import * as React from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { TableCell, TableRow } from '@/components/ui/table';
+import { WholeTableRow } from '@/components/ui/table';
 import { LoadingLogo } from '@/components/loading-logo';
 
 /** Loading state of a card body or table: the animated logo, `role="status"`. */
@@ -36,8 +36,7 @@ export function ErrorState({
   testId = 'error-state',
 }: ErrorStateProps): React.JSX.Element {
   const { t } = useTranslation();
-  // `ApiError` carries the HTTP status.
-  const missing = (error as { status?: number } | null | undefined)?.status === 404;
+  const missing = isMissingRecord(error);
   return (
     <div
       role="alert"
@@ -45,10 +44,10 @@ export function ErrorState({
       className={cn('flex flex-col items-center gap-3 py-6 text-center', className)}
     >
       <p className={cn('text-sm', missing ? 'text-muted-foreground' : 'text-destructive')}>
-        {missing ? getErrorMessage(error, t) : (message ?? t('common.loadError'))}
+        {missing ? missingRecordMessage(error, t) : (message ?? t('common.loadError'))}
       </p>
       {onRetry != null && !missing && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
           {t('common.retry')}
         </Button>
       )}
@@ -122,11 +121,7 @@ interface TableStateRowProps {
 
 /** A table body row that spans every column and holds one of the states above. */
 export function TableStateRow({ colSpan, children }: TableStateRowProps): React.JSX.Element {
-  return (
-    <TableRow className="hover:bg-transparent">
-      <TableCell colSpan={colSpan}>{children}</TableCell>
-    </TableRow>
-  );
+  return <WholeTableRow colSpan={colSpan}>{children}</WholeTableRow>;
 }
 
 export interface ContentStateOptions {

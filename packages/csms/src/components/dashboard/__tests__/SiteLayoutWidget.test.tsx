@@ -174,6 +174,8 @@ describe('SiteLayoutWidget', () => {
     // View only: no edit controls, the front camera, the widget stage.
     const props = sceneProps.at(-1) ?? {};
     expect(props['viewOnly']).toBe(true);
+    // The card is as wide as a phone: one finger on it must scroll the page.
+    expect(props['pageScroll']).toBe(true);
     expect(props['cameraView']).toBe('front');
     expect(props['stageClassName']).toBe('h-[360px] sm:h-[460px]');
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();

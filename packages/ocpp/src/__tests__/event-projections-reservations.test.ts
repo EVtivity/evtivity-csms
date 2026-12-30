@@ -156,6 +156,7 @@ describe('command.ReserveNow answer', () => {
 
       expect(mockMatchesStoredHold).toHaveBeenCalledWith('rsv_1', request);
       expect(mockResendStoredHold).toHaveBeenCalledWith('rsv_1', {
+        stationDbId: 'sta-1',
         stationOcppId: 'CS-1',
         cause: 'a late Accepted of an edit the database rolled back',
         pubsub,
@@ -180,6 +181,21 @@ describe('command.ReserveNow answer', () => {
       expect(held?.values).toEqual(['sta-1', 9]);
       expect(mockMatchesStoredHold).toHaveBeenCalledWith('rsv_1', request);
       expect(mockResendStoredHold).toHaveBeenCalledTimes(1);
+    });
+
+    it('an edit that asks first is stored behind its Accepted: the old values are not sent', async () => {
+      route = acked;
+      mockMatchesStoredHold.mockResolvedValue(false);
+      await projectReserveNowResult(
+        deps,
+        event('command.ReserveNow', {
+          request: { id: 42 },
+          response: { status: 'Accepted' },
+          callerSettles: true,
+        }),
+      );
+      expect(mockResendStoredHold).not.toHaveBeenCalled();
+      mockMatchesStoredHold.mockReset();
     });
 
     it('an Accepted that matches the stored hold (a confirmed edit) re-sends nothing', async () => {

@@ -21,6 +21,8 @@ interface CheckboxListProps {
   /** Muted line shown while the list has no item. */
   emptyText?: string;
   'aria-label'?: string;
+  /** The id of the error line (`FieldError`), so a screen reader reads it with the list. */
+  'aria-describedby'?: string | undefined;
   'data-testid'?: string;
 }
 
@@ -36,6 +38,7 @@ export function CheckboxList({
   invalid = false,
   emptyText,
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
   'data-testid': testId,
 }: CheckboxListProps): React.JSX.Element {
   return (
@@ -43,6 +46,7 @@ export function CheckboxList({
       role="group"
       aria-label={ariaLabel}
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       data-testid={testId}
       className={cn(
         'max-h-48 space-y-2 overflow-y-auto rounded-md border p-3',

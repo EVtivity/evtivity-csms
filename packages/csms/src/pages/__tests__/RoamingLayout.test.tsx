@@ -98,19 +98,24 @@ describe('RoamingLayout', () => {
     else expect(screen.queryByTestId('roaming-driver-charges')).toBeNull();
   });
 
-  it('hides the company-wide partners and tariffs tabs from a site-restricted user', async () => {
+  it('hides the company-wide partners, tariffs and history tabs from a site-restricted user', async () => {
     getMock.mockResolvedValue({ roamingEnabled: true });
     siteAccess.all = false;
     renderRoaming();
     expect(await screen.findByText('nav.roamingLocations')).toBeTruthy();
     expect(screen.queryByText('nav.roamingPartners')).toBeNull();
     expect(screen.queryByText('nav.roamingTariffs')).toBeNull();
+    expect(screen.queryByText('audit.history')).toBeNull();
+    // The introduction names only the tabs that are there.
+    expect(screen.getByText('roaming.subtitleSomeSites')).toBeTruthy();
+    expect(screen.queryByText('roaming.subtitle')).toBeNull();
   });
 
-  it('shows the partners and tariffs tabs to an all-site user', async () => {
+  it('shows the partners, tariffs and history tabs to an all-site user', async () => {
     getMock.mockResolvedValue({ roamingEnabled: true });
     renderRoaming();
     expect(await screen.findByText('nav.roamingPartners')).toBeTruthy();
     expect(screen.getByText('nav.roamingTariffs')).toBeTruthy();
+    expect(screen.getByText('audit.history')).toBeTruthy();
   });
 });

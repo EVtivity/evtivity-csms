@@ -1,9 +1,13 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import {
+  ACCESS_LOG_SEARCH_ACTIONS_MAX,
+  ACCESS_LOG_SEARCH_DAYS,
+} from '@evtivity/lib/access-log-search';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, or, ilike, sql, gte, lt, lte } from 'drizzle-orm';
+import { eq, and, or, ilike, inArray, sql, gte, lt, lte } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import { accessLogs, users, drivers } from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -85,6 +89,12 @@ const createSelfLogBody = z.object({
 });
 
 const listLogsQuery = paginationQuery.extend({
+  search: z
+    .string()
+    .optional()
+    .describe(
+      `Text to find in the name and email address of the person, the action, the path and the API key name. Without \`from\` only the ${String(ACCESS_LOG_SEARCH_DAYS)} days before \`to\` are read, or the last ${String(ACCESS_LOG_SEARCH_DAYS)} days without \`to\`: send \`from\` to find earlier entries.`,
+    ),
   category: z
     .enum(['browser', 'csms', 'api', 'portal'])
     .optional()
@@ -97,6 +107,13 @@ const listLogsQuery = paginationQuery.extend({
     .enum(['2xx', '3xx', '4xx', '5xx'])
     .optional()
     .describe('Filter by HTTP response status class (2xx is 200 to 299, and so on)'),
+  searchActions: z
+    .string()
+    .max(8000)
+    .optional()
+    .describe(
+      `Comma-separated action codes (at most ${String(ACCESS_LOG_SEARCH_ACTIONS_MAX)}) whose shown name matches \`search\`: entries with one of them are found too. Used only with search.`,
+    ),
   ...logTimeRangeQuery,
   ...accessLogListSort.query,
 });
@@ -229,6 +246,7 @@ export function accessLogRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Access Logs'],
         summary: 'List access log entries',
+        description: `\`search\` matches the name and email address of the person, the action, the path and the API key name. Without \`from\` a search reads the ${String(ACCESS_LOG_SEARCH_DAYS)} days before \`to\`, or the last ${String(ACCESS_LOG_SEARCH_DAYS)} days without \`to\`.`,
         operationId: 'listAccessLogs',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(listLogsQuery),
@@ -237,10 +255,15 @@ export function accessLogRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const query = request.query as z.infer<typeof listLogsQuery>;
-      const { page, limit, search, category, method, statusClass, from, to } = query;
+      const { page, limit, search, category, method, statusClass, from, to, searchActions } = query;
       if (!(await allowAllSiteUsersOnly(request, reply))) return;
       const offset = (page - 1) * limit;
       const range = parseLogTimeRange({ from, to });
+      // A text search reads every entry of its time: never the whole table by itself.
+      if (search && range.from == null) {
+        const end = range.to?.getTime() ?? Date.now();
+        range.from = new Date(end - ACCESS_LOG_SEARCH_DAYS * 86_400_000);
+      }
 
       const conditions = [];
 
@@ -271,11 +294,22 @@ export function accessLogRoutes(app: FastifyInstance): void {
 
       if (search) {
         const pattern = containsPattern(search);
+        const named = (searchActions ?? '')
+          .split(',')
+          .filter((action) => action !== '')
+          .slice(0, ACCESS_LOG_SEARCH_ACTIONS_MAX);
         // The person columns the list shows, over the users and drivers joined below.
         conditions.push(
           or(
             ilike(accessLogs.action, pattern),
+            // `site_group.update` reads "Site group: Changed".
+            ilike(accessLogs.action, containsPattern(search.trim().replaceAll(' ', '_'))),
+            named.length > 0 ? inArray(accessLogs.action, named) : undefined,
             ilike(accessLogs.path, pattern),
+            // Only the entries of the browser keep the path in the metadata.
+            category === 'api'
+              ? undefined
+              : sql`(${accessLogs.category} <> 'api' AND ${accessLogs.metadata}->>'path' ILIKE ${pattern})`,
             ilike(accessLogs.apiKeyName, pattern),
             sql`concat_ws(' ', ${users.firstName}, ${users.lastName}) ILIKE ${pattern}`,
             ilike(users.email, pattern),

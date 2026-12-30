@@ -52,6 +52,21 @@ describe('usePaginatedQuery', () => {
     expect(getMock.mock.calls[0]?.[0]).toBe('/v1/sessions?page=1&limit=10');
   });
 
+  it('has no result count while the list loads and after it did not load', async () => {
+    const hook = renderHook(() => usePaginatedQuery('sessions', '/v1/sessions'), { wrapper });
+    expect(hook.result.current.resultCount).toBeNull();
+    await waitFor(() => {
+      expect(hook.result.current.resultCount).toBe(0);
+    });
+    getMock.mockRejectedValue(new Error('down'));
+    const failed = renderHook(() => usePaginatedQuery('drivers', '/v1/drivers'), { wrapper });
+    await waitFor(() => {
+      expect(failed.result.current.isError).toBe(true);
+    });
+    expect(failed.result.current.resultCount).toBeNull();
+    expect(failed.result.current.total).toBe(0);
+  });
+
   it('takes the search from the URL, writes a new term back and starts at page 1', async () => {
     window.history.replaceState(null, '', '/sessions?search=vid%3A0a1b2c3d4e5f');
     getMock.mockResolvedValue({ data: [], total: 45 });

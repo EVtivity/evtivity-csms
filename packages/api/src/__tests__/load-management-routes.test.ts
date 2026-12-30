@@ -102,6 +102,10 @@ function captureSets(): Record<string, unknown>[] {
   return sets;
 }
 
+const { readUnitsWithoutRatingsMock } = vi.hoisted(() => ({
+  readUnitsWithoutRatingsMock: vi.fn(async (_stationIds: string[]): Promise<unknown[]> => []),
+}));
+
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: {
@@ -140,6 +144,7 @@ vi.mock('@evtivity/database', async () => ({
   applyStationLimitEvent: (...args: unknown[]) => applyLimitEventMock(...args) as unknown,
   toIsoOrNull: (value: Date | string | null) =>
     value == null ? null : new Date(value).toISOString(),
+  readUnitsWithoutRatings: readUnitsWithoutRatingsMock,
   parseUnboundBreach: (value: unknown) =>
     value != null && typeof (value as { since?: unknown }).since === 'string' ? value : null,
 }));
@@ -422,6 +427,14 @@ describe('Load management routes', () => {
         departureBufferMinutes: 30,
       },
     ]);
+    const unit = {
+      stationDbId: 'sta_1',
+      stationId: 'CS-1',
+      unitId: 'unt_1',
+      unitName: 'Box 1',
+      evseNumbers: [2],
+    };
+    readUnitsWithoutRatingsMock.mockResolvedValueOnce([unit]);
     const response = await app.inject({
       method: 'GET',
       url: `/sites/${VALID_SITE_ID}/load-management`,
@@ -429,6 +442,10 @@ describe('Load management routes', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
+    expect(body.unitsWithoutRatings).toEqual([unit]);
+    expect(readUnitsWithoutRatingsMock.mock.calls[0]?.[0]).toEqual(
+      (body.stations as { id: string }[]).map((st) => st.id),
+    );
     expect(body).toHaveProperty('config');
     expect(body).toHaveProperty('hierarchy');
     expect(body).toHaveProperty('stations');

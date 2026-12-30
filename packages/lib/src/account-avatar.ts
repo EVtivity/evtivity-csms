@@ -339,6 +339,21 @@ export function avatarFileProblem(file: {
   return null;
 }
 
+/**
+ * Whether the browser can decode a picked picture, asked before anything is sent. True where the
+ * browser has no way to try: the API checks the picture anyway.
+ */
+export async function avatarFileReadable(file: Blob): Promise<boolean> {
+  if (typeof createImageBitmap !== 'function') return true;
+  try {
+    (await createImageBitmap(file)).close();
+    return true;
+  } catch {
+    // fail-open: a picture the browser cannot decode is the answer false.
+    return false;
+  }
+}
+
 /** The presigned upload an avatar upload-url route returns. */
 export interface AvatarUploadTicket extends StorageUploadTicket {
   s3Key: string;

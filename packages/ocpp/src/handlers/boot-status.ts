@@ -15,6 +15,13 @@ import type { HandlerContext } from '../server/middleware/pipeline.js';
 /** RegistrationStatusEnumType, the same three values in OCPP 1.6 and 2.1. */
 export type BootRegistrationStatus = 'Accepted' | 'Pending' | 'Rejected';
 
+/** A station that only renews its ended certificate asks again soon (seconds). */
+const EXPIRED_RETRY_SECONDS = 60;
+
+/** The interval of the answer: when to send the next heartbeat, or the next BootNotification. */
+export const bootInterval = (ctx: HandlerContext, heartbeatInterval: number): number =>
+  ctx.session.clientCertificate?.expired === true ? EXPIRED_RETRY_SECONDS : heartbeatInterval;
+
 /**
  * The registration status a BootNotification answers, from the station's
  * onboarding status (OCPP 2.1 B01-B03, 1.6 section 4.2):
@@ -27,6 +34,8 @@ export type BootRegistrationStatus = 'Accepted' | 'Pending' | 'Rejected';
  * - pending, registration policy open: the station is accepted on this boot,
  *   and its onboarding status becomes accepted, so drivers can charge there
  *   and the boot projection treats it as an accepted station.
+ * - signed in with an ended certificate that an operator allowed: Pending until
+ *   it connects with a new one (OCPP 2.1 A00.FR.429).
  * - accepted, or no station row (test mode): Accepted.
  *
  * A failed lookup or update answers Pending (fail closed): the station retries
@@ -71,6 +80,14 @@ export async function resolveBootStatus(
         `BootNotification rejected: station is blocked (${versionLabel})`,
       );
       return 'Rejected';
+    }
+
+    if (ctx.session.clientCertificate?.expired === true) {
+      ctx.logger.info(
+        { stationId: ctx.stationId },
+        `BootNotification pending: ended certificate, renewal only (${versionLabel})`,
+      );
+      return 'Pending';
     }
 
     if (station?.onboardingStatus === 'pending') {

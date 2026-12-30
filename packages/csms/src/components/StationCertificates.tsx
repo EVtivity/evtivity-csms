@@ -29,8 +29,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
+import { certificateOnlyError } from '@/lib/field-checks';
+import { certificateSourceText } from '@/lib/certificate-source';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { stationCertificateStatusVariant } from '@/lib/status-variants';
+import { stationCertificateState, stationCertificateStatusVariant } from '@/lib/status-variants';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusMessage } from '@/components/saved-message';
@@ -47,6 +49,8 @@ interface StationCertificate {
   validFrom: string | null;
   validTo: string | null;
   status: string;
+  refusedByStation?: boolean;
+  revokedReason?: string | null;
   source: string | null;
   createdAt: string;
 }
@@ -68,7 +72,11 @@ export function StationCertificates({
   const canManage = canSend('InstallCertificate');
 
   const [installOpen, setInstallOpen] = useState(false);
-  const [installCertType, setInstallCertType] = useState('V2GRootCertificate');
+  // OCPP 1.6 knows the root of the CSMS and of the manufacturer only.
+  const is16 = ocppProtocol === 'ocpp1.6';
+  const [installCertType, setInstallCertType] = useState(
+    is16 ? 'CSMSRootCertificate' : 'V2GRootCertificate',
+  );
   const [installPem, setInstallPem] = useState('');
 
   const { page, setPage, pageSize, pageCount } = useListPage();
@@ -92,7 +100,6 @@ export function StationCertificates({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stations', stationId, 'certificates'] });
       setInstallOpen(false);
-      setInstallPem('');
     },
   });
 
@@ -106,7 +113,7 @@ export function StationCertificates({
   return (
     <>
       <TabPanel
-        title={t('pnc.certificates')}
+        title={t('chargerCertificates.installedCertificates')}
         isLoading={isLoading}
         isError={isError}
         onRetry={() => {
@@ -126,11 +133,13 @@ export function StationCertificates({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  setInstallCertType('V2GRootCertificate');
+                  setInstallPem('');
                   setInstallOpen(true);
                 }}
               >
                 <ShieldPlus className="h-4 w-4" />
-                {t('pnc.installCertificate')}
+                {t('chargerCertificates.installRoot')}
               </Button>
             </div>
           ) : undefined
@@ -156,19 +165,32 @@ export function StationCertificates({
             <TableBody>
               {certificates.map((cert) => (
                 <TableRow key={cert.id}>
-                  <TableCell>{cert.certificateType}</TableCell>
-                  <TableCell className="max-w-48 truncate">{cert.subject}</TableCell>
+                  <TableCell>
+                    {t(
+                      `pnc.certificateTypes.${cert.certificateType}` as 'pnc.certificateTypes.CSMSRootCertificate',
+                      { defaultValue: cert.certificateType },
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-48 truncate">
+                    {/* The station names a certificate the CSMS never had by its serial only. */}
+                    {cert.subject ??
+                      (cert.serialNumber != null
+                        ? `${t('pnc.serialNumber')}: ${cert.serialNumber}`
+                        : '-')}
+                  </TableCell>
                   <TableCell>
                     {cert.validTo != null ? formatDateTime(cert.validTo, timezone) : '-'}
                   </TableCell>
                   <TableCell>
                     {
                       <Badge variant={stationCertificateStatusVariant(cert.status)}>
-                        {t(`pnc.${cert.status}` as 'pnc.active', { defaultValue: cert.status })}
+                        {t(`pnc.${stationCertificateState(cert)}` as 'pnc.active', {
+                          defaultValue: cert.status,
+                        })}
                       </Badge>
                     }
                   </TableCell>
-                  <TableCell>{cert.source ?? '-'}</TableCell>
+                  <TableCell>{certificateSourceText(t, cert.source)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -181,7 +203,7 @@ export function StationCertificates({
         <Dialog open={installOpen} onOpenChange={setInstallOpen}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>{t('pnc.installCertificate')}</DialogTitle>
+              <DialogTitle>{t('chargerCertificates.installRoot')}</DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
               <FormField id="install-cert-type" label={t('pnc.certificateType')}>
@@ -192,26 +214,32 @@ export function StationCertificates({
                     setInstallCertType(e.target.value);
                   }}
                 >
-                  <option value="V2GRootCertificate">
-                    {t('pnc.certificateTypes.V2GRootCertificate')}
-                  </option>
-                  <option value="MORootCertificate">
-                    {t('pnc.certificateTypes.MORootCertificate')}
-                  </option>
+                  {!is16 && (
+                    <>
+                      <option value="V2GRootCertificate">
+                        {t('pnc.certificateTypes.V2GRootCertificate')}
+                      </option>
+                      <option value="MORootCertificate">
+                        {t('pnc.certificateTypes.MORootCertificate')}
+                      </option>
+                    </>
+                  )}
                   <option value="CSMSRootCertificate">
                     {t('pnc.certificateTypes.CSMSRootCertificate')}
                   </option>
                   <option value="ManufacturerRootCertificate">
                     {t('pnc.certificateTypes.ManufacturerRootCertificate')}
                   </option>
-                  <Ocpp201Option
-                    value="OEMRootCertificate"
-                    label={t('pnc.certificateTypes.OEMRootCertificate')}
-                    unavailable={ocppProtocol === 'ocpp2.0.1'}
-                  />
+                  {!is16 && (
+                    <Ocpp201Option
+                      value="OEMRootCertificate"
+                      label={t('pnc.certificateTypes.OEMRootCertificate')}
+                      unavailable={ocppProtocol === 'ocpp2.0.1'}
+                    />
+                  )}
                 </Select>
               </FormField>
-              <FormField id="install-pem" label="PEM">
+              <FormField id="install-pem" label="PEM" error={certificateOnlyError(t, installPem)}>
                 <Textarea
                   id="install-pem"
                   className="h-48 font-mono"
@@ -227,6 +255,7 @@ export function StationCertificates({
             <DialogFooter>
               <Button
                 onClick={() => {
+                  if (certificateOnlyError(t, installPem) != null) return;
                   installMutation.mutate({
                     certificateType: installCertType,
                     certificate: installPem,
@@ -234,7 +263,7 @@ export function StationCertificates({
                 }}
                 disabled={installMutation.isPending || installPem.trim() === ''}
               >
-                {t('pnc.installCertificate')}
+                {t('chargerCertificates.installRoot')}
               </Button>
             </DialogFooter>
           </DialogContent>

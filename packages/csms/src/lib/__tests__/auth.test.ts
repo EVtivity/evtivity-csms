@@ -45,7 +45,9 @@ import {
 import { ApiError } from '../api';
 import { printPdf } from '../print-pdf';
 import { queryClient } from '../query';
+import { refundTries } from '../../components/payments/refund-tries';
 import { useAiPanelStore } from '../../components/ai/use-ai-panel-store';
+import { useAiUsageNotices } from '../../components/ai/usage/usage-notices';
 
 const user = {
   id: 'u1',
@@ -177,6 +179,7 @@ describe('useAuth', () => {
       mockGet.mockResolvedValueOnce({ permissions: [], hasAllSiteAccess: true });
       await useAuth.getState().login('a@b.c', 'pw');
       queryClient.setQueryData(['ai', 'conversations'], [{ id: 'c1', title: 'Admin only' }]);
+      const sent = refundTries.next('/refund', ['1'], { amountCents: 100 });
       mockClearDesigner.mockClear();
 
       // The session ended without a sign-out (expiry), then another user signs in.
@@ -186,6 +189,8 @@ describe('useAuth', () => {
       await useAuth.getState().login('o@b.c', 'pw');
 
       expect(queryClient.getQueryData(['ai', 'conversations'])).toBeUndefined();
+      const next = refundTries.next('/refund', ['1'], { amountCents: 100 });
+      expect(next.body.requestId).not.toBe(sent.body.requestId);
       // The previous user's layout designer drafts and floor plan pictures go too.
       expect(mockClearDesigner).toHaveBeenCalledTimes(1);
     });
@@ -354,14 +359,22 @@ describe('useAuth', () => {
       expect(s.signedOut).toBe(true);
     });
 
-    it('clears the query cache and closes the AI panel', async () => {
+    it('clears the query cache and the AI budget notices, and closes the AI panel', async () => {
       useAuth.setState({ user, isAuthenticated: true });
+      useAiUsageNotices.getState().record({
+        eventType: 'ai.usage.threshold',
+        scope: 'company',
+        level: 'warn',
+        percent: 80,
+      });
+      expect(useAiUsageNotices.getState().notices).toHaveLength(1);
       queryClient.setQueryData(['ai', 'conversations'], [{ id: 'c1', title: 'Admin only' }]);
       useAiPanelStore.getState().openWithContext({ kind: 'station', id: 'sta_1' });
 
       await useAuth.getState().logout();
 
       expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+      expect(useAiUsageNotices.getState().notices).toEqual([]);
       expect(useAiPanelStore.getState().open).toBe(false);
       expect(useAiPanelStore.getState().request).toBeNull();
     });

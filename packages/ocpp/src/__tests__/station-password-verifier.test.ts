@@ -241,6 +241,19 @@ describe('StationAuthBackoff', () => {
     expect(backoff.size).toBe(0);
   });
 
+  // One attempt, compared with the password in use and the ones that were offered.
+  it('counts an attempt once, whatever number of passwords the station may hold', async () => {
+    const verifier = new StationPasswordVerifier({ backoff: new StationAuthBackoff({ limit: 2 }) });
+    const other = await hash('another-password-01', { ...STATION_PASSWORD_HASH_OPTIONS });
+    const hashes = [other, other, storedHash];
+    await verifier.verifyAny('sta_1', hashes, 'wrong-password-0001', '10.0.0.1');
+    expect(await verifier.verifyAny('sta_1', hashes, PASSWORD, '10.0.0.1')).toEqual({
+      valid: true,
+      cached: false,
+      usedHash: storedHash,
+    });
+  });
+
   it('starts a new window once the old one passed', () => {
     let now = 0;
     const backoff = new StationAuthBackoff({ limit: 3, windowMs: 1_000, now: () => now });

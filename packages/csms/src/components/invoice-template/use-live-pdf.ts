@@ -71,13 +71,15 @@ export async function fetchPreviewPdf(
 }
 
 const NO_PROBLEMS: string[] = [];
+/** The wait after a 429 that names no Retry-After. */
+const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
 export interface LivePdfState {
-  /** The last PDF that rendered; kept on screen while the next one renders or fails. */
+  /** The last PDF that rendered; kept while the next one renders or fails, null without a request. */
   pdf: Uint8Array | null;
   /**
    * The column width problems of the last PDF that rendered (`column_too_narrow:<key>`),
-   * cleared when a render fails or the request is null.
+   * cleared when a render fails.
    */
   problems: string[];
   /** A newer request is waiting or in flight. */
@@ -85,6 +87,13 @@ export interface LivePdfState {
   /** The last failure, cleared by the next success. */
   error: unknown;
 }
+
+const NOTHING_RENDERED: LivePdfState = {
+  pdf: null,
+  problems: NO_PROBLEMS,
+  isUpdating: false,
+  error: null,
+};
 
 interface Options {
   debounceMs?: number;
@@ -94,18 +103,14 @@ interface Options {
 /**
  * Renders the request on the server 800 ms after its last change. A newer
  * request aborts the one in flight, so only the latest draft renders. The last
- * good PDF stays on screen; a 429 waits for its Retry-After before the next
- * request. A null request renders nothing.
+ * good PDF stays on screen. After a 429 the same request goes again by itself
+ * once its Retry-After has passed, and a newer one waits as long. A null request
+ * (no invoice picked yet) aborts the render and clears everything.
  */
 export function useLivePdf(request: LivePdfRequest | null, options: Options = {}): LivePdfState {
   const debounceMs = options.debounceMs ?? LIVE_PDF_DEBOUNCE_MS;
   const fetcher = options.fetcher ?? fetchPreviewPdf;
-  const [state, setState] = useState<LivePdfState>({
-    pdf: null,
-    problems: NO_PROBLEMS,
-    isUpdating: false,
-    error: null,
-  });
+  const [state, setState] = useState<LivePdfState>(NOTHING_RENDERED);
   const key = request == null ? null : JSON.stringify(request);
   const blockedUntil = useRef(0);
   const fetcherRef = useRef(fetcher);
@@ -113,14 +118,14 @@ export function useLivePdf(request: LivePdfRequest | null, options: Options = {}
 
   useEffect(() => {
     if (key == null) {
-      setState((prev) => (prev.problems.length === 0 ? prev : { ...prev, problems: NO_PROBLEMS }));
+      setState(NOTHING_RENDERED);
       return;
     }
     const body = JSON.parse(key) as LivePdfRequest;
     const controller = new AbortController();
-    setState((prev) => ({ ...prev, isUpdating: true }));
-    const wait = Math.max(debounceMs, blockedUntil.current - Date.now());
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const render = (): void => {
+      setState((prev) => ({ ...prev, isUpdating: true }));
       fetcherRef
         .current(body, controller.signal)
         .then(({ pdf, problems }) => {
@@ -130,11 +135,15 @@ export function useLivePdf(request: LivePdfRequest | null, options: Options = {}
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
           if (err instanceof PreviewError && err.status === 429) {
-            blockedUntil.current = Date.now() + (err.retryAfterSeconds ?? 60) * 1000;
+            const wait = (err.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS) * 1000;
+            blockedUntil.current = Date.now() + wait;
+            timer = setTimeout(render, wait);
           }
           setState((prev) => ({ ...prev, problems: NO_PROBLEMS, isUpdating: false, error: err }));
         });
-    }, wait);
+    };
+    setState((prev) => ({ ...prev, isUpdating: true }));
+    timer = setTimeout(render, Math.max(debounceMs, blockedUntil.current - Date.now()));
     return () => {
       clearTimeout(timer);
       controller.abort();

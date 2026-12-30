@@ -43,6 +43,13 @@ describe('RedisConnectionRegistry', () => {
     });
   });
 
+  it('counts the processes that listen for commands', async () => {
+    const pubsub = vi.fn().mockResolvedValue(['ocpp_commands', 2]);
+    Object.assign(redis, { pubsub });
+    expect(await registry.countListeners()).toBe(2);
+    expect(pubsub).toHaveBeenCalledWith('NUMSUB', 'ocpp_commands');
+  });
+
   describe('getInstanceId', () => {
     it('calls redis.get and returns the value', async () => {
       (redis.get as ReturnType<typeof vi.fn>).mockResolvedValue('instance-xyz');

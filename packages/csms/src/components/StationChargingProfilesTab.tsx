@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Eye } from 'lucide-react';
+import { Eye, Info } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { Badge } from '@/components/ui/badge';
 import { RefreshButton } from '@/components/refresh-button';
@@ -15,7 +16,7 @@ import { RemoveButton } from '@/components/remove-button';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { TabPanel } from '@/components/ui/tab-panel';
-import { Select } from '@/components/ui/select';
+import { EntityCombobox } from '@/components/entity-combobox';
 import {
   Table,
   TableBody,
@@ -36,7 +37,6 @@ import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { formatDateTime } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -48,7 +48,8 @@ import { ViewIconButton } from '@/components/view-icon-button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { EmptyState } from '@/components/ui/content-state';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
+import { stationErrorText } from '@/lib/station-error-text';
 import { FormField } from '@/components/ui/form-field';
 import { useListPage } from '@/hooks/use-list-page';
 
@@ -68,8 +69,11 @@ interface ChargingProfile {
 interface ChargingProfileTemplate {
   id: string;
   name: string;
-  ocppVersion: string;
   profilePurpose: string;
+}
+
+function templateLabel(template: ChargingProfileTemplate): string {
+  return `${template.name} (${template.profilePurpose})`;
 }
 
 interface CompositeSchedulePeriod {
@@ -118,7 +122,13 @@ export function StationChargingProfilesTab({
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const profilesListSort = useListSort(STATION_CHARGING_PROFILE_SORT_KEYS);
+  const profilesListSort = useListSort(STATION_CHARGING_PROFILE_SORT_KEYS, {
+    source: {
+      csms_set: t('stations.profileSourceCsms'),
+      station_reported: t('stations.profileSourceStation'),
+    },
+    chargingLimitSource: null,
+  });
   // A new sort starts again at page 1.
   const profilesSort: ListSort<StationChargingProfileSortKey> = {
     ...profilesListSort,
@@ -138,6 +148,7 @@ export function StationChargingProfilesTab({
   const [clearAllDialogOpen, setClearAllDialogOpen] = useState(false);
   const [clearProfileId, setClearProfileId] = useState<number | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [selectedTemplateLabel, setSelectedTemplateLabel] = useState('');
   const [pushResult, setPushResult] = useState<{
     success: boolean;
     status: string;
@@ -155,7 +166,7 @@ export function StationChargingProfilesTab({
   } = useQuery({
     queryKey: ['stations', stationId, 'charging-profiles', page, limit, profilesListSort.params],
     queryFn: () =>
-      api.get<{ data: ChargingProfile[]; total: number }>(
+      api.get<{ data: ChargingProfile[]; total: number; loadManaged?: boolean }>(
         `/v1/stations/${stationId}/charging-profiles?page=${String(page)}&limit=${String(limit)}${profilesSortQuery === '' ? '' : `&${profilesSortQuery}`}`,
       ),
   });
@@ -164,21 +175,6 @@ export function StationChargingProfilesTab({
 
   // The charging profile commands need smartCharging:write.
   const canManageProfiles = useHasPermission('smartCharging:write');
-
-  // Templates for push dialog
-  const { data: templates } = useQuery({
-    queryKey: ['smart-charging-templates'],
-    queryFn: () =>
-      api.get<{ data: ChargingProfileTemplate[]; total: number }>(
-        '/v1/smart-charging/templates?limit=100',
-      ),
-    enabled: pushDialogOpen,
-  });
-
-  const filteredTemplates = (templates?.data ?? []).filter((tpl) => {
-    if (isOcpp16) return tpl.ocppVersion === '1.6';
-    return tpl.ocppVersion === '2.1';
-  });
 
   // Refresh mutation
   const refreshMutation = useMutation({
@@ -208,16 +204,14 @@ export function StationChargingProfilesTab({
         `/v1/stations/${stationId}/charging-profiles/push`,
         { templateId },
       ),
+    onMutate: () => {
+      setPushResult(null);
+    },
     onSuccess: (result) => {
       setPushResult(result);
       void queryClient.invalidateQueries({
         queryKey: ['stations', stationId, 'charging-profiles'],
       });
-    },
-    onError: (err: unknown) => {
-      // A refused push (offline station, an id the station reserves for its
-      // external constraints) shows the translated API error.
-      setPushResult({ success: false, status: 'Failed', errorInfo: getErrorMessage(err, t) });
     },
   });
 
@@ -237,6 +231,9 @@ export function StationChargingProfilesTab({
       api.post(`/v1/stations/${stationId}/charging-profiles/clear`, body),
     onSuccess: () => {
       toast({ title: t('common.success') });
+    },
+    // Also after a refusal: another person may have cleared the profile meanwhile.
+    onSettled: () => {
       void queryClient.invalidateQueries({
         queryKey: ['stations', stationId, 'charging-profiles'],
       });
@@ -251,6 +248,7 @@ export function StationChargingProfilesTab({
   function handleOpenPush(): void {
     setPushDialogOpen(true);
     setSelectedTemplateId('');
+    setSelectedTemplateLabel('');
     setPushResult(null);
   }
 
@@ -378,6 +376,7 @@ export function StationChargingProfilesTab({
                         <RemoveIconButton
                           access="smartCharging:write"
                           title={t('stations.clearProfile')}
+                          subject={String(ocppProfileId(profile) ?? '')}
                           disabled={!isOnline || ocppProfileId(profile) == null}
                           onClick={() => {
                             const ocppId = ocppProfileId(profile);
@@ -437,31 +436,44 @@ export function StationChargingProfilesTab({
               <DialogTitle>{t('stations.pushChargingProfile')}</DialogTitle>
             </DialogHeader>
             <div className="grid gap-4">
+              {data?.loadManaged === true && (
+                <Alert variant="info">
+                  <Info className="h-4 w-4" />
+                  <AlertDescription>{t('stations.pushLoadManagedHint')}</AlertDescription>
+                </Alert>
+              )}
               <FormField id="push-template-select" label={t('stations.selectTemplate')}>
-                <Select
+                <EntityCombobox<ChargingProfileTemplate>
                   id="push-template-select"
                   value={selectedTemplateId}
-                  onChange={(e) => {
-                    setSelectedTemplateId(e.target.value);
+                  valueLabel={selectedTemplateLabel}
+                  onChange={(id, template) => {
+                    setSelectedTemplateId(id);
+                    setSelectedTemplateLabel(template == null ? '' : templateLabel(template));
                     setPushResult(null);
                   }}
-                >
-                  <option value="">{t('stations.selectTemplate')}</option>
-                  {filteredTemplates.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name} ({tpl.profilePurpose})
-                    </option>
-                  ))}
-                </Select>
+                  placeholder={t('stations.selectTemplate')}
+                  source="/smart-charging"
+                  queryKey="smart-charging-templates"
+                  listPath="/v1/smart-charging/templates"
+                  listParams={{ ocppVersion: isOcpp16 ? '1.6' : '2.1', sort: 'name' }}
+                  getLabel={templateLabel}
+                />
               </FormField>
+              {/* A refused push (offline station, an id the station reserves for its external
+                  constraints) says why. */}
+              <SaveError error={pushMutation.error} />
               {pushResult != null && (
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{t('stations.pushResult')}:</span>
                   <Badge variant={pushResult.success ? 'success' : 'destructive'}>
                     {stateText(t, pushResult.status)}
                   </Badge>
-                  {pushResult.errorInfo != null && (
-                    <span className="text-xs text-muted-foreground">{pushResult.errorInfo}</span>
+                  {/* A bare answer is the state itself: said once. */}
+                  {pushResult.errorInfo != null && pushResult.errorInfo !== pushResult.status && (
+                    <span className="text-xs text-muted-foreground">
+                      {stationErrorText(t, pushResult.errorInfo)}
+                    </span>
                   )}
                 </div>
               )}
@@ -569,7 +581,7 @@ export function StationChargingProfilesTab({
             {compositeMutation.isPending ? (
               <LoadingLogo size="inline" />
             ) : compositeMutation.isError ? (
-              <FieldError>{t('common.error')}</FieldError>
+              <SaveError error={compositeMutation.error} />
             ) : compositeSchedule != null ? (
               (() => {
                 // The composite schedule's anchor is `schedule.scheduleStart`. If it

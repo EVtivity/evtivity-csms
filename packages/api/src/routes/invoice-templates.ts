@@ -7,7 +7,10 @@ import { eq } from 'drizzle-orm';
 import { db, getCompanyCountry, invoiceAssets } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
-import { INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES } from '@evtivity/lib/invoice-template-document';
+import {
+  INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES,
+  LETTERHEAD_REMOVED_KINDS,
+} from '@evtivity/lib/invoice-template-document';
 import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
 import {
   INVOICE_NUMBER_PATTERN_MAX_LENGTH,
@@ -76,7 +79,7 @@ const templateSummary = z
     exemptionNoteMissing: z
       .boolean()
       .describe(
-        'True when the template issues invoices (the default, or assigned to a fleet or driver), an active tariff bills at 0 % tax and its invoice rules profile needs an exemption note one of its languages lacks; such invoices still issue, with an operator alert',
+        'True when the template issues invoices (the default, or assigned to a fleet or driver), an active tariff bills at 0 % tax and its invoice rules profile needs an exemption note one of its languages lacks; the next save of the template is refused until the note is filled in; such invoices still issue, with an operator alert, but no e-invoice is made for them',
       ),
   })
   .loose();
@@ -104,7 +107,7 @@ const templateDetail = templateSummary
     zeroRateInUse: z
       .boolean()
       .describe(
-        'True while an active tariff bills at 0 % tax (a rate of 0 or none), so invoices can print the exemption note',
+        'True while an active tariff bills at 0 % tax (a rate of 0 or none), so invoices can print the exemption note, and a save under the EU or German rules needs it in every invoice language',
       ),
     companyCountry: z
       .string()
@@ -270,6 +273,11 @@ const letterheadItem = z
       .string()
       .describe('SHA-256 of the clean letterhead PDF; name it in the next template save'),
     byteSize: z.number().int().describe('Size of the clean PDF in bytes'),
+    removed: z
+      .array(z.enum(LETTERHEAD_REMOVED_KINDS))
+      .describe(
+        'What the cleaning took out of the uploaded PDF, each kind once, empty when nothing: links, forms, scripts, attachments, or annotations (comments and other objects placed on the page)',
+      ),
   })
   .loose();
 
@@ -283,9 +291,16 @@ const conflict = errorWith('The template is archived or in use', [
   ERROR_CODES.INVOICE_TEMPLATE_ARCHIVED,
   ERROR_CODES.INVOICE_TEMPLATE_IN_USE,
 ]);
+const nameTaken = errorWith('Another invoice template has this name', [
+  ERROR_CODES.INVOICE_TEMPLATE_NAME_TAKEN,
+]);
 const saveConflict = errorWith(
-  'The template is archived, or its numbering overlaps another series (details names both patterns and an example number)',
-  [ERROR_CODES.INVOICE_TEMPLATE_ARCHIVED, ERROR_CODES.INVOICE_NUMBER_PATTERN_OVERLAP],
+  'The template is archived, another template has the name, or its numbering overlaps another series (details names both patterns and an example number)',
+  [
+    ERROR_CODES.INVOICE_TEMPLATE_ARCHIVED,
+    ERROR_CODES.INVOICE_TEMPLATE_NAME_TAKEN,
+    ERROR_CODES.INVOICE_NUMBER_PATTERN_OVERLAP,
+  ],
 );
 const problemsBadRequest = badRequestWith(
   'The template document is not valid',
@@ -403,9 +418,10 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
         body: zodSchema(createBody),
         response: {
           201: itemResponse(templateDetail),
-          400: errorWith('Invalid body or a name in use', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid body', [ERROR_CODES.VALIDATION_ERROR]),
           403: forbidden,
           404: notFound,
+          409: nameTaken,
         },
       },
     },
@@ -502,7 +518,6 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
         params: zodSchema(idParams),
         response: {
           200: itemResponse(templateDetail),
-          400: errorWith('A restored name is in use', [ERROR_CODES.VALIDATION_ERROR]),
           403: forbidden,
           404: notFound,
           409: conflict,
@@ -528,10 +543,9 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
         params: zodSchema(idParams),
         response: {
           200: itemResponse(templateDetail),
-          400: errorWith('A restored name is in use', [ERROR_CODES.VALIDATION_ERROR]),
           403: forbidden,
           404: notFound,
-          409: conflict,
+          409: nameTaken,
         },
       },
     },

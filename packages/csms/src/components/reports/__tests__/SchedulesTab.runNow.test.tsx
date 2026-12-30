@@ -80,6 +80,9 @@ describe('SchedulesTab Run Now', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    // A long email address stays in its column.
+    const emails = await screen.findByText('a@example.com');
+    expect(emails.parentElement?.className).toBe('min-w-0 wrap-anywhere');
     fireEvent.click(await screen.findByRole('button', { name: 'reports.runNow' }));
     // The button spins for at least a second.
     await waitFor(

@@ -4,7 +4,7 @@
 import { getDataPlanValues } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import type { BootNotification } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/BootNotification';
-import { resolveBootStatus } from '../boot-status.js';
+import { bootInterval, resolveBootStatus } from '../boot-status.js';
 import { refreshSessionDataPlan } from '../../server/session-data-plan.js';
 
 export async function handleBootNotification(
@@ -48,6 +48,6 @@ export async function handleBootNotification(
   return {
     status,
     currentTime: new Date().toISOString(),
-    interval: heartbeatInterval,
+    interval: bootInterval(ctx, heartbeatInterval),
   };
 }

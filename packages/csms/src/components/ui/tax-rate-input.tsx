@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
+import { useFieldLocked } from '@/components/ui/field-lock';
 import { formatDecimal } from '@/lib/formatting';
 import { percentOfRate, rateOfPercent } from '@/lib/tax-rate';
 
@@ -28,6 +29,7 @@ export function TaxRateInput({
   ...rest
 }: TaxRateInputProps): React.JSX.Element {
   const { t } = useTranslation();
+  const locked = useFieldLocked();
   // The typed text, so "19." or "7,0" stays as typed; another rate from outside replaces it.
   const [typed, setTyped] = useState(() => percentOfRate(value));
   const shown = rateOfPercent(typed) === value ? typed : percentOfRate(value);
@@ -46,7 +48,7 @@ export function TaxRateInput({
       {...rest}
     />
   );
-  if (meant == null) return input;
+  if (meant == null || locked) return input;
   return (
     <>
       {input}

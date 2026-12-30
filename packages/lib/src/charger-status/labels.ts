@@ -90,7 +90,7 @@ export const OPERATOR_STATUS_LABELS: Record<
     finishing: '完成中',
     idle: '空閒',
     discharging: '放電',
-    ev_connected: '車輛已連線',
+    ev_connected: '車輛已連接',
     unknown: '未知',
   },
 };

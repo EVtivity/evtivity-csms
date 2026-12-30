@@ -216,6 +216,8 @@ export const firmwareUpdates = pgTable(
     lastStatusAt: timestamp('last_status_at', { withTimezone: true }),
     // When the UpdateFirmware command went unanswered; the worker ends the update after a grace.
     commandTimedOutAt: timestamp('command_timed_out_at', { withTimezone: true }),
+    // When the station accepted UpdateFirmware: an accepted update is never ended by the clock.
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

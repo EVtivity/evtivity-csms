@@ -11,7 +11,7 @@ import { SimulatedChallenge, type ChallengeOutcome } from './SimulatedChallenge'
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SimulatedCardFields, useCardForm } from './SimulatedCardFields';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 
 /** Card setup of the test provider: a card form, then the challenge of a card that has one. */
 export function SimulatedCardSetup({
@@ -79,7 +79,7 @@ export function SimulatedCardSetup({
   }
 
   if (cards.length === 0) {
-    return <FieldError>{t('payments.cardSetupFailed')}</FieldError>;
+    return <SaveError>{t('payments.cardSetupFailed')}</SaveError>;
   }
 
   return (

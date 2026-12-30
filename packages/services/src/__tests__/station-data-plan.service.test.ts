@@ -42,6 +42,7 @@ interface Input {
   isOnline?: boolean;
   protocol?: string;
   kind?: 'ac' | 'dc';
+  isLocalController?: boolean;
 }
 
 function state(input: Input): StationDataPlanState {
@@ -59,6 +60,7 @@ function state(input: Input): StationDataPlanState {
     hasConfirmedSim,
     ...resolveDataPlan({ stationPlan, hasConfirmedSim, sitePlan }),
     chargingKind: input.kind ?? 'ac',
+    isLocalController: input.isLocalController ?? false,
   };
 }
 
@@ -124,6 +126,14 @@ describe('pushStationDataPlan', () => {
         )[0]!.variable.name,
     );
     expect(names).toEqual(['TxUpdatedInterval', 'TxUpdatedMeasurands']);
+  });
+
+  it('sends a Local Controller no metering settings', async () => {
+    mocks.readStationDataPlans.mockResolvedValueOnce(states({ id: 'lc', isLocalController: true }));
+    await pushStationDataPlan(['lc'], { pubsub: pubsub as never });
+    const sent = JSON.stringify(published('ocpp_commands'));
+    expect(sent).toContain('HeartbeatInterval');
+    expect(sent).not.toMatch(/SampledDataCtrlr|AlignedDataCtrlr/);
   });
 
   it('is fail-open on a publish error', async () => {

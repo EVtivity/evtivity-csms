@@ -70,6 +70,7 @@ describe('a route that takes partial saves', () => {
     ['/security/mfa', 'require', 'totpEnabled'],
     ['/sso/settings', 'enable', 'enabled'],
     ['/settings/smtp', 'hostname', 'host'],
+    ['/settings/einvoice-endpoint', 'endpointId', 'id'],
     ['/settings/ai/insights-scope', 'modes', 'mode'],
     ['/legal-documents/order', 'moves', 'keys'],
     ['/nevi/station-data/sta_000000000001', 'operator', null],

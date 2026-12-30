@@ -30,16 +30,13 @@ import type {
 import { AI_MCP_EXPOSURE, AI_TOOL_POLICY, toolPolicy } from './services/ai/tools/policy.js';
 import {
   exposedToolProblems,
+  redactedFieldProblems,
   policyCoverageProblems,
+  responseFieldNames,
   strictNullProblems,
 } from './services/ai/tools/catalog-checks.js';
 import { mcpExposureProblems } from './services/ai/mcp/exposure.js';
-import {
-  cleanSchema,
-  collectFieldNames,
-  toStrictSchema,
-  withoutProperties,
-} from './services/ai/tools/schema.js';
+import { cleanSchema, toStrictSchema, withoutProperties } from './services/ai/tools/schema.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -150,11 +147,6 @@ function jsonBodySchema(op: OpenApiOperation): JsonSchema | null {
   return op.requestBody?.content?.['application/json']?.schema ?? null;
 }
 
-function responseSchema(op: OpenApiOperation): unknown {
-  const ok = op.responses?.['200'] ?? op.responses?.['201'];
-  return ok?.content?.['application/json']?.schema;
-}
-
 interface BuiltTool {
   tool: AiCatalogTool | null;
   problems: string[];
@@ -224,7 +216,7 @@ function buildTool(
     parameters: strict ?? validation,
     strict: strict !== null,
     validation,
-    responseFields: [...collectFieldNames(responseSchema(op))].sort(),
+    responseFields: responseFieldNames(op),
   };
   return { tool, problems };
 }
@@ -259,6 +251,7 @@ async function generate(): Promise<void> {
   tools.sort((a, b) => a.name.localeCompare(b.name));
   problems.push(...policyCoverageProblems(operations, AI_TOOL_POLICY));
   problems.push(...exposedToolProblems(tools, AI_TOOL_POLICY));
+  problems.push(...redactedFieldProblems(tools, AI_TOOL_POLICY));
   problems.push(...strictNullProblems(tools));
   problems.push(...mcpExposureProblems(operations, tools, AI_TOOL_POLICY, AI_MCP_EXPOSURE));
 

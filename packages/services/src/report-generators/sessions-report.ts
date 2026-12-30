@@ -24,7 +24,7 @@ import { loadPdfBranding } from '../pdf-branding.js';
 import { splitGrossByTaxRate, vatPercentFromFraction } from '@evtivity/lib';
 import { storedCostBreakdown } from '@evtivity/lib';
 import type { UiLanguage } from '@evtivity/lib/languages';
-import { csvRows, moneyCell, pdfRows } from './report-cells.js';
+import { codeCell, csvRows, moneyCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
 import { reportFileName } from './report-dates.js';
 import {
@@ -278,7 +278,7 @@ export async function generateSessionsReport(
     status: typeof rawFilters['status'] === 'string' ? rawFilters['status'] : undefined,
   };
   const rl = reportLocale(language, format);
-  const { common, columns } = rl.labels;
+  const { common, columns, values } = rl.labels;
   const l = rl.labels.sessions;
   const tz = await getSystemTimezone();
 
@@ -308,7 +308,7 @@ export async function generateSessionsReport(
       [l.columns.tariff, (s) => s.tariffName],
       [columns.driver, (s) => s.driverName, 'driver'],
       [columns.email, (s) => s.driverEmail, 'driver'],
-      [columns.status, (s) => s.status],
+      [columns.status, (s) => codeCell(s.status, values.sessionStatuses)],
       [columns.started, (s) => s.startedAt],
       [columns.ended, (s) => s.endedAt],
       [columns.durationMin, (s) => s.durationMinutes],
@@ -320,14 +320,17 @@ export async function generateSessionsReport(
       [l.columns.taxRatePercent, (s) => s.taxRatePercent, 'money'],
       [l.columns.refunded, (s) => moneyCell(s.refundedCents, s.currency), 'money'],
       [l.columns.currency, (s) => s.currency, 'money'],
-      [l.columns.stoppedReason, (s) => s.stoppedReason],
+      [l.columns.stoppedReason, (s) => codeCell(s.stoppedReason, values.stopReasons)],
       [l.columns.paymentSource, (s) => s.paymentSource, 'money'],
     ] satisfies Array<[string, (s: Session) => unknown, ReportColumnKind?]>
   ).filter(([, , kind]) => columnVisible(kind, access));
   const sessionHeaders = sessionColumns.map(([header]) => header);
   const sessionRows: unknown[][] = sessions.map((s) => sessionColumns.map(([, cell]) => cell(s)));
   const failedHeaders = [l.columns.reason, columns.count];
-  const failedRows: unknown[][] = failedSummary.map((f) => [f.reason, f.count]);
+  const failedRows: unknown[][] = failedSummary.map((f) => [
+    codeCell(f.reason, values.stopReasons),
+    f.count,
+  ]);
 
   if (format === 'csv') {
     const headers = sessionHeaders;
@@ -337,7 +340,7 @@ export async function generateSessionsReport(
       rows.push([]);
       rows.push([l.failedAnalysis]);
       rows.push(failedHeaders);
-      rows.push(...failedRows);
+      rows.push(...csvRows(failedRows));
     }
     if (truncationNote != null) {
       rows.push([]);
@@ -395,7 +398,7 @@ export async function generateSessionsReport(
       [columns.station, (s) => s.stationName],
       [columns.site, (s) => s.siteName],
       [columns.driver, (s) => s.driverName, 'driver'],
-      [columns.status, (s) => s.status],
+      [columns.status, (s) => codeCell(s.status, values.sessionStatuses)],
       [columns.duration, (s) => rl.fill(common.minutes, { value: rl.number(s.durationMinutes) })],
       [columns.kwh, (s) => rl.number(s.energyKwh, 1)],
       [costInclTax, (s) => moneyCell(s.costCents, s.currency), 'money'],

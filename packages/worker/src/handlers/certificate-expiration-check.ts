@@ -5,6 +5,7 @@ import { certificateAuditLog, client, writeAudit } from '@evtivity/database';
 import type { Logger } from 'pino';
 import { publishOcppCommand } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { revokeReplacedCertificates } from '@evtivity/services/certificate-install';
 import { lcCertificateExpiryAlerts } from './local-controller-certificate-alerts.js';
 
 /** 2.x TriggerMessage for each certificate type the station renews itself. */
@@ -129,6 +130,9 @@ export async function certificateExpirationCheckHandler(log: Logger): Promise<vo
           AND sc.certificate_type IN ('ChargingStationCertificate', 'V2GCertificate'))
       )
       AND (${pncEnabled} OR sc.certificate_type = 'ChargingStationCertificate')
+      -- What the CSMS signed itself, certificate-renewal.ts of the services renews, or nobody when
+      -- Renew Automatically is off.
+      AND NOT (sc.certificate_type = 'ChargingStationCertificate' AND sc.authority_id IS NOT NULL)
       AND NOT EXISTS (
         SELECT 1 FROM station_certificates n
         WHERE n.station_id = sc.station_id
@@ -190,6 +194,9 @@ export async function certificateExpirationCheckHandler(log: Logger): Promise<vo
   if (warningCerts.length > 0) {
     log.info({ count: warningCerts.length }, 'Notified for certs in warning window');
   }
+
+  const replaced = await revokeReplacedCertificates(sql, log);
+  if (replaced > 0) log.info({ count: replaced }, 'Revoked replaced charger certificates');
 
   await lcCertificateExpiryAlerts(log, pubsub);
 }

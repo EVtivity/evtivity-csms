@@ -372,7 +372,57 @@
   {
     "path": "/docs/csms/certificates",
     "title": "Certificates",
-    "description": "Manage ISO 15118 Plug and Charge certificates, Mutual TLS station certificates, and PKI provider integration."
+    "description": "What certificates do for your chargers, what the Certificates page shows, and where to start."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-authority",
+    "title": "Set Up Charger Certificates",
+    "description": "Create the certificate authority that signs the certificates of your chargers, or import the one of your company."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-authority-change",
+    "title": "Change the Certificate Authority",
+    "description": "Replace the authority of your charger certificates, add one for older chargers, or stop trusting one."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-batches",
+    "title": "Install Certificates on Many Chargers",
+    "description": "Install or renew the certificates of many chargers in small groups, and pause, resume or cancel the batch."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-install",
+    "title": "Install a Certificate on a Charger",
+    "description": "Move one charger from its password to a certificate, and follow the installation until it is back online."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-renewal",
+    "title": "Renew Charger Certificates",
+    "description": "Follow the automatic renewal, act on the alerts, renew by hand and bring back a charger whose certificate expired."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-requests",
+    "title": "Sign Certificate Requests by Hand",
+    "description": "Sign the requests of your chargers outside of the CSMS, when your company keeps the private key of its authority."
+  },
+  {
+    "path": "/docs/csms/charger-certificate-revoke",
+    "title": "Revoke a Charger Certificate",
+    "description": "Shut out a stolen, removed or copied charger at once, and set it up again later."
+  },
+  {
+    "path": "/docs/csms/charger-certificates",
+    "title": "How Charger Certificates Work",
+    "description": "What happens when a charger gets a certificate, when it is renewed, and what each status means."
+  },
+  {
+    "path": "/docs/csms/charger-certificates-local-controller",
+    "title": "Certificates Behind a Local Controller",
+    "description": "Give a Local Controller and the chargers behind it certificates, renew them and shut a stolen controller out."
+  },
+  {
+    "path": "/docs/csms/charger-certificates-troubleshooting",
+    "title": "Charger Certificate Troubleshooting",
+    "description": "The messages the certificate pages show, with their cause and what to do."
   },
   {
     "path": "/docs/csms/conformance-modules",
@@ -498,6 +548,11 @@
     "path": "/docs/csms/finance-manager",
     "title": "Finance Manager",
     "description": "Give a user access to invoices, payments and finance reports."
+  },
+  {
+    "path": "/docs/csms/firmware-update-failures",
+    "title": "Failed Firmware Updates",
+    "description": "Why a firmware update fails or never finishes, the reason codes, and how long the CSMS waits for a station that does not answer."
   },
   {
     "path": "/docs/csms/firmware-updates",
@@ -800,6 +855,11 @@
     "description": "How the server certificates of Local Controllers get signed, automatically or by hand, and when they expire."
   },
   {
+    "path": "/docs/csms/local-controller-commands",
+    "title": "Local Controller Commands",
+    "description": "Every command of the EVtivity Local Controller with its options, its output and its exit codes, for the packages and for the container."
+  },
+  {
     "path": "/docs/csms/local-controller-delegate-panel",
     "title": "Delegate a Panel",
     "description": "Hand a panel of a site to a Local Controller, and take it back."
@@ -873,6 +933,16 @@
     "path": "/docs/csms/local-controller-register",
     "title": "Register a Local Controller",
     "description": "Register a Local Controller before it connects, and handle a station that reports itself as an unregistered controller."
+  },
+  {
+    "path": "/docs/csms/local-controller-reset",
+    "title": "Reset a Local Controller",
+    "description": "Give an installed Local Controller new settings, or delete everything on it and start again."
+  },
+  {
+    "path": "/docs/csms/local-controller-reset-password",
+    "title": "Reset the Admin Password",
+    "description": "Get back into the admin page of a Local Controller when its password is lost, for the packages and for the container."
   },
   {
     "path": "/docs/csms/local-controller-rules",
@@ -1085,6 +1155,11 @@
     "description": "Turn on ISO 15118 Plug and Charge, choose a PKI provider and issue contracts from your own CA."
   },
   {
+    "path": "/docs/csms/plug-and-charge-certificates",
+    "title": "Plug & Charge Certificates",
+    "description": "See the CA certificates, station certificates and signing requests of ISO 15118 Plug and Charge, and sign a request."
+  },
+  {
     "path": "/docs/csms/pricing",
     "title": "Pricing",
     "description": "Configure tariffs with time-of-day restrictions, split billing, holidays, and multi-level assignment."
@@ -1268,6 +1343,11 @@
     "path": "/docs/csms/security-profiles",
     "title": "Security Profiles",
     "description": "What the OCPP security profiles 0 to 3 are, what each one protects, and which one to use."
+  },
+  {
+    "path": "/docs/csms/server-certificate-change",
+    "title": "Prepare a New Server Certificate",
+    "description": "Bring the root certificate of the next server certificate to your chargers before the OCPP server uses it."
   },
   {
     "path": "/docs/csms/session-check-billing",
@@ -1775,6 +1855,11 @@
     "description": "Every option of the CDK config file, with its default and its value in production."
   },
   {
+    "path": "/docs/deployment/charger-certificates",
+    "title": "Deployment for Charger Certificates",
+    "description": "The settings that charger certificates need with Docker Compose, the Helm chart and AWS CDK."
+  },
+  {
     "path": "/docs/deployment/docker",
     "title": "Docker",
     "description": "Docker images for each EVtivity service, registry details, and resource recommendations."
@@ -1943,6 +2028,11 @@
     "path": "/docs/integrations/payment-providers",
     "title": "Payment Providers",
     "description": "How EVtivity takes card payments, how you choose the provider, and what every payment status means."
+  },
+  {
+    "path": "/docs/integrations/payment-terminal-hold-release",
+    "title": "Release a Terminal Hold",
+    "description": "Why a paid port stays reserved when the driver does not plug in, and how to release the hold on the credit card."
   },
   {
     "path": "/docs/integrations/payment-terminals",

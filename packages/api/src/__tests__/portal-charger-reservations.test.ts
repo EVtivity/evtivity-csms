@@ -278,7 +278,11 @@ import { portalChargerRoutes } from '../routes/portal/charger.js';
 import { AppError } from '@evtivity/lib';
 import { writeReservationAudit } from '@evtivity/database';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
-import { ReservationTooLongError } from '@evtivity/services/reservation-errors';
+import {
+  ReservationConflictError,
+  ReservationTooLongError,
+} from '@evtivity/services/reservation-errors';
+import { refusalDetails } from '../lib/error-details.js';
 import { MaintenanceConflictError } from '@evtivity/services/maintenance-check';
 
 const STATION_UUID = 'sta_000000000001';
@@ -328,16 +332,13 @@ async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   // The API error handler: an AppError answers its status and code.
   app.setErrorHandler((error: unknown, _request, reply) => {
-    if (error instanceof ReservationTooLongError) {
+    if (error instanceof AppError) {
+      const details = refusalDetails(error);
       void reply.status(error.statusCode).send({
         error: error.message,
         code: error.code,
-        details: { maxHours: error.maxHours },
+        ...(details != null ? { details } : {}),
       });
-      return;
-    }
-    if (error instanceof AppError) {
-      void reply.status(error.statusCode).send({ error: error.message, code: error.code });
       return;
     }
     void reply.status(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR' });
@@ -427,6 +428,22 @@ describe('Portal reservation routes', () => {
         error: 'Reservation cannot exceed 12 hours',
         code: 'RESERVATION_TOO_LONG',
         details: { maxHours: 12 },
+      });
+    });
+
+    it.each([
+      [1, { details: { connector: 1 } }],
+      [null, {}],
+    ])('returns 409 RESERVATION_CONFLICT for a taken time, connector %s', async (evse, details) => {
+      setupDbResults([PORTAL_STATION]);
+      const conflict = new ReservationConflictError(evse);
+      mockCreateReservation.mockRejectedValueOnce(conflict);
+      const response = await create();
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toEqual({
+        error: conflict.message,
+        code: 'RESERVATION_CONFLICT',
+        ...details,
       });
     });
 
@@ -539,7 +556,8 @@ describe('Portal reservation routes', () => {
       const response = await create();
       expect(response.statusCode).toBe(504);
       expect(response.json()).toEqual({
-        error: 'No response within 35s',
+        error:
+          'The station did not answer, so the reservation was not made or changed. Try again in a moment.',
         code: 'RESERVATION_TIMEOUT',
       });
       expect(mockApplyCancellation).toHaveBeenCalledWith(
@@ -578,7 +596,7 @@ describe('Portal reservation routes', () => {
       expect(response.json().code).toBe('RESERVATION_TIMEOUT');
     });
 
-    it('TC-RES-05: a failed send answers 502 RESERVATION_REJECTED', async () => {
+    it('TC-RES-05: a failed send answers 504 RESERVATION_TIMEOUT', async () => {
       setupDbResults([PORTAL_STATION]);
       mockCreateReservation.mockResolvedValueOnce(createdRow());
       vi.mocked(sendOcppCommandAndWait).mockResolvedValueOnce({
@@ -586,8 +604,8 @@ describe('Portal reservation routes', () => {
         error: 'Internal error sending command',
       });
       const response = await create();
-      expect(response.statusCode).toBe(502);
-      expect(response.json().code).toBe('RESERVATION_REJECTED');
+      expect(response.statusCode).toBe(504);
+      expect(response.json().code).toBe('RESERVATION_TIMEOUT');
       // A send error never reached the station: no answer, not a rejection.
       expect(mockApplyCancellation).toHaveBeenCalledWith(
         expect.objectContaining({ reason: 'station_no_response' }),

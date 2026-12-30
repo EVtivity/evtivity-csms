@@ -11,7 +11,7 @@ import { useHasPermission } from '@/lib/auth';
 import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import type { CardSetupProps } from '../types';
 import { cardElementOptions, getStripe, stringField } from './load';
-import { FieldError } from '@/components/ui/field-error';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 function CardSetupForm({
   clientSecret,
@@ -100,7 +100,7 @@ export function StripeCardSetup({
   if (publishableKey == null || clientSecret == null) {
     return (
       <div className="space-y-4">
-        <FieldError>{t('payments.setupFailed')}</FieldError>
+        <SaveError>{t('payments.setupFailed')}</SaveError>
         <div className="flex justify-end">
           <CancelButton onClick={onCancel} />
         </div>

@@ -541,7 +541,7 @@ describe('command-translation', () => {
             { status: 'Rejected' },
             request,
           ),
-        ).toEqual({ status: 'NotFound' });
+        ).toEqual({ status: 'Failed' });
         expect(() =>
           translateCommand('GetInstalledCertificateIds', 'ocpp1.6', {
             certificateType: ['V2GRootCertificate', 'CSMSRootCertificate'],

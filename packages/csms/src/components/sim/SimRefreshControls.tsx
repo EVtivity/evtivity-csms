@@ -90,10 +90,14 @@ export function SimRefreshControls({
                 disabled={o.blockedBy != null}
                 title={
                   o.blockedBy === 'history'
-                    ? t('stations.sim.periodBeyondHistory', {
-                        provider: providerName(info.provider),
-                        days: info.historyDays ?? 0,
-                      })
+                    ? info.provider == null
+                      ? t('stations.sim.periodBeyondHistoryNoProvider', {
+                          days: info.historyDays ?? 0,
+                        })
+                      : t('stations.sim.periodBeyondHistory', {
+                          provider: providerName(info.provider),
+                          days: info.historyDays ?? 0,
+                        })
                     : o.blockedBy === 'retention'
                       ? t('stations.sim.periodBeyondRetention', { days: info.retentionDays })
                       : undefined
@@ -122,10 +126,12 @@ export function SimRefreshControls({
         <div className="space-y-1 text-xs text-muted-foreground" data-testid="sim-period-limits">
           {blockedByHistory && (
             <p>
-              {t('stations.sim.periodBlockedHistory', {
-                provider: providerName(info.provider),
-                days: info.historyDays ?? 0,
-              })}
+              {info.provider == null
+                ? t('stations.sim.periodBlockedHistoryNoProvider', { days: info.historyDays ?? 0 })
+                : t('stations.sim.periodBlockedHistory', {
+                    provider: providerName(info.provider),
+                    days: info.historyDays ?? 0,
+                  })}
             </p>
           )}
           {blockedByRetention && (

@@ -5,11 +5,29 @@ import { describe, expect, it } from 'vitest';
 import {
   LOCAL_CONTROLLER_DNS_NAME,
   isCompatibleLocalControllerVersion,
+  isServedHost,
   memberListData,
   memberListHash,
   parseHeldMessages,
   parseQueuedMessages,
+  throughLocalController,
 } from '../local-controller.js';
+
+describe('isServedHost', () => {
+  const served = ['csms.example.com', '*.Chargers.example', 'localhost'];
+  it.each(['csms.example.com', 'CSMS.example.com', 'ocpp.chargers.example', 'localhost'])(
+    'knows %s',
+    (name) => {
+      expect(isServedHost(name, served)).toBe(true);
+    },
+  );
+  it.each(['lc.example.com', 'chargers.example', 'lc1.site.chargers.example', 'other'])(
+    'does not take %s for one: a wildcard is one label',
+    (name) => {
+      expect(isServedHost(name, served)).toBe(false);
+    },
+  );
+});
 
 describe('local controller values', () => {
   it('accepts versions in the range and refuses the rest, fail closed', () => {
@@ -114,5 +132,26 @@ describe('queued messages of a held messages report (CSMS review L3)', () => {
     ],
   ])('refuses %s', (_name, data) => {
     expect(parseQueuedMessages(data)).toBeNull();
+  });
+});
+
+describe('throughLocalController', () => {
+  it('knows the controller by its name in the Via header, among other hops too', () => {
+    expect(throughLocalController('1.1 evtivity-local-controller')).toBe(true);
+    expect(throughLocalController('1.1 google, 1.1  Evtivity-Local-Controller (v0.1.58)')).toBe(
+      true,
+    );
+  });
+
+  it('says nothing for a direct station and for any other proxy', () => {
+    for (const via of [
+      undefined,
+      '',
+      '1.1 google',
+      '1.1 vegur, 1.0 fred',
+      'evtivity-local-controller',
+    ]) {
+      expect(throughLocalController(via)).toBe(false);
+    }
   });
 });

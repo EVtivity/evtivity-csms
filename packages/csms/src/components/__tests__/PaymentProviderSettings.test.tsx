@@ -270,7 +270,7 @@ describe('PaymentProviderSettings', () => {
     save();
     expect(await screen.findByText('validation.min {"min":"0.01"}')).toBeTruthy();
     expect(screen.getByText('validation.max {"max":100}')).toBeTruthy();
-    expect(screen.getByText('validation.invalidNumber')).toBeTruthy();
+    expect(screen.getByText('validation.wholeNumberRange {"min":0,"max":3600}')).toBeTruthy();
     expect(screen.getByText('validation.max {"max":1}')).toBeTruthy();
     expect(putMock).not.toHaveBeenCalled();
   });

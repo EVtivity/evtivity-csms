@@ -23,6 +23,7 @@ import {
   connectorStatusClassName,
   driverStatusClassName,
   isStatusIn,
+  statusSliceColor,
   ocpiEvseStatus,
   parseConnectorStatus,
   statusOfChargingState,
@@ -212,5 +213,20 @@ describe('the display of a status', () => {
       common: { save: 'Save' },
       status: { online: 'Online', idle: 'Idle' },
     });
+  });
+});
+
+describe('statusSliceColor', () => {
+  it('gives no two statuses of a chart the same color, in light and dark', () => {
+    for (const dark of [false, true]) {
+      const colors = [...CONNECTOR_STATUSES, 'offline', 'removed'].map((s) =>
+        statusSliceColor(s, dark),
+      );
+      expect(new Set(colors).size, dark ? 'dark' : 'light').toBe(colors.length);
+    }
+    expect(statusSliceColor('available', false)).toBe(STATUS_COLORS.available);
+    expect(statusSliceColor('unknown', true)).toBe('#6b7280');
+    expect(statusSliceColor('offline', false)).toBe('#94a3b8');
+    expect(statusSliceColor('offline', true)).toBe('#64748b');
   });
 });

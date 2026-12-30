@@ -424,6 +424,15 @@ export const certificateAuditActionEnum = pgEnum('certificate_audit_action', [
   // Complete audit coverage (v0.1.46, 0475).
   'expired',
   'certificate_refused',
+  'certificate_revoked',
+  'batch_started',
+  'batch_paused',
+  'batch_resumed',
+  'lost_charger_excused',
+  'expired_certificate_allowed',
+  'batch_stopped',
+  'batch_cancelled',
+  'batch_completed',
 ]);
 
 export const certificateAuditLog = pgTable(
@@ -548,6 +557,7 @@ export const smartChargingTemplateAuditActionEnum = pgEnum('smart_charging_templ
   'updated',
   'deleted',
   'pushed',
+  'cleared',
 ]);
 
 export const smartChargingTemplateAuditLog = pgTable(

@@ -59,8 +59,8 @@ vi.mock('../config.js', () => ({
     },
   },
 }));
-const writeAudit = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock('../lib/audit.js', () => ({ writeAudit }));
+const insertAudits = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../lib/audit.js', () => ({ insertAudits }));
 
 import {
   archiveLegalDocument,
@@ -101,7 +101,7 @@ beforeEach(() => {
   state.results = [];
   state.calls = [];
   state.transactions = 0;
-  writeAudit.mockClear();
+  insertAudits.mockClear();
   clearLegalVersionsCache();
 });
 
@@ -135,8 +135,7 @@ describe('publishLegalDocumentVersion', () => {
     // The draft is cleared in the same transaction.
     const set = state.calls.find((c) => c.kind === 'update' && c.method === 'set');
     expect(set?.args[0]).toMatchObject({ draftText: null, draftUpdatedAt: null });
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(insertAudits).toHaveBeenCalledWith(expect.anything(), expect.anything(), [
       expect.objectContaining({
         entityId: 'ldc_000000000001',
         entityIdSnapshot: 'terms_of_service',
@@ -144,9 +143,7 @@ describe('publishLegalDocumentVersion', () => {
         after: { versionId: 'ldv_x', number: 5, requiresRenewal: true, languages: ['en'] },
         notes: 'Fees',
       }),
-      expect.anything(),
-      expect.anything(),
-    );
+    ]);
   });
 
   it('starts at version 1', async () => {
@@ -208,16 +205,13 @@ describe('setLegalDocumentRequirement', () => {
       changed: true,
       requirement: 'accept',
     });
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(insertAudits).toHaveBeenCalledWith(expect.anything(), expect.anything(), [
       expect.objectContaining({
         action: 'requirement_changed',
         before: { requirement: 'none' },
         after: { requirement: 'accept' },
       }),
-      expect.anything(),
-      expect.anything(),
-    );
+    ]);
     const set = state.calls.find((c) => c.kind === 'update' && c.method === 'set');
     expect(set?.args[0]).toHaveProperty('revision');
   });
@@ -228,7 +222,7 @@ describe('setLegalDocumentRequirement', () => {
       false,
     );
     expect(state.calls.some((c) => c.kind === 'update')).toBe(false);
-    expect(writeAudit).not.toHaveBeenCalled();
+    expect(insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -275,12 +269,9 @@ describe('saveLegalDocumentDraft', () => {
     expect(result.draftUpdatedAt).toBeInstanceOf(Date);
     const set = state.calls.find((c) => c.kind === 'update' && c.method === 'set');
     expect(set?.args[0]).toMatchObject({ draftText: { en: 'new' }, draftUpdatedBy: 'usr_1' });
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(insertAudits).toHaveBeenCalledWith(expect.anything(), expect.anything(), [
       expect.objectContaining({ action: 'draft_saved', after: { languages: ['en'] } }),
-      expect.anything(),
-      expect.anything(),
-    );
+    ]);
   });
 
   it('writes nothing when the texts equal the stored draft', async () => {
@@ -293,7 +284,7 @@ describe('saveLegalDocumentDraft', () => {
       ACTOR,
     );
     expect(result).toEqual({ changed: false, draftUpdatedAt: stored });
-    expect(writeAudit).not.toHaveBeenCalled();
+    expect(insertAudits).not.toHaveBeenCalled();
   });
 });
 
@@ -326,12 +317,9 @@ describe('the document set (Stage 5)', () => {
       requirement: 'none',
       revision: 1,
     });
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(insertAudits).toHaveBeenCalledWith(expect.anything(), expect.anything(), [
       expect.objectContaining({ action: 'document_created', entityIdSnapshot: 'charging-rules' }),
-      expect.anything(),
-      expect.anything(),
-    );
+    ]);
   });
 
   it('refuses a document beyond the active limit and a key in use, inserting nothing', async () => {
@@ -374,7 +362,7 @@ describe('the document set (Stage 5)', () => {
       ['names', 'revision', 'updatedAt'],
       ['requirement', 'revision', 'updatedAt'],
     ]);
-    expect(writeAudit).toHaveBeenCalledTimes(2);
+    expect(insertAudits).toHaveBeenCalledTimes(2);
   });
 
   it('archives a document an operator added once, raising its revision', async () => {
@@ -423,7 +411,7 @@ describe('the document set (Stage 5)', () => {
       await expect(attempt()).rejects.toBeInstanceOf(LegalDocumentArchivedError);
     }
     expect(state.calls.some((c) => c.kind === 'insert' || c.kind === 'update')).toBe(false);
-    expect(writeAudit).not.toHaveBeenCalled();
+    expect(insertAudits).not.toHaveBeenCalled();
   });
 
   it('reorders only with every active document listed once', async () => {

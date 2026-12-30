@@ -9,7 +9,7 @@ import {
   type OverdueInvoiceRow,
 } from '@/components/dashboard/FinanceOverdueInvoicesCard';
 import { api } from '@/lib/api';
-import { FINANCE_OPEN_LINKS } from '@/lib/finance-dashboard';
+import { OVERDUE_INVOICES_LINK } from '@/lib/finance-dashboard';
 import { FINANCE_TABLE_ROWS } from '@/components/dashboard/finance-panels';
 
 /** The overdue invoices, longest past due first (the oldest due date). */
@@ -26,7 +26,7 @@ export function FinanceOverdueInvoicesWidget(): React.JSX.Element {
     <FinanceOverdueInvoicesCard
       invoices={overdue.data?.data ?? []}
       state={queryState(overdue)}
-      viewAllTo={FINANCE_OPEN_LINKS.overdue}
+      viewAllTo={OVERDUE_INVOICES_LINK}
       now={now}
     />
   );

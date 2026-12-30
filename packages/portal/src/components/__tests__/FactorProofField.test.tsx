@@ -242,6 +242,33 @@ describe('FactorProofField', () => {
     expect(screen.queryByText('factorProof.confirmFirst')).toBeNull();
   });
 
+  // The message had no red field (a tester, 2026-12-29).
+  it.each([
+    ['password', 'INVALID_PASSWORD'],
+    ['recovery_code', 'MFA_CODE_INVALID'],
+    ['totp', 'MFA_CODE_INVALID'],
+  ])('marks the %s field while it is missing or was wrong', (kind, code) => {
+    const field = (more: Partial<React.ComponentProps<typeof FactorProofField>>) => (
+      <FactorProofField idPrefix="t" kinds={[kind]} onChange={vi.fn()} {...more} />
+    );
+    const { container, rerender } = render(field({}));
+    const input = container.querySelector('input') as HTMLInputElement;
+    const marked = (): string | null => input.getAttribute('aria-invalid');
+    expect(marked()).toBeNull();
+    rerender(field({ showMissing: true }));
+    expect(marked()).toBe('true');
+    expect(input.className).toContain('border-destructive');
+    expect(input.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id);
+    fireEvent.change(input, { target: { value: '123456' } });
+    expect(marked()).toBeNull();
+    rerender(field({ showMissing: true, rejection: { code: 'USER_NOT_FOUND' } }));
+    expect(marked()).toBeNull();
+    rerender(field({ showMissing: true, rejection: { code } }));
+    expect(marked()).toBe('true');
+    fireEvent.change(input, { target: { value: '654321' } });
+    expect(marked()).toBeNull();
+  });
+
   // Two messages at once: the server's "wrong code" and "confirm it's you first".
   it('does not call a refused recovery code missing', () => {
     const field = (rejection: { code: string } | null) => (

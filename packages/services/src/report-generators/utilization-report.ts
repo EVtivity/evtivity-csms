@@ -10,9 +10,9 @@ import {
   evses,
   sites,
   getSystemTimezone,
-  inOperatorStation,
-  isOperatorStation,
-  operatorStationSql,
+  countedStationSql,
+  inCountedStation,
+  isCountedStation,
 } from '@evtivity/database';
 import { buildCsv } from './csv-builder.js';
 import { buildXlsx } from './xlsx-builder.js';
@@ -102,11 +102,12 @@ async function querySiteUtilization(
   const { totalHours } = period;
   const { stationId } = filters;
   // Session hours of the sessions that happened at the site (site_id, kept
-  // when a station moves) over the ports (EVSEs in service) the site has now. Conformance
-  // test stations and their sessions are left out.
+  // when a station moves) over the ports (EVSEs in service) the site has now. Only
+  // stations that count: a pending, blocked or conformance test station and its sessions
+  // are left out.
   const sessionJoinConditions = [
     eq(chargingSessions.siteId, sites.id),
-    inOperatorStation(chargingSessions.stationId),
+    inCountedStation(chargingSessions.stationId),
     ...overlapsPeriod(period),
   ];
   const siteConditions = stationFilterConditions(filters, { siteId: sites.id });
@@ -123,8 +124,8 @@ async function querySiteUtilization(
   const rows = await db
     .select({
       siteName: sql<string>`coalesce(${sites.name}, ${noSite})`,
-      stationCount: sql<number>`(select count(*)::int from ${chargingStations} st where st.site_id = ${sites.id} and ${sql.raw(operatorStationSql('st'))}${countedStation})`,
-      portCount: sql<number>`(select count(*)::int from ${evses} e join ${chargingStations} st on st.id = e.station_id where st.site_id = ${sites.id} and e.retired_at is null and ${sql.raw(operatorStationSql('st'))}${countedStation})`,
+      stationCount: sql<number>`(select count(*)::int from ${chargingStations} st where st.site_id = ${sites.id} and ${sql.raw(countedStationSql('st'))}${countedStation})`,
+      portCount: sql<number>`(select count(*)::int from ${evses} e join ${chargingStations} st on st.id = e.station_id where st.site_id = ${sites.id} and e.retired_at is null and ${sql.raw(countedStationSql('st'))}${countedStation})`,
       sessionHours: sessionHoursInPeriod(period),
     })
     .from(sites)
@@ -166,7 +167,7 @@ async function queryStationUtilization(
     .leftJoin(chargingSessions, and(...sessionJoinConditions))
     .where(
       and(
-        isOperatorStation(),
+        isCountedStation(),
         ...stationFilterConditions(filters, {
           siteId: chargingStations.siteId,
           stationId: chargingStations.id,
@@ -190,10 +191,10 @@ async function queryPeakUsage(
   period: UtilizationPeriod,
   tz: string,
 ): Promise<PeakHour[]> {
-  // Sessions of conformance test stations are never reported; peaks count the
-  // sessions that started in the period.
+  // The sessions of the stations the other two tables count, so that the tables of one
+  // report agree; peaks count the sessions that started in the period.
   const conditions: SQL[] = [
-    inOperatorStation(chargingSessions.stationId),
+    inCountedStation(chargingSessions.stationId),
     gte(chargingSessions.startedAt, period.since),
     lt(chargingSessions.startedAt, period.until),
     ...sessionFilterConditions(filters),
@@ -302,6 +303,7 @@ export async function generateUtilizationReport(
       : 0;
   pdf.addSummaryRow(rl.summary(l.summary.averageUtilization), rl.percent(avgUtil));
   pdf.addSummaryRow(rl.summary(l.summary.totalStations), rl.number(byStation.length));
+  if (byStation.length === 0) pdf.addNote(common.noStations);
 
   pdf.addTable(siteHeaders, pdfRows(siteRows, rl));
 

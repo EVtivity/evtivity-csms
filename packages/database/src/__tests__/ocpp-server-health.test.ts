@@ -7,6 +7,7 @@ import {
   LEGACY_OCPP_HEALTH_ID,
   OCPP_HEALTH_STALE_MS,
   aggregateOcppHealth,
+  everyOcppProcessTrusts,
   getOcppFleetHealth,
   pruneStaleOcppHealth,
   writeOcppInstanceHealth,
@@ -258,5 +259,22 @@ describe('pruneStaleOcppHealth', () => {
     ];
     expect(strings.join('?')).toContain('DELETE FROM ocpp_server_health');
     expect(seconds).toBe(120);
+  });
+});
+
+describe('everyOcppProcessTrusts', () => {
+  const trusting = (...trustedAuthorities: string[]) => ({
+    config: { ...CONFIG, trustedAuthorities },
+  });
+
+  it('needs every running process to report the authority', () => {
+    expect(everyOcppProcessTrusts([trusting('AA', 'BB'), trusting('AA')], 'AA')).toBe(true);
+    expect(everyOcppProcessTrusts([trusting('AA', 'BB'), trusting('AA')], 'BB')).toBe(false);
+  });
+
+  it('is false without a process, and beside one that reports no authorities', () => {
+    expect(everyOcppProcessTrusts([], 'AA')).toBe(false);
+    expect(everyOcppProcessTrusts([trusting('AA'), { config: CONFIG }], 'AA')).toBe(false);
+    expect(everyOcppProcessTrusts([trusting('AA'), { config: null }], 'AA')).toBe(false);
   });
 });

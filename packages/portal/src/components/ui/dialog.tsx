@@ -321,6 +321,8 @@ function DialogFooter({
 }: React.HTMLAttributes<HTMLDivElement>): React.JSX.Element {
   return (
     <div
+      // A list of options keeps clear of it (`popover-listbox.tsx`).
+      data-dialog-footer=""
       className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
       {...props}
     />

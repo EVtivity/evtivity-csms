@@ -96,10 +96,27 @@ describe('letterhead upload', () => {
     });
     const result = await confirmLetterheadUpload(store, KEY, log);
     expect(result.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.removed).toEqual([]);
     expect(inserted.rows).toEqual([
       expect.objectContaining({ kind: 'letterhead', sha256: result.sha256 }),
     ]);
     expect(deleted).toEqual([KEY]);
+  });
+
+  it('passes on what the cleaning removed', async () => {
+    const pdf = new PDFDocument({ size: 'A4' });
+    const chunks: Buffer[] = [];
+    pdf.on('data', (c: Buffer) => chunks.push(c));
+    const done = new Promise((resolve) => pdf.on('end', resolve));
+    pdf.text('evtivity.example', { link: 'https://evtivity.example/' });
+    pdf.end();
+    await done;
+    const { store } = storage({
+      status: 'ok',
+      bytes: Buffer.concat(chunks),
+      contentType: 'application/pdf',
+    });
+    expect((await confirmLetterheadUpload(store, KEY, log)).removed).toEqual(['links']);
   });
 
   it.each([

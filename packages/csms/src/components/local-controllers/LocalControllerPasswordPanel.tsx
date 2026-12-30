@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import type { ParseKeys } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useMutation } from '@tanstack/react-query';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -9,8 +10,13 @@ import { SaveError } from '@/components/ui/field-error';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { useToast } from '@/components/ui/toast';
 import { SendButton } from '@/components/send-button';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import type { LocalControllerDetail } from './local-controller-types';
+
+const REFUSALS: Record<string, ParseKeys> = {
+  STATION_SECURITY_CHANGE_REJECTED: 'localControllers.password.refused',
+  STATION_OFFLINE: 'localControllers.password.wentOffline',
+};
 
 /**
  * Rotates the password of the controller's own connection (security profile 2) with the station
@@ -25,12 +31,23 @@ export function LocalControllerPasswordPanel({
   const { toast } = useToast();
   const [confirming, setConfirming] = useState(false);
   const rotate = useMutation({
-    mutationFn: () => api.post(`/v1/stations/${controller.id}/rotate-credentials`, {}),
-    onSuccess: () => {
+    mutationFn: () =>
+      api.post<{ restartNeeded?: boolean }>(`/v1/stations/${controller.id}/rotate-credentials`, {}),
+    onSuccess: (result) => {
       setConfirming(false);
-      toast({ title: t('localControllers.password.changed'), variant: 'success' });
+      toast({
+        title: t(
+          result.restartNeeded === true
+            ? 'localControllers.password.afterRestart'
+            : 'localControllers.password.changed',
+        ),
+        variant: 'success',
+      });
     },
   });
+
+  // The texts of these codes speak of a station and its move to TLS.
+  const refusal = REFUSALS[getApiErrorCode(rotate.error) ?? ''];
 
   return (
     <TabPanel
@@ -64,7 +81,9 @@ export function LocalControllerPasswordPanel({
           return false;
         }}
       >
-        {rotate.isError && <SaveError error={rotate.error} />}
+        {rotate.isError && (
+          <SaveError error={rotate.error}>{refusal == null ? undefined : t(refusal)}</SaveError>
+        )}
       </ConfirmDialog>
     </TabPanel>
   );

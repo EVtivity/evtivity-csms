@@ -13,6 +13,9 @@ import {
   formatMajorAmount,
   formatNumber,
   formatNumberUpTo,
+  formatPercentChange,
+  formatPercentFixed,
+  formatPercentUpTo,
   formatRatePerKwh,
   getDecimalSeparator,
 } from '../formatting';
@@ -168,5 +171,27 @@ describe('formatMajorAmount', () => {
     expect(formatMajorAmount('4.5', null)).toBe('4.50');
     expect(formatMajorAmount(null, 'EUR')).toBe('-');
     expect(formatMajorAmount('abc', 'EUR')).toBe('-');
+  });
+});
+
+describe('formatPercentUpTo and formatPercentFixed', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en');
+  });
+
+  it('writes a percent as the language does', async () => {
+    expect(formatPercentUpTo(54.95, 2)).toBe('54.95%');
+    expect(formatPercentUpTo(100, 1)).toBe('100%');
+    expect(formatPercentFixed(80, 1)).toBe('80.0%');
+    await i18next.changeLanguage('de');
+    expect(formatPercentUpTo(54.95, 2).replace(/\s/, ' ')).toBe('54,95 %');
+    await i18next.changeLanguage('es');
+    expect(formatPercentFixed(80, 1).replace(/\s/, ' ')).toBe('80,0 %');
+  });
+
+  it('writes a change with its sign, and no change without one', async () => {
+    expect([50, -10.7, 0].map((v) => formatPercentChange(v, 1))).toEqual(['+50%', '-10.7%', '0%']);
+    await i18next.changeLanguage('es');
+    expect(formatPercentChange(-10.7, 1).replace(/\s/, ' ')).toBe('-10,7 %');
   });
 });

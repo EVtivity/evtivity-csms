@@ -5,6 +5,7 @@ import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
@@ -20,6 +21,7 @@ import {
   type SessionSortKey,
 } from '@/components/SessionsTable';
 import { useListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts } from '@/lib/sort-texts';
 import { TokenDetailsTab } from '@/components/token/TokenDetailsTab';
 import { AuthorizeLogView } from '@/components/AuthorizeLogView';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
@@ -27,7 +29,6 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
 import { tokenSessionsKey } from '@/lib/list-query-keys';
 
 interface TokenData {
@@ -53,11 +54,12 @@ export function TokenDetail(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const canReadAudit = useHasPermission('audit:read');
+  const canReadSessions = useHasPermission('sessions:read');
   const { id } = useParams<{ id: string }>();
 
   const [activeTab, setActiveTab] = useTab('details');
 
-  const sessionsSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
+  const sessionsSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS, sessionSortTexts(t));
   const {
     data: sessions,
     isLoading: sessionsLoading,
@@ -72,7 +74,12 @@ export function TokenDetail(): React.JSX.Element {
     sessionsSort.params,
   );
 
-  const { data: token, isLoading } = useQuery({
+  const {
+    data: token,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['tokens', id],
     queryFn: () => api.get<TokenData>(`/v1/tokens/${id ?? ''}`),
     enabled: id != null,
@@ -83,7 +90,9 @@ export function TokenDetail(): React.JSX.Element {
   }
 
   if (token == null) {
-    return <FieldError>{t('tokens.tokenNotFound')}</FieldError>;
+    return (
+      <DetailLoadError backTo="/tokens" title={t('tokens.title')} error={error} onRetry={refetch} />
+    );
   }
 
   return (
@@ -125,6 +134,8 @@ export function TokenDetail(): React.JSX.Element {
               isError={sessionsError}
               onRetry={refetchSessions}
               sort={sessionsSort}
+              // The API sends the vehicle with sessions:read only.
+              visibility={{ vehicle: canReadSessions }}
             />
             <Pagination
               page={sessionsPage}

@@ -15,7 +15,7 @@ import {
   ceilingsReachStationWrites,
   ceilingsReachStationData,
   reportTypeWithinCeilings,
-  withinFinanceRolePermissions,
+  withinRoleCeilings,
 } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import {
@@ -99,10 +99,11 @@ export async function withinUserCeiling(
   userId: string,
   stored: readonly string[],
 ): Promise<string[]> {
-  let perms = [...stored];
-  if (await isFleetUser(userId)) perms = withinFleetUserCeiling(perms);
-  if (await isFinanceUser(userId)) perms = withinFinanceRolePermissions(perms);
-  return perms;
+  const ceilings = roleCeilings({
+    fleetUser: await isFleetUser(userId),
+    financeRole: await isFinanceUser(userId),
+  });
+  return withinRoleCeilings(stored, ceilings);
 }
 
 /**
@@ -302,8 +303,9 @@ export function authorize(...requiredPermissions: string[]) {
  * signed-in operator, no permission needed. API keys are refused (403
  * `SESSION_REQUIRED`) unless `allowApiKey` is set: a key must never read the
  * personal AI keys or change the password, MFA, phone or profile of the user
- * who created it. Reads of the profile, permissions, MFA status and
- * notification preferences allow API keys. `fleetUsers: false` closes the
+ * who created it, nor read which factors and passkeys that user signs in with.
+ * The profile (without its sign-in fields), the permissions, the notification
+ * preferences, the AI defaults and the docs search allow API keys. `fleetUsers: false` closes the
  * route to fleet users like a route outside the fleet scope (route-not-found,
  * 403 FLEET_DISABLED while Fleets is off): the personal AI settings, since a
  * fleet user has no assistant or support.

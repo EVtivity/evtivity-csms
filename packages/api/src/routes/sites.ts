@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { roundedUtilization } from '@evtivity/lib/utilization';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { DOWN_STATUSES, isStatusIn } from '@evtivity/lib/charger-status';
 import {
   endedSessionCountSql,
@@ -47,6 +48,7 @@ import {
 } from 'drizzle-orm';
 import {
   db,
+  insertAudits,
   writeAudit,
   siteAuditLog,
   clearAiUsageCache,
@@ -54,8 +56,10 @@ import {
   pgErrorCode,
   PG_FOREIGN_KEY_VIOLATION,
   PG_UNIQUE_VIOLATION,
+  isCountedStation,
   isOperatorStation,
-  operatorStationSql,
+  countedStationSql,
+  inCountedStation,
   isLocalControllerEnabled,
   siteCapacityKwSql,
   vehicles,
@@ -97,6 +101,7 @@ import {
   queryRevenueTotal,
   revenueItem,
 } from '@evtivity/services/session-revenue';
+import { ROW_IMPORT_BODY_LIMIT } from '../lib/import-limits.js';
 import { siteNameEq } from '../lib/site-lookup.js';
 import {
   readLayoutMaintenanceWindows,
@@ -104,6 +109,7 @@ import {
   type LayoutTimeWindow,
 } from '../lib/site-layout-status-windows.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
+import { announceSiteChanged } from '../lib/site-events.js';
 import { pricingGroupExists } from '../lib/pricing-group-lookup.js';
 import {
   sites,
@@ -180,6 +186,7 @@ import { sessionListSort } from '../lib/sorts/session-list-sort.js';
 import {
   sessionBillingColumns,
   sessionBillingShape,
+  withBillingFor,
   sessionVehicleColumns,
   sessionVehicleShape,
   withVehicleCapture,
@@ -270,8 +277,12 @@ const importSiteRow = z.object({
   evseId: importCell('EVSE number, a whole number from 1. Needs stationId'),
   connectorId: importCell('Connector number, a whole number from 1. Needs evseId'),
   connectorType: importCell('Connector type, such as CCS2 or Type2'),
-  maxPowerKw: importCell('Maximum power in kW, 0 to 10000'),
-  maxCurrentAmps: importCell('Maximum current in amps, 0 to 1000, at most 1 decimal'),
+  maxPowerKw: importCell(
+    'Maximum power in kW, 0 to 10000. A connector needs it or maxCurrentAmps, above 0',
+  ),
+  maxCurrentAmps: importCell(
+    'Maximum current in amps, 0 to 1000, at most 1 decimal. A connector needs it or maxPowerKw, above 0',
+  ),
   stationVendor: importCell('Name of a vendor, any case'),
   stationUsesUnits: importCell(
     'Uses Station Units: true or false (any case). Empty is off for a new station and unchanged for an existing one. True is refused for the row while the Enable Station Units setting is off, false while the station has units',
@@ -380,7 +391,7 @@ const createSiteBody = z.object({
     .transform((zone) => currentTimezone(zone) ?? zone)
     .optional(),
   contactName: z.string().max(255).optional(),
-  contactEmail: z.email().max(255).optional(),
+  contactEmail: z.email().max(EMAIL_ADDRESS_MAX).optional(),
   contactPhone: z.string().max(50).optional(),
   contactIsPublic: z.boolean().optional(),
   hoursOfOperation: hoursOfOperationField,
@@ -429,7 +440,7 @@ const updateSiteBody = z.object({
     .optional(),
   contactName: clearable(z.string().max(255), 'Site contact person name'),
   contactEmail: clearable(
-    z.string().max(255).refine(emptyOr(isEmail), { error: 'Invalid email' }),
+    z.string().max(EMAIL_ADDRESS_MAX).refine(emptyOr(isEmail), { error: 'Invalid email' }),
     'Site contact email address',
   ),
   contactPhone: clearable(z.string().max(50), 'Site contact phone number'),
@@ -603,7 +614,11 @@ const siteItem = z
       .describe('Arbitrary site metadata as JSON object'),
     createdAt: z.coerce.date().describe('Timestamp when the site was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the site was last updated'),
-    stationCount: z.number().describe('Number of charging stations at this site'),
+    stationCount: z
+      .number()
+      .describe(
+        'Number of accepted charging stations at this site; stations that wait for approval or are blocked do not count',
+      ),
     loadManagementEnabled: z.boolean().describe('Whether site-level load management is enabled'),
     underMaintenance: z
       .boolean()
@@ -1747,7 +1762,7 @@ export function siteRoutes(app: FastifyInstance): void {
           ? pageOfSites
               .leftJoin(
                 chargingStations,
-                and(eq(chargingStations.siteId, sites.id), isOperatorStation()),
+                and(eq(chargingStations.siteId, sites.id), isCountedStation()),
               )
               .groupBy(sites.id, siteLoadManagement.isEnabled)
           : pageOfSites
@@ -1761,10 +1776,10 @@ export function siteRoutes(app: FastifyInstance): void {
         db
           .select(siteSelect)
           .from(sites)
-          // Conformance test stations do not count at a site.
+          // Only the stations in service count at a site, as on the Dashboard.
           .leftJoin(
             chargingStations,
-            and(eq(chargingStations.siteId, sites.id), isOperatorStation()),
+            and(eq(chargingStations.siteId, sites.id), isCountedStation()),
           )
           .leftJoin(siteLoadManagement, eq(siteLoadManagement.siteId, sites.id))
           .where(inArray(sites.id, pageIds))
@@ -1877,17 +1892,14 @@ export function siteRoutes(app: FastifyInstance): void {
     '/sites/import',
     {
       onRequest: [authorize('sites:write')],
-      // The 10,000-row Zod cap can serialize to ~10 MB at worst-case field
-      // widths. Default 1 MB body limit silently 413s well below the schema's
-      // documented maximum, so raise the route limit to match.
-      bodyLimit: 16 * 1024 * 1024,
+      bodyLimit: ROW_IMPORT_BODY_LIMIT,
       schema: {
         tags: ['Sites'],
         summary: 'Import sites from parsed CSV rows',
         operationId: 'importSites',
         security: [{ bearerAuth: [] }],
         description:
-          'Creates sites by name and, from rows with a stationId, stations with their EVSEs and connectors. Every row is checked by itself: a refused row changes nothing and is named in errors and problems, the others are imported. Rows with a stationId also need stations:write (403 INSUFFICIENT_PERMISSIONS).',
+          'Creates sites by name and, from rows with a stationId, stations with their EVSEs and connectors. Every row is checked by itself: a refused row changes nothing and is named in errors and problems, the others are imported. A row that would leave its connector with neither maxPowerKw nor maxCurrentAmps is refused (ratingNeeded); an empty cell keeps the stored value of an existing connector. Rows with a stationId also need stations:write (403 INSUFFICIENT_PERMISSIONS).',
         body: zodSchema(importSiteBody),
         response: {
           200: zodSchema(importResultResponse),
@@ -1951,8 +1963,8 @@ export function siteRoutes(app: FastifyInstance): void {
       const [row] = await db
         .select(siteSelect)
         .from(sites)
-        // Conformance test stations do not count at a site.
-        .leftJoin(chargingStations, and(eq(chargingStations.siteId, sites.id), isOperatorStation()))
+        // Only the stations in service count at a site, as on the Dashboard.
+        .leftJoin(chargingStations, and(eq(chargingStations.siteId, sites.id), isCountedStation()))
         .leftJoin(siteLoadManagement, eq(siteLoadManagement.siteId, sites.id))
         .where(eq(sites.id, id))
         .groupBy(sites.id, siteLoadManagement.isEnabled);
@@ -2272,6 +2284,7 @@ export function siteRoutes(app: FastifyInstance): void {
           db,
           request.log,
         );
+        announceSiteChanged(site.id);
       }
       await reply.status(201).send(site);
     },
@@ -2497,6 +2510,7 @@ export function siteRoutes(app: FastifyInstance): void {
         await publishOcpiLocationPush(site.id, null, request.log);
       }
       if (body.autochargeEnabled !== undefined) await invalidateAutochargeCaches(request.log);
+      announceSiteChanged(site.id);
       return site;
     },
   );
@@ -2638,6 +2652,8 @@ export function siteRoutes(app: FastifyInstance): void {
         db,
         request.log,
       );
+      // An open page of the site reads it again and says that it is gone.
+      announceSiteChanged(site.id);
       return site;
     },
   );
@@ -2692,10 +2708,10 @@ export function siteRoutes(app: FastifyInstance): void {
       const uptimeRows = await db.execute(sql`
         WITH site_stations AS (
           SELECT id AS station_uuid FROM charging_stations
-          WHERE site_id = ${id} AND ${sql.raw(operatorStationSql('charging_stations'))}
+          WHERE site_id = ${id} AND ${sql.raw(countedStationSql('charging_stations'))}
         ),
         ports AS (
-          SELECT DISTINCT e.station_id, e.evse_id
+          SELECT e.id, e.station_id, e.evse_id
           FROM evses e
           INNER JOIN site_stations ss ON ss.station_uuid = e.station_id
           WHERE e.retired_at IS NULL
@@ -2727,10 +2743,10 @@ export function siteRoutes(app: FastifyInstance): void {
       const [utilizationStats] = await db
         .select({
           sessionHours: sql<number>`coalesce(sum(extract(epoch from (coalesce(${chargingSessions.endedAt}, now()) - ${chargingSessions.startedAt})) / 3600), 0)`,
-          portCount: sql<number>`(select count(*) from evses e inner join charging_stations cs on cs.id = e.station_id where cs.site_id = ${id} and ${sql.raw(operatorStationSql('cs'))} and e.retired_at is null)`,
+          portCount: sql<number>`(select count(*) from evses e inner join charging_stations cs on cs.id = e.station_id where cs.site_id = ${id} and ${sql.raw(countedStationSql('cs'))} and e.retired_at is null)`,
         })
         .from(chargingSessions)
-        .where(siteSessionsSince);
+        .where(and(siteSessionsSince, inCountedStation(chargingSessions.stationId)));
 
       const totalPortHours = (utilizationStats?.portCount ?? 1) * (periodMinutes / 60);
       const utilization = roundedUtilization(utilizationStats?.sessionHours ?? 0, totalPortHours);
@@ -2764,7 +2780,7 @@ export function siteRoutes(app: FastifyInstance): void {
           FROM connection_logs cl
           INNER JOIN charging_stations cs ON cs.id = cl.station_id
           WHERE cs.site_id = ${id}
-            AND ${sql.raw(operatorStationSql('cs'))}
+            AND ${sql.raw(countedStationSql('cs'))}
             AND cl.created_at >= ${sinceIso}::timestamptz
             AND ${windows.contains(sql`cl.station_id`, sql`cl.created_at`)}
         )
@@ -3276,7 +3292,8 @@ export function siteRoutes(app: FastifyInstance): void {
       }
       const where = and(...conditions);
 
-      const [rows, countRows] = await Promise.all([
+      const [readsPayments, rows, countRows] = await Promise.all([
+        requestHasPermission(request, 'payments:read'),
         db
           .select({
             id: chargingSessions.id,
@@ -3323,7 +3340,7 @@ export function siteRoutes(app: FastifyInstance): void {
       ]);
 
       const data = rows.map(({ guestSessionToken, ...row }) => ({
-        ...withVehicleCapture(row),
+        ...withBillingFor(readsPayments, withVehicleCapture(row)),
         isGuestSession: guestSessionToken != null,
       }));
 
@@ -3879,6 +3896,19 @@ export function siteRoutes(app: FastifyInstance): void {
         db,
         request.log,
       );
+      await writeAudit(
+        { table: siteAuditLog, idColumn: 'site_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'pricing_assignment_changed',
+          ...getAuditActor(request),
+          before: previous == null ? null : { pricingGroupId: previous.pricingGroupId },
+          after: { pricingGroupId: body.pricingGroupId },
+        },
+        db,
+        request.log,
+      );
       await publishPricingChanged({
         pricingGroupId: body.pricingGroupId,
         action: 'assignment.changed',
@@ -3939,6 +3969,18 @@ export function siteRoutes(app: FastifyInstance): void {
           action: 'deleted',
           ...getAuditActor(request),
           before: { scope: 'site', siteId: id, pricingGroupId },
+        },
+        db,
+        request.log,
+      );
+      await writeAudit(
+        { table: siteAuditLog, idColumn: 'site_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'pricing_assignment_changed',
+          ...getAuditActor(request),
+          before: { pricingGroupId },
         },
         db,
         request.log,
@@ -4172,6 +4214,7 @@ export function siteRoutes(app: FastifyInstance): void {
         db,
         request.log,
       );
+      announceSiteChanged(site.id);
       return { success: true };
     },
   );
@@ -4691,8 +4734,7 @@ export function siteRoutes(app: FastifyInstance): void {
         period,
         after: body.after,
         audit: (tx, { replaced, centsBefore, centsAfter }) =>
-          writeAudit(
-            { table: siteAuditLog, idColumn: 'site_id' },
+          insertAudits(tx, { table: siteAuditLog, idColumn: 'site_id' }, [
             {
               entityId: id,
               entityIdSnapshot: id,
@@ -4703,9 +4745,7 @@ export function siteRoutes(app: FastifyInstance): void {
               facts: { from: body.from, to: body.to, electricityCostsReplaced: replaced },
               notes: 'stored electricity costs replaced',
             },
-            tx,
-            request.log,
-          ),
+          ]),
       });
       return { replaced: result.replaced, kept: result.kept, next: result.next };
     },

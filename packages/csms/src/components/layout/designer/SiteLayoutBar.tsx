@@ -69,13 +69,19 @@ export function SiteLayoutBar({
   const refusalText = (r: LayoutValueRefusal): string => {
     if (r.reason === 'range') return t('layoutDesigner.siteLayout.range', r);
     if (r.reason === 'pairEmpty') return t(`layoutDesigner.siteLayout.pairEmpty.${r.type}`);
-    const tooFew = t('layoutDesigner.siteLayout.tooFew', { count: r.spots, stations: r.stations });
+    const one = r.stations === 1;
+    const tooFew = one
+      ? t('layoutDesigner.siteLayout.tooFewForOne', { count: r.spots })
+      : t('layoutDesigner.siteLayout.tooFew', { count: r.spots, stations: r.stations });
     // A charger for two spots or more: the number of stations alone does not explain it.
     if (r.needed <= r.stations) return tooFew;
     const sentences = [tooFew, t('layoutDesigner.siteLayout.sideBySide')];
     // Enough spots in all, only split wrongly between the sides: their number says nothing.
     if (r.needed > r.spots) {
-      sentences.splice(1, 0, t('layoutDesigner.siteLayout.spotsNeeded', { count: r.needed }));
+      const needed = one
+        ? t('layoutDesigner.siteLayout.oneNeeds', { count: r.needed })
+        : t('layoutDesigner.siteLayout.spotsNeeded', { count: r.needed });
+      sentences.splice(1, 0, needed);
     }
     return sentences.join(' ');
   };

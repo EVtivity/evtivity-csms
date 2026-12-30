@@ -82,7 +82,7 @@ describe('SessionCheckBillingCard', () => {
   it('says what the station reported and what was billed', () => {
     renderCard({});
     expect(screen.getByTestId('session-check-billing').textContent).toContain(
-      'a meter reading of 5,016.0 kWh that does not fit the session. That reading was not used, and 11.0 kWh were billed.',
+      'a meter reading of 5,016.00 kWh that does not fit the session. That reading was not used, and 11.00 kWh were billed.',
     );
   });
 
@@ -92,14 +92,14 @@ describe('SessionCheckBillingCard', () => {
       implausibleDetails: { stationAt: '2020-01-01T00:00:00Z' },
     });
     const text = screen.getByTestId('session-check-billing').textContent;
-    expect(text).toContain('more energy than the connector can deliver. 11.0 kWh were billed.');
+    expect(text).toContain('more energy than the connector can deliver. 11.00 kWh were billed.');
     expect(text).toMatch(/reported the time .*2020.* which cannot be right/);
   });
 
   it('says that the readings of the end could not be processed', () => {
     renderCard({ implausibleDetails: { endReadingsFailed: true } });
     expect(screen.getByTestId('session-check-billing').textContent).toContain(
-      'sent with the end could not be processed. 11.0 kWh were billed.',
+      'sent with the end could not be processed. 11.00 kWh were billed.',
     );
   });
 
@@ -116,21 +116,21 @@ describe('SessionCheckBillingCard', () => {
   it('says that energy was billed although the times of the station are too short', () => {
     renderCard({ implausibleDetails: { clockTooShort: true } });
     expect(screen.getByTestId('session-check-billing').textContent).toMatch(
-      /At one point .* in the time the station reported until then\. .* so 11\.0 kWh were billed/,
+      /At one point .* in the time the station reported until then\. .* so 11\.00 kWh were billed/,
     );
   });
 
   it('asks for the plug type and power when they are not known', () => {
     renderCard({ implausibleDetails: { plugUnknown: true } });
     expect(screen.getByTestId('session-check-billing').textContent).toMatch(
-      /At one point .* more than a usual fast charger .* 11\.0 kWh were billed\. .* enter both/,
+      /At one point .* more than a usual fast charger .* 11\.00 kWh were billed\. .* enter both/,
     );
   });
 
   it('says what the meter counted from the start to the end', () => {
     renderCard({ implausibleDetails: { stopEnergyWh: 9000 } });
     expect(screen.getByTestId('session-check-billing').textContent).toContain(
-      'counted 9.0 kWh from the start to the end, but its readings between add up to 11.0 kWh',
+      'counted 9.00 kWh from the start to the end, but its readings between add up to 11.00 kWh',
     );
   });
 

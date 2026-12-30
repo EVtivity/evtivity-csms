@@ -133,7 +133,6 @@ describe('the unit of a DC-only member', () => {
   it('goes to the controller as W, with no field the controller does not know', () => {
     const dc = station('dc', {
       rateUnit: 'W',
-      hasUntypedEvse: true,
       stationEvses: [
         { evseNumber: 1, unitId: null, kind: 'dc', typedKind: 'dc', ratingA: 125, ratingKw: 50 },
       ],
@@ -148,7 +147,32 @@ describe('the unit of a DC-only member', () => {
     } as unknown as HierarchyNode;
     const member = zoneConfigOf(panel, 'equal_share').root.stations[0];
     expect(member?.rateUnit).toBe('W');
+    expect(member).toMatchObject({ stationEvses: [{ typedKind: 'dc' }] });
+  });
+
+  it('is one of them no longer with an EVSE that has no connector yet', () => {
+    const evses = (['dc', 'ac'] as const).map((typedKind, i) => ({
+      evseNumber: i + 1,
+      unitId: null,
+      kind: typedKind,
+      typedKind,
+      ratingA: 125,
+      ratingKw: 50,
+    }));
+    const zone = zoneConfigOf(
+      {
+        type: 'panel',
+        id: 'p',
+        name: 'P',
+        maxContinuousKw: 100,
+        children: [],
+        stations: [station('dc', { hasUntypedEvse: true, stationEvses: evses })],
+      } as unknown as HierarchyNode,
+      'equal_share',
+    );
+    const member = zone.root.stations[0];
     expect(member).not.toHaveProperty('hasUntypedEvse');
+    expect(member).toMatchObject({ stationEvses: [{ typedKind: null }, { typedKind: 'ac' }] });
   });
 });
 

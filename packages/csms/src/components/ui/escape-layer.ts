@@ -24,7 +24,8 @@ export function useEscapeLayer(onEscape: () => void): () => boolean {
   });
   const token = React.useRef<symbol | null>(null);
 
-  React.useEffect(() => {
+  // Before the paint too, or an Escape right after the layer shows is lost.
+  React.useLayoutEffect(() => {
     const own = Symbol('layer');
     token.current = own;
     openLayers.push(own);

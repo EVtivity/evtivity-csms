@@ -23,11 +23,13 @@ interface Compose {
 describe('docker-compose.yml served hosts (PL-L1)', () => {
   const compose = parse(readFileSync(COMPOSE, 'utf8'), { merge: true }) as Compose;
 
-  it('gives the api and ocpp services the same six served-host values', () => {
+  it('gives the api and ocpp services the same served-host values', () => {
     const api = compose.services['api']?.environment ?? {};
     const ocpp = compose.services['ocpp']?.environment ?? {};
-    expect(CSMS_SERVED_HOST_ENV).toHaveLength(6);
-    for (const name of CSMS_SERVED_HOST_ENV) {
+    // Compose has one web address for chargers, so no OCPP_PUBLIC_URL beside it.
+    const names = CSMS_SERVED_HOST_ENV.filter((name) => name !== 'OCPP_PUBLIC_URL');
+    expect(names).toHaveLength(6);
+    for (const name of names) {
       expect(api[name], `api ${name}`).toBeTypeOf('string');
       expect([name, api[name]]).toEqual([name, ocpp[name]]);
     }

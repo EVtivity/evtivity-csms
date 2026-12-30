@@ -193,6 +193,12 @@ describe('api refresh and action logging', () => {
     expect((await accessLogBody()).action).toBe('pricing_group.update');
   });
 
+  it('logs a change of the account as itself, not as a new user', async () => {
+    fetchMock.mockResolvedValue(res(200));
+    await api.post('/v1/users/usr_1/unlock', {});
+    expect((await accessLogBody()).action).toBe('account.signInUnlocked');
+  });
+
   it('logs PUT as update and DELETE without a body', async () => {
     fetchMock.mockResolvedValue(res(200));
     await api.put('/v1/sites/1', { name: 's' });

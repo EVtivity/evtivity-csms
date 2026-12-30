@@ -5,8 +5,10 @@ import { useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { RemoveIconButton } from '@/components/remove-icon-button';
+import { InfoNote } from '@/components/ui/info-note';
 import { SiteCombobox } from '@/components/site-combobox';
 import { api } from '@/lib/api';
+import { focusAfterRemove } from '@/lib/focus-after-remove';
 import { cn } from '@/lib/utils';
 import { SITE_LOOKUP, useCanPickSites } from '@/components/picker-lookups';
 import { useCanReadSource } from '@/navigation/route-access';
@@ -32,7 +34,7 @@ interface SiteMultiPickerProps {
  * and a search to add another. Every site can be picked, not only a first page
  * of options; the names of sites picked before load by id. A viewer with
  * `sites:search` but without `sites:read` reads them through the site lookup; a
- * viewer with neither gets nothing rendered and no request.
+ * viewer with neither reads why it cannot pick a site, and no request is made.
  */
 export function SiteMultiPicker({
   idPrefix,
@@ -40,7 +42,7 @@ export function SiteMultiPicker({
   onSiteIdsChange,
   invalid,
   disabled,
-}: SiteMultiPickerProps): React.JSX.Element | null {
+}: SiteMultiPickerProps): React.JSX.Element {
   const { t } = useTranslation();
   const canReadSites = useCanReadSource('/sites');
   const canPickSites = useCanPickSites();
@@ -65,9 +67,11 @@ export function SiteMultiPicker({
     for (const site of lookup.data?.data ?? []) loadedNames.set(site.id, site.name);
   }
   const nameOf = (id: string): string =>
-    pickedNames[id] ?? loadedNames.get(id) ?? t('common.unnamedSite');
+    pickedNames[id] ??
+    loadedNames.get(id) ??
+    t(lookups.some((lookup) => lookup.isLoading) ? 'common.loading' : 'common.unnamedSite');
 
-  if (!canPickSites) return null;
+  if (!canPickSites) return <InfoNote tone="warning">{t('sites.picker.noAccess')}</InfoNote>;
 
   return (
     <div
@@ -88,7 +92,8 @@ export function SiteMultiPicker({
                 access="local"
                 title={t('sites.picker.removeSite', { name: nameOf(id) })}
                 disabled={disabled === true}
-                onClick={() => {
+                onClick={(e) => {
+                  focusAfterRemove(e.currentTarget.closest('li'), `${idPrefix}-site-search`);
                   onSiteIdsChange(siteIds.filter((s) => s !== id));
                 }}
               />

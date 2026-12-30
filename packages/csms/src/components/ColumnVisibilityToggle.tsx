@@ -10,6 +10,7 @@ import {
   type ColumnMeta,
   type ColumnVisibility,
 } from '@/lib/column-visibility';
+import { usePlacedBeside } from '@/hooks/use-placed-beside';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 
 interface ColumnVisibilityToggleProps {
@@ -27,6 +28,8 @@ export function ColumnVisibilityToggle({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const listRef = usePlacedBeside<HTMLDivElement>(open, containerRef, 'end');
 
   useEffect(() => {
     if (!open) return;
@@ -74,7 +77,10 @@ export function ColumnVisibilityToggle({
         <Columns3 className="h-4 w-4" />
       </Button>
       {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 w-56 rounded-lg border bg-popover p-3 shadow-md">
+        <div
+          ref={listRef}
+          className="fixed z-20 max-h-[calc(100dvh-1rem)] w-56 overflow-y-auto rounded-lg border bg-popover p-3 shadow-md"
+        >
           <p className="mb-2 text-sm font-medium">{t('common.columns')}</p>
           <div className="flex flex-col gap-2">
             {toggleable.map((col) => {

@@ -132,6 +132,13 @@ describe('TariffSitesSummary', () => {
     expect(getMock).toHaveBeenCalledWith('/v1/sites?ids=sit_a,sit_b,sit_c&limit=100');
   });
 
+  it('says that a name loads, and calls a site unnamed only when the reply has none', async () => {
+    mockSites([]);
+    wrap(<TariffSitesSummary siteIds={['sit_a']} />);
+    expect(screen.getByText('common.loading')).toBeTruthy();
+    expect(await screen.findByText('common.unnamedSite')).toBeTruthy();
+  });
+
   it('shows All Sites for a tariff without a site list', () => {
     wrap(<TariffSitesSummary siteIds={null} />);
     expect(screen.getByText('pricing.allSites')).toBeTruthy();
@@ -139,12 +146,15 @@ describe('TariffSitesSummary', () => {
 });
 
 describe('MaxPowerKindHint', () => {
-  it('shows the AC or DC hint for NACS, GB/T and Tesla only', () => {
+  it('shows the AC or DC hint for NACS, GB/T and Tesla, and the AC hint for Other', () => {
     for (const type of ['NACS', 'GBT', 'Tesla']) {
       const { unmount } = render(<MaxPowerKindHint connectorType={type} />);
       expect(screen.getByText('stations.maxPowerKindHint')).toBeTruthy();
       unmount();
     }
+    const { unmount } = render(<MaxPowerKindHint connectorType="Unknown" />);
+    expect(screen.getByText('stations.otherTypeHint')).toBeTruthy();
+    unmount();
     for (const type of ['CCS2', 'Type2', null]) {
       const { container, unmount } = render(<MaxPowerKindHint connectorType={type} />);
       expect(container.textContent).toBe('');

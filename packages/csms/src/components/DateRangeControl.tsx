@@ -5,10 +5,8 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { DateInput } from '@/components/ui/date-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { monthRanges, presetRange, rangeDays } from '@/lib/date-range';
-import { useUserTimezone } from '@/lib/timezone';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
@@ -22,6 +20,8 @@ interface BoundProps {
 /** A preset window (last N days) that turns custom once a day is edited. */
 interface PresetRangeProps extends BoundProps {
   days: number;
+  /** The time zone the API counts the days in (`useDateRange().timezone`), never the user's own. */
+  timezone: string;
   from: string | null;
   to: string | null;
   onPresetChange: (days: number) => void;
@@ -55,6 +55,12 @@ interface PlainRangeProps extends BoundProps {
   invalid?: { from?: boolean | undefined; to?: boolean | undefined } | undefined;
   /** Fields: an error text under a day. */
   errors?: { from?: string | undefined; to?: string | undefined } | undefined;
+  /**
+   * Fields: the days filter a list. A last day before the first one stays in the fields with a
+   * message and is not passed on, so the list keeps the range before. A form leaves this out and
+   * checks the days itself when it is saved.
+   */
+  filter?: boolean | undefined;
   /** Fields: shows Clear Dates beside the To label while a day is set. */
   onClear?: (() => void) | undefined;
   /** Fields: extra classes of both date inputs, such as a fixed width. */
@@ -132,7 +138,6 @@ function rangeRefusal(
 
 function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
   const preset = props.days != null ? props : null;
   const fullWidth = props.days == null && props.fullWidth === true;
   const generatedId = useId();
@@ -146,7 +151,7 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   if (props.days != null) {
     // Presets display their implied dates so the inputs are never blank; the
     // range only becomes custom once the user edits a date.
-    const derived = presetRange(props.days, timezone);
+    const derived = presetRange(props.days, props.timezone);
     const presetFrom = props.from ?? derived.from;
     const presetTo = props.to ?? derived.to;
     const { onCustomChange, maxRangeDays } = props;
@@ -178,9 +183,9 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   // the two days ran out of a half-width chart card.
   const inputClass = fullWidth ? 'min-w-0 flex-1' : 'min-w-0 flex-1 sm:w-36 sm:flex-none';
 
-  const months = monthRanges(timezone);
+  const months = preset != null ? monthRanges(preset.timezone) : null;
   const month =
-    preset?.from == null || preset.to == null
+    months == null || preset?.from == null || preset.to == null
       ? undefined
       : MONTH_PRESETS.find((m) => months[m].from === preset.from && months[m].to === preset.to);
   const fromErrorId = `${generatedId}-from-error`;
@@ -197,11 +202,11 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
       // sm the parts wrap instead of overflowing a narrow card.
       className={
         fullWidth
-          ? 'flex w-full items-center gap-1.5 sm:flex-wrap sm:gap-2'
-          : 'flex w-full items-center gap-1.5 sm:w-auto sm:flex-wrap sm:gap-2'
+          ? 'flex w-full items-center gap-1 sm:flex-wrap sm:gap-2'
+          : 'flex w-full items-center gap-1 sm:w-auto sm:flex-wrap sm:gap-2'
       }
     >
-      {preset != null && (
+      {preset != null && months != null && (
         <Select
           aria-label={t('common.dateRange')}
           value={preset.from != null && preset.to != null ? (month ?? '') : String(preset.days)}
@@ -213,7 +218,8 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
             if (picked != null) preset.onCustomChange(months[picked].from, months[picked].to);
             else preset.onPresetChange(Number(value));
           }}
-          className="w-auto shrink-0"
+          // As wide as the picked range where the browser can, so the days fit beside it on a phone.
+          className="w-auto shrink-0 max-sm:field-sizing-content"
         >
           {preset.from != null && preset.to != null && month == null && (
             <option value="">{t('dashboard.custom')}</option>
@@ -233,8 +239,8 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
       <div
         className={
           fullWidth
-            ? 'flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2'
-            : 'flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2'
+            ? 'flex min-w-0 flex-1 items-center gap-1 sm:gap-2'
+            : 'flex min-w-0 flex-1 items-center gap-1 sm:flex-none sm:gap-2'
         }
       >
         <DateInput
@@ -299,9 +305,28 @@ function DateRangeFields(props: PlainRangeProps): React.JSX.Element {
   const toId = `${baseId}-to`;
   const fromLabel = props.labels?.from ?? t('common.from');
   const toLabel = props.labels?.to ?? t('common.to');
-  const { fromMax, toMin } = bounds(props.from, props.to, props.minDate, props.maxDate);
-  const hasRange = props.from !== '' || props.to !== '';
+  // Two days in the wrong order, beside the range they were typed over: they are gone with it.
+  const [typed, setTyped] = useState<{
+    from: string;
+    to: string;
+    over: { from: string; to: string };
+  } | null>(null);
+  const wrong =
+    typed != null && typed.over.from === props.from && typed.over.to === props.to ? typed : null;
+  const { from, to } = wrong ?? props;
+  const { fromMax, toMin } = bounds(from, to, props.minDate, props.maxDate);
+  const hasRange = from !== '' || to !== '';
   const onClear = props.onClear;
+  const change = (nextFrom: string, nextTo: string): void => {
+    if (props.filter === true && nextFrom !== '' && nextTo !== '' && nextFrom > nextTo) {
+      setTyped({ from: nextFrom, to: nextTo, over: { from: props.from, to: props.to } });
+      return;
+    }
+    setTyped(null);
+    if (nextFrom !== props.from) props.onFromChange(nextFrom);
+    if (nextTo !== props.to) props.onToChange(nextTo);
+  };
+  const toError = props.errors?.to ?? (wrong != null ? t('validation.endBeforeStart') : undefined);
 
   return (
     <>
@@ -312,36 +337,49 @@ function DateRangeFields(props: PlainRangeProps): React.JSX.Element {
       >
         <DateInput
           id={fromId}
-          value={props.from}
+          value={from}
           min={props.minDate}
-          max={fromMax}
+          max={wrong != null ? props.maxDate : fromMax}
           invalid={props.invalid?.from === true || props.errors?.from != null}
-          onChange={props.onFromChange}
+          onChange={(day) => {
+            change(day, to);
+          }}
           className={props.inputClassName}
         />
       </FormField>
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor={toId} className="leading-6">
-            {toLabel}
-          </Label>
-          {onClear != null && hasRange && (
-            <Button type="button" variant="link" size="inline" onClick={onClear}>
+      <FormField
+        id={toId}
+        label={toLabel}
+        labelAction={
+          onClear != null &&
+          hasRange && (
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={() => {
+                setTyped(null);
+                onClear();
+              }}
+            >
               {t('common.clearDates')}
             </Button>
-          )}
-        </div>
+          )
+        }
+        error={toError}
+      >
         <DateInput
           id={toId}
-          value={props.to}
-          min={toMin}
+          value={to}
+          min={wrong != null ? props.minDate : toMin}
           max={props.maxDate}
-          invalid={props.invalid?.to === true || props.errors?.to != null}
-          onChange={props.onToChange}
+          invalid={props.invalid?.to === true || toError != null}
+          onChange={(day) => {
+            change(from, day);
+          }}
           className={props.inputClassName}
         />
-        {props.errors?.to != null && <FieldError>{props.errors.to}</FieldError>}
-      </div>
+      </FormField>
     </>
   );
 }

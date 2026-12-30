@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { countLostAuditNotes } from '@evtivity/lib/audit-metrics';
 import { WORKER_METRIC_NAMES } from '@evtivity/lib/worker-metrics';
 import { register } from '../plugins/metrics.js';
 
@@ -210,5 +211,21 @@ describe('Grafana dashboards and alert rules', () => {
     };
     const uids = file.groups.flatMap((g) => g.rules.map((r) => r.uid));
     expect(new Set(uids).size).toBe(uids.length);
+  });
+});
+
+describe('lost audit notes', () => {
+  it('start at 0 for every audit table, or Prometheus sees no increase with the first one', async () => {
+    await import('@evtivity/database');
+    const text = await register.metrics();
+    for (const table of ['token_audit_log', 'payment_audit_log', 'vehicle_departure_audit_log']) {
+      expect(text).toContain(`audit_notes_lost_total{table="${table}"} 0`);
+    }
+  });
+
+  it('are exported by table, the same total on every scrape', async () => {
+    countLostAuditNotes('token_audit_log', 1);
+    await register.metrics();
+    expect(await register.metrics()).toContain('audit_notes_lost_total{table="token_audit_log"} 1');
   });
 });

@@ -69,8 +69,10 @@ export function PrevNextButtons({
     // A link that looks like the button, never a button in a link: that is two stops for a keyboard.
     const linked =
       to != null && !off ? (
+        // The step takes the place of the record, so Back leaves to where the person came from.
         <Link
           to={to}
+          replace
           aria-label={label}
           className={cn(buttonVariants({ variant: buttonVariant, size }), place)}
         >

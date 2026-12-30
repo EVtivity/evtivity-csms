@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { hasPermission } from '@evtivity/lib/permissions';
+import { settingsRefusal } from '@/navigation/settings-tabs';
 import { AccessRefused } from '@/components/AccessRefused';
 import { useAuth } from '@/lib/auth';
 
 interface AdminRouteProps {
   children: React.ReactNode;
+  /** Omitted only on the Settings route, which opens with any one of its tabs. */
   requiredPermission?: string;
 }
 
@@ -16,18 +18,16 @@ function hasPermCheck(userPermissions: string[], required: string): boolean {
 
 export function AdminRoute({ children, requiredPermission }: AdminRouteProps): React.JSX.Element {
   const permissions = useAuth((s) => s.permissions);
+  const hasAllSiteAccess = useAuth((s) => s.hasAllSiteAccess);
+  const isFleetUser = useAuth((s) => s.accessScope === 'fleets');
 
   if (requiredPermission != null && !hasPermCheck(permissions, requiredPermission)) {
     return <AccessRefused reason="permission" />;
   }
 
-  // When no specific permission is required, check if user has any settings permission
-  // (used for the Settings route)
   if (requiredPermission == null) {
-    const hasAnySettings = permissions.some((p) => p.startsWith('settings.'));
-    if (!hasAnySettings) {
-      return <AccessRefused reason="permission" />;
-    }
+    const reason = settingsRefusal({ permissions, hasAllSiteAccess, isFleetUser });
+    if (reason != null) return <AccessRefused reason={reason} />;
   }
 
   return <>{children}</>;

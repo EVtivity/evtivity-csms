@@ -33,7 +33,16 @@ describe('the start days of a session list', () => {
     expect(range.from.toISOString()).toBe('2025-03-04T10:00:00.000Z');
     expect(range.to.toISOString()).toBe('2026-03-06T12:00:00.000Z');
     expect(range.defaultFrom).toBe(false);
-    expect(() => sessionExportRange({ fromDay: '2025-03-04', toDay: '2026-03-05' })).toThrow();
+    const tooLong = expect.objectContaining({
+      statusCode: 400,
+      code: 'SESSION_EXPORT_RANGE_TOO_LONG',
+    }) as Error;
+    expect(() => sessionExportRange({ fromDay: '2025-03-04', toDay: '2026-03-05' })).toThrow(
+      tooLong,
+    );
+    expect(() =>
+      sessionExportRange({ from: '2025-03-04T00:00:00Z', to: '2026-03-06T00:00:00Z' }),
+    ).toThrow(tooLong);
   });
 
   it('starts a range without a first day 366 days before its end', () => {

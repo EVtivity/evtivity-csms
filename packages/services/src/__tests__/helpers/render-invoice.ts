@@ -7,6 +7,7 @@
 
 import { DEFAULT_PDF_FOOTER, normalizePdfFooter } from '@evtivity/lib';
 import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
+import { INVOICE_TABLE_LAYOUT } from '@evtivity/lib/invoice-table-layout';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceDetail } from '../../invoice.service.js';
 import { renderInvoicePdf } from '../../invoice-render.js';
@@ -48,6 +49,8 @@ export interface TestRenderOptions {
   servicePeriod?: { start: string; end: string } | null;
   letterhead?: Buffer | null;
   reverseCharge?: boolean;
+  /** The layout of the line table, the current one by default; null for an invoice issued before. */
+  tableLayout?: number | null;
 }
 
 /** The snapshot an invoice issued with these settings would hold. */
@@ -82,6 +85,7 @@ export function testSnapshot(
   return {
     schemaVersion: INVOICE_SNAPSHOT_SCHEMA_VERSION,
     timeZone: null,
+    tableLayout: options.tableLayout === undefined ? INVOICE_TABLE_LAYOUT : options.tableLayout,
     language: invoiceLanguageAtIssue(invoice.language ?? driver?.language),
     numberFormat: (options.document ?? DEFAULT_INVOICE_DOCUMENTS.classic).numberFormat,
     seller: {

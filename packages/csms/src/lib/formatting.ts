@@ -61,6 +61,34 @@ export function formatNumberUpTo(value: number, maxFractionDigits: number): stri
   }).format(value);
 }
 
+function percentOf(
+  value: number,
+  digits: { min: number; max: number },
+  signDisplay: 'auto' | 'exceptZero' = 'auto',
+): string {
+  return new Intl.NumberFormat(resolveLocale(uiLocale()), {
+    style: 'percent',
+    minimumFractionDigits: digits.min,
+    maximumFractionDigits: digits.max,
+    signDisplay,
+  }).format(value / 100);
+}
+
+/** A percent value (54.95) with up to `digits` decimals as the UI language writes it: "54.95%", "54,95 %". */
+export function formatPercentUpTo(value: number, digits: number): string {
+  return percentOf(value, { min: 0, max: digits });
+}
+
+/** A percent value with exactly `digits` decimals as the UI language writes it. */
+export function formatPercentFixed(value: number, digits: number): string {
+  return percentOf(value, { min: digits, max: digits });
+}
+
+/** A change in percent with up to `digits` decimals and its sign: "+50%", "-10,7 %"; no change is "0%". */
+export function formatPercentChange(value: number, digits: number): string {
+  return percentOf(value, { min: 0, max: digits }, 'exceptZero');
+}
+
 /** Format a ratio (0 to 1) as a whole percent in the UI language, e.g. 0.75 as "75%". */
 export function formatPercent(ratio: number): string {
   return new Intl.NumberFormat(resolveLocale(uiLocale()), {
@@ -177,7 +205,7 @@ export function sessionSuccessText(
   none: string,
 ): string {
   if (metrics.endedSessions === 0) return none;
-  return `${formatNumberUpTo(metrics.sessionSuccessPercent, 0)}%`;
+  return formatPercentUpTo(metrics.sessionSuccessPercent, 0);
 }
 
 /**

@@ -48,6 +48,7 @@ import {
 } from '@evtivity/lib/einvoice-countries';
 import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
+import { INVOICE_TABLE_LAYOUT } from '@evtivity/lib/invoice-table-layout';
 import type { InvoiceNumberFormat } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceLanguage } from './invoice-labels.js';
 import { billToFromDriver } from './invoice-bill-to.js';
@@ -183,6 +184,11 @@ export interface InvoiceSnapshotData {
    * Null on an invoice issued before v0.1.57, whose dates print in UTC.
    */
   timeZone: string | null;
+  /**
+   * How the widths of the line table are laid out (`InvoiceTableLayout`), fixed at issue.
+   * Null on an invoice issued before v0.1.57: the first layout.
+   */
+  tableLayout: number | null;
 }
 
 /** A logo as stored in `pdf.logo`: the decoded file and its media type. */
@@ -382,6 +388,7 @@ export function buildInvoiceSnapshot(
     reverseCharge: ctx.reverseCharge ?? false,
     einvoice: ctx.einvoice ?? null,
     timeZone: sources.timeZone,
+    tableLayout: INVOICE_TABLE_LAYOUT,
   };
 }
 
@@ -427,6 +434,7 @@ export async function writeInvoiceSnapshot(
       reverseCharge: data.reverseCharge,
       einvoice: data.einvoice,
       timeZone: data.timeZone,
+      tableLayout: data.tableLayout,
       source,
     })
     .onConflictDoNothing()
@@ -461,6 +469,7 @@ export function storedSnapshotFromRow(row: SnapshotRow): StoredInvoiceSnapshot {
     reverseCharge: row.reverseCharge,
     einvoice: (row.einvoice as InvoiceSnapshotEInvoice | null) ?? null,
     timeZone: row.timeZone,
+    tableLayout: row.tableLayout,
     source: row.source,
     renderedPdfBucket: row.renderedPdfBucket,
     renderedPdfKey: row.renderedPdfKey,
@@ -779,8 +788,8 @@ export async function buildFirstRenderSnapshot(
     paymentTermsDays: termsDays,
     templateRevisionId: revision.id,
   });
-  // Issued by a release that wrote its dates in UTC.
-  return { data: { ...data, timeZone: null }, logo: sources.logo };
+  // Issued by a release that wrote its dates in UTC and had the first table layout.
+  return { data: { ...data, timeZone: null, tableLayout: null }, logo: sources.logo };
 }
 
 /**

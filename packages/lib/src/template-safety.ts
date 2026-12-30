@@ -23,6 +23,16 @@ export class TemplateNotAllowedError extends Error {
   }
 }
 
+/** The email layout does not carry the text of the email. */
+export class EmailLayoutContentMissingError extends TemplateNotAllowedError {
+  constructor() {
+    super(
+      'The email layout must show {{{content}}} outside of every if and unless block, comment and tag',
+    );
+    this.name = 'EmailLayoutContentMissingError';
+  }
+}
+
 function checkPath(node: hbs.AST.Expression): void {
   if (node.type !== 'PathExpression') {
     throw new TemplateNotAllowedError('Only variables are allowed inside {{ }} in templates');
@@ -107,15 +117,119 @@ function parseAllowed(source: string, raw: RawNames = null): hbs.AST.Program {
   return program;
 }
 
+/** Stands for the text of the email in the check of a layout; no HTML and no template writes it. */
+const CONTENT_MARKER = '\u0000content\u0000';
+
+/** The layout with every variable set or with none, the text of the email as its marker. */
+function layoutSample(program: hbs.AST.Program | null | undefined, set: boolean): string {
+  if (program == null) return '';
+  let out = '';
+  for (const node of program.body) {
+    if (node.type === 'ContentStatement') {
+      out += (node as hbs.AST.ContentStatement).value;
+    } else if (node.type === 'MustacheStatement') {
+      const m = node as hbs.AST.MustacheStatement;
+      if (isRawContent(m)) out += CONTENT_MARKER;
+      else if (set) out += 'x';
+    } else if (node.type === 'BlockStatement') {
+      const b = node as hbs.AST.BlockStatement;
+      // The text of the email is always there.
+      const condition =
+        set || (b.params[0] as hbs.AST.PathExpression | undefined)?.original === 'content';
+      const show = b.path.original === 'unless' ? !condition : condition;
+      out += layoutSample(show ? b.program : b.inverse, set);
+    }
+  }
+  return out;
+}
+
+function isRawContent(m: hbs.AST.MustacheStatement): boolean {
+  return !m.escaped && (m.path as hbs.AST.PathExpression).original === 'content';
+}
+
+/** Elements whose content a mail program does not show, or not as HTML. */
+const HIDING_ELEMENTS = new Set([
+  'iframe',
+  'noembed',
+  'noframes',
+  'script',
+  'style',
+  'template',
+  'textarea',
+  'title',
+  'xmp',
+]);
+
+/** One tag from its name to its `>`; a `>` inside a quoted attribute value does not end it. */
+const TAG_REST = /(?:[^>"']|"[^"]*"|'[^']*')*>/y;
+
+/**
+ * What a reader of the HTML sees as text or markup of its own: without comments, the tags with
+ * their attributes, and the elements that hide what they hold. An unclosed comment, tag or
+ * element hides the rest, as in a browser.
+ */
+function shownHtml(html: string): string {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf('<', at);
+    if (open === -1) return out + html.slice(at);
+    out += html.slice(at, open);
+    if (html.startsWith('<!--', open)) {
+      // `<!-->` and `<!--->` are whole comments.
+      const end = html.indexOf('-->', open + 2);
+      if (end === -1) return out;
+      at = end + 3;
+      continue;
+    }
+    const name = /^<(\/?)([a-z][^\s/>]*)/i.exec(html.slice(open, open + 64));
+    if (name == null && !/^<[!?/]/.test(html.slice(open, open + 2))) {
+      // Not a tag: the character itself.
+      out += '<';
+      at = open + 1;
+      continue;
+    }
+    TAG_REST.lastIndex = open + (name?.[0].length ?? 1);
+    if (!TAG_REST.test(html)) return out;
+    at = TAG_REST.lastIndex;
+    const element = name?.[2]?.toLowerCase() ?? '';
+    if (name?.[1] !== '' || !HIDING_ELEMENTS.has(element)) continue;
+    const close = new RegExp(`</${element}(?=[\\s/>])`, 'gi');
+    close.lastIndex = at;
+    const end = close.exec(html);
+    if (end == null) return out;
+    at = end.index;
+  }
+}
+
+/**
+ * Every email carries its own text: a layout needs the raw `{{{content}}}` at its top level, and
+ * its reader must see it, with every variable set and with none: not inside a comment, a tag, a
+ * `<style>` or a `<title>`, also when a block opens the comment. The one check of the save, the
+ * preview and the send (`EMAIL_LAYOUT_TEMPLATE`).
+ */
+function checkCarriesContent(program: hbs.AST.Program): void {
+  const atTopLevel = program.body.some(
+    (node) => node.type === 'MustacheStatement' && isRawContent(node as hbs.AST.MustacheStatement),
+  );
+  const shown = [true, false].every((set) =>
+    shownHtml(layoutSample(program, set)).includes(CONTENT_MARKER),
+  );
+  if (!atTopLevel || !shown) throw new EmailLayoutContentMissingError();
+}
+
 /**
  * Throws TemplateNotAllowedError unless the template uses only plain
  * variables ({{var}}, {{{var}}}), comments, and {{#if}} / {{#unless}} blocks
  * on a single variable with optional {{else}}. With `rawVariables` (an HTML
- * email), `{{{var}}}` is allowed only for those names. Throws the Handlebars
- * parse error for invalid syntax.
+ * email), `{{{var}}}` is allowed only for those names. With `carriesContent`
+ * (the email layout), a template that lacks `{{{content}}}` throws
+ * EmailLayoutContentMissingError. Throws the Handlebars parse error for
+ * invalid syntax.
  */
 export function assertTemplateAllowed(source: string, options: AllowedTemplateOptions = {}): void {
-  parseAllowed(source, rawNamesOf(options));
+  const program = parseAllowed(source, rawNamesOf(options));
+  if (options.carriesContent === true) checkCarriesContent(program);
 }
 
 // Own properties only, so a path can never reach the prototype chain.
@@ -203,13 +317,18 @@ export interface AllowedTemplateOptions {
    * typed never becomes markup. Unset: every `{{{var}}}` is raw.
    */
   rawVariables?: readonly string[];
+  /** The email layout: refuse a template without `{{{content}}}` outside of every block. */
+  carriesContent?: boolean;
 }
 
 /** An HTML email body: no raw variable. */
 export const EMAIL_BODY_TEMPLATE: AllowedTemplateOptions = { rawVariables: [] };
 
-/** The HTML email layout: only the rendered body, `{{{content}}}`, is raw. */
-export const EMAIL_LAYOUT_TEMPLATE: AllowedTemplateOptions = { rawVariables: ['content'] };
+/** The HTML email layout: only the rendered body, `{{{content}}}`, is raw, and it must be there. */
+export const EMAIL_LAYOUT_TEMPLATE: AllowedTemplateOptions = {
+  rawVariables: ['content'],
+  carriesContent: true,
+};
 
 function flattenProgram(
   program: hbs.AST.Program | null | undefined,
@@ -259,6 +378,7 @@ export function compileAllowedTemplate(
   options: AllowedTemplateOptions = {},
 ): TemplateRenderer {
   const program = parseAllowed(source);
+  if (options.carriesContent === true) checkCarriesContent(program);
   const noEscape = options.noEscape === true;
   const raw = rawNamesOf(options);
   return (variables) => renderProgram(program, variables, noEscape, raw);

@@ -52,7 +52,7 @@ vi.mock('@/lib/auth', async () => {
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,
-  formatDate: (value: string) => value,
+  formatDate: (value: string, zone: string) => (zone === 'UTC' ? value : `${value} in ${zone}`),
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
@@ -207,6 +207,7 @@ describe('FleetInvoicesCard', () => {
     await screen.findByText('Anna Berg');
     fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.generate' }));
     expect(await screen.findByText('fleets.invoices.generateConfirm $29.70')).toBeTruthy();
+    expect(screen.getByText('fleets.invoices.afterDiscount')).toBeTruthy();
     expect(screen.getByTestId('invoice-recipient-address-missing')).toBeTruthy();
   });
 
@@ -356,6 +357,36 @@ describe('FleetInvoicesCard', () => {
     );
   });
 
+  it('keeps the question and says why when the server could not be reached', async () => {
+    mockGet(preview());
+    h.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    wrap();
+    await screen.findByText('Anna Berg');
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.generate' }));
+    const buttons = await screen.findAllByRole('button', { name: 'fleets.invoices.generate' });
+    fireEvent.click(buttons.at(-1) as HTMLElement);
+    const dialog = screen.getByRole('dialog');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('errors.networkError');
+    expect(h.toast).not.toHaveBeenCalled();
+  });
+
+  it('shows the invoice that somebody else issued meanwhile', async () => {
+    mockGet(preview());
+    h.post.mockRejectedValueOnce(new ApiError(409, { code: 'FLEET_INVOICE_PERIOD_EXISTS' }));
+    wrap();
+    await screen.findByText('Anna Berg');
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.generate' }));
+    const buttons = await screen.findAllByRole('button', { name: 'fleets.invoices.generate' });
+    mockGet(preview({ existingInvoice: { id: 'inv_7', invoiceNumber: 'F-7', status: 'issued' } }));
+    fireEvent.click(buttons.at(-1) as HTMLElement);
+    expect(await screen.findByText('F-7')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'fleets.invoices.generate' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+  });
+
   it('shows the new total and asks again when it changed meanwhile (review L7)', async () => {
     mockGet(preview());
     h.post
@@ -385,18 +416,19 @@ describe('FleetInvoicesCard', () => {
     });
   });
 
-  it('says so when the issued invoice was not emailed', async () => {
+  it.each([
+    ['the fleet has no billing contact', true, 'fleets.invoices.generatedNotEmailed'],
+    ['no mail server took the email', false, 'fleets.invoices.emailFailed'],
+  ])('says so when the invoice was not emailed: %s', async (_case, noRecipient, title) => {
     mockGet(preview());
-    h.post.mockResolvedValue({ emailed: false, invoice: { id: 'inv_9' } });
+    h.post.mockResolvedValue({ emailed: false, noRecipient, invoice: { id: 'inv_9' } });
     wrap();
     await screen.findByText('Anna Berg');
     fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.generate' }));
     const buttons = await screen.findAllByRole('button', { name: 'fleets.invoices.generate' });
     fireEvent.click(buttons.at(-1) as HTMLElement);
     await waitFor(() => {
-      expect(h.toast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'fleets.invoices.generatedNotEmailed' }),
-      );
+      expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'warning', title }));
     });
   });
 
@@ -450,6 +482,17 @@ describe('FleetInvoicesCard', () => {
     expect(screen.queryByTestId('fleet-invoice-nothing')).toBeNull();
   });
 
+  it('shows the issue and due day of the company, not of the user', async () => {
+    h.get.mockImplementation((path: string) => {
+      if (path === '/v1/portal/branding') return Promise.resolve({ timezone: 'Asia/Tokyo' });
+      if (path.includes('/billing/unbilled')) return Promise.resolve(preview());
+      return Promise.resolve(path.includes('/invoices') ? { data: [row], total: 1 } : {});
+    });
+    wrap();
+    expect(await screen.findByText('2026-10-02T10:00:00Z in Asia/Tokyo')).toBeTruthy();
+    expect(screen.getByText('2026-10-16T10:00:00Z in Asia/Tokyo')).toBeTruthy();
+  });
+
   it('lists the fleet invoices and sends one after the confirmation', async () => {
     mockGet(preview());
     h.post.mockResolvedValue({ success: true });
@@ -464,6 +507,11 @@ describe('FleetInvoicesCard', () => {
     ).toBeTruthy();
     expect(screen.getByText('invoices.notSent')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.send' }));
+    // Read for the question: the email addresses of the billing contacts.
+    await waitFor(() => {
+      expect(h.get).toHaveBeenCalledWith('/v1/invoices/inv_9');
+    });
+    expect(within(screen.getByRole('dialog')).getByText('invoices.confirmSendPdf')).toBeTruthy();
     const send = await screen.findAllByRole('button', { name: 'fleets.invoices.send' });
     fireEvent.click(send.at(-1) as HTMLElement);
     await waitFor(() => {
@@ -506,7 +554,9 @@ describe('FleetInvoicesCard', () => {
     h.permissions = new Set(['payments:read', 'payments:write']);
     wrap();
     expect(screen.queryByTestId('fleet-billing-unbilled')).toBeNull();
-    expect(h.get).toHaveBeenCalledTimes(2);
+    // The two reads of the first render, none of the second; the company zone is no invoice read.
+    const reads = h.get.mock.calls.filter(([path]) => path !== '/v1/portal/branding');
+    expect(reads).toHaveLength(2);
   });
 });
 
@@ -552,12 +602,13 @@ describe('FleetInvoicesCard member invoices', () => {
   });
 
   it("generates one driver's invoice after the confirmation", async () => {
-    mockGet(preview({ members }));
-    h.post.mockResolvedValue({ emailed: false });
+    mockGet(preview({ members, beforeDiscount: true }));
+    h.post.mockResolvedValue({ emailed: false, noRecipient: true });
     wrap('member');
     const mia = await screen.findByTestId('member-row-drv_3');
     fireEvent.click(within(mia).getByRole('button', { name: 'fleets.invoices.generateMember' }));
     expect(screen.getByText(/generateMemberConfirm/)).toBeTruthy();
+    expect(screen.getByText('fleets.invoices.afterDiscount')).toBeTruthy();
     const buttons = screen.getAllByRole('button', { name: 'fleets.invoices.generateMember' });
     fireEvent.click(buttons.at(-1) as HTMLElement);
     await waitFor(() => {
@@ -570,6 +621,26 @@ describe('FleetInvoicesCard member invoices', () => {
     expect(h.toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'fleets.invoices.memberGeneratedNotSent' }),
     );
+  });
+
+  it('shows the member invoice that somebody else issued meanwhile', async () => {
+    mockGet(preview({ members }));
+    h.post.mockRejectedValueOnce(new ApiError(409, { code: 'FLEET_INVOICE_PERIOD_EXISTS' }));
+    wrap('member');
+    const mia = await screen.findByTestId('member-row-drv_3');
+    fireEvent.click(within(mia).getByRole('button', { name: 'fleets.invoices.generateMember' }));
+    const issued = { id: 'inv_7', invoiceNumber: 'M-7', status: 'issued' };
+    mockGet(
+      preview({
+        members: members.map((m) =>
+          m.driverId === 'drv_3' ? { ...m, existingInvoice: issued } : m,
+        ),
+      }),
+    );
+    const buttons = screen.getAllByRole('button', { name: 'fleets.invoices.generateMember' });
+    fireEvent.click(buttons.at(-1) as HTMLElement);
+    expect(await screen.findByText('M-7')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('invoices all members in the background after the confirmation', async () => {
@@ -625,6 +696,11 @@ describe('FleetInvoicesCard member invoices', () => {
         '/v1/fleets/flt_1/invoices?page=1&limit=10&recipient=member',
       );
     });
+    mockGet(preview(), []);
+    fireEvent.change(screen.getByLabelText('fleets.invoices.recipient'), {
+      target: { value: 'fleet' },
+    });
+    expect(await screen.findByText('invoices.noMatches')).toBeTruthy();
   });
 });
 

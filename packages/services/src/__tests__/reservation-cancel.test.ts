@@ -13,9 +13,11 @@ const {
   alertStationWatchersMock,
   feeTermsMock,
   hasMethodMock,
+  feeStatusMock,
   row,
 } = vi.hoisted(() => ({
   hasMethodMock: vi.fn(),
+  feeStatusMock: vi.fn(),
   /** The start of the reservation the cancel locks. */
   row: { startsAt: new Date() },
   feeTermsMock: vi.fn(),
@@ -49,12 +51,19 @@ vi.mock('@evtivity/database', () => ({
           if (locked) return writeMock(query);
           locked = true;
           const rows = (await executeMock(query)) as object[];
-          return rows.map((r) => ({ starts_at: row.startsAt.toISOString(), ...r }));
+          return rows.map((r) => ({
+            starts_at: row.startsAt.toISOString(),
+            driver_id: 'drv_1',
+            station_ocpp_id: 'CS-1',
+            ...r,
+          }));
         }),
       });
     },
   },
   reservations: { id: 'id' },
+  chargingStations: { id: 'id' },
+  getCompanyCurrency: () => Promise.resolve('USD'),
   getReservationSettings: getReservationSettingsMock,
   resolveReservationFeeTerms: feeTermsMock,
   writeReservationAudit: writeReservationAuditMock,
@@ -73,6 +82,7 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('@evtivity/payments', () => ({
   chargeReservationFee: chargeCancellationFeeMock,
   driverHasDefaultPaymentMethod: hasMethodMock,
+  reservationFeeStatus: feeStatusMock,
 }));
 
 import { applyReservationCancellation } from '../reservation-cancel.js';
@@ -108,6 +118,7 @@ function baseInput({
 beforeEach(() => {
   vi.clearAllMocks();
   hasMethodMock.mockResolvedValue(true);
+  feeStatusMock.mockResolvedValue(null);
   updateMock.mockImplementation(() => makeUpdateChain());
   getReservationSettingsMock.mockResolvedValue({
     cancellationFeeCents: 500,
@@ -149,6 +160,7 @@ describe('applyReservationCancellation', () => {
       feeChargeFailed: false,
       feeCurrency: null,
       statusBefore: 'active',
+      stationOcppId: 'CS-1',
     });
     expect(writeReservationAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -271,7 +283,7 @@ describe('applyReservationCancellation', () => {
   });
 
   it('does not charge a fee when the driverId is null', async () => {
-    executeMock.mockResolvedValueOnce([{ id: 'rsv_1', status_before: 'active' }]);
+    executeMock.mockResolvedValueOnce([{ id: 'rsv_1', status_before: 'active', driver_id: null }]);
     const result = await applyReservationCancellation(
       baseInput({ driverId: null, startsAt: new Date(Date.now() + 5 * 60_000) }),
     );
@@ -310,6 +322,7 @@ describe('applyReservationCancellation', () => {
         fee: { amountCents: 500 },
         basis: 'net',
         taxRate: '0.19',
+        currency: 'USD',
       },
       payments,
     );
@@ -319,6 +332,7 @@ describe('applyReservationCancellation', () => {
       feeChargeFailed: false,
       feeCurrency: 'EUR',
       statusBefore: 'active',
+      stationOcppId: 'CS-1',
     });
     // The follow-up UPDATE writes the amount charged, tax included.
     expect(updateChain.set).toHaveBeenCalledWith(
@@ -405,6 +419,7 @@ describe('applyReservationCancellation', () => {
       feeChargeFailed: true,
       feeCurrency: null,
       statusBefore: 'active',
+      stationOcppId: 'CS-1',
     });
     expect(chargeCancellationFeeMock).not.toHaveBeenCalled();
   });
@@ -428,33 +443,67 @@ describe('applyReservationCancellation', () => {
       feeChargeFailed: false,
       feeCurrency: null,
       statusBefore: 'active',
+      stationOcppId: 'CS-1',
     });
     expect(updateChain.set).not.toHaveBeenCalled();
   });
 
-  it('surfaces feeChargeFailed=true and logs when the fee charge throws', async () => {
+  it.each([
+    ['without a payment record nothing is taken', null, undefined],
+    ['a failed record is not taken', 'failed', undefined],
+    ['a pending record is asked again', 'pending', true],
+    ['a record that cannot be read may still be taken', new Error('db down'), true],
+  ])('a charge that throws: %s', async (_name, status, feeUnconfirmed) => {
     executeMock.mockResolvedValueOnce([{ id: 'rsv_1', status_before: 'active' }]);
-    chargeCancellationFeeMock.mockRejectedValueOnce(new Error('card declined'));
+    chargeCancellationFeeMock.mockRejectedValueOnce(new Error('connection lost'));
+    if (status instanceof Error) feeStatusMock.mockRejectedValueOnce(status);
+    else feeStatusMock.mockResolvedValueOnce(status);
     const errorLog = vi.fn();
+    const warnLog = vi.fn();
 
     const result = await applyReservationCancellation(
       baseInput({
         startsAt: new Date(Date.now() + 5 * 60_000),
-        logger: { error: errorLog },
+        logger: { error: errorLog, warn: warnLog },
       }),
     );
 
-    expect(result).toEqual({
-      feeChargedCents: 0,
-      cancelled: true,
-      feeChargeFailed: true,
-      feeCurrency: null,
-      statusBefore: 'active',
-    });
+    expect(result).toMatchObject({ feeChargedCents: 0, cancelled: true, feeChargeFailed: true });
+    expect(warnLog).toHaveBeenCalledTimes(status instanceof Error ? 1 : 0);
+    expect(result.feeUnconfirmed).toBe(feeUnconfirmed);
     expect(errorLog).toHaveBeenCalledWith(
       expect.objectContaining({ reservationId: 'rsv_1', plannedFeeCents: 500 }),
       'cancellation fee charge failed',
     );
+  });
+
+  it('writes the fee that is due into the audit row before it charges it', async () => {
+    executeMock.mockResolvedValueOnce([{ id: 'rsv_1', status_before: 'active' }]);
+    await applyReservationCancellation(baseInput({ startsAt: new Date(Date.now() + 5 * 60_000) }));
+    expect(writeReservationAuditMock).toHaveBeenCalledWith(
+      expect.objectContaining({ cancellationFeeDue: { cents: 595, currency: 'USD' } }),
+    );
+    expect(writeReservationAuditMock.mock.invocationCallOrder[0]).toBeLessThan(
+      chargeCancellationFeeMock.mock.invocationCallOrder[0] as number,
+    );
+  });
+
+  it.each([
+    ['driver', { driver_id: 'drv_2' }],
+    ['driver, who is gone', { driver_id: null }],
+    ['station', { station_ocpp_id: 'CS-2' }],
+  ])('writes and charges nothing when the %s is another one under the lock', async (_n, now) => {
+    executeMock.mockResolvedValueOnce([{ id: 'rsv_1', status_before: 'active', ...now }]);
+    const result = await applyReservationCancellation(
+      baseInput({
+        startsAt: new Date(Date.now() + 5 * 60_000),
+        asShown: { driverId: 'drv_1', stationOcppId: 'CS-1' },
+      }),
+    );
+    expect(result).toMatchObject({ cancelled: false, changed: true });
+    expect(writeMock).not.toHaveBeenCalled();
+    expect(writeReservationAuditMock).not.toHaveBeenCalled();
+    expect(chargeCancellationFeeMock).not.toHaveBeenCalled();
   });
 
   it('does not call a fee without an answer failed', async () => {
@@ -471,7 +520,24 @@ describe('applyReservationCancellation', () => {
       await applyReservationCancellation(
         baseInput({ startsAt: new Date(Date.now() + 5 * 60_000), logger: { warn: vi.fn() } }),
       ),
-    ).toMatchObject({ cancelled: true, feeChargedCents: 0, feeChargeFailed: false });
+    ).toMatchObject({
+      cancelled: true,
+      feeChargedCents: 0,
+      feeChargeFailed: false,
+      feeUnconfirmed: true,
+    });
+  });
+
+  it('calls a charged fee charged when its amount cannot be stored on the reservation', async () => {
+    executeMock.mockResolvedValueOnce([{ id: 'rsv_1', status_before: 'active' }]);
+    updateMock.mockImplementation(() => {
+      throw new Error('db down');
+    });
+    const result = await applyReservationCancellation(
+      baseInput({ startsAt: new Date(Date.now() + 5 * 60_000), logger: { error: vi.fn() } }),
+    );
+    expect(result).toMatchObject({ feeChargedCents: 595, feeChargeFailed: false });
+    expect(result.feeUnconfirmed).toBeUndefined();
   });
 
   it('surfaces feeChargeFailed=true when the card is declined', async () => {
@@ -501,6 +567,7 @@ describe('applyReservationCancellation', () => {
       feeChargeFailed: true,
       feeCurrency: null,
       statusBefore: 'active',
+      stationOcppId: 'CS-1',
     });
     expect(warnLog).toHaveBeenCalledWith(
       { reservationId: 'rsv_1', paymentRecordId: 4 },
@@ -536,6 +603,41 @@ describe('applyReservationCancellation', () => {
       );
       expect(result).toMatchObject({ cancelled: false, feeNow });
       expect(writeMock).not.toHaveBeenCalled();
+      expect(chargeCancellationFeeMock).not.toHaveBeenCalled();
+    });
+
+    it('asks again when the company has another currency now', async () => {
+      const result = await applyReservationCancellation(
+        baseInput({ startsAt: soon(), agreedFeeCents: 595, agreedCurrency: 'EUR' }),
+      );
+      expect(result).toMatchObject({
+        cancelled: false,
+        feeNow: { grossCents: 595, currency: 'USD' },
+      });
+      expect(writeMock).not.toHaveBeenCalled();
+    });
+
+    it('charges in the currency it compared', async () => {
+      await applyReservationCancellation(
+        baseInput({ startsAt: soon(), agreedFeeCents: 595, agreedCurrency: 'USD' }),
+      );
+      expect(chargeCancellationFeeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'USD', driverId: 'drv_1' }),
+        payments,
+      );
+    });
+
+    it('costs nothing without a driver: there is nobody to charge', async () => {
+      executeMock
+        .mockReset()
+        .mockResolvedValueOnce([
+          { id: 'rsv_1', status_before: 'active', station_id: 'sta_1', driver_id: null },
+        ]);
+      const refused = await applyReservationCancellation(
+        baseInput({ driverId: null, startsAt: soon(), agreedFeeCents: 595 }),
+      );
+      expect(refused).toMatchObject({ cancelled: false, feeNow: { grossCents: 0 } });
+      expect(hasMethodMock).not.toHaveBeenCalled();
       expect(chargeCancellationFeeMock).not.toHaveBeenCalled();
     });
 

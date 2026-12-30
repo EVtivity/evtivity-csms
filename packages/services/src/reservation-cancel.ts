@@ -7,16 +7,21 @@ import { OPEN_RESERVATION_STATUSES, statusGroupSql } from '@evtivity/lib/record-
 import { priceFee } from '@evtivity/lib';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { and, eq, sql } from 'drizzle-orm';
-import { db, reservations } from '@evtivity/database';
+import { chargingStations, db, reservations } from '@evtivity/database';
 import {
   alertStationWatchersIfAvailable,
   client,
+  getCompanyCurrency,
   getReservationSettings,
   resolveReservationFeeTerms,
   writeReservationAudit,
 } from '@evtivity/database';
 import type { ReservationFeeTerms } from '@evtivity/database';
-import { chargeReservationFee, driverHasDefaultPaymentMethod } from '@evtivity/payments';
+import {
+  chargeReservationFee,
+  driverHasDefaultPaymentMethod,
+  reservationFeeStatus,
+} from '@evtivity/payments';
 import type { PaymentContext } from '@evtivity/payments';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { refreshFleetReservationStatuses } from './fleet-reservation-status.js';
@@ -28,6 +33,9 @@ type OpenRow = {
   /** Its start, for an instant reservation its creation. */
   starts_at: Date | string;
   station_id: string;
+  /** The OCPP identity of the station it is at now. */
+  station_ocpp_id: string;
+  driver_id: string | null;
   fee_tax_basis: string | null;
   fee_tax_rate: string | null;
   fee_per_minute: string | null;
@@ -86,11 +94,19 @@ interface ReservationCancelBase {
    */
   chargeFee: boolean;
   /**
-   * What the driver was told the cancel costs, tax included, and agreed to (0 for free).
-   * When the cancel costs another amount now, nothing is cancelled and nothing is charged:
-   * `feeNow` names it. Absent for a caller that shows no amount.
+   * What the driver or the operator was told the cancel costs, tax included, and agreed to
+   * (0 for free). When the cancel costs another amount now, nothing is cancelled and nothing
+   * is charged: `feeNow` names it. Absent for a caller that shows no amount.
    */
   agreedFeeCents?: number | undefined;
+  /** The currency `agreedFeeCents` was shown in; another one now is another fee. */
+  agreedCurrency?: string | undefined;
+  /**
+   * The driver and the station of the reservation as the caller read them (and showed them).
+   * When the locked row has another one, nothing is cancelled and nothing is charged
+   * (`changed`). Absent for a caller that cancels it wherever it is by now.
+   */
+  asShown?: { driverId: string | null; stationOcppId: string } | undefined;
   logger?: ServiceLogger | undefined;
 }
 
@@ -113,6 +129,11 @@ export interface ReservationCancelResult {
   cancelled: boolean;
   /** True when a fee was attempted but the Stripe charge threw. */
   feeChargeFailed: boolean;
+  /**
+   * True when nobody knows yet whether the fee was taken: the payment provider did not
+   * answer, or its answer could not be stored. The settlement job asks again.
+   */
+  feeUnconfirmed?: true;
   /** Currency the fee was charged in; null when no fee was charged. */
   feeCurrency: string | null;
   /**
@@ -122,7 +143,11 @@ export interface ReservationCancelResult {
    */
   statusBefore: 'active' | 'scheduled' | null;
   /** Set when the cancel was refused because it costs this instead of `agreedFeeCents`. */
-  feeNow?: CancellationFee;
+  feeNow?: CancellationFee & { currency: string };
+  /** Set when the cancel was refused because the driver or the station is not `asShown`. */
+  changed?: true;
+  /** The station the cancelled reservation was at (OCPP identity). */
+  stationOcppId?: string;
 }
 
 /** A cancellation fee as it is charged, tax included. */
@@ -173,7 +198,9 @@ export function cancellationFeeApplies(
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** What the cancel charges after it: the terms it was decided on, or why they were not read. */
-type FeeDue = { terms: ReservationFeeTerms; hasPaymentMethod: boolean } | { error: unknown };
+type FeeDue =
+  | { terms: ReservationFeeTerms; hasPaymentMethod: boolean; currency: string }
+  | { error: unknown };
 
 /**
  * Locks the reservation while it is open, decides what the cancel costs and cancels it, or
@@ -186,9 +213,17 @@ async function cancelLockedReservation(
   input: ReservationCancelInput,
   windowMinutes: number,
   wantsFee: boolean,
-): Promise<{ row: OpenRow; fee: FeeDue | null } | { feeNow: CancellationFee } | null> {
+): Promise<
+  | { row: OpenRow; fee: FeeDue | null }
+  | { feeNow: CancellationFee & { currency: string } }
+  | { changed: true }
+  | null
+> {
   const rows = await tx.execute<OpenRow>(sql`
     SELECT status AS status_before, coalesce(starts_at, created_at) AS starts_at, station_id,
+           driver_id,
+           (SELECT cs.station_id FROM ${chargingStations} cs
+            WHERE cs.id = ${reservations}.station_id) AS station_ocpp_id,
            fee_tax_basis, fee_tax_rate, fee_per_minute, fee_cancellation_cents,
            fleet_reservation_id
     FROM ${reservations}
@@ -197,6 +232,13 @@ async function cancelLockedReservation(
   `);
   const row = (rows as unknown as OpenRow[])[0];
   if (row == null) return null;
+  const { asShown } = input;
+  if (
+    asShown != null &&
+    (row.driver_id !== asShown.driverId || row.station_ocpp_id !== asShown.stationOcppId)
+  ) {
+    return { changed: true };
+  }
 
   const startsAt = new Date(row.starts_at);
   const now = new Date();
@@ -206,19 +248,20 @@ async function cancelLockedReservation(
     try {
       const terms = await resolveReservationFeeTerms({
         stationId: row.station_id,
-        driverId: input.driverId,
+        driverId: row.driver_id,
         feeTaxBasis: row.fee_tax_basis,
         feeTaxRate: row.fee_tax_rate,
         feePerMinute: row.fee_per_minute,
         feeCancellationCents: row.fee_cancellation_cents,
       });
-      // Only the driver's own cancel is told that nothing is charged without a payment
-      // method, so only it is held to that: a card saved in this moment is not charged.
+      // Only a caller that was told the amount knows that nothing is charged without a
+      // payment method, so only it is held to that: one saved in this moment is not charged.
+      // Without a driver there is nobody to charge.
       const hasPaymentMethod =
-        agreed == null || terms.cancellationFeeCents <= 0 || input.driverId == null
+        agreed == null || terms.cancellationFeeCents <= 0
           ? true
-          : await driverHasDefaultPaymentMethod(input.driverId);
-      fee = { terms, hasPaymentMethod };
+          : row.driver_id != null && (await driverHasDefaultPaymentMethod(row.driver_id));
+      fee = { terms, hasPaymentMethod, currency: await getCompanyCurrency() };
     } catch (err) {
       // Never cancelled on an agreement nobody could check; else the cancel stands and
       // its fee is reported as failed.
@@ -232,7 +275,12 @@ async function cancelLockedReservation(
       fee != null && 'terms' in fee && fee.hasPaymentMethod
         ? cancellationFeeAt(fee.terms, startsAt, windowMinutes, now)
         : FREE;
-    if (feeNow.grossCents !== agreed) return { feeNow };
+    const currency = fee != null && 'terms' in fee ? fee.currency : await getCompanyCurrency();
+    const otherCurrency =
+      feeNow.grossCents > 0 && input.agreedCurrency != null && input.agreedCurrency !== currency;
+    if (feeNow.grossCents !== agreed || otherCurrency) {
+      return { feeNow: { ...feeNow, currency } };
+    }
   }
 
   await tx.execute(sql`
@@ -260,7 +308,8 @@ async function cancelLockedReservation(
  *      its fee terms and start, compares the amount the driver agreed to and
  *      flips the status, so the fee charged is the fee that was compared. If
  *      two concurrent cancels race, only one wins; the loser sees
- *      `cancelled: false` and skips fee dispatch.
+ *      `cancelled: false` and skips fee dispatch. The driver and the station come
+ *      from the locked row; one that is not `asShown` refuses the cancel.
  *   2. The UPDATE writes `cancellation_fee_cents = 0`. The Stripe charge runs
  *      ONLY after the transaction committed, then a follow-up
  *      UPDATE writes the actual `cancellation_fee_cents = feeChargedCents`.
@@ -270,8 +319,11 @@ async function cancelLockedReservation(
  *      id, so retried calls won't double-charge). The opposite direction
  *      (write planned fee first, charge later) would leak the row showing a
  *      fee that was never collected.
- *   3. If the Stripe charge throws, we surface `feeChargeFailed: true`. No
- *      additional patch is needed: the row already shows 0 cents.
+ *   3. If the charge throws, its payment record says what became of it: none or a
+ *      failed one is `feeChargeFailed`, a pending one is `feeUnconfirmed` (the
+ *      settlement job asks again). The row already shows 0 cents.
+ *   4. The audit row of the cancel names the fee that was due, before the charge, so
+ *      a crash in between can be seen.
  *
  * The OCPP CancelReservation command and driver notification are still
  * dispatched by the caller -- this helper only handles DB state and the
@@ -285,13 +337,13 @@ export async function applyReservationCancellation(
 
   // The system actor never pays a fee, whatever the caller passed.
   const feePayments = input.chargeFee && input.actor !== 'system' ? input.payments : undefined;
-  const wantsFee = feePayments != null && input.driverId != null;
+  const wantsFee = feePayments != null;
 
   const outcome = await db.transaction((tx) =>
     cancelLockedReservation(tx, input, settings.cancellationWindowMinutes, wantsFee),
   );
-  if (outcome == null || 'feeNow' in outcome) {
-    // Lost the race, already terminal, or it costs another amount than agreed.
+  if (outcome == null || !('row' in outcome)) {
+    // Lost the race, already terminal, changed, or it costs another amount than agreed.
     return {
       feeChargedCents: 0,
       cancelled: false,
@@ -303,6 +355,12 @@ export async function applyReservationCancellation(
   }
   const { row: winningRow, fee } = outcome;
   const statusBefore = winningRow.status_before === 'scheduled' ? 'scheduled' : 'active';
+  const driverId = winningRow.driver_id;
+  const stationOcppId = winningRow.station_ocpp_id;
+  const feeWanted =
+    fee != null && 'terms' in fee && fee.hasPaymentMethod && driverId != null
+      ? cancellationFeeOf(fee.terms)
+      : null;
 
   // Exactly one writer (the conditional-UPDATE winner) writes the audit row.
   // Concurrent cancels that lose the race above return early and skip this.
@@ -314,12 +372,15 @@ export async function applyReservationCancellation(
     actor: input.actor,
     actorUserId: input.actorUserId ?? null,
     actorDriverId: input.actorDriverId ?? null,
-    driverIdBefore: input.driverId,
-    driverIdAfter: input.driverId,
+    driverIdBefore: driverId,
+    driverIdAfter: driverId,
     statusBefore: winningRow.status_before,
     statusAfter: 'cancelled',
     reason: input.reason,
     notes: input.note != null && input.note !== '' ? input.note : null,
+    ...(feeWanted != null && fee != null && 'terms' in fee
+      ? { cancellationFeeDue: { cents: feeWanted.grossCents, currency: fee.currency } }
+      : {}),
   });
 
   // A fleet slot moves its booking's status (cancelled, partial). Fail-open.
@@ -353,13 +414,14 @@ export async function applyReservationCancellation(
     );
   }
 
-  if (fee == null || feePayments == null || input.driverId == null) {
+  if (fee == null || feePayments == null || driverId == null) {
     return {
       feeChargedCents: 0,
       cancelled: true,
       feeChargeFailed: false,
       feeCurrency: null,
       statusBefore,
+      stationOcppId,
     };
   }
 
@@ -371,11 +433,12 @@ export async function applyReservationCancellation(
   // terms current now (resolveReservationFeeTerms).
   let feeChargedCents = 0;
   let feeChargeFailed = false;
+  let feeUnconfirmed = false;
   let feeCurrency: string | null = null;
   let plannedFeeCents = 0;
   try {
     if ('error' in fee) throw fee.error;
-    const { terms, hasPaymentMethod } = fee;
+    const { terms, hasPaymentMethod, currency } = fee;
     plannedFeeCents = terms.cancellationFeeCents;
     if (plannedFeeCents <= 0) {
       return {
@@ -384,17 +447,19 @@ export async function applyReservationCancellation(
         feeChargeFailed: false,
         feeCurrency: null,
         statusBefore,
+        stationOcppId,
       };
     }
     const result = await chargeReservationFee(
       {
         type: 'reservation_cancellation',
         reservationId: input.reservationDbId,
-        driverId: input.driverId,
+        driverId,
         siteId: input.siteId,
         fee: { amountCents: plannedFeeCents },
         basis: terms.basis,
         taxRate: terms.taxRate,
+        currency,
         ...(hasPaymentMethod ? {} : { hasPaymentMethod }),
       },
       feePayments,
@@ -415,13 +480,20 @@ export async function applyReservationCancellation(
       );
     } else if (result.status === 'unconfirmed') {
       // Not a failure: the settlement job asks again and stores the fee then.
+      feeUnconfirmed = true;
       input.logger?.warn(
         { reservationId: input.reservationDbId, paymentRecordId: result.paymentRecordId },
         `cancellation fee charge not confirmed yet: ${result.reason}`,
       );
     }
   } catch (err) {
-    feeChargeFailed = true;
+    // Charged, but its amount not stored on the row: not a failed charge.
+    feeChargeFailed = feeChargedCents === 0;
+    // Its payment record says whether the settlement job asks again.
+    feeUnconfirmed =
+      feeChargeFailed &&
+      !('error' in fee) &&
+      (await mayStillBeTaken(input.reservationDbId, input.logger));
     input.logger?.error(
       { err, reservationId: input.reservationDbId, actor: input.actor, plannedFeeCents },
       'cancellation fee charge failed',
@@ -429,7 +501,33 @@ export async function applyReservationCancellation(
     // Row already shows cancellation_fee_cents = 0; nothing to patch.
   }
 
-  return { feeChargedCents, cancelled: true, feeChargeFailed, feeCurrency, statusBefore };
+  return {
+    feeChargedCents,
+    cancelled: true,
+    feeChargeFailed,
+    ...(feeUnconfirmed ? { feeUnconfirmed: true } : {}),
+    feeCurrency,
+    statusBefore,
+    stationOcppId,
+  };
+}
+
+/**
+ * Whether a cancellation fee whose charge threw may still be taken: it has a payment record the
+ * settlement job asks about. A record that cannot be read counts as one (nobody may collect the
+ * fee another way on a guess).
+ */
+async function mayStillBeTaken(
+  reservationId: string,
+  logger: ServiceLogger | undefined,
+): Promise<boolean> {
+  try {
+    const status = await reservationFeeStatus(reservationId, 'reservation_cancellation');
+    return status != null && status !== 'failed';
+  } catch (err) {
+    logger?.warn({ err, reservationId }, 'Payment record of the cancellation fee not read');
+    return true;
+  }
 }
 
 /**

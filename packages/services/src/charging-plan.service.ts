@@ -19,10 +19,12 @@ import {
   patchSitePlanEntries,
   writeSitePlan,
   type DepartureReadinessWrite,
+  type PlanDepartureRow,
   type PlanSessionRow,
   type StoredSitePlan,
 } from '@evtivity/database';
-import type { ServiceLogger } from '@evtivity/lib';
+import { OCPP_COMMAND_TIMEOUT_MS, type ServiceLogger } from '@evtivity/lib';
+import { LOAD_MANAGEMENT_CUT_MAX_WAIT_MS } from './load-management-send.js';
 import { afterSitePlanWrite } from './departure-notice.service.js';
 import { planDepotCharging, withStationIssue } from '@evtivity/lib/charging-plan';
 import {
@@ -30,6 +32,7 @@ import {
   stationDemandLimitKw,
 } from '@evtivity/load-rules/load-management-rules';
 import {
+  LOAD_MANAGEMENT_CYCLE_MS,
   type PlannedAllocationInput,
   type AllocationResult,
   type HierarchyNode,
@@ -341,6 +344,24 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
       roomKw: pathRoomKw(roomNodes, entry.stationDbId),
     };
   });
+  // An online station reserved only until its replies (a limit still unknown,
+  // or sent and awaiting its answer) takes its own reservation out of the
+  // headroom: the plan made now is provisional, and the cycle after the replies
+  // plans again on the confirmed limits. A reservation that lasts (an offline
+  // station, a refused or lost limit) is planned around as it is.
+  const stationById = new Map(ctx.stations.map((st) => [st.id, st]));
+  const previousById = new Map((ctx.previous ?? []).map((p) => [p.stationDbId, p]));
+  // The cycle's own test of the reservation, so the two cannot disagree. A station without an entry
+  // has at most stored accepted profiles, which change nothing here.
+  const settling = (id: string): boolean => {
+    const station = stationById.get(id);
+    if (station == null || !ctx.reservedKw.has(id)) return false;
+    return limitSettlesOnReplies(station, previousById.get(id), nowMs);
+  };
+  const provisionalSince = entries.some((e) => settling(e.stationDbId))
+    ? provisionalSinceOf(departures, stored, nowMs)
+    : null;
+  const readiness = withRejectedProfiles(readinessWrites(build, result), entries);
   const written = await writeSitePlan(
     ctx.siteId,
     {
@@ -352,24 +373,20 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
       capacityKw: (build.input.nodeCapacityKw[PLAN_SITE_NODE] ?? []).map((kw) => round(kw, 3)),
       pricePerKwh: build.input.pricePerKwh,
       runtimeMs,
+      provisionalSince,
     },
-    withRejectedProfiles(readinessWrites(build, result), entries),
+    provisionalSince == null
+      ? readiness
+      : withoutProvisionalWarnings(readiness, {
+          readyAtOwnPower: new Set(
+            result.entries.filter((e) => e.readyAtOwnPower).map((e) => e.departureId),
+          ),
+          heldBack: (id) =>
+            nowMs - Date.parse(provisionalSince[id] ?? '') < PROVISIONAL_WARNING_HOLD_MS,
+        }),
   );
   afterSitePlanWrite(ctx.siteId, written, ctx.log);
-  // An online station reserved only until its replies (a limit still unknown,
-  // or sent and awaiting its answer) takes its own reservation out of the
-  // headroom: the plan made now is provisional, and the cycle after the replies
-  // plans again on the confirmed limits. A reservation that lasts (an offline
-  // station, a refused or lost limit) is planned around as it is.
-  const online = new Set(ctx.stations.filter((st) => st.isOnline).map((st) => st.id));
-  const previousById = new Map((ctx.previous ?? []).map((p) => [p.stationDbId, p]));
-  const settling = (id: string): boolean => {
-    if (!ctx.reservedKw.has(id) || !online.has(id)) return false;
-    return limitSettlesOnReplies(previousById.get(id));
-  };
-  if (entries.some((e) => settling(e.stationDbId))) {
-    await markSitePlanStale(ctx.siteId, 'limits_unconfirmed', ctx.log);
-  }
+  if (provisionalSince != null) await markSitePlanStale(ctx.siteId, 'limits_unconfirmed', ctx.log);
   return plannedStations(
     entries,
     0,
@@ -396,6 +413,79 @@ function logMeasureEvents(ctx: DepartureAwareContext, measured: PlanMeasurementR
       ctx.log.info({ ...fields, event: e.event }, 'Depot plan measurement changed the plan');
     }
   }
+}
+
+/**
+ * How long a warning for lack of power is held back from the first provisional plan of its
+ * departure. The limits go out after that plan: a raise first waits up to 5 s for the cuts
+ * (`LOAD_MANAGEMENT_CUT_CONFIRM_MS`), a station has 30 s to answer, and its answer asks for a cycle
+ * half a second later. So 30 s would end just before the plan the slowest answer to one command
+ * starts; one cycle more covers it. A station that answers many commands one after another may need
+ * longer: the bound comes first then.
+ */
+export const PROVISIONAL_WARNING_HOLD_MS = OCPP_COMMAND_TIMEOUT_MS + LOAD_MANAGEMENT_CYCLE_MS;
+
+/**
+ * A provisional plan is made again by the next cycle. The longest a running site goes without one is
+ * a cycle that waits for a cut whose sent marker was lost, so an older plan means no cycle ran. Never
+ * shorter: such waits would start the time again each time and hide a true warning without end.
+ */
+export const PROVISIONAL_PLAN_GAP_MS = LOAD_MANAGEMENT_CUT_MAX_WAIT_MS + LOAD_MANAGEMENT_CYCLE_MS;
+
+/**
+ * Since when each departure has had only provisional plans, this one included. A stored time that
+ * is no time, or after now (the clock went back), starts again, and so do all of them when no cycle
+ * planned the site for a while (load management was off, no worker ran): the limits sent now are new.
+ */
+function provisionalSinceOf(
+  departures: readonly PlanDepartureRow[],
+  stored: StoredSitePlan | null,
+  nowMs: number,
+): Record<string, string> {
+  const now = new Date(nowMs).toISOString();
+  const times =
+    stored != null && nowMs - stored.computedAt.getTime() <= PROVISIONAL_PLAN_GAP_MS
+      ? stored.provisionalSince
+      : null;
+  return Object.fromEntries(
+    departures.map(({ id }) => {
+      const since = times?.[id];
+      return [id, since != null && Date.parse(since) <= nowMs ? since : now];
+    }),
+  );
+}
+
+/** Reasons that follow from the power the plan had, so a provisional plan can be wrong about them. */
+const CAPACITY_REASONS: ReadonlySet<string | null> = new Set([
+  null,
+  'site_capacity',
+  'unknown_soc',
+]);
+/** Reasons that do so only when the vehicle's own power would do (`PlanEntry.readyAtOwnPower`). */
+const ARRIVAL_REASONS: ReadonlySet<string | null> = new Set(['not_plugged_in', 'late_arrival']);
+
+/**
+ * The readiness of a provisional plan: a warning for lack of power is held back (the departure keeps
+ * what it has), because the reservation of the station itself took the power. The next cycle plans
+ * on the confirmed limits and writes it if it is true. Written now, it would show "Cannot Meet" for
+ * a few seconds and send the one at-risk notice of the departure for nothing.
+ * The upper bound: `heldBack` ends
+ * `PROVISIONAL_WARNING_HOLD_MS` after the first provisional plan of the departure, whatever keeps
+ * the plans provisional.
+ */
+export function withoutProvisionalWarnings(
+  writes: DepartureReadinessWrite[],
+  plan: { readyAtOwnPower: ReadonlySet<string>; heldBack: (departureId: string) => boolean },
+): DepartureReadinessWrite[] {
+  return writes.map((write) =>
+    (write.readiness === 'at_risk' || write.readiness === 'cannot_meet') &&
+    (CAPACITY_REASONS.has(write.readinessReason) ||
+      (ARRIVAL_REASONS.has(write.readinessReason) &&
+        plan.readyAtOwnPower.has(write.departureId))) &&
+    plan.heldBack(write.departureId)
+      ? { ...write, readiness: null, readinessReason: null, warningHeldBack: true }
+      : write,
+  );
 }
 
 /** A departure whose station refused its plan profile is at risk (station limit only). */

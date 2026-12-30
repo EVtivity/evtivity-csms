@@ -63,8 +63,13 @@ vi.mock('@evtivity/database', () => {
     db: mocks.db,
     client: {},
     writeAudit: mocks.writeAudit,
-    announceAuditChange: () => undefined,
-    redactAuditPayload: (value: unknown) => value,
+    insertAudits: async (
+      tx: { insert: (table: unknown) => Record<string, (row: unknown) => unknown> },
+      config: { table: unknown },
+      rows: unknown[],
+    ) => {
+      for (const row of rows) await tx.insert(config.table)['values']?.(row);
+    },
     supportCaseAuditLog: t('supportCaseAuditLog'),
     supportCaseReads: t('supportCaseReads'),
     supportCases: t('supportCases'),
@@ -206,14 +211,13 @@ describe('POST /portal/support-cases station and session', () => {
       payload: body,
     });
     expect(res.statusCode).toBe(200);
-    expect(state.inserts).toHaveLength(3);
+    // The case, its session, its first message and two audit rows.
+    expect(state.inserts).toHaveLength(5);
     // TC-AI-DR-28: the portal create is audited with the driver as actor.
-    expect(mocks.writeAudit).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(state.insertValues.slice(3)).toEqual([
       expect.objectContaining({ action: 'created', actor: 'driver', actorDriverId: DRIVER_ID }),
-      expect.anything(),
-      expect.anything(),
-    );
+      expect.objectContaining({ action: 'sessions_linked', after: { sessionIds: [SESSION_ID] } }),
+    ]);
   });
 
   it("returns 404 SESSION_NOT_FOUND for another driver's session", async () => {

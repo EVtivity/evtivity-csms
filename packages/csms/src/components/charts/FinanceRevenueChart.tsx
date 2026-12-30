@@ -6,10 +6,16 @@ import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { ChartCard } from './ChartCard';
-import { ChartBody, CHART_HEIGHT, type QueryState } from './ChartBody';
+import { ChartBody, ChartFill, type QueryState } from './ChartBody';
 import { formatCalendarDate, formatCents } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { CHART_COLORS, getGridColor, categoryChartResponsive } from '@/lib/chart-theme';
+import {
+  CHART_COLORS,
+  getGridColor,
+  phoneAxisResponsive,
+  categoryAxis,
+  valueAxis,
+} from '@/lib/chart-theme';
 
 /** One month of `GET /v1/finance/revenue?groupBy=month`. */
 export interface FinanceRevenueMonth {
@@ -53,14 +59,17 @@ export function FinanceRevenueChart({
       plotOptions: { bar: { borderRadius: 4, columnWidth: '70%' } },
       dataLabels: { enabled: false },
       legend: { show: true, position: 'top', horizontalAlign: 'left' },
-      xaxis: {
-        type: 'category',
-        categories: months.map((m) => revenueMonthLabel(m.key)),
+      xaxis: categoryAxis(months.map((m) => revenueMonthLabel(m.key))),
+      yaxis: {
+        ...valueAxis(
+          months.flatMap((m) => [m.grossCents, m.receivedCents]),
+          { smallestStep: 100 },
+        ),
+        labels: { formatter: money },
       },
-      yaxis: { labels: { formatter: money } },
       tooltip: { y: { formatter: money } },
       colors: [CHART_COLORS.primary, CHART_COLORS.success],
-      responsive: categoryChartResponsive(months.length),
+      responsive: [phoneAxisResponsive(months.length)],
     };
   }, [isDark, months, currency, i18n.language]);
   const series = useMemo(
@@ -74,19 +83,24 @@ export function FinanceRevenueChart({
     <ChartCard
       title={t('dashboard.finance.revenueByMonth')}
       info={t('dashboard.finance.revenueByMonthInfo')}
+      contentClassName="flex flex-col"
     >
       <ChartBody
         state={state}
         isEmpty={months.length === 0}
         emptyText={t('dashboard.finance.noRevenue')}
       >
-        <ApexChart
-          label={t('dashboard.finance.revenueByMonth')}
-          options={options}
-          series={series}
-          type="bar"
-          height={CHART_HEIGHT}
-        />
+        <ChartFill>
+          {(height) => (
+            <ApexChart
+              label={t('dashboard.finance.revenueByMonth')}
+              options={options}
+              series={series}
+              type="bar"
+              height={height}
+            />
+          )}
+        </ChartFill>
       </ChartBody>
     </ChartCard>
   );

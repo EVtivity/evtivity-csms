@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { isEmailAddress } from '@evtivity/lib/email-address';
+import { EMAIL_ADDRESS_MAX, isEmailAddress } from '@evtivity/lib/email-address';
 import { focusFirstInvalid } from '@evtivity/lib/focus-invalid';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
@@ -33,7 +33,6 @@ import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 const NAME_MAX_LENGTH = 100;
-const EMAIL_MAX_LENGTH = 255;
 
 /**
  * The field errors of a VALIDATION_ERROR reply that names a register field
@@ -100,10 +99,9 @@ export function Register(): React.JSX.Element {
       errors['lastName'] = t('validation.maxLength', { max: NAME_MAX_LENGTH });
     }
     if (email.trim() === '') errors['email'] = t('validation.required');
-    else if (!isEmailAddress(email)) errors['email'] = t('validation.email');
-    else if (email.length > EMAIL_MAX_LENGTH) {
-      errors['email'] = t('validation.maxLength', { max: EMAIL_MAX_LENGTH });
-    }
+    else if (email.trim().length > EMAIL_ADDRESS_MAX) {
+      errors['email'] = t('validation.maxLength', { max: EMAIL_ADDRESS_MAX });
+    } else if (!isEmailAddress(email)) errors['email'] = t('validation.email');
     // The API's rule (a valid number, sent in E.164), with the company country for a national number.
     if (phone.invalid) errors['phone'] = t('validation.phone');
     if (password === '') errors['password'] = t('validation.required');

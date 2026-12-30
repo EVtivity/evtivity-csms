@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createPublicKey, X509Certificate } from 'node:crypto';
+import { certificateBlocks, holdsPrivateKey } from '@evtivity/lib/pem';
 
 /** What the SAML library can verify a reply with, or null for anything else. */
 export interface SsoCertificate {
@@ -9,9 +10,17 @@ export interface SsoCertificate {
   expiresAt: Date | null;
 }
 
+/** What is stored: the public key or certificate block without the text around it. */
+export function ssoCertificateText(value: string): string {
+  const publicKey = /-----BEGIN PUBLIC KEY-----[^-]*-----END PUBLIC KEY-----/.exec(value)?.[0];
+  return publicKey ?? certificateBlocks(value) ?? value.trim();
+}
+
 /** Reads the certificate of the identity provider: PEM, or the bare base64 a provider shows. */
 export function readSsoCertificate(value: string): SsoCertificate | null {
-  const text = value.trim();
+  // A private key pasted along would be stored with the certificate.
+  if (holdsPrivateKey(value)) return null;
+  const text = ssoCertificateText(value);
   if (text === '') return null;
   try {
     if (text.includes('BEGIN PUBLIC KEY')) {

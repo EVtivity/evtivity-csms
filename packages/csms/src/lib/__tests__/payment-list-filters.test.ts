@@ -47,8 +47,20 @@ describe('payment list filters', () => {
     });
   });
 
+  it('takes a currency and every received payment that is not reversed', () => {
+    const filters = readPaymentFilters(
+      new URLSearchParams('source=ledger&status=not_reversed&currency=EUR'),
+    );
+    expect(filters).toEqual({ source: 'ledger', status: 'not_reversed', currency: 'EUR' });
+    expect(paymentListApiParams(filters, 'UTC')).toMatchObject({
+      status: 'not_reversed',
+      currency: 'EUR',
+    });
+    expect(readPaymentFilters(new URLSearchParams('currency=eur1'))).toEqual({});
+  });
+
   it('offers the statuses of the source, or every status once', () => {
-    expect(statusesForSource('ledger')).toEqual(LEDGER_PAYMENT_STATUSES);
+    expect(statusesForSource('ledger')).toEqual(['not_reversed', ...LEDGER_PAYMENT_STATUSES]);
     expect(statusesForSource('refund')).toEqual(REFUND_STATUSES);
     const all = statusesForSource(undefined);
     expect(new Set(all).size).toBe(all.length);

@@ -388,6 +388,47 @@ describe('sumRevenue', () => {
   });
 });
 
+describe('sessions that cost nothing', () => {
+  it('leaves free vend out of the transactions and the average, not its electricity cost', () => {
+    const total = aggregateRevenueRows([
+      {
+        key: null,
+        taxRate: '0',
+        grossCents: 450,
+        source: 'session',
+        electricityCostCents: 100,
+        count: 1,
+      },
+      {
+        key: null,
+        taxRate: '0',
+        grossCents: 0,
+        source: 'not_billed',
+        electricityCostCents: 80,
+        count: 1,
+      },
+      { key: null, taxRate: '0', grossCents: 0, source: 'not_billed', costMissing: true, count: 1 },
+    ]).get(null);
+    expect(total).toMatchObject({
+      grossCents: 450,
+      sessionCount: 1,
+      sessionGrossCents: 450,
+      itemCount: 1,
+      sessionElectricityCostCents: 180,
+      costMissingCount: 1,
+    });
+    expect(itemProfitCents(total ?? EMPTY_REVENUE)).toBe(450 - 180);
+  });
+
+  it('counts a session at a normal station that ended at 0', () => {
+    const total = aggregateRevenueRows([
+      { key: null, taxRate: '0', grossCents: 450, source: 'session', count: 1 },
+      { key: null, taxRate: '0', grossCents: 0, source: 'session', count: 1 },
+    ]).get(null);
+    expect(total).toMatchObject({ sessionCount: 2, itemCount: 2 });
+  });
+});
+
 describe('queryRevenue', () => {
   beforeEach(() => mockExecute.mockReset());
 
@@ -414,6 +455,14 @@ describe('queryRevenue', () => {
     // Dated by the collection date once paid; a zero-cost one is not billed on account.
     expect(text).toContain('THEN coalesce(inv.paid_at, cs.started_at) ELSE cs.started_at END');
     expect(text).toContain('cs.final_cost_cents > 0');
+  });
+
+  it('marks a free vend session as not billed, and no other session that cost 0', async () => {
+    mockExecute.mockResolvedValueOnce([]);
+    await queryRevenue({ companyCurrency: 'EUR' });
+    const text = JSON.stringify(mockExecute.mock.calls[0]?.[0]);
+    expect(text).toContain('.free_vend IS TRUE AND ');
+    expect(text).toContain("THEN 'not_billed'");
   });
 
   it('leaves sessions and reservation fees of conformance test stations out', async () => {

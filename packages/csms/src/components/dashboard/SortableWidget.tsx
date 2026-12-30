@@ -27,7 +27,8 @@ interface SortableWidgetProps {
  * One dashboard widget in a `SortableZone`. In edit mode it carries a drag
  * handle from md up (the only place a pointer drag starts) and, below md,
  * Move Up and Move Down buttons instead (one column on phones, where a long
- * drag fights the page scroll), and a hide button. The element tree is the same in and out of edit
+ * drag fights the page scroll), and a hide button. They stand in a row above the widget, so
+ * they never cover a control of it. The element tree is the same in and out of edit
  * mode, so switching it never remounts the widget. A widget that renders
  * nothing takes no grid cell (`empty:hidden`).
  */
@@ -65,14 +66,14 @@ export function SortableWidget({
       className={cn(
         'min-w-0',
         editing
-          ? 'relative rounded-lg outline-dashed outline-2 outline-offset-2 outline-border'
+          ? 'relative flex flex-col rounded-lg outline-dashed outline-2 outline-offset-2 outline-border'
           : 'empty:hidden',
         editing && isDragging && 'z-10 opacity-70',
         className,
       )}
     >
       {editing ? (
-        <div className="absolute right-2 top-2 z-10 flex gap-1 rounded-md border border-border bg-background/95 p-0.5 shadow-xs">
+        <div className="mb-1 flex shrink-0 gap-1 self-end rounded-md border border-border bg-background/95 p-0.5 shadow-xs">
           <Button
             ref={setActivatorNodeRef}
             type="button"

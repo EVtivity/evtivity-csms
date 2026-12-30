@@ -36,6 +36,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/ui/form-field';
 import { FieldError } from '@/components/ui/field-error';
+import { useFieldLocked } from '@/components/ui/field-lock';
 
 /** The link schemes the editor inserts: web pages and email addresses only (review AF-I2). */
 const LINK_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:']);
@@ -159,6 +160,7 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
   function WysiwygEditor({ value, onChange, placeholder, variant = 'full' }, ref) {
     const full = variant === 'full';
     const { t } = useTranslation();
+    const locked = useFieldLocked();
     const [showSource, setShowSource] = useState(false);
     const [sourceValue, setSourceValue] = useState('');
     const sourceRef = useRef<HTMLTextAreaElement>(null);
@@ -170,6 +172,7 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
     const sourceOpenRef = useRef<{ text: string; value: string } | null>(null);
 
     const editor = useEditor({
+      editable: !locked,
       extensions: [
         // StarterKit includes the Link extension; configure it here instead of adding it twice.
         StarterKit.configure({
@@ -258,6 +261,10 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
       [editor, showSource, sourceValue, onChange],
     );
 
+    useEffect(() => {
+      if (!editor.isDestroyed) editor.setEditable(!locked, false);
+    }, [editor, locked]);
+
     // Sync external value changes into the editor (e.g. after reset to default). A value this
     // editor emitted (an edit, or the loaded value reported back after an undo) is not reloaded.
     useEffect(() => {
@@ -274,6 +281,7 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
 
     // Native DOM listeners for drag-and-drop variable insertion.
     useEffect(() => {
+      if (locked) return;
       let dom: HTMLElement;
       try {
         dom = editor.view.dom;
@@ -304,7 +312,7 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
         dom.removeEventListener('dragover', onDragOver);
         dom.removeEventListener('drop', onDrop);
       };
-    }, [editor]);
+    }, [editor, locked]);
 
     const toggleSource = useCallback(() => {
       if (showSource) {
@@ -475,8 +483,9 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
 
               <input
                 type="color"
+                disabled={locked}
                 aria-label={t('editor.textColor')}
-                className="w-8 h-8 rounded-sm cursor-pointer border-0 p-0.5"
+                className="w-8 h-8 rounded-sm cursor-pointer border-0 p-0.5 disabled:cursor-not-allowed disabled:opacity-50"
                 onChange={(e) => {
                   editor.chain().focus().setColor(e.target.value).run();
                 }}
@@ -512,6 +521,7 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
               onClick={toggleSource}
               active={showSource}
               title={t('editor.htmlSource')}
+              reads
             >
               <Code className="h-4 w-4" />
             </ToolbarButton>
@@ -577,17 +587,22 @@ function ToolbarButton({
   onClick,
   active,
   title,
+  reads = false,
 }: {
   children: React.ReactNode;
   onClick: () => void;
   active: boolean;
   title: string;
+  /** Only shows the text in another way, so it works in a locked form too. */
+  reads?: boolean;
 }): React.JSX.Element {
+  const disabled = useFieldLocked() && !reads;
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon-sm"
+      disabled={disabled}
       className={active ? 'bg-accent text-accent-foreground' : undefined}
       onClick={onClick}
       title={title}

@@ -208,6 +208,17 @@ describe('OCTT routes', () => {
       expect(body.data[2]).toMatchObject({ totalTests: 10 });
     });
 
+    it('gives a failed run the counts of its results', async () => {
+      queue(
+        [run({ id: 1, status: 'failed', totalTests: 0, passed: 0, failed: 0 })],
+        [{ count: 1 }],
+        [{ runId: 1, ...counts }],
+      );
+      const res = await send('GET', '/v1/octt/runs');
+      const body = res.json<{ data: Array<Record<string, unknown>> }>();
+      expect(body.data[0]).toMatchObject({ totalTests: 4, passed: 2, failed: 1, skipped: 1 });
+    });
+
     it('skips the live count query when no run is in progress', async () => {
       queue([run()], []);
       const res = await send('GET', '/v1/octt/runs');
@@ -243,6 +254,12 @@ describe('OCTT routes', () => {
 
     it('adds live counts to a running run', async () => {
       queue([run({ status: 'running' })], [], [counts]);
+      const res = await send('GET', '/v1/octt/runs/1');
+      expect(res.json()).toMatchObject({ run: { totalTests: 4, passed: 2, skipped: 1 } });
+    });
+
+    it('adds the counts of its results to a failed run', async () => {
+      queue([run({ status: 'failed', totalTests: 0, passed: 0 })], [], [counts]);
       const res = await send('GET', '/v1/octt/runs/1');
       expect(res.json()).toMatchObject({ run: { totalTests: 4, passed: 2, skipped: 1 } });
     });

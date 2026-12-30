@@ -61,10 +61,13 @@ export type AccountInvoiceSendMode = 'once' | 'resend';
  * them marks the invoice sent.
  */
 export type AccountInvoiceSendResult =
-  | { status: 'sent'; recipients: number }
+  // `emailed`: a mail server accepted at least one email.
+  | { status: 'sent'; recipients: number; emailed: boolean }
   | {
       status:
         | 'already_sent'
+        // Another process is sending it right now, or stopped while it did.
+        | 'sending'
         | 'no_contacts'
         | 'no_driver'
         | 'no_email'
@@ -131,17 +134,57 @@ export function fleetInvoiceVariables(detail: InvoiceDetail): Record<string, unk
   };
 }
 
-/** Marks the invoice sent; for `once` only when it never was. True when this call may send. */
-async function markSent(invoiceId: string, mode: AccountInvoiceSendMode): Promise<boolean> {
-  const rows =
-    mode === 'once'
-      ? await client`
-          UPDATE invoices SET sent_at = now() WHERE id = ${invoiceId} AND sent_at IS NULL
-          RETURNING id`
-      : await client`UPDATE invoices SET sent_at = now() WHERE id = ${invoiceId} RETURNING id`;
-  // The invoice lists show the sent time.
-  if (rows.length > 0) announceInvoiceChange();
-  return rows.length > 0;
+/**
+ * Sends the email of an invoice and sets `sent_at` once a mail server accepted
+ * it, never before. Mode `once` first takes the claim `email_claimed_at`, so two
+ * processes never send the same issue. The claim is given back when no email
+ * went out, and runs out after 15 minutes when the process stopped in between,
+ * so a failed invoice can always be sent again.
+ */
+async function sendUnderClaim(
+  invoiceId: string,
+  mode: AccountInvoiceSendMode,
+  send: () => Promise<NotificationDelivery[]>,
+): Promise<
+  { status: 'already_sent' | 'sending' } | { status: 'done'; delivered: NotificationDelivery[] }
+> {
+  let claim: string | null = null;
+  if (mode === 'once') {
+    const [claimed] = await client<Array<{ claim: string }>>`
+      UPDATE invoices SET email_claimed_at = now()
+      WHERE id = ${invoiceId} AND sent_at IS NULL
+        AND (email_claimed_at IS NULL OR email_claimed_at < now() - interval '15 minutes')
+      RETURNING email_claimed_at::text AS claim`;
+    if (claimed == null) {
+      const [row] = await client<Array<{ sent: boolean }>>`
+        SELECT sent_at IS NOT NULL AS sent FROM invoices WHERE id = ${invoiceId}`;
+      return { status: row?.sent === false ? 'sending' : 'already_sent' };
+    }
+    claim = claimed.claim;
+  }
+  let emailed = false;
+  try {
+    const delivered = await send();
+    emailed = wasEmailed(delivered);
+    return { status: 'done', delivered };
+  } finally {
+    if (emailed) {
+      await client`
+        UPDATE invoices SET sent_at = now(), email_claimed_at = NULL WHERE id = ${invoiceId}`;
+      // The invoice lists show the sent time.
+      announceInvoiceChange();
+    } else if (claim != null) {
+      // Only the own claim: one that ran out may belong to another process by now.
+      await client`
+        UPDATE invoices SET email_claimed_at = NULL
+        WHERE id = ${invoiceId} AND email_claimed_at = ${claim}::timestamptz`;
+    }
+  }
+}
+
+/** Whether a mail server accepted an email. An SMS alone does not make an invoice emailed. */
+export function wasEmailed(delivered: readonly NotificationDelivery[]): boolean {
+  return delivered.some((message) => message.channel === 'email');
 }
 
 /** The PDF of an invoice or credit note as an email attachment. */
@@ -214,17 +257,13 @@ async function sendMemberInvoiceEmail(
   if (!(await isFleetEnabled({ failClosed: true }))) return { status: 'fleets_off' };
 
   const pdf = await generateInvoicePdf(detail, deps);
-  if (!(await markSent(invoice.id, mode))) return { status: 'already_sent' };
-
   const eventType =
     invoice.kind === 'credit_note' ? MEMBER_CREDIT_NOTE_EVENT : MEMBER_INVOICE_EVENT;
-  const delivered = await dispatchMemberInvoiceNotice(
-    detail,
-    eventType,
-    recipient.driverId,
-    pdf,
-    deps,
+  const sent = await sendUnderClaim(invoice.id, mode, () =>
+    dispatchMemberInvoiceNotice(detail, eventType, recipient.driverId, pdf, deps),
   );
+  if (sent.status !== 'done') return { status: sent.status };
+  const { delivered } = sent;
   await writeInvoiceSentAudit(
     {
       invoiceId: invoice.id,
@@ -236,7 +275,7 @@ async function sendMemberInvoiceEmail(
     },
     audit.log,
   );
-  return { status: 'sent', recipients: 1 };
+  return { status: 'sent', recipients: 1, emailed: wasEmailed(delivered) };
 }
 
 /** A new fleet invoice told to the fleet's fleet users with payments:read. */
@@ -310,10 +349,10 @@ export async function notifyFleetManagersOfInvoice(
  *   in the driver's language. A driver that is gone (`no_driver`) or has no
  *   email (`no_email`) sends nothing.
  *
- * `invoices.sent_at` is the marker: mode `once` claims it only while it is
- * null, so an issue is emailed once (P7); `resend` sends again and sets it.
- * The PDF is rendered before the claim, so a render failure leaves the
- * invoice unsent. The dispatchers are fail-open per recipient (each attempt
+ * `invoices.sent_at` says when a mail server last accepted an email of it. Mode
+ * `once` sends only while it is null and under a claim, so an issue is emailed
+ * once (P7); `resend` always sends (sendUnderClaim). The PDF is rendered before
+ * the claim. The dispatchers are fail-open per recipient (each attempt
  * is in the notification history). A send that at least one provider
  * accepted is audited as `invoice_sent` by `audit.actor` (a resend when the
  * invoice was emailed before).
@@ -334,7 +373,6 @@ export async function sendAccountInvoiceEmail(
   if (contacts.emails.length === 0) return { status: 'no_contacts' };
 
   const pdf = await generateInvoicePdf(detail, deps);
-  if (!(await markSent(invoice.id, mode))) return { status: 'already_sent' };
 
   // The ZUGFeRD PDF replaces the plain PDF; a file that cannot be made never holds the email back.
   const files = await invoiceEmailAttachments(
@@ -347,18 +385,23 @@ export async function sendAccountInvoiceEmail(
   const variables = { ...fleetInvoiceVariables(detail), ...branding.variables };
   const language = invoice.language ?? contacts.language ?? 'en';
   const timezone = await getSystemTimezone();
-  const delivered: NotificationDelivery[] = [];
-  for (const email of contacts.emails) {
-    const result = await dispatchSystemNotification(
-      client,
-      eventType,
-      { email, language, timezone },
-      variables,
-      deps.templatesDirs,
-      [...files, ...branding.attachments],
-    );
-    delivered.push(...result.delivered);
-  }
+  const sent = await sendUnderClaim(invoice.id, mode, async () => {
+    const accepted: NotificationDelivery[] = [];
+    for (const email of contacts.emails) {
+      const result = await dispatchSystemNotification(
+        client,
+        eventType,
+        { email, language, timezone },
+        variables,
+        deps.templatesDirs,
+        [...files, ...branding.attachments],
+      );
+      accepted.push(...result.delivered);
+    }
+    return accepted;
+  });
+  if (sent.status !== 'done') return { status: sent.status };
+  const { delivered } = sent;
   await writeInvoiceSentAudit(
     {
       invoiceId: invoice.id,
@@ -370,5 +413,5 @@ export async function sendAccountInvoiceEmail(
     },
     audit.log,
   );
-  return { status: 'sent', recipients: contacts.emails.length };
+  return { status: 'sent', recipients: contacts.emails.length, emailed: wasEmailed(delivered) };
 }

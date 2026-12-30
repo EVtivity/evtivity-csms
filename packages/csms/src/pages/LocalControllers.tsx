@@ -4,6 +4,7 @@
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
+import { FeatureGate } from '@/components/FeatureGate';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Card, CardContent } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
@@ -18,17 +19,27 @@ import {
   type LocalController,
 } from '@/components/local-controllers/local-controller-types';
 import { useListSort } from '@/hooks/use-list-sort';
+import { booleanTexts } from '@/lib/sort-texts';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { URL_IDS, urlFilterValue } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useCanPickSites } from '@/components/picker-lookups';
 
 /** The OCPP Local Controllers of the user's sites. */
 export function LocalControllers(): React.JSX.Element {
+  return (
+    <FeatureGate feature="localControllers">
+      <LocalControllersList />
+    </FeatureGate>
+  );
+}
+
+function LocalControllersList(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const canPickSites = useCanPickSites();
   const [searchParams, setSearchParams] = useSearchParams();
-  const siteId = searchParams.get('siteId') ?? '';
+  const siteId = urlFilterValue(searchParams.get('siteId'), URL_IDS.site);
   const setSiteId = useCallback(
     (value: string) => {
       setSearchParams(
@@ -44,26 +55,38 @@ export function LocalControllers(): React.JSX.Element {
     [setSearchParams],
   );
 
-  const listSort = useListSort(LOCAL_CONTROLLER_SORT_KEYS);
+  const listSort = useListSort(LOCAL_CONTROLLER_SORT_KEYS, {
+    online: booleanTexts(t('localControllers.online'), t('localControllers.offline')),
+  });
   const extraParams = useMemo(() => {
     const params: Record<string, string> = { ...listSort.params };
     if (siteId !== '') params.siteId = siteId;
     return Object.keys(params).length > 0 ? params : undefined;
   }, [siteId, listSort.params]);
   const listSearch = useUrlSearch();
-  const { total, data, isLoading, isError, refetch, page, totalPages, setPage, search, setSearch } =
-    usePaginatedQuery<LocalController>(
-      ['local-controllers', 'list'],
-      '/v1/local-controllers',
-      extraParams,
-      { search: listSearch },
-    );
+  const {
+    resultCount,
+    data,
+    isLoading,
+    isError,
+    refetch,
+    page,
+    totalPages,
+    setPage,
+    search,
+    setSearch,
+  } = usePaginatedQuery<LocalController>(
+    ['local-controllers', 'list'],
+    '/v1/local-controllers',
+    extraParams,
+    { search: listSearch },
+  );
 
   const searchInput = (
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
-      resultCount={total}
+      resultCount={resultCount}
       placeholder={t('localControllers.searchPlaceholder')}
       className="w-full"
     />
@@ -109,7 +132,6 @@ export function LocalControllers(): React.JSX.Element {
             onClearAll={() => {
               setSiteId('');
             }}
-            gridClassName="md:grid-cols-4"
           />
         </CardContent>
       </Card>

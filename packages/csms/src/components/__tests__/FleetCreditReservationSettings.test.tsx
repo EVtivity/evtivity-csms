@@ -10,11 +10,15 @@ const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/api', () => ({ api: { put: putMock } }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { put: putMock },
+}));
 vi.mock('@/hooks/use-company-currency', () => ({
   useCompanyCurrency: () => ({ currency: 'EUR', isError: false, refetch: vi.fn() }),
 }));
 
+import { ApiError } from '@/lib/api';
 import { FleetCreditReservationSettings } from '../settings/FleetCreditReservationSettings';
 
 // The viewer holds the write permissions of the controls under test, at every site.
@@ -70,6 +74,13 @@ describe('FleetCreditReservationSettings', () => {
         value: 12000,
       });
     });
+  });
+
+  it('says why a save failed', async () => {
+    putMock.mockRejectedValue(new ApiError(403, { error: 'No access to this setting' }));
+    renderSettings({ 'fleet.creditReservationCents': 5000 });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect((await screen.findByRole('alert')).textContent).toBe('No access to this setting');
   });
 
   it('refuses a slice of zero without saving', () => {

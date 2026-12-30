@@ -196,6 +196,26 @@ describe('collectBusinessMetrics gauges', () => {
     mockQueryRevenueTotal.mockReset().mockResolvedValue({ grossCents: 500 });
   });
 
+  it('counts stations and connectors like the Dashboard: in service only', async () => {
+    queueResults();
+    await collectBusinessMetrics();
+
+    const texts = mockExecute.mock.calls.map((call) => sqlText(call[0] as MockSql));
+    expect(texts[2]).toContain('COUNTED_STATION(charging_stations)');
+    expect(texts[3]).toContain('COUNTED_STATION(st)');
+    expect(texts[3]).toContain('e.retired_at IS NULL');
+    expect(texts[3]).toContain('c.retired_at IS NULL');
+  });
+
+  it('counts the connectors of offline stations as offline, like the Dashboard', async () => {
+    queueResults();
+    await collectBusinessMetrics();
+
+    const text = sqlText(mockExecute.mock.calls[3]?.[0] as MockSql);
+    expect(text).toContain("CASE WHEN st.is_online THEN c.status::text ELSE 'offline' END");
+    expect(text).toContain('GROUP BY 1');
+  });
+
   it('leaves conformance stations and their rows out of every station and session query', async () => {
     queueResults();
     await collectBusinessMetrics();
@@ -210,11 +230,9 @@ describe('collectBusinessMetrics gauges', () => {
       if (unfiltered.has(i)) {
         expect(text).not.toMatch(/OPERATOR_STATION/);
       } else {
-        expect(text).toMatch(/OPERATOR_STATION|PAYMENTS_OF_OPERATOR_STATIONS/);
+        expect(text).toMatch(/(?:OPERATOR|COUNTED)_STATION|PAYMENTS_OF_OPERATOR_STATIONS/);
       }
     });
-    expect(texts[2]).toContain('OPERATOR_STATION(charging_stations)');
-    expect(texts[3]).toContain('OPERATOR_STATION(st)');
     expect(texts[4]).toContain('OPERATOR_STATION_ID(charging_sessions.station_id)');
   });
 

@@ -2,11 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
-import { certificateAuditLog, isLocalControllerEnabled, writeAudit } from '@evtivity/database';
+import {
+  certificateAuditLog,
+  getOcppFleetHealth,
+  isLocalControllerEnabled,
+  writeAudit,
+} from '@evtivity/database';
 import { createLogger, publishOcppCommand } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
 import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
-import { config, ocppServedHosts } from '../../lib/config.js';
+import { config } from '../../lib/config.js';
+import { allServedHosts } from './charger-auto-sign.js';
 import { LC_CERTIFICATE_CUSTOM_DATA } from './lc-certificate.js';
 import { readLcOperatorCa, signLcCsrWithOperatorCa } from './lc-operator-ca.js';
 
@@ -31,7 +37,7 @@ export async function autoSignLcCertificate(
   pubsub: PubSubClient,
   csrId: number,
   encryptionKey: string = config.SETTINGS_ENCRYPTION_KEY,
-  servedHosts: readonly string[] = ocppServedHosts(),
+  ownHosts?: readonly string[],
 ): Promise<LcAutoSignOutcome> {
   if (!(await isLocalControllerEnabled())) return 'off';
   const ca = await readLcOperatorCa(encryptionKey);
@@ -66,6 +72,7 @@ export async function autoSignLcCertificate(
   }
   let chain: string;
   try {
+    const servedHosts = allServedHosts(await getOcppFleetHealth(sql), ownHosts);
     chain = await signLcCsrWithOperatorCa(ca, row.csr, row.dns_name, new Date(), servedHosts);
   } catch (err: unknown) {
     logger.warn(

@@ -199,7 +199,7 @@ export async function checkFleetCreditLimit(
 
 /**
  * Whether the fleet's warning and reached notices of the current calendar
- * month (system timezone) are both claimed: reads the primary-key rows of
+ * month (system timezone) are both claimed for its limit of now: reads the primary-key rows of
  * fleet_credit_limit_notices, so the running notice check skips the fleet's
  * exposure aggregate once nothing is left to send this month (P6).
  */
@@ -209,6 +209,7 @@ export async function fleetCreditNoticesClaimed(sql: Sql, fleetId: string): Prom
     SELECT count(*)::int AS claimed
     FROM fleet_credit_limit_notices
     WHERE fleet_id = ${fleetId}
+      AND limit_cents = (SELECT credit_limit_cents FROM fleets WHERE id = ${fleetId})
       AND period_start = date_trunc('month', now() AT TIME ZONE ${timezone})::date
   `;
   return Number(rows[0]?.claimed ?? 0) >= FLEET_CREDIT_LIMIT_NOTICE_KINDS.length;
@@ -276,7 +277,8 @@ export async function loadFleetCardAccountCredit(
  * Claims a credit limit notice of the fleet for the current calendar month in
  * the system timezone: true for the one call that inserted the claim row,
  * false when the notice of this kind went out this month already (P7: once
- * per fleet, month and kind).
+ * per fleet, month, kind and limit, so a changed limit notifies again, as the
+ * usage limits do).
  */
 export async function claimFleetCreditLimitNotice(
   sql: postgres.Sql,
@@ -293,7 +295,7 @@ export async function claimFleetCreditLimitNotice(
       ${check.exposure.totalCents},
       ${check.limitCents}
     )
-    ON CONFLICT (fleet_id, period_start, kind) DO NOTHING
+    ON CONFLICT (fleet_id, period_start, kind, limit_cents) DO NOTHING
     RETURNING fleet_id
   `;
   return rows.length > 0;

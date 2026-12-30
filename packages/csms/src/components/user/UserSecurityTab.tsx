@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { PasswordInput } from '@/components/ui/password-input';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { api, getApiErrorCode } from '@/lib/api';
+import { explainUserRefusal, USER_NOT_CHANGEABLE } from '@/lib/user-write';
 import { generateRandomPassword } from '@/lib/generate-password';
 import { passwordRulesMessage } from '@/lib/password-rules';
 import { usePasswordPolicy, useWeakPasswordReply } from '@/hooks/use-password-policy';
@@ -28,10 +29,13 @@ import { useMfaStatus } from '@/components/profile/mfa-status';
 
 export interface UserSecurityTabProps {
   userId: string;
+  /** The API no longer lets this person administer the user: the tab, and its error, may go away. */
+  onRefused?: ((err: unknown) => void) | undefined;
 }
 
-export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Element {
+export function UserSecurityTab({ userId, onRefused }: UserSecurityTabProps): React.JSX.Element {
   const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const passwordPolicy = usePasswordPolicy();
   const weakPasswordReply = useWeakPasswordReply();
   const [newPassword, setNewPassword] = useState('');
@@ -46,9 +50,13 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
   const [proofRound, setProofRound] = useState(0);
 
   const resetPasswordMutation = useMutation({
-    mutationFn: (body: { password: string; proof?: FactorProof }) =>
-      api.post<{ success: boolean }>(`/v1/users/${userId}/reset-password`, body),
+    mutationFn: (body: { password: string; proof?: FactorProof }) => {
+      const path = `/v1/users/${userId}/reset-password`;
+      return api.post<{ success: boolean }>(path, body).catch(explainUserRefusal(path));
+    },
     onSuccess: () => {
+      // The reset also lifts the sign-in lock and ends the API keys.
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
       setNewPassword('');
       setHasSubmittedPassword(false);
       setProof(null);
@@ -56,6 +64,7 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
       setProofRound((n) => n + 1);
     },
     onError: (err: unknown) => {
+      if (getApiErrorCode(err) === USER_NOT_CHANGEABLE) onRefused?.(err);
       if (getApiErrorCode(err) === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
       else setProofFailure(proofRejection(err));
     },

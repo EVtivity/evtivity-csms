@@ -113,6 +113,48 @@ describe('quick commands need the fields their OCPP schema requires', () => {
     },
   );
 
+  it.each([
+    ['ocpp1.6', '#cmd16-fw-url-error'],
+    ['ocpp2.1', '#cmd-fw-url-error'],
+  ])('shows a firmware URL no station can download from (%s)', async (protocol, error) => {
+    const dialog = await openCommand(protocol, 'commands.updateFirmware');
+    fireEvent.change(within(dialog).getByLabelText(/commands\.firmwareLocationUrl/), {
+      target: { value: 'file:///fw.bin' },
+    });
+    send(dialog);
+    expect(dialog.querySelector(error)?.textContent).toBe('validation.firmwareUrl');
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('shows what is wrong with Retries and Retry Interval (1.6)', async () => {
+    const dialog = await openCommand('ocpp1.6', 'commands.updateFirmware');
+    fireEvent.change(within(dialog).getByLabelText(/commands\.firmwareLocationUrl/), {
+      target: { value: 'https://files.test/fw.bin' },
+    });
+    for (const label of ['commands.retries', 'commands.retryInterval']) {
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value: '1.5' } });
+    }
+    const errors = (): number =>
+      dialog.querySelectorAll('#cmd16-fw-retries-error, #cmd16-fw-retry-interval-error').length;
+    expect(errors()).toBe(0);
+    send(dialog);
+    expect(errors()).toBe(2);
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ocpp1.6', 'commands.changeConfiguration', '#cmd16-change-config-value-error', 501],
+    ['ocpp2.1', 'commands.setVariables', '#cmd-set-var-value-error', 2501],
+  ])('shows that a value is too long (%s)', async (protocol, command, error, length) => {
+    const dialog = await openCommand(protocol, command);
+    fireEvent.change(within(dialog).getByLabelText(/^commands\.(configValue|value)$/), {
+      target: { value: 'x'.repeat(length) },
+    });
+    send(dialog);
+    expect(dialog.querySelector(error)?.textContent).toMatch(/^validation\./);
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
   it('does not send an unlock without the EVSE and connector (2.1)', async () => {
     const dialog = await openCommand('ocpp2.1', 'commands.unlockConnector');
     send(dialog);
@@ -136,6 +178,17 @@ describe('quick commands need the fields their OCPP schema requires', () => {
     expect(within(dialog).queryByTestId('command-result-json')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.details' }));
     expect(within(dialog).getByTestId('command-result-json').textContent).not.toContain('accepted');
+  });
+
+  it.each([
+    ['Immediate', 'commands.confirmDescription'],
+    ['OnIdle', 'commands.confirmWhenIdle'],
+  ])('asks before a reset of the type %s when it takes effect', async (type, question) => {
+    const dialog = await openCommand('ocpp2.1', 'commands.reset');
+    fireEvent.change(within(dialog).getByLabelText('commands.type'), { target: { value: type } });
+    send(dialog);
+    expect(screen.getByText(question)).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
   });
 
   it('never takes the whole OCPP 1.6 station out of service by an empty connector', async () => {

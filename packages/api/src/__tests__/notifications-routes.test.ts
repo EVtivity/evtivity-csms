@@ -71,6 +71,7 @@ function makeChain() {
 }
 
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: () => Promise.resolve(true),
   authorize:
     () =>
     async (
@@ -88,6 +89,7 @@ vi.mock('../middleware/rbac.js', () => ({
 
 vi.mock('@evtivity/database', () => ({
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
+  getSystemTimezone: vi.fn(() => Promise.resolve('Asia/Bangkok')),
   client: {},
   listDriverEventSettings: driverSettingMocks.listDriverEventSettings,
   getDriverEventSettingRow: driverSettingMocks.getDriverEventSettingRow,
@@ -124,6 +126,7 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn(),
   or: vi.fn(),
   ilike: vi.fn(),
+  getTableColumns: vi.fn(() => ({})),
   like: vi.fn(),
   // The list sort renders its direction with sql.raw.
   sql: Object.assign(vi.fn(), { raw: vi.fn() }),
@@ -160,11 +163,17 @@ vi.mock('@evtivity/lib', async () => {
     settingText: actual.settingText,
     // The template rules are the behavior under test, so they stay real.
     assertTemplateAllowed: actual.assertTemplateAllowed,
+    EmailLayoutContentMissingError: actual.EmailLayoutContentMissingError,
+    sendSmsWithReason: actual.sendSmsWithReason,
+    getNotificationTestSinkUrl: actual.getNotificationTestSinkUrl,
+    templateChannelsOf: actual.templateChannelsOf,
     EMAIL_BODY_TEMPLATE: actual.EMAIL_BODY_TEMPLATE,
     EMAIL_LAYOUT_TEMPLATE: actual.EMAIL_LAYOUT_TEMPLATE,
     compileAllowedTemplate: actual.compileAllowedTemplate,
     // Sample money values are formatted like the dispatcher formats them.
     formatLocalizedVariables: actual.formatLocalizedVariables,
+    formatDateVariables: actual.formatDateVariables,
+    namesSiteTimezone: actual.namesSiteTimezone,
     notificationMoney: actual.notificationMoney,
     notificationUnitPrice: actual.notificationUnitPrice,
     notificationTaxRate: actual.notificationTaxRate,
@@ -710,6 +719,7 @@ describe('Notification routes', () => {
     'session.EndRequestFailed',
     'paymentTerminal.Offline',
     'localController.Offline',
+    'localController.SetupCodeUsed',
     'fleet.DepartureAtRisk',
     'operator.ForgotPassword',
     'station.Connected',
@@ -992,6 +1002,29 @@ describe('Notification routes', () => {
     expect(body.bodyHtml).toMatch(/^Bezahlt: 12,50\s€ \(1250 [A-Z]{3}\), 19 %$/);
   });
 
+  it('POST /v1/notification-templates/preview shows dates as a sent message does', async () => {
+    const preview = async (eventType: string, language: string, bodyHtml: string) => {
+      setupDbResults([{ value: 'TestCo' }], [{ value: null }], []);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/notification-templates/preview',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { eventType, channel: 'sms', language, bodyHtml },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json<{ bodyHtml: string }>().bodyHtml;
+    };
+    // A session is a time at a site: the message names the zone.
+    expect(await preview('session.Started', 'en', '{{startedAt}}')).toMatch(
+      /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M GMT\+7$/,
+    );
+    // An unknown language falls back instead of failing.
+    expect(await preview('session.Started', '?', '{{startedAt}}')).toMatch(/ GMT\+7$/);
+    expect(await preview('localController.Online', 'de', '{{onlineSince}}')).toMatch(
+      /^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/,
+    );
+  });
+
   it('POST /v1/notification-templates/preview renders if/else blocks used by shipped templates', async () => {
     setupDbResults([{ value: 'TestCo' }], [{ value: null }], [{ value: 'USD' }], []);
     const response = await app.inject({
@@ -1182,6 +1215,21 @@ describe('Notification routes', () => {
       response.json<{ details: { wrapperTemplate: string } }>().details.wrapperTemplate,
     ).toContain('{{{companyName}}}');
   });
+
+  it.each(['<h1>{{companyName}}</h1>', '{{#if companyName}}{{{content}}}{{/if}}'])(
+    'POST /v1/email-wrapper/preview refuses a layout that lacks the text of the email: %s',
+    async (wrapperTemplate) => {
+      setupDbResults([]);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/email-wrapper/preview',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { wrapperTemplate },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json<{ code: string }>().code).toBe('EMAIL_LAYOUT_CONTENT_MISSING');
+    },
+  );
 
   it('POST /v1/email-wrapper/preview rejects a layout over 100 kB', async () => {
     const response = await app.inject({

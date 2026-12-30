@@ -254,6 +254,26 @@ describe('simCoveredDays', () => {
     );
     expect(sessionsReads).toHaveLength(2);
   });
+
+  it('reads whole days, so a range of one hour labels its day like a longer one', async () => {
+    await simCoveredDays(
+      'sim_1',
+      new Date('2026-10-20T19:55:00Z'),
+      new Date('2026-10-20T20:55:00Z'),
+      'America/New_York',
+      bounds,
+      NOW,
+    );
+    for (const table of ['sim_fetch_coverage', 'sim_sessions', 'sim_alerts']) {
+      const read = h.fake.find('select', table)[0];
+      const params = (await sqlParams(opArgs(read, 'where')?.[0])).map((p) =>
+        p instanceof Date ? p.toISOString() : p,
+      );
+      expect(params).toEqual(
+        expect.arrayContaining(['2026-10-20T04:00:00.000Z', '2026-10-21T04:00:00.000Z']),
+      );
+    }
+  });
 });
 
 describe('stationDisconnectCauses', () => {

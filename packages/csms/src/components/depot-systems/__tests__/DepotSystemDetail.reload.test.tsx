@@ -51,6 +51,7 @@ const SYSTEM: DepotSystem = {
   lastConnectedAt: null,
   lastBootAt: null,
   lastMessageAt: null,
+  connected: false,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
@@ -166,5 +167,18 @@ describe('the settings of a depot system while the record is written elsewhere',
     fireEvent.change(field('depot-edit-name'), { target: { value: 'typed for one' } });
     view.rerender(detail('dps_2'));
     expect(field('depot-edit-name').value).toBe('Depot Two');
+  });
+
+  it('offers History only with audit:read', async () => {
+    await show();
+    expect(screen.getByRole('tab', { name: 'depotSystems.tabs.history' })).toBeTruthy();
+    cleanup();
+    useAuth.setState({ permissions: ['settings.integrations:read'] });
+    try {
+      await show();
+      expect(screen.queryByRole('tab', { name: 'depotSystems.tabs.history' })).toBeNull();
+    } finally {
+      useAuth.setState({ permissions: permissionCatalog.all() });
+    }
   });
 });

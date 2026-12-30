@@ -5,8 +5,11 @@ import { describe, it, expect, vi } from 'vitest';
 import type { PubSubClient } from '../pubsub.js';
 import {
   CACHE_INVALIDATE_CHANNEL,
+  chargerTrustPayload,
+  isChargerTrustMessage,
   parseStationAuthInvalidation,
   parseStationDisconnect,
+  publishChargerTrustChanged,
   publishStationAuthInvalidation,
   publishStationDisconnect,
   stationAuthInvalidationPayload,
@@ -87,5 +90,25 @@ describe('station disconnect', () => {
       expect.objectContaining({ stationOcppId: 'CS-1' }),
       'Failed to publish the station disconnect',
     );
+  });
+});
+
+describe('charger trust', () => {
+  it('is its own message', () => {
+    expect(isChargerTrustMessage(JSON.parse(chargerTrustPayload()))).toBe(true);
+    for (const other of [null, 'charger_trust', {}, JSON.parse(stationDisconnectPayload('CS-1'))]) {
+      expect(isChargerTrustMessage(other)).toBe(false);
+    }
+    expect(parseStationDisconnect(JSON.parse(chargerTrustPayload()))).toBeNull();
+  });
+
+  it('is published on the cache invalidation channel and never throws', async () => {
+    const publish = vi.fn(() => Promise.resolve());
+    await publishChargerTrustChanged(pubsubWith(publish), { warn: vi.fn() });
+    expect(publish).toHaveBeenCalledWith(CACHE_INVALIDATE_CHANNEL, chargerTrustPayload());
+    const warn = vi.fn();
+    const failing = pubsubWith(() => Promise.reject(new Error('redis down')));
+    await expect(publishChargerTrustChanged(failing, { warn })).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledOnce();
   });
 });

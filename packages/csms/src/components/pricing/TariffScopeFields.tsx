@@ -38,9 +38,11 @@ const SITE_NAME_BATCH = 100;
 /**
  * The names of the given sites, read by their ids in batches of 100
  * (`GET /v1/sites?ids=`), so a company with more sites than one list page
- * still names every selected site, with one request per batch.
+ * still names every selected site, with one request per batch. A site says that it
+ * loads until its name is there.
  */
-function useSiteNames(siteIds: readonly string[]): Map<string, string> {
+function useSiteNames(siteIds: readonly string[]): (id: string) => string {
+  const { t } = useTranslation();
   const unique = [...new Set(siteIds)].sort();
   const batches: string[][] = [];
   for (let i = 0; i < unique.length; i += SITE_NAME_BATCH) {
@@ -58,7 +60,8 @@ function useSiteNames(siteIds: readonly string[]): Map<string, string> {
   });
   const names = new Map<string, string>();
   for (const r of results) for (const site of r.data?.data ?? []) names.set(site.id, site.name);
-  return names;
+  const loading = results.some((r) => r.isLoading);
+  return (id) => names.get(id) ?? (loading ? t('common.loading') : t('common.unnamedSite'));
 }
 
 function isChargingType(value: string): value is TariffChargingType {
@@ -88,10 +91,10 @@ export function TariffSitesSummary({
   otherSiteCount?: number | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const siteNames = useSiteNames(siteIds ?? []);
+  const siteName = useSiteNames(siteIds ?? []);
   if (siteIds == null) return <>{t('pricing.allSites')}</>;
   if (siteIds.length === 0 && otherSiteCount === 0) return <>{t('pricing.noSitesSelected')}</>;
-  const names = siteIds.map((id) => siteNames.get(id) ?? t('common.unnamedSite'));
+  const names = siteIds.map(siteName);
   const others = otherSiteCount > 0 ? t('pricing.otherSites', { count: otherSiteCount }) : null;
   return <>{[...names, ...(others != null ? [others] : [])].join(', ')}</>;
 }
@@ -122,12 +125,16 @@ export function TariffScopeFields({
     enabled: siteAvailabilityAllowed && selected,
   });
   const pickedIds = value.siteIds ?? [];
-  const pickedNames = useSiteNames(siteAvailabilityAllowed ? pickedIds : []);
+  const pickedName = useSiteNames(siteAvailabilityAllowed ? pickedIds : []);
   // The selected sites first (also those past the search results), then the
   // sites the search found.
+  const found = sitesData?.data ?? [];
   const sites: Site[] = [
-    ...pickedIds.map((id) => ({ id, name: pickedNames.get(id) ?? t('common.unnamedSite') })),
-    ...(sitesData?.data ?? []).filter((site) => !pickedIds.includes(site.id)),
+    ...pickedIds.map((id) => ({
+      id,
+      name: found.find((site) => site.id === id)?.name ?? pickedName(id),
+    })),
+    ...found.filter((site) => !pickedIds.includes(site.id)),
   ];
 
   return (
@@ -191,9 +198,10 @@ export function TariffScopeFields({
                 }}
                 idPrefix={`${idPrefix}-site`}
                 invalid={error != null}
+                aria-describedby={error != null ? `${idPrefix}-site-error` : undefined}
               />
             )}
-            {error != null && <FieldError>{error}</FieldError>}
+            {error != null && <FieldError id={`${idPrefix}-site-error`}>{error}</FieldError>}
           </>
         ) : (
           <p className="text-sm text-muted-foreground">{t('pricing.siteAvailabilityNotAllowed')}</p>

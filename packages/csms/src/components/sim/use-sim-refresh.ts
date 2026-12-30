@@ -3,8 +3,9 @@
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, getApiErrorCode } from '@/lib/api';
+import { api } from '@/lib/api';
 import {
+  isStaleSimError,
   initialPeriod,
   periodOptions,
   rangeWindowDays,
@@ -25,6 +26,15 @@ export type TimelinePreset = (typeof TIMELINE_PRESETS)[number];
 export type TimelineRange =
   | { kind: 'preset'; hours: TimelinePreset; anchor: number }
   | { kind: 'custom'; from: string; to: string };
+
+/**
+ * The preset after a Refresh of the last `days`: the current one, or the shortest
+ * that shows every day the Refresh fetched.
+ */
+export function presetAfterRefresh(current: TimelinePreset, days: number): TimelinePreset {
+  const hours = Math.max(current, days * 24);
+  return TIMELINE_PRESETS.find((preset) => preset >= hours) ?? 744;
+}
 
 /** What the Refresh controls need to know about the stored SIM data. */
 export interface SimRefreshInfo {
@@ -69,14 +79,20 @@ export function useSimRefresh(source: SimSource, info: SimRefreshInfo) {
         setDialog(null);
       } else {
         setRange((current) =>
-          current.kind === 'preset' ? { ...current, anchor: Date.now() } : current,
+          current.kind === 'preset'
+            ? {
+                ...current,
+                hours: presetAfterRefresh(current.hours, body.days),
+                anchor: Date.now(),
+              }
+            : current,
         );
       }
       void queryClient.invalidateQueries({ queryKey: simSourceKey(source) });
     },
     onError: (err) => {
-      // A SIM deactivated since the page loaded: reload it, so it shows as inactive.
-      if (getApiErrorCode(err) === 'SIM_INACTIVE') {
+      // A SIM deactivated or deleted since the page loaded: reload it, so the page shows it.
+      if (isStaleSimError(err)) {
         void queryClient.invalidateQueries({ queryKey: simSourceKey(source) });
       }
     },

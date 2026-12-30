@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { TEMPLATE_SCHEDULE_PERIODS_MAX } from '@evtivity/lib/template-limits';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { TimeInput } from '@/components/ui/time-input';
@@ -26,12 +28,27 @@ export interface SchedulePeriod {
   numberPhases?: number;
 }
 
-/** The error of a schedule that cannot be saved: no time slot, or one without a limit. */
+/** Only OCPP 2.1 has a limit below 0, for discharging. */
+function limitInvalid(period: SchedulePeriod, ocppVersion: string): boolean {
+  return period.limit == null || (ocppVersion === '1.6' && period.limit < 0);
+}
+
+/** The error of a schedule that cannot be saved. */
 export function timeSlotsError(
   periods: readonly SchedulePeriod[],
-): 'smartCharging.timeSlotRequired' | 'smartCharging.limitRequired' | null {
-  if (periods.length === 0) return 'smartCharging.timeSlotRequired';
-  return periods.some((p) => p.limit == null) ? 'smartCharging.limitRequired' : null;
+  ocppVersion: string,
+  t: TFunction,
+): string | null {
+  if (periods.length === 0) return t('smartCharging.timeSlotRequired');
+  if (periods.length > TEMPLATE_SCHEDULE_PERIODS_MAX) {
+    return t('validation.maxItems', { max: TEMPLATE_SCHEDULE_PERIODS_MAX });
+  }
+  if (periods.some((p) => p.limit == null)) return t('smartCharging.limitRequired');
+  if (periods.some((p) => limitInvalid(p, ocppVersion))) return t('smartCharging.limitNegative');
+  // OCPP 2.1 K01.FR.31: the first slot starts with the schedule, each later one after the one before.
+  const starts = periods.map((p) => p.startPeriod);
+  if (Math.min(...starts) !== 0) return t('smartCharging.firstSlotStart');
+  return new Set(starts).size < starts.length ? t('smartCharging.sameSlotStart') : null;
 }
 
 /** True when a time slot stops charging: the save asks before it stores one. */
@@ -43,6 +60,7 @@ interface TimeSlotEditorProps {
   periods: SchedulePeriod[];
   onChange: (periods: SchedulePeriod[]) => void;
   rateUnit: 'W' | 'A';
+  ocppVersion: string;
   // When provided, time pickers show wall-clock time in this timezone using
   // startSchedule + offset. Otherwise the offset is interpreted as a raw
   // time-of-day. Targets Daily Recurring schedules.
@@ -60,6 +78,7 @@ export function TimeSlotEditor({
   periods,
   onChange,
   rateUnit,
+  ocppVersion,
   startSchedule = null,
   timezone,
   showErrors = false,
@@ -104,7 +123,7 @@ export function TimeSlotEditor({
   }
 
   const sorted = sortPeriods(periods);
-  const errorKey = showErrors ? timeSlotsError(periods) : null;
+  const error = showErrors ? timeSlotsError(periods, ocppVersion, t) : null;
 
   return (
     <Card>
@@ -158,7 +177,7 @@ export function TimeSlotEditor({
                         step={rateUnit === 'W' ? 100 : 1}
                         value={period.limit ?? ''}
                         aria-label={t('smartCharging.powerLimit')}
-                        invalid={showErrors && period.limit == null}
+                        invalid={showErrors && limitInvalid(period, ocppVersion)}
                         onChange={(e) => {
                           updatePeriod(i, 'limit', e.target.value);
                         }}
@@ -194,7 +213,7 @@ export function TimeSlotEditor({
             </Table>
           </div>
         )}
-        {errorKey != null && <FieldError>{t(errorKey)}</FieldError>}
+        {error != null && <FieldError>{error}</FieldError>}
       </CardContent>
     </Card>
   );

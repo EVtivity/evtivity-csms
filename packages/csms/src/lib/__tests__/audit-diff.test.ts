@@ -30,6 +30,12 @@ describe('auditFieldChanges', () => {
     ]);
   });
 
+  it('leaves out what only says who may read the row', () => {
+    const stamps = { auditSiteId: 'sit_1', auditSiteIds: ['sit_1'], auditReport: { type: 'nevi' } };
+    const changes = auditFieldChanges({ name: 'A', ...stamps }, { name: 'B', ...stamps });
+    expect(changes.map((c) => c.key)).toEqual(['name']);
+  });
+
   it('shows an old station edit without calling the missing fields erased', () => {
     const changes = auditFieldChanges(
       { model: 'A', imsi: '26201', latitude: null, updatedAt: '1' },
@@ -97,6 +103,13 @@ describe('field labels', () => {
     const i18n = createInstance();
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
     expect(auditFieldLabel(i18n.t, 'panel.voltageV')).toBe('Panel: Voltage (V)');
+    expect(auditFieldLabel(i18n.t, 'targetFilter.vendorId')).toBe('Target Filter: Vendor');
+    expect(auditFieldLabel(i18n.t, 'names.de')).toBe('Names: Deutsch');
+    expect(auditFieldLabel(i18n.t, 'localEmaidCountry')).toBe('eMAID Country Code');
+    expect(auditFieldLabel(i18n.t, 'localEmaidProviderId')).toBe('eMAID Provider ID');
+    expect(auditFieldLabel(i18n.t, 'ocspAllowedPrivateHosts')).toBe(
+      'OCSP Hosts on Private Networks',
+    );
     expect(auditFieldLabel(i18n.t, 'maxContinuousKw.pnl_a1b2c3d4e5f6')).toBe(
       'Continuous Capacity (kW): pnl_a1b2c3d4e5f6',
     );
@@ -196,6 +209,38 @@ describe('labels of the electricity rate fields', () => {
     for (const locale of Object.values(locales)) {
       expect(locale.audit.fields.address).toBe(locale.sites.address);
       expect(locale.audit.fields.state).toBe(locale.sites.state);
+    }
+  });
+
+  it('names the settings of a Local Controller as its page does, in every language', async () => {
+    for (const [lng, locale] of Object.entries(locales)) {
+      const i18n = createInstance();
+      await i18n.init({ lng, resources: { [lng]: { translation: locale } } });
+      const { functions, csoName } = locale.localControllers;
+      expect(auditFieldLabel(i18n.t, 'configuredFunctions')).toBe(functions.title);
+      expect(auditFieldLabel(i18n.t, 'configuredCsoName')).toBe(csoName.title);
+      expect(
+        auditChoiceLabel(i18n.t, 'configuredFunctions', 'AuthorizationCache,LocalLoadBalancing'),
+      ).toBe(`${functions.names.AuthorizationCache}, ${functions.names.LocalLoadBalancing}`);
+      expect(auditChoiceLabel(i18n.t, 'configuredFunctions', 'Unknown')).toBe('Unknown');
+    }
+  });
+
+  it('has words for the attachment of a SIM in every language', async () => {
+    for (const [lng, locale] of Object.entries(locales)) {
+      const i18n = createInstance();
+      await i18n.init({ lng, resources: { [lng]: { translation: locale } } });
+      for (const key of ['imsiChanged', 'attachment', 'confirmed', 'detachReason', 'source']) {
+        expect(i18n.exists(`audit.fields.${key}`), `${lng} ${key}`).toBe(true);
+      }
+      const reasons = locale.sims.detail.attachments.reason;
+      expect(auditChoiceLabel(i18n.t, 'attachment.detachReason', 'iccid_changed')).toBe(
+        reasons.iccidChanged,
+      );
+      expect(auditChoiceLabel(i18n.t, 'attachment.source', 'imported')).toBe(
+        locale.sims.detail.attachments.sourceLabel.imported,
+      );
+      expect(auditChoiceLabel(i18n.t, 'source', 'imported')).toBeNull();
     }
   });
 });

@@ -780,7 +780,7 @@ async function runSiteSend(
       logFailures += 1;
       log.warn(
         { err, siteId: site.siteId },
-        'Load allocation log write failed, the limits go out unlogged',
+        'Load allocation log write failed, the load management cycle goes on',
       );
     },
   });

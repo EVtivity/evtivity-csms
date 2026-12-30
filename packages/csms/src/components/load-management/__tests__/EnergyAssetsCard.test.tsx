@@ -172,6 +172,14 @@ describe('EnergyAssetsCard', () => {
     expect(spare.getByText('loadManagement.noReading')).toBeTruthy();
   });
 
+  it('says that the transformer feeds no panel, not that the asset is not connected', () => {
+    renderCard({ assets: [{ ...UNCONNECTED, connectionTransformerId: 'tfm_service' }] });
+    const row = within(screen.getByTestId('energy-asset-ena_spare'));
+    expect(row.getByText('Utility Transformer')).toBeTruthy();
+    expect(row.getByText('loadManagement.supplyTransformerFeedsNothing')).toBeTruthy();
+    expect(row.queryByText('loadManagement.supplyNotConnected')).toBeNull();
+  });
+
   it('warns that readings fresh 70 seconds or less give no credit (review M4)', () => {
     renderCard({
       assets: [BATTERY, { ...BATTERY, id: 'ena_long', readingTtlSeconds: 120 }, UNCONNECTED],
@@ -199,6 +207,11 @@ describe('EnergyAssetsCard', () => {
   it('shows the empty state without assets', () => {
     renderCard({ assets: [] });
     expect(screen.getByText('loadManagement.noEnergyAssets')).toBeTruthy();
+  });
+
+  it('asks a person who may only read for nothing', () => {
+    renderCard({ assets: [], canWrite: false });
+    expect(screen.getByText('loadManagement.noEnergyAssetsView')).toBeTruthy();
   });
 
   it('opens the form to add the first asset of a site without any', () => {

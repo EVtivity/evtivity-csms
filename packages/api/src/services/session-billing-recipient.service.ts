@@ -43,6 +43,7 @@ export async function moveSessionsBilling(
         entityId: move.sessionId,
         entityIdSnapshot: move.sessionId,
         action: 'billing_reassigned',
+        notes: recipient === 'member' ? 'billed to the driver' : 'billed to the fleet',
         ...ctx.actor,
         before: { recipient: move.from, memberBilled: move.from === 'member' },
         after: { recipient, memberBilled: recipient === 'member' },

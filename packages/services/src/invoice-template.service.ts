@@ -20,10 +20,10 @@ import {
   pgErrorCode,
   STANDARD_INVOICE_TEMPLATE_ID,
   STANDARD_INVOICE_TEMPLATE_REVISION_ID,
-  writeAudit,
+  insertAudits,
 } from '@evtivity/database';
 import type { InvoiceNumberOverlap, SameAuditFields, WriteAuditArgs } from '@evtivity/database';
-import { AppError, ValidationError } from '@evtivity/lib';
+import { AppError, RefusedError, ValidationError } from '@evtivity/lib';
 import {
   DEFAULT_INVOICE_DOCUMENTS,
   parseInvoiceTemplateDocument,
@@ -106,8 +106,13 @@ function archivedError(): AppError {
   return new AppError('The invoice template is archived', 409, 'INVOICE_TEMPLATE_ARCHIVED');
 }
 
-function nameTakenError(): ValidationError {
-  return new ValidationError('An invoice template with this name exists', { field: 'name' });
+function nameTakenError(): RefusedError {
+  return new RefusedError(
+    'An invoice template with this name exists',
+    409,
+    'INVOICE_TEMPLATE_NAME_TAKEN',
+    { field: 'name' },
+  );
 }
 
 /** A document the save rules refuse: `problems` holds the problem codes. */
@@ -405,18 +410,20 @@ async function audit<B, A>(
   after: A & SameAuditFields<B, A>,
   facts?: Record<string, unknown>,
 ): Promise<void> {
-  await writeAudit<unknown, unknown>(
-    { table: invoiceTemplateAuditLog, idColumn: 'invoice_template_id' },
-    {
-      entityId: templateId,
-      entityIdSnapshot: templateId,
-      action,
-      ...actor,
-      before: before,
-      after: after,
-      facts,
-    },
+  await insertAudits<unknown, unknown>(
     tx,
+    { table: invoiceTemplateAuditLog, idColumn: 'invoice_template_id' },
+    [
+      {
+        entityId: templateId,
+        entityIdSnapshot: templateId,
+        action,
+        ...actor,
+        before: before,
+        after: after,
+        facts,
+      },
+    ],
   );
 }
 

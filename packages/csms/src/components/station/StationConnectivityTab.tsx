@@ -25,6 +25,7 @@ import {
   providerName,
   resetSuccessKey,
   simErrorMessage,
+  simResetErrorMessage,
   stationSimKey,
   useStationSim,
   type StationSimAttachment,
@@ -147,6 +148,7 @@ function ConnectivityContent({
 const STALE_SIM_CODES = new Set([
   'SIM_ATTACHMENT_CHANGED',
   'SIM_INACTIVE',
+  'SIM_NOT_FOUND',
   'SIM_ATTACHMENT_NOT_CONFIRMED',
 ]);
 
@@ -185,13 +187,17 @@ function SimCard({
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const canWrite = useHasPermission('stations:write');
+  // Changing the SIM of a station needs the right to SIMs as well, as on the page of the SIM.
+  const canWriteStations = useHasPermission('stations:write');
+  const canWriteSims = useHasPermission('sims:write');
+  const canWrite = canWriteStations && canWriteSims;
   const canReadSims = useHasPermission('sims:read');
   const allSites = useHasAllSiteAccess();
   const canReadIntegrations = useHasPermission('settings.integrations:read') && allSites;
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  // The attachment the person has in front of them in the window; null while it is closed.
+  const [confirmFor, setConfirmFor] = useState<number | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
-  const [detachOpen, setDetachOpen] = useState(false);
+  const [detachFor, setDetachFor] = useState<number | null>(null);
   const lookingUp = controller.refresh.isPending;
   const card = (content: {
     children: React.ReactNode;
@@ -217,32 +223,41 @@ function SimCard({
     }
   };
 
+  // The SIM decides the data plan of the station, which its other tabs show.
+  const reloadAfterChange = (): void => {
+    void queryClient.invalidateQueries({ queryKey: stationSimKey(stationId) });
+    void queryClient.invalidateQueries({ queryKey: ['stations', stationId] });
+    void queryClient.invalidateQueries({ queryKey: ['sims'] });
+  };
+
   const confirm = useMutation({
     // The attachment the dialog shows: one that changed since is refused, never confirmed.
     mutationFn: (attachmentId: number) =>
       api.post(`/v1/stations/${stationId}/sim/attachment/confirm`, { attachmentId }),
     onSuccess: () => {
-      setConfirmOpen(false);
+      setConfirmFor(null);
       toast({ variant: 'success', title: t('stations.sim.confirmSuccess') });
-      void queryClient.invalidateQueries({ queryKey: stationSimKey(stationId) });
+      reloadAfterChange();
     },
     onError: (err) => {
       toast({ variant: 'destructive', title: simErrorMessage(err, t) });
-      // The dialog stays open on the reloaded attachment, so the person sees what they confirm.
+      // The dialog stays open and says that the station has another SIM now.
       reloadOnStale(err);
     },
   });
 
   const detach = useMutation({
-    mutationFn: () => api.delete(`/v1/stations/${stationId}/sim/attachment`),
+    // The attachment the window was opened for: another one is refused, never taken out.
+    mutationFn: (attachmentId: number) =>
+      api.delete(`/v1/stations/${stationId}/sim/attachment?attachmentId=${String(attachmentId)}`),
     onSuccess: () => {
-      setDetachOpen(false);
+      setDetachFor(null);
       toast({ variant: 'success', title: t('stations.sim.detachSimSuccess') });
-      void queryClient.invalidateQueries({ queryKey: stationSimKey(stationId) });
-      void queryClient.invalidateQueries({ queryKey: ['sims'] });
+      reloadAfterChange();
     },
     onError: (err) => {
       toast({ variant: 'destructive', title: simErrorMessage(err, t) });
+      reloadOnStale(err);
     },
   });
 
@@ -254,10 +269,158 @@ function SimCard({
       void queryClient.invalidateQueries({ queryKey: stationSimKey(stationId) });
     },
     onError: (err) => {
-      toast({ variant: 'destructive', title: simErrorMessage(err, t) });
+      toast({ variant: 'destructive', title: simResetErrorMessage(err, t, sim.provider) });
       reloadOnStale(err);
     },
   });
+
+  // Null while no provider knows the SIM yet: it can be confirmed and detached all the same.
+  const provider = sim.provider == null ? null : providerName(sim.provider);
+  const attachment = sim.attachment;
+  const confirmed = attachment?.confirmedAt != null;
+  // The number from the same reply as the attachment: what is confirmed is what is read.
+  const iccidOf = (id: number): string | undefined =>
+    sim.simHistory?.find((item) => item.id === id)?.iccid;
+  const currentIccid = (attachment == null ? undefined : iccidOf(attachment.id)) ?? iccid;
+  const changedInWindow = confirmFor != null && attachment != null && attachment.id !== confirmFor;
+  const shownIccid = (confirmFor == null ? undefined : iccidOf(confirmFor)) ?? currentIccid;
+  if (confirmFor != null && (attachment == null || confirmed)) setConfirmFor(null);
+  const canReset = canWrite && sim.capabilities?.networkReset === true;
+  // A site-restricted user sees a SIM only through a confirmed attachment.
+  const viewSimId =
+    canReadSims && attachment != null && (confirmed || allSites) ? attachment.simId : null;
+  const na = t('common.na');
+  const resetButton = (disabled: boolean): React.JSX.Element => (
+    <ResetButton
+      access={['stations:write', 'sims:write']}
+      label={t('stations.sim.resetNetwork')}
+      disabled={disabled}
+      onClick={() => {
+        setResetOpen(true);
+      }}
+    />
+  );
+
+  const viewSim =
+    viewSimId != null ? (
+      <p>
+        <EntityLink
+          fallback={null}
+          to={`/sims/${encodeURIComponent(viewSimId)}`}
+          className="text-sm text-link hover:underline"
+        >
+          {t('stations.sim.viewSim')}
+        </EntityLink>
+      </p>
+    ) : null;
+  const actions = (
+    <>
+      {attachment != null && !confirmed && canWrite && allSites && (
+        <VerifyButton
+          access={['stations:write', 'sims:write']}
+          label={t('stations.sim.confirmSim')}
+          onClick={() => {
+            setConfirmFor(attachment.id);
+          }}
+        />
+      )}
+      {canReset &&
+        (confirmed ? (
+          resetButton(false)
+        ) : (
+          <DisabledWithReason
+            reason={t('stations.sim.resetNeedsConfirm')}
+            testId="sim-reset-disabled"
+          >
+            {resetButton(true)}
+          </DisabledWithReason>
+        ))}
+      {canWrite && attachment != null && (
+        <DetachButton
+          access={['stations:write', 'sims:write']}
+          label={t('stations.sim.detachSim')}
+          onClick={() => {
+            setDetachFor(attachment.id);
+          }}
+        />
+      )}
+    </>
+  );
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={confirmFor != null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmFor(null);
+        }}
+        variant="default"
+        title={t('stations.sim.confirmSim')}
+        description={
+          provider == null
+            ? t('stations.sim.confirmDescriptionNoProvider', { iccid: shownIccid ?? na })
+            : t('stations.sim.confirmDescription', { iccid: shownIccid ?? na, provider })
+        }
+        confirmLabel={t('stations.sim.confirmSim')}
+        isPending={confirm.isPending}
+        confirmDisabledReason={changedInWindow ? t('stations.sim.confirmChanged') : null}
+        onConfirm={() => {
+          if (confirmFor != null) confirm.mutate(confirmFor);
+          return false;
+        }}
+      >
+        {attachment != null && !changedInWindow && (
+          <p className="text-sm text-muted-foreground" data-testid="sim-confirm-source">
+            {attachmentSourceText(attachment, t)}
+          </p>
+        )}
+        {attachment != null && changedInWindow && (
+          <Alert variant="warning" data-testid="sim-confirm-changed">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription className="space-y-2">
+              <p>{t('stations.sim.confirmChanged')}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setConfirmFor(attachment.id);
+                }}
+              >
+                {t('stations.sim.confirmShowNew')}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={resetOpen}
+        onOpenChange={setResetOpen}
+        title={t('stations.sim.resetNetwork')}
+        description={t('stations.sim.resetDescription')}
+        confirmLabel={t('stations.sim.resetNetwork')}
+        isPending={reset.isPending}
+        onConfirm={() => {
+          reset.mutate();
+          return false;
+        }}
+      />
+      <ConfirmDialog
+        // Closes when the station gets another SIM: only the one it was opened for is taken out.
+        open={detachFor != null && attachment?.id === detachFor}
+        onOpenChange={(open) => {
+          if (!open) setDetachFor(null);
+        }}
+        title={t('stations.sim.detachSim')}
+        description={t('stations.sim.detachSimDescription')}
+        confirmLabel={t('stations.sim.detachSim')}
+        isPending={detach.isPending}
+        onConfirm={() => {
+          if (detachFor != null) detach.mutate(detachFor);
+          return false;
+        }}
+      />
+    </>
+  );
 
   if (sim.provider == null) {
     // Only an all-site user is sure to see a SIM that is not attached here; the SIM list finds it by the ICCID.
@@ -271,6 +434,7 @@ function SimCard({
         </Link>
       ) : null;
     return card({
+      actions,
       children: (
         <div className="space-y-3 text-center" data-testid={`sim-empty-${sim.reason ?? ''}`}>
           {sim.reason === 'no_iccid' && (
@@ -321,65 +485,22 @@ function SimCard({
               {findSim}
             </>
           )}
+          {attachment != null && !confirmed && (
+            <Alert variant="warning" className="text-left">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription>{t('stations.sim.unconfirmedNoticeNoProvider')}</AlertDescription>
+            </Alert>
+          )}
+          {viewSim}
+          {dialogs}
         </div>
       ),
     });
   }
 
-  const provider = providerName(sim.provider);
-  const attachment = sim.attachment;
-  const confirmed = attachment?.confirmedAt != null;
-  const canReset = canWrite && sim.capabilities?.networkReset === true;
-  // A site-restricted user sees a SIM only through a confirmed attachment.
-  const viewSimId =
-    canReadSims && attachment != null && (confirmed || allSites) ? attachment.simId : null;
-  const na = t('common.na');
-  const resetButton = (disabled: boolean): React.JSX.Element => (
-    <ResetButton
-      access="stations:write"
-      label={t('stations.sim.resetNetwork')}
-      disabled={disabled}
-      onClick={() => {
-        setResetOpen(true);
-      }}
-    />
-  );
-
   return card({
     statusFetchedAt: sim.statusFetchedAt,
-    actions: (
-      <>
-        {attachment != null && !confirmed && canWrite && allSites && (
-          <VerifyButton
-            access="stations:write"
-            label={t('stations.sim.confirmSim')}
-            onClick={() => {
-              setConfirmOpen(true);
-            }}
-          />
-        )}
-        {canReset &&
-          (confirmed ? (
-            resetButton(false)
-          ) : (
-            <DisabledWithReason
-              reason={t('stations.sim.resetNeedsConfirm')}
-              testId="sim-reset-disabled"
-            >
-              {resetButton(true)}
-            </DisabledWithReason>
-          ))}
-        {canWrite && attachment != null && (
-          <DetachButton
-            access="stations:write"
-            label={t('stations.sim.detachSim')}
-            onClick={() => {
-              setDetachOpen(true);
-            }}
-          />
-        )}
-      </>
-    ),
+    actions,
     children: (
       <>
         <SimProviderStatus
@@ -400,66 +521,11 @@ function SimCard({
                   </AlertDescription>
                 </Alert>
               )}
-              {viewSimId != null && (
-                <p>
-                  <EntityLink
-                    fallback={null}
-                    to={`/sims/${encodeURIComponent(viewSimId)}`}
-                    className="text-sm text-link hover:underline"
-                  >
-                    {t('stations.sim.viewSim')}
-                  </EntityLink>
-                </p>
-              )}
+              {viewSim}
             </>
           }
         />
-        <ConfirmDialog
-          open={confirmOpen}
-          onOpenChange={setConfirmOpen}
-          variant="default"
-          title={t('stations.sim.confirmSim')}
-          description={t('stations.sim.confirmDescription', {
-            iccid: iccid ?? na,
-            provider,
-          })}
-          confirmLabel={t('stations.sim.confirmSim')}
-          isPending={confirm.isPending}
-          onConfirm={() => {
-            if (attachment != null) confirm.mutate(attachment.id);
-            return false;
-          }}
-        >
-          {attachment != null && (
-            <p className="text-sm text-muted-foreground" data-testid="sim-confirm-source">
-              {attachmentSourceText(attachment, t)}
-            </p>
-          )}
-        </ConfirmDialog>
-        <ConfirmDialog
-          open={resetOpen}
-          onOpenChange={setResetOpen}
-          title={t('stations.sim.resetNetwork')}
-          description={t('stations.sim.resetDescription')}
-          confirmLabel={t('stations.sim.resetNetwork')}
-          isPending={reset.isPending}
-          onConfirm={() => {
-            reset.mutate();
-            return false;
-          }}
-        />
-        <ConfirmDialog
-          open={detachOpen}
-          onOpenChange={setDetachOpen}
-          title={t('stations.sim.detachSim')}
-          description={t('stations.sim.detachSimDescription')}
-          confirmLabel={t('stations.sim.detachSim')}
-          isPending={detach.isPending}
-          onConfirm={() => {
-            detach.mutate();
-            return false;
-          }}
-        />
+        {dialogs}
       </>
     ),
   });

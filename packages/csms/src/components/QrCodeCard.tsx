@@ -9,6 +9,7 @@ import { guestChargeUrl } from '@/lib/guest-charge-url';
 import { usePortalBaseUrl } from '@/hooks/use-portal-base-url';
 import { CardSection } from '@/components/ui/card-section';
 import { CopyButton } from '@/components/ui/copy-button';
+import { UrlText } from '@/components/ui/url-text';
 
 export interface QrCodeCardProps {
   stationOcppId: string;
@@ -51,11 +52,12 @@ export function QrCodeCard({
         <div className="flex max-w-full items-center justify-center gap-1">
           <a
             href={portalUrl}
+            aria-label={portalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-w-0 text-xs text-link hover:underline break-all text-center"
+            className="min-w-0 text-xs text-link hover:underline text-center"
           >
-            {portalUrl}
+            <UrlText url={portalUrl} />
           </a>
           <CopyButton value={portalUrl} />
         </div>

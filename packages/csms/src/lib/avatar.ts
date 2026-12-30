@@ -3,7 +3,9 @@
 
 import type { AvatarUploadTicket, GeneratedAvatar } from '@evtivity/lib/account-avatar';
 import type { AvatarData } from '@/components/AccountAvatar';
-import { api } from '@/lib/api';
+import type { TFunction } from 'i18next';
+import { api, getApiErrorCode } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 
 /**
  * What the avatar editor hands back: a generated avatar, a picked image file,
@@ -15,6 +17,13 @@ export type AvatarChoice =
   | { kind: 'generated'; avatar: GeneratedAvatar }
   | { kind: 'image'; file: File }
   | { kind: 'remove' };
+
+/** Why an avatar was not saved; the API speaks of an attachment when it cannot read the picture. */
+export function avatarErrorText(err: unknown, t: TFunction): string {
+  return getApiErrorCode(err) === 'AI_ATTACHMENT_REJECTED'
+    ? t('avatar.unreadable')
+    : getErrorMessage(err, t, 'avatar.saveFailed');
+}
 
 /** The avatar routes of the signed-in user. */
 export const OWN_AVATAR_PATH = '/v1/users/me/avatar';

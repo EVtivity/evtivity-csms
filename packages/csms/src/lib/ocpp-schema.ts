@@ -146,7 +146,7 @@ function validateNumber(field: ResolvedField, value: unknown): ValidationIssue |
     return { key: 'validation.invalidNumber' };
   }
   if (field.kind === 'integer' && !Number.isInteger(value)) {
-    return { key: 'validation.invalidNumber' };
+    return { key: 'validation.wholeNumber' };
   }
   if (field.multipleOf != null && !isMultipleOf(value, field.multipleOf)) {
     return { key: 'validation.invalidNumber' };
@@ -298,8 +298,18 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 // The payload value of one form value, or undefined when the form leaves it out.
-function toPayloadValue(field: ResolvedField, value: unknown, timezone: string): unknown {
+// `forValidation`: an empty entry stays in its list and an empty required object stays an object, so
+// validation can name their fields.
+function toPayloadValue(
+  field: ResolvedField,
+  value: unknown,
+  timezone: string,
+  forValidation: boolean,
+): unknown {
   if (value === '' || value === undefined || value === null) {
+    if (forValidation && field.required && field.kind === 'object') {
+      return toPayload({}, field.objectFields ?? [], timezone, forValidation);
+    }
     return field.required && field.kind === 'boolean' ? false : undefined;
   }
 
@@ -318,22 +328,24 @@ function toPayloadValue(field: ResolvedField, value: unknown, timezone: string):
     case 'object': {
       const record = asRecord(value);
       if (record == null || field.objectFields == null) return undefined;
-      const nested = formValuesToPayload(record, field.objectFields, timezone);
+      const nested = toPayload(record, field.objectFields, timezone, forValidation);
       return Object.keys(nested).length > 0 || field.required ? nested : undefined;
     }
     case 'array': {
       if (!Array.isArray(value)) return undefined;
       const items = value
         .map((item: unknown) => {
-          if (field.arrayItem != null) return toPayloadValue(field.arrayItem, item, timezone);
+          if (field.arrayItem != null) {
+            return toPayloadValue(field.arrayItem, item, timezone, forValidation);
+          }
           const record = asRecord(item);
           if (field.arrayItemFields != null && record != null) {
-            const nested = formValuesToPayload(record, field.arrayItemFields, timezone);
-            return Object.keys(nested).length > 0 ? nested : undefined;
+            const nested = toPayload(record, field.arrayItemFields, timezone, forValidation);
+            return Object.keys(nested).length > 0 || forValidation ? nested : undefined;
           }
           return item === '' || item == null ? undefined : item;
         })
-        .filter((item) => item !== undefined);
+        .filter((item) => item !== undefined || forValidation);
       return items.length > 0 ? items : undefined;
     }
     default:
@@ -341,17 +353,42 @@ function toPayloadValue(field: ResolvedField, value: unknown, timezone: string):
   }
 }
 
+function toPayload(
+  values: Record<string, unknown>,
+  fields: ResolvedField[],
+  timezone: string,
+  forValidation: boolean,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const field of fields) {
+    const converted = toPayloadValue(field, values[field.name], timezone, forValidation);
+    if (converted !== undefined) result[field.name] = converted;
+  }
+  return result;
+}
+
+/** The payload the form sends: without empty fields and without empty entries of a list. */
 export function formValuesToPayload(
   values: Record<string, unknown>,
   fields: ResolvedField[],
   timezone: string,
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const field of fields) {
-    const converted = toPayloadValue(field, values[field.name], timezone);
-    if (converted !== undefined) result[field.name] = converted;
-  }
-  return result;
+  return toPayload(values, fields, timezone, false);
+}
+
+/**
+ * Validates what the form shows, so an error names the field it belongs to: an entry added to a
+ * list and left empty is checked field by field, and every entry keeps its place in the list.
+ */
+export function validateFormValues(
+  values: Record<string, unknown>,
+  fields: ResolvedField[],
+  timezone: string,
+): ValidationErrors {
+  const errors = validatePayload(toPayload(values, fields, timezone, true), fields);
+  if (Object.keys(errors).length > 0) return errors;
+  // An empty entry without a required field is not sent: a required list may be left empty by it.
+  return validatePayload(formValuesToPayload(values, fields, timezone), fields);
 }
 
 // The date-time field value (in the time zone, whole seconds) of an ISO date.

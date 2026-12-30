@@ -71,6 +71,7 @@ vi.mock('../middleware/rbac.js', async () => {
   };
 });
 
+vi.mock('../lib/report-access.js', () => ({ reportHistoryAccess: () => Promise.resolve() }));
 vi.mock('../lib/site-access.js', () => ({ getUserSiteIds: mocks.getUserSiteIds }));
 vi.mock('../lib/support-case-scope.js', async () => {
   const { sql } = await import('drizzle-orm');
@@ -86,6 +87,7 @@ vi.mock('../lib/support-case-redaction.js', async () => {
 
 import { permissionCatalog } from '@evtivity/lib';
 import { registerAuth } from '../plugins/auth.js';
+import { frameworkClientError } from '../lib/framework-error.js';
 import { auditRoutes } from '../routes/audit.js';
 
 const dialect = new PgDialect();
@@ -99,6 +101,13 @@ describe('audit routes site scope', () => {
 
   beforeAll(async () => {
     app = Fastify();
+    // The reply of the API for a request its schema refuses (app.ts).
+    app.setErrorHandler((error, _request, reply) => {
+      const refusal = frameworkClientError(error);
+      return refusal == null
+        ? reply.status(500).send({ code: 'INTERNAL_ERROR' })
+        : reply.status(refusal.status).send(refusal.body);
+    });
     await registerAuth(app);
     app.register(async (instance) => {
       auditRoutes(instance);
@@ -122,6 +131,19 @@ describe('audit routes site scope', () => {
   }
 
   describe('GET /audit/:entityType/:entityId', () => {
+    it.each(['spaceship', 'constructor'])(
+      'refuses the unknown kind %s before a query',
+      async (kind) => {
+        const res = await get(`/audit/${kind}/x`);
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({
+          code: 'VALIDATION_ERROR',
+          details: { entityType: expect.any(String) },
+        });
+        expect(mocks.execute).not.toHaveBeenCalled();
+      },
+    );
+
     it('returns createdAt as ISO 8601 from a postgres text created_at', async () => {
       // The shared client returns raw timestamps as postgres text.
       mocks.execute
@@ -229,6 +251,31 @@ describe('audit routes site scope', () => {
       expect(executedSql()[0]).toContain(
         'ORDER BY action::text COLLATE "C" asc nulls last, id asc',
       );
+    });
+
+    it('sorts each table and the merge by the order of the texts, a value left out last', async () => {
+      const at = '2026-10-10 10:00:00+00';
+      for (const [order, expected] of [
+        ['asc', ['updated', 'confirmed', 'created']],
+        ['desc', ['confirmed', 'updated', 'created']],
+      ] as const) {
+        mocks.execute.mockReset();
+        mocks.execute
+          .mockResolvedValueOnce([
+            { id: 1, action: 'created', actor: 'system', created_at: at },
+            { id: 2, action: 'updated', actor: 'system', created_at: at },
+          ])
+          .mockResolvedValueOnce([{ total: 2 }])
+          .mockResolvedValueOnce([
+            { id: 7, action: 'confirmed', actor: 'operator', created_at: at },
+          ])
+          .mockResolvedValueOnce([{ total: 1 }]);
+        const res = await get(
+          `/audit/ai_insight/ain_1?sort=action&order=${order}&valueOrder=updated,confirmed`,
+        );
+        expect(res.json().data.map((r: { action: string }) => r.action)).toEqual(expected);
+        expect(executedSql()[0]).toContain('ORDER BY array_position(string_to_array(');
+      }
     });
 
     it('does not filter by site for an all-site user', async () => {
@@ -348,6 +395,13 @@ describe('audit routes site scope', () => {
       );
     });
 
+    it('sorts by the order of the texts over a subquery, as a bare union takes no expression', async () => {
+      await get('/audit?sort=action&order=desc&valueOrder=updated,created');
+      expect(executedSql()[0]).toMatch(
+        /^\s*SELECT \* FROM \([\s\S]*\) entries\s+ORDER BY array_position\(string_to_array\([\s\S]*, \(action\)::text\) desc nulls last, entity_type desc, id desc/,
+      );
+    });
+
     it('refuses a sort key it does not offer and an unknown order', async () => {
       for (const query of ['sort=id', 'sort=created_at', 'sort=action&order=up']) {
         const res = await get(`/audit?${query}`);
@@ -418,6 +472,43 @@ describe('audit routes site scope', () => {
       mocks.granted.list = ['audit:read', 'sessions:read', 'payments:read'];
       await get('/audit/session/ses_1');
       expect(executedSql().join(' ')).toContain('"payment_audit_log"');
+    });
+
+    it('leaves the re-bill of a session out unless payments:read, in the rows and the count', async () => {
+      for (const url of ['/audit/session/ses_1', '/audit?entityType=session']) {
+        for (const [list, hidden] of [
+          [['audit:read', 'sessions:read'], true],
+          [['audit:read', 'sessions:read', 'payments:read'], false],
+        ] as const) {
+          mocks.execute.mockClear();
+          mocks.granted.list = [...list];
+          await get(url);
+          const queries = executedSql().filter((q) => q.includes('"session_audit_log"'));
+          expect(queries).toHaveLength(2);
+          for (const query of queries) {
+            expect(query.includes(`"action" NOT IN ('rebilled', 'manual_billing')`)).toBe(hidden);
+          }
+        }
+      }
+    });
+
+    it('gives an API key no rows about the account of its own user, a session all', async () => {
+      const own = 'usr_000000000001';
+      const key = `Bearer ${app.jwt.sign({ userId: own, roleId: 'rol_1', isApiKey: true })}`;
+      for (const url of [`/audit/user/${own}`, '/audit?entityType=user']) {
+        for (const [authorization, hidden] of [
+          [key, true],
+          [auth, false],
+        ] as const) {
+          mocks.execute.mockClear();
+          await app.inject({ method: 'GET', url, headers: { authorization } });
+          const queries = executedSql();
+          expect(queries).toHaveLength(2);
+          for (const query of queries) {
+            expect(/"user_audit_log"."user_id_snapshot" <> \$\d/.test(query)).toBe(hidden);
+          }
+        }
+      }
     });
 
     it('returns setting rows with settings.system:read (control)', async () => {

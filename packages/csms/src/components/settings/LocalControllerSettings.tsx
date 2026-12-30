@@ -11,7 +11,11 @@ import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 
-const KEY = 'localController.enabled';
+const KEYS = {
+  enabled: 'localController.enabled',
+  installCertificates: 'localController.installCertificates',
+} as const;
+type Name = keyof typeof KEYS;
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -28,20 +32,30 @@ export function LocalControllerSettings({ settings }: Props): React.JSX.Element 
   const canWriteSystem = useHasCompanyWidePermission('settings.system:write');
   const queryClient = useQueryClient();
   const [values, setValues, takeNextLoad] = useLoadedValues({
-    enabled: settings?.[KEY] === true,
+    enabled: settings?.[KEYS.enabled] === true,
+    // On without a row.
+    installCertificates: settings?.[KEYS.installCertificates] !== false,
   });
 
   const mutation = useMutation({
-    mutationFn: (value: boolean) => api.put(`/v1/settings/${KEY}`, { value }),
-    onSuccess: (_data, value) => {
-      takeNextLoad({ enabled: value });
+    mutationFn: ({ name, value }: { name: Name; value: boolean }) =>
+      api.put(`/v1/settings/${KEYS[name]}`, { value }),
+    onSuccess: (_data, { name, value }) => {
+      takeNextLoad({ ...values, [name]: value });
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
-    onError: (err, value) => {
-      setValues({ enabled: !value });
+    onError: (err, { name, value }) => {
+      setValues((now) => ({ ...now, [name]: !value }));
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
+
+  const change =
+    (name: Name) =>
+    (value: boolean): void => {
+      setValues((now) => ({ ...now, [name]: value }));
+      mutation.mutate({ name, value });
+    };
 
   return (
     <Card>
@@ -49,22 +63,25 @@ export function LocalControllerSettings({ settings }: Props): React.JSX.Element 
         <CardTitle>{t('settings.localController.title')}</CardTitle>
         <CardDescription>{t('settings.localController.description')}</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
         <SettingToggleRow
           label={t('settings.localController.enabled')}
           description={t('settings.localController.enabledDesc')}
           offDescription={t('settings.localController.offEffect')}
           checked={values.enabled}
           disabled={!canWriteSystem || mutation.isPending}
-          onCheckedChange={
-            canWriteSystem
-              ? (checked) => {
-                  setValues({ enabled: checked });
-                  mutation.mutate(checked);
-                }
-              : undefined
-          }
+          onCheckedChange={canWriteSystem ? change('enabled') : undefined}
         />
+        {values.enabled && (
+          <SettingToggleRow
+            label={t('settings.localController.installCertificates')}
+            description={t('settings.localController.installCertificatesDesc')}
+            offDescription={t('settings.localController.installCertificatesOff')}
+            checked={values.installCertificates}
+            disabled={!canWriteSystem || mutation.isPending}
+            onCheckedChange={canWriteSystem ? change('installCertificates') : undefined}
+          />
+        )}
       </CardContent>
     </Card>
   );

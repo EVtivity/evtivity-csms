@@ -3,6 +3,7 @@
 
 import { DEFAULT_DATA_PLAN } from '@evtivity/lib';
 import type { DataPlan } from '@evtivity/lib';
+import type { ClientCertificate } from './middleware/authenticate.js';
 import type { StationQueue } from './station-queue.js';
 
 export interface SessionState {
@@ -13,6 +14,12 @@ export interface SessionState {
   lastHeartbeat: Date;
   authenticated: boolean;
   bootStatus: 'Accepted' | 'Pending' | 'Rejected' | null;
+  /** The security profile the connection signed in with; unset without a database. */
+  securityProfile?: number;
+  /** The registered client certificate the station signed in with (profile 3). */
+  clientCertificate?: ClientCertificate;
+  /** The certificate its Local Controller opened the connection with; it rests on both (S24). */
+  relayCertificate?: ClientCertificate;
   /** station.Ready was published for this connection. */
   readyAnnounced: boolean;
   /** The station's effective data plan, read at connect, at each boot and on a plan change. */

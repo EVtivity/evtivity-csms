@@ -9,6 +9,7 @@
 
 import {
   LEDGER_PAYMENT_STATUSES,
+  NOT_REVERSED,
   PROVIDER_PAYMENT_STATUSES,
   REFUND_STATUSES,
 } from '@evtivity/lib/finance-lists';
@@ -28,9 +29,14 @@ export type FinancePaymentSource = (typeof FINANCE_PAYMENT_SOURCES)[number];
 /** Every method of the list: the ledger's, and money debited from a prepaid RFID card. */
 export const FINANCE_PAYMENT_METHODS = [...RECEIVED_PAYMENT_METHODS, 'prepaid'] as const;
 
-/** Every status value of the list, each source's values together. */
+/** Every status value the list takes: each source's values, and every received payment not reversed. */
 export const FINANCE_PAYMENT_STATUSES = [
-  ...new Set([...LEDGER_PAYMENT_STATUSES, ...PROVIDER_PAYMENT_STATUSES, ...REFUND_STATUSES]),
+  ...new Set([
+    NOT_REVERSED,
+    ...LEDGER_PAYMENT_STATUSES,
+    ...PROVIDER_PAYMENT_STATUSES,
+    ...REFUND_STATUSES,
+  ]),
 ] as [string, ...string[]];
 
 export interface FinancePaymentRow {
@@ -72,6 +78,8 @@ export interface FinancePaymentFilters {
   source?: FinancePaymentSource | undefined;
   method?: string | undefined;
   status?: string | undefined;
+  /** Only rows in this ISO 4217 currency. */
+  currency?: string | undefined;
   /** Inclusive instants on `occurredAt`. */
   from?: Date | undefined;
   to?: Date | undefined;
@@ -152,15 +160,18 @@ function refundPart(): SQL {
   return sql`
   SELECT 'refund:' || r.id AS id, 'refund'::text AS source, r.refunded_at AS occurred_at,
     r.amount_cents::bigint AS amount_cents, r.currency, r.state::text AS status,
-    COALESCE(r.method, 'provider')::text AS method, r.reference::text AS reference,
-    ${PAYER_DRIVER_NAME}::text AS payer_name, r.driver_id AS payer_driver_id,
-    NULL::text AS payer_fleet_id, NULL::bigint AS allocated_cents,
-    NULL::bigint AS remainder_cents, 
+    COALESCE(r.method, 'provider')::text AS method,
+    -- A recorded refund without its own reference shows the one of its payment.
+    COALESCE(r.reference, r.payment_reference)::text AS reference,
+    COALESCE(f.name, ${PAYER_DRIVER_NAME})::text AS payer_name, r.driver_id AS payer_driver_id,
+    r.payer_fleet_id, NULL::bigint AS allocated_cents,
+    NULL::bigint AS remainder_cents,
     NULL::text AS attention_reason, r.provider::text AS provider, NULL::text AS payment_source,
     r.received_payment_id, r.payment_record_id::int AS payment_record_id, r.session_id,
     r.reservation_id, r.invoice_id
   FROM (${refundRowsSql({ range: {} })}) r
-  LEFT JOIN drivers d ON d.id = r.driver_id`;
+  LEFT JOIN drivers d ON d.id = r.driver_id
+  LEFT JOIN fleets f ON f.id = r.payer_fleet_id`;
 }
 
 /** The queries of the sources a request can match. */
@@ -183,7 +194,9 @@ function whereOf(filters: FinancePaymentFilters): SQL {
   // Prepaid and provider payments come from one part of the union.
   if (filters.source != null) parts.push(sql`p.source = ${filters.source}`);
   if (filters.method != null) parts.push(sql`p.method = ${filters.method}`);
-  if (filters.status != null) parts.push(sql`p.status = ${filters.status}`);
+  if (filters.status === NOT_REVERSED) parts.push(sql`p.status <> 'reversed'`);
+  else if (filters.status != null) parts.push(sql`p.status = ${filters.status}`);
+  if (filters.currency != null) parts.push(sql`p.currency = ${filters.currency}`);
   if (filters.from != null) {
     parts.push(sql`p.occurred_at >= ${filters.from.toISOString()}::timestamptz`);
   }

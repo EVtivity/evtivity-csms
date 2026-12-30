@@ -122,7 +122,9 @@ export function EnergyAssetsCard({
         isError={isError}
         onRetry={onRetry}
         isEmpty={assets.length === 0}
-        emptyMessage={t('loadManagement.noEnergyAssets')}
+        emptyMessage={
+          canWrite ? t('loadManagement.noEnergyAssets') : t('loadManagement.noEnergyAssetsView')
+        }
         actions={
           canWrite ? (
             <CreateButton
@@ -168,7 +170,9 @@ export function EnergyAssetsCard({
                       </Badge>
                       {!asset.supply.counted ? (
                         <p className="text-xs text-muted-foreground">
-                          {t('loadManagement.supplyNotConnected')}
+                          {asset.connectionTransformerId != null
+                            ? t('loadManagement.supplyTransformerFeedsNothing')
+                            : t('loadManagement.supplyNotConnected')}
                         </p>
                       ) : (
                         asset.supply.state !== 'fresh' && (

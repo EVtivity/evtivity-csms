@@ -32,18 +32,21 @@ import {
   formValuesToPayload,
   formToPayloadJson,
   payloadToFormValues,
+  validateFormValues,
   validatePayload,
 } from '@/lib/ocpp-schema';
 import type { ResolvedField, ValidationErrors } from '@/lib/ocpp-schema';
 import type { CommandResponse } from '@/lib/ocpp-command-result';
 import { CSMS_ACTIONS, CSMS_ACTIONS_16, CSMS_ACTIONS_201 } from '@/lib/ocpp-command-actions';
 import { SchemaForm } from '@/components/SchemaForm';
-import { OCPP_21_VARIABLES, OCPP_16_KEYS } from '@/lib/ocpp-variables';
+import { byName, OCPP_21_VARIABLES, OCPP_16_KEYS } from '@/lib/ocpp-variables';
 import { LoadingLogo } from '@/components/loading-logo';
 import { newOcppRequestId } from '@/lib/ocpp-request-id';
+import { isFirmwareUrl } from '@evtivity/lib/firmware-campaign';
 import { zonedInputToIso } from '@evtivity/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
+import { stoppedByUnreadableDate } from '@/lib/unreadable-date';
 import {
   FirmwareSignatureFields,
   firmwareSignaturePayload,
@@ -260,6 +263,7 @@ function isRequiredField(fields: ResolvedField[], path: string): boolean {
 
 /** The schema errors of a quick command, without the empty strings OCPP allows. */
 function quickCommandErrors(
+  action: string,
   payload: Record<string, unknown>,
   fields: ResolvedField[],
   form: FormState,
@@ -270,6 +274,16 @@ function quickCommandErrors(
   if (form.configValue === '') delete errors['value'];
   // A session without authorization carries an empty token (OCPP 2.1, NoAuthorization).
   if (form.idTokenType === 'NoAuthorization') delete errors['idToken.idToken'];
+  // The API takes only a URL a station can download from.
+  if (
+    (action === 'UpdateFirmware' || action === 'SignedUpdateFirmware') &&
+    form.firmwareUrl !== '' &&
+    !isFirmwareUrl(form.firmwareUrl)
+  ) {
+    errors['location' in payload ? 'location' : 'firmware.location'] ??= {
+      key: 'validation.firmwareUrl',
+    };
+  }
   return errors;
 }
 
@@ -281,10 +295,10 @@ const INITIAL_FORM_16: FormState = {
 const ATTRIBUTE_TYPES = ['Actual', 'Target', 'MinSet', 'MaxSet'] as const;
 
 // Standardized OCPP 2.1 component names
-const OCPP_COMPONENTS = Object.keys(OCPP_21_VARIABLES).sort();
+const OCPP_COMPONENTS = Object.keys(OCPP_21_VARIABLES).sort(byName);
 
 // All unique variable names across all components (used when no component is selected)
-const ALL_VARIABLES = [...new Set(Object.values(OCPP_21_VARIABLES).flat())].sort();
+const ALL_VARIABLES = [...new Set(Object.values(OCPP_21_VARIABLES).flat())].sort(byName);
 
 function buildPayload(
   action: QuickAction,
@@ -869,6 +883,7 @@ function QuickActionForm({
           </FormField>
           <FormField
             id="cmd-set-var-value"
+            error={field('setVariableData.0.attributeValue').error}
             help={t('commands.emptyValueClears')}
             label={t('commands.value')}
           >
@@ -1223,6 +1238,7 @@ function QuickActionForm16({
           </FormField>
           <FormField
             id="cmd16-change-config-value"
+            error={field('value').error}
             help={t('commands.emptyValueClears')}
             label={t('commands.configValue')}
           >
@@ -1266,7 +1282,7 @@ function QuickActionForm16({
               }}
             />
           </FormField>
-          <FormField id="cmd16-fw-retries" label={t('commands.retries')}>
+          <FormField id="cmd16-fw-retries" {...field('retries')} label={t('commands.retries')}>
             <Input
               id="cmd16-fw-retries"
               type="number"
@@ -1276,7 +1292,11 @@ function QuickActionForm16({
               }}
             />
           </FormField>
-          <FormField id="cmd16-fw-retry-interval" label={t('commands.retryInterval')}>
+          <FormField
+            id="cmd16-fw-retry-interval"
+            {...field('retryInterval')}
+            label={t('commands.retryInterval')}
+          >
             <Input
               id="cmd16-fw-retry-interval"
               type="number"
@@ -1352,7 +1372,7 @@ export function StationCommands({
   const quickFields = quickSchema.data != null ? resolveFields(quickSchema.data) : [];
   const quickErrors =
     quick != null && quickFields.length > 0
-      ? quickCommandErrors(quick.payload, quickFields, form)
+      ? quickCommandErrors(quick.action, quick.payload, quickFields, form)
       : {};
   const quickField: FieldState = (path) => ({
     required: isRequiredField(quickFields, path),
@@ -1500,7 +1520,9 @@ export function StationCommands({
     // Schema-derived validation: catch missing/invalid fields locally instead
     // of letting the OCPP validator on the API return a bare 400.
     if (!schemaError && resolvedFields.length > 0) {
-      const errors = validatePayload(parsed, resolvedFields);
+      const errors = usingRawInput
+        ? validatePayload(parsed, resolvedFields)
+        : validateFormValues(schemaFormValues, resolvedFields, timezone);
       if (Object.keys(errors).length > 0) {
         setValidationErrors(errors);
         if (usingRawInput) {
@@ -1597,7 +1619,7 @@ export function StationCommands({
             </Select>
           </FormField>
           {advancedAction !== '' && (
-            <>
+            <div className="space-y-3" data-date-fields>
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <Label className="whitespace-nowrap">{t('commands.payloadJson')}</Label>
@@ -1641,12 +1663,7 @@ export function StationCommands({
                       // Re-validate live once errors are showing so fixed
                       // fields clear as the operator types.
                       if (Object.keys(validationErrors).length > 0) {
-                        setValidationErrors(
-                          validatePayload(
-                            formValuesToPayload(values, resolvedFields, timezone),
-                            resolvedFields,
-                          ),
-                        );
+                        setValidationErrors(validateFormValues(values, resolvedFields, timezone));
                       }
                     }}
                   />
@@ -1654,7 +1671,8 @@ export function StationCommands({
               </div>
               <Button
                 size="sm"
-                onClick={() => {
+                onClick={(e) => {
+                  if (stoppedByUnreadableDate(e.currentTarget)) return;
                   advancedMutation.reset();
                   handleAdvancedSubmit();
                 }}
@@ -1665,7 +1683,7 @@ export function StationCommands({
                   {t('common.send')}
                 </ButtonPendingLabel>
               </Button>
-            </>
+            </div>
           )}
         </div>
       )}
@@ -1676,7 +1694,7 @@ export function StationCommands({
           if (!open) closeQuickAction();
         }}
       >
-        <DialogContent>
+        <DialogContent data-date-fields>
           <DialogHeader>
             <DialogTitle>
               {activeLabelKey != null && t(activeLabelKey)}{' '}
@@ -1720,7 +1738,9 @@ export function StationCommands({
                 Close: a Send here would send the command again. */}
             {result == null && (
               <Button
-                onClick={handleQuickSubmit}
+                onClick={(e) => {
+                  if (!stoppedByUnreadableDate(e.currentTarget)) handleQuickSubmit();
+                }}
                 disabled={mutation.isPending || quickSchema.isLoading}
                 className="relative"
               >
@@ -1745,10 +1765,12 @@ export function StationCommands({
         }
         description={
           activeAction != null
-            ? t('commands.confirmDescription', {
-                action: activeLabelKey != null ? t(activeLabelKey) : '',
-                stationId,
-              })
+            ? activeAction === 'Reset' && form.resetType === 'OnIdle'
+              ? t('commands.confirmWhenIdle', { stationId })
+              : t('commands.confirmDescription', {
+                  action: activeLabelKey != null ? t(activeLabelKey) : '',
+                  stationId,
+                })
             : ''
         }
         confirmLabel={t('common.send')}

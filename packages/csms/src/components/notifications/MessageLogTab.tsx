@@ -1,0 +1,233 @@
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useState, useMemo, Fragment } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/ui/select';
+import { ListFilterBar } from '@/components/FilterBar';
+import {
+  ExpandedTableRow,
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Pagination } from '@/components/ui/pagination';
+import { SearchInput } from '@/components/search-input';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
+import { SortableTableHead } from '@/components/ui/sortable-table-head';
+import { useListSort } from '@/hooks/use-list-sort';
+import {
+  OCPP_EVENT_TYPES,
+  DRIVER_EVENT_TYPES,
+  OPERATOR_EVENT_TYPES,
+} from '@/lib/template-variables';
+import {
+  type NotificationRecord,
+  formatTimestamp,
+  formatRecipient,
+  NOTIFICATION_SORT_KEYS_NO_SUBJECT,
+  notificationSortTexts,
+} from './shared';
+import { StatusCell } from './StatusCell';
+import { LoadingLogo } from '@/components/loading-logo';
+import { useUserTimezone } from '@/lib/timezone';
+import { PlainName } from '@/components/ui/plain-name';
+import { eventName } from '@/lib/plain-names';
+import { EmptyState, ErrorState, TableStateRow } from '@/components/ui/content-state';
+
+const EVENT_CATEGORIES: Record<string, readonly string[]> = {
+  driver: DRIVER_EVENT_TYPES,
+  system: OPERATOR_EVENT_TYPES,
+  ocpp: OCPP_EVENT_TYPES,
+};
+
+const NONE_FOUND = { sms: 'logs.noSms', webhook: 'notifications.noWebhooks' } as const;
+
+/**
+ * The log of the channels without a subject. A web call shows its host, status and reason only:
+ * its address can hold a secret, so the API leaves the rest out, and its text is no message to read.
+ */
+export function MessageLogTab({ channel }: { channel: 'sms' | 'webhook' }): React.JSX.Element {
+  const isWebhook = channel === 'webhook';
+  const timezone = useUserTimezone();
+  const { t } = useTranslation();
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  // Only OCPP events call a web address.
+  const [chosenCategory, setEventCategory] = useState('');
+  const eventCategory = isWebhook ? 'ocpp' : chosenCategory;
+  const [eventType, setEventType] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  const listSort = useListSort(NOTIFICATION_SORT_KEYS_NO_SUBJECT, notificationSortTexts(t));
+  const extraParams = useMemo(() => {
+    const params: Record<string, string> = { channel, ...listSort.params };
+    if (chosenCategory) params.category = chosenCategory;
+    if (eventType) params.eventType = eventType;
+    if (statusFilter) params.status = statusFilter;
+    return params;
+  }, [channel, chosenCategory, eventType, statusFilter, listSort.params]);
+
+  const eventNames = eventCategory ? (EVENT_CATEGORIES[eventCategory] ?? []) : [];
+  const activeFilterCount = (chosenCategory ? 1 : 0) + (eventType ? 1 : 0) + (statusFilter ? 1 : 0);
+
+  const listSearch = useUrlSearch();
+  const {
+    data: messages,
+    resultCount,
+    isLoading,
+    isError,
+    refetch,
+    page,
+    totalPages,
+    setPage,
+    search,
+    setSearch,
+  } = usePaginatedQuery<NotificationRecord>(`${channel}-logs`, '/v1/notifications', extraParams, {
+    search: listSearch,
+  });
+
+  return (
+    <div className="space-y-4">
+      <ListFilterBar
+        search={
+          <SearchInput
+            className="flex-1 md:max-w-xs"
+            value={search}
+            onDebouncedChange={setSearch}
+            resultCount={resultCount}
+            placeholder={t('notifications.logSearchPlaceholder')}
+          />
+        }
+        layout="inline"
+        filters={
+          <>
+            {!isWebhook && (
+              <Select
+                aria-label={t('common.filterByEventCategory')}
+                value={eventCategory}
+                onChange={(e) => {
+                  setEventCategory(e.target.value);
+                  setEventType('');
+                }}
+                className="w-auto"
+              >
+                <option value="">{t('notifications.allCategories')}</option>
+                <option value="driver">{t('notifications.driverEvents')}</option>
+                <option value="system">{t('notifications.systemEvents')}</option>
+                <option value="ocpp">{t('notifications.ocppEvents')}</option>
+              </Select>
+            )}
+            {eventCategory && (
+              <Select
+                aria-label={t('common.filterByEventType')}
+                value={eventType}
+                onChange={(e) => {
+                  setEventType(e.target.value);
+                }}
+                className="w-auto"
+              >
+                <option value="">{t('notifications.allEvents')}</option>
+                {eventNames.map((et) => (
+                  <option key={et} value={et}>
+                    {eventName(t, et)}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Select
+              aria-label={t('common.filterByStatus')}
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+              }}
+              className="w-auto"
+            >
+              <option value="">{t('notifications.allStatuses')}</option>
+              <option value="sent">{t('notifications.statusSent')}</option>
+              <option value="failed">{t('status.failed')}</option>
+            </Select>
+          </>
+        }
+        activeCount={activeFilterCount}
+      />
+
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <SortableTableHead sortKey="timestamp" sort={listSort}>
+                {t('common.timestamp')}
+              </SortableTableHead>
+              <SortableTableHead sortKey="recipient" sort={listSort}>
+                {isWebhook ? t('notifications.webhookHost') : t('logs.recipient')}
+              </SortableTableHead>
+              <SortableTableHead sortKey="eventType" sort={listSort}>
+                {t('logs.eventType')}
+              </SortableTableHead>
+              <SortableTableHead sortKey="status" sort={listSort}>
+                {t('logs.status')}
+              </SortableTableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading && (
+              <TableStateRow colSpan={4}>
+                <LoadingLogo size="inline" />
+              </TableStateRow>
+            )}
+            {isError && (
+              <TableStateRow colSpan={4}>
+                <ErrorState onRetry={refetch} />
+              </TableStateRow>
+            )}
+            {messages?.map((msg) => (
+              <Fragment key={msg.id}>
+                <TableRow
+                  className={isWebhook ? undefined : 'cursor-pointer'}
+                  data-testid={`${channel}-log-row-${String(msg.id)}`}
+                  onClick={
+                    isWebhook
+                      ? undefined
+                      : () => {
+                          setExpandedId(expandedId === msg.id ? null : msg.id);
+                        }
+                  }
+                >
+                  <TableCell className="whitespace-nowrap" data-testid="row-click-target">
+                    {formatTimestamp(msg.sentAt, msg.createdAt, timezone)}
+                  </TableCell>
+                  <TableCell>{formatRecipient(msg.recipient)}</TableCell>
+                  <TableCell>
+                    {msg.eventType != null ? (
+                      <PlainName name={eventName(t, msg.eventType)} code={msg.eventType} />
+                    ) : (
+                      '-'
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <StatusCell status={msg.status} metadata={msg.metadata} />
+                  </TableCell>
+                </TableRow>
+                {expandedId === msg.id && (
+                  <ExpandedTableRow colSpan={4}>
+                    <p className="text-sm whitespace-pre-wrap">{msg.body}</p>
+                  </ExpandedTableRow>
+                )}
+              </Fragment>
+            ))}
+            {messages?.length === 0 && (
+              <TableStateRow colSpan={4}>
+                <EmptyState>{t(NONE_FOUND[channel])}</EmptyState>
+              </TableStateRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
+    </div>
+  );
+}

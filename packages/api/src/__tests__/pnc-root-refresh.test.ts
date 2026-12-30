@@ -28,13 +28,18 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 // The routes under test never sign: signing is covered in pnc-certificates-cov2.test.ts.
-vi.mock('@evtivity/ocpp', () => ({ csrSubject: vi.fn(), sendSignedCertificate: vi.fn() }));
+vi.mock('@evtivity/ocpp', () => ({
+  HAND_SIGN_PROBLEMS: ['other_authority'],
+  csrSubject: vi.fn(),
+  acceptHandSignedCertificate: vi.fn(),
+}));
 
 vi.mock('@evtivity/database', () => ({
   db: {},
   pkiCaCertificates: {},
   pkiCsrRequests: {},
   stationCertificates: {},
+  certificateInstalls: {},
   certificateAuditLog: {},
   writeAudit: writeAuditMock,
   isPncEnabled: vi.fn(() => Promise.resolve(true)),

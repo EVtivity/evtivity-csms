@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { webAddressHost, webCallErrorOf } from './recipient-address.js';
 import { maskTokenNumbers } from './masked-id-token.js';
 import { settingText } from './setting-value-types.js';
 import { createHmac } from 'node:crypto';
@@ -24,6 +25,7 @@ import {
   isFleetDriverEventType,
 } from './notification-events.js';
 import { securityTemplateRenderProblem } from './security-template.js';
+import { resolveLocale } from './number.js';
 import { formatDateTime, isValidTimezone } from './timezone.js';
 import { formatLocalizedVariables } from './notification-values.js';
 import { isPrivateUrl } from './url-validation.js';
@@ -48,8 +50,8 @@ export { normalizeE164 };
 
 const logger = createLogger('notification-dispatch');
 
-// The part of an error reply (webhook receiver, Twilio) that goes into the log.
-const WEBHOOK_ERROR_BODY_LOG_BYTES = 2048;
+// The part of an error reply of Twilio that goes into the log.
+const TWILIO_ERROR_BODY_LOG_BYTES = 2048;
 
 // --- Types ---
 
@@ -168,6 +170,7 @@ export const DATE_VARIABLE_NAMES = [
   'refundedAt',
   'idleStartedAt',
   'offlineSince',
+  'onlineSince',
   'departureAt',
   'heldSince',
   'plannedStartAt',
@@ -189,6 +192,11 @@ const SITE_TIME_VARIABLES = new Set([
 /** Notices about something at a site: a reservation, a session, its maintenance. */
 const SITE_EVENT = /^(?:reservation|session|maintenance)\./;
 
+/** Whether the times of a notice show in the zone of its site, with the name of the zone. */
+export function namesSiteTimezone(eventType: string): boolean {
+  return SITE_EVENT.test(eventType);
+}
+
 /**
  * The `siteTimezone` of a notice about a reservation or a session with a time in it: the zone of
  * the station's site, as the pages show it. Without one (no site, or a failed read) the
@@ -200,7 +208,7 @@ async function siteTimezoneOf(
   variables: Record<string, unknown>,
   fallback: string,
 ): Promise<Record<string, unknown>> {
-  if (!SITE_EVENT.test(eventType) || variables['siteTimezone'] != null) return {};
+  if (!namesSiteTimezone(eventType) || variables['siteTimezone'] != null) return {};
   const hasTime = Object.keys(variables).some(
     (key) => SITE_TIME_VARIABLES.has(key) && variables[key] != null && variables[key] !== '',
   );
@@ -226,7 +234,7 @@ const NOTIFICATION_DATE_TIME: Intl.DateTimeFormatOptions = {
 
 /** The short name of a time zone at a moment, "GMT+7" or "EST" ('' when Intl gives none). */
 function zoneName(at: Date, timeZone: string, language: string): string {
-  const parts = new Intl.DateTimeFormat(language, {
+  const parts = new Intl.DateTimeFormat(resolveLocale(language), {
     timeZone,
     timeZoneName: 'short',
   }).formatToParts(at);
@@ -327,12 +335,13 @@ export function wrapEmailHtml(
         EMAIL_LAYOUT_TEMPLATE,
       );
     } catch (err) {
-      // A bad operator-edited wrapper template would otherwise throw and
-      // bail out of the whole dispatch, swallowing every outbound email
+      // A bad operator-edited wrapper template (invalid syntax, or no
+      // {{{content}}}, so the email would go out without its text) would
+      // otherwise throw and bail out of the whole dispatch, swallowing every outbound email
       // (the failure record is also skipped because the throw happens
       // before the INSERT). Fall back to the default wrapper so mail keeps
       // flowing while the operator notices and fixes the syntax error.
-      logger.warn({ err }, 'email.wrapperTemplate failed to compile; using default wrapper');
+      logger.warn({ err }, 'email.wrapperTemplate cannot be used; using default wrapper');
     }
   }
   return compileTemplate(
@@ -718,6 +727,19 @@ async function loadFileTemplate(
   return null;
 }
 
+/**
+ * The channels whose text a message uses, the first that has one wins. A web call has no shipped
+ * text of its own: without a text saved for it, it sends the one of the email.
+ */
+export function templateChannelsOf<C extends string>(channel: C): readonly (C | 'email')[] {
+  return channel === 'webhook' ? [channel, 'email'] : [channel];
+}
+
+function bodyOptionsOf(channel: string): AllowedTemplateOptions {
+  // An email body is HTML: a raw variable renders escaped.
+  return channel === 'email' ? EMAIL_BODY_TEMPLATE : { noEscape: PLAIN_TEXT_CHANNELS.has(channel) };
+}
+
 export async function renderTemplate(
   channel: string,
   eventType: string,
@@ -727,12 +749,14 @@ export async function renderTemplate(
   templateHtmlOverride?: string | null,
   templatesDir?: string | string[],
 ): Promise<RenderedTemplate> {
-  // An email body is HTML: a raw variable renders escaped.
-  const bodyOptions: AllowedTemplateOptions =
-    channel === 'email' ? EMAIL_BODY_TEMPLATE : { noEscape: PLAIN_TEXT_CHANNELS.has(channel) };
+  const channels = templateChannelsOf(channel);
   // Priority 1: Rule-level HTML override (OCPP rules only)
   if (templateHtmlOverride != null && templateHtmlOverride !== '') {
-    const rendered = compileTemplate(templateHtmlOverride, variables, bodyOptions);
+    const rendered = compileTemplate(
+      templateHtmlOverride,
+      variables,
+      bodyOptionsOf(channel === 'webhook' ? 'email' : channel),
+    );
     const result: RenderedTemplate = {
       subject: await defaultSubject(eventType, language, variables, templatesDir),
       body: rendered,
@@ -747,52 +771,54 @@ export async function renderTemplate(
   // never replaces a shipped translation for a driver in another language.
   const languages = language === 'en' ? ['en'] : [language, 'en'];
   for (const lang of languages) {
-    // Priority 2: custom DB template in this language
-    if (sql != null) {
-      const dbTemplate = await loadDbTemplate(sql, eventType, channel, lang);
-      if (dbTemplate != null && dbTemplate.bodyHtml != null) {
-        const subject =
-          dbTemplate.subject != null
-            ? compileTemplate(dbTemplate.subject, variables, PLAIN_TEXT)
-            : await defaultSubject(eventType, language, variables, templatesDir);
-        const rendered = compileTemplate(dbTemplate.bodyHtml, variables, bodyOptions);
-        // A stored security template that would send an account link or code
-        // anywhere but the server-built address, or drop it, is never sent:
-        // the shipped file goes out instead (defense in depth).
-        const problem = isSecurityTemplateEventType(eventType)
-          ? securityTemplateRenderProblem({
-              eventType,
-              channel,
-              subject: dbTemplate.subject != null ? subject : null,
-              body: rendered,
-              shippedBody:
-                (await loadFileTemplate(channel, eventType, lang, templatesDir)) ??
-                (await loadFileTemplate(channel, eventType, 'en', templatesDir)),
-              variables,
-            })
-          : null;
-        if (problem == null) {
-          const result: RenderedTemplate = { subject, body: rendered };
-          if (channel === 'email') result.html = rendered;
-          return result;
+    for (const source of channels) {
+      // Priority 2: custom DB template in this language
+      if (sql != null) {
+        const dbTemplate = await loadDbTemplate(sql, eventType, source, lang);
+        if (dbTemplate != null && dbTemplate.bodyHtml != null) {
+          const subject =
+            dbTemplate.subject != null
+              ? compileTemplate(dbTemplate.subject, variables, PLAIN_TEXT)
+              : await defaultSubject(eventType, language, variables, templatesDir);
+          const rendered = compileTemplate(dbTemplate.bodyHtml, variables, bodyOptionsOf(source));
+          // A stored security template that would send an account link or code
+          // anywhere but the server-built address, or drop it, is never sent:
+          // the shipped file goes out instead (defense in depth).
+          const problem = isSecurityTemplateEventType(eventType)
+            ? securityTemplateRenderProblem({
+                eventType,
+                channel: source,
+                subject: dbTemplate.subject != null ? subject : null,
+                body: rendered,
+                shippedBody:
+                  (await loadFileTemplate(source, eventType, lang, templatesDir)) ??
+                  (await loadFileTemplate(source, eventType, 'en', templatesDir)),
+                variables,
+              })
+            : null;
+          if (problem == null) {
+            const result: RenderedTemplate = { subject, body: rendered };
+            if (channel === 'email') result.html = rendered;
+            return result;
+          }
+          logger.warn(
+            { eventType, channel: source, language: lang, problem },
+            'Stored security template breaks the link rules, sending the shipped template',
+          );
         }
-        logger.warn(
-          { eventType, channel, language: lang, problem },
-          'Stored security template breaks the link rules, sending the shipped template',
-        );
       }
-    }
 
-    // Priority 3: shipped .hbs template file in this language
-    const content = await loadFileTemplate(channel, eventType, lang, templatesDir);
-    if (content != null) {
-      const rendered = compileTemplate(content, variables, bodyOptions);
-      const result: RenderedTemplate = {
-        subject: await defaultSubject(eventType, language, variables, templatesDir),
-        body: rendered.trim(),
-      };
-      if (channel === 'email') result.html = rendered;
-      return result;
+      // Priority 3: shipped .hbs template file in this language
+      const content = await loadFileTemplate(source, eventType, lang, templatesDir);
+      if (content != null) {
+        const rendered = compileTemplate(content, variables, bodyOptionsOf(source));
+        const result: RenderedTemplate = {
+          subject: await defaultSubject(eventType, language, variables, templatesDir),
+          body: rendered.trim(),
+        };
+        if (channel === 'email') result.html = rendered;
+        return result;
+      }
     }
   }
 
@@ -916,22 +942,47 @@ export interface SmsSendContext {
   language?: string | undefined;
 }
 
-/**
- * Sends one SMS through Twilio, or to the notification test sink when this
- * process has one (local development only; Twilio is then never called and
- * its credentials are not needed). Returns false when neither is available.
- */
+/** The result of one SMS, with what the provider said when it did not take it. */
+export type SmsSendResult = { ok: true } | { ok: false; reason: string };
+
+/** Twilio's own sentence from its JSON error reply, else the reply as it came. */
+function twilioErrorText(body: string): string {
+  try {
+    const { message } = JSON.parse(body) as { message?: unknown };
+    if (typeof message === 'string' && message !== '') return message;
+  } catch {
+    // fail-open: not JSON (a proxy page, a cut reply), so the text itself is the reason
+  }
+  return body;
+}
+
+/** `sendSmsWithReason` for the senders that only need to know whether the SMS went out. */
 export async function sendSms(
   config: TwilioConfig | null,
   to: string,
   body: string,
   context: SmsSendContext = {},
 ): Promise<boolean> {
+  return (await sendSmsWithReason(config, to, body, context)).ok;
+}
+
+/**
+ * Sends one SMS through Twilio, or to the notification test sink when this
+ * process has one (local development only; Twilio is then never called and
+ * its credentials are not needed). Fails when neither is available. The only
+ * place that calls Twilio.
+ */
+export async function sendSmsWithReason(
+  config: TwilioConfig | null,
+  to: string,
+  body: string,
+  context: SmsSendContext = {},
+): Promise<SmsSendResult> {
   // The stored and compared form; a number that does not parse keeps the old cleanup.
   const normalizedTo = canonicalPhone(to) ?? normalizeE164(to);
   const sinkUrl = getNotificationTestSinkUrl();
   if (sinkUrl != null) {
-    return postToNotificationTestSink(sinkUrl, {
+    const taken = await postToNotificationTestSink(sinkUrl, {
       channel: 'sms',
       to: normalizedTo,
       eventType: context.eventType ?? null,
@@ -940,8 +991,11 @@ export async function sendSms(
       body,
       data: null,
     });
+    return taken
+      ? { ok: true }
+      : { ok: false, reason: 'The notification test sink did not take the message' };
   }
-  if (config == null) return false;
+  if (config == null) return { ok: false, reason: 'Twilio is not configured' };
   try {
     const url = `https://api.twilio.com/2010-04-01/Accounts/${config.accountSid}/Messages.json`;
     const auth = Buffer.from(`${config.accountSid}:${config.authToken}`).toString('base64');
@@ -962,14 +1016,14 @@ export async function sendSms(
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {
-      const text = await readBodyPrefix(response, WEBHOOK_ERROR_BODY_LOG_BYTES);
+      const text = await readBodyPrefix(response, TWILIO_ERROR_BODY_LOG_BYTES);
       logger.error({ status: response.status, body: text, to: normalizedTo }, 'Twilio API error');
-      return false;
+      return { ok: false, reason: twilioErrorText(text) };
     }
-    return true;
+    return { ok: true };
   } catch (err) {
     logger.error({ err, to: normalizedTo }, 'Failed to send SMS');
-    return false;
+    return { ok: false, reason: err instanceof Error ? err.message : 'Unknown error' };
   }
 }
 
@@ -1023,8 +1077,10 @@ export async function sendWebhook(
   allowedPrivateHosts: readonly string[] = [],
   signingSecret: string | null = null,
 ): Promise<WebhookResult> {
+  // The rest of the address can hold a secret: a log line names the host only.
+  const host = webAddressHost(url);
   if (isPrivateUrl(url) && !isAllowedHost(url, allowedPrivateHosts)) {
-    logger.warn({ url }, 'Blocked webhook to private/internal URL');
+    logger.warn({ host }, 'Blocked webhook to private/internal URL');
     return 'blocked_private_url';
   }
   // Cap each delivery at 10s. Without an AbortController the fetch can hang
@@ -1054,9 +1110,11 @@ export async function sendWebhook(
       signal: controller.signal,
     });
     if (!response.ok) {
-      // The receiver picks the size of its error body: log a bounded prefix.
-      const text = await readBodyPrefix(response, WEBHOOK_ERROR_BODY_LOG_BYTES);
-      logger.error({ status: response.status, body: text, url }, 'Webhook delivery failed');
+      // The reply is not logged: many servers repeat the path of the request in it.
+      logger.error({ status: response.status, host }, 'Webhook delivery failed');
+      await response.body?.cancel().catch(() => {
+        // fail-open: the call has failed already; an unread reply body only waits for the timeout
+      });
       return 'http_error';
     }
     await response.body?.cancel().catch(() => {
@@ -1067,27 +1125,21 @@ export async function sendWebhook(
     const blocked = blockedDestinationOf(err);
     if (blocked != null) {
       logger.warn(
-        { url, address: blocked.address },
+        { host, address: blocked.address },
         'Blocked webhook to a host that resolves to a private address',
       );
       return 'blocked_private_url';
     }
     const isAbort =
       err instanceof Error && (err.name === 'AbortError' || err.message.includes('aborted'));
-    logger.error({ err, url }, isAbort ? 'Webhook timed out' : 'Failed to send webhook');
+    logger.error(
+      { ...webCallErrorOf(err), host },
+      isAbort ? 'Webhook timed out' : 'Failed to send webhook',
+    );
     return isAbort ? 'timeout' : 'network_error';
   } finally {
     clearTimeout(timer);
   }
-}
-
-export function logNotification(
-  channel: string,
-  recipient: string,
-  subject: string,
-  body: string,
-): void {
-  logger.info({ channel, recipient, subject }, body);
 }
 
 // --- Driver event on/off switch and mandatory channels ---

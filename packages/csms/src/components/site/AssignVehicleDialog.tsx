@@ -149,8 +149,8 @@ function AssignForm({
       <FormField
         id="assign-vehicle"
         label={t('fleets.departures.vehicle')}
-        as="custom"
-        error={error != null ? error : undefined}
+        help={t('sites.fleetReadiness.assignVehicleHelp')}
+        error={error}
       >
         <Select
           id="assign-vehicle"
@@ -158,7 +158,6 @@ function AssignForm({
           onChange={(e) => {
             setVehicleId(e.target.value);
           }}
-          invalid={error != null}
         >
           <option value="">{t('fleets.departures.selectVehicle')}</option>
           {ownList.length > 0 && (
@@ -180,11 +179,8 @@ function AssignForm({
             </optgroup>
           )}
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {t('sites.fleetReadiness.assignVehicleHelp')}
-        </p>
-        {noneListed && <EmptyState>{t('sites.fleetReadiness.noVehicleToAssign')}</EmptyState>}
       </FormField>
+      {noneListed && <EmptyState>{t('sites.fleetReadiness.noVehicleToAssign')}</EmptyState>}
       {mutation.isError && (
         <SaveError>
           {getErrorMessage(mutation.error, t, 'sites.fleetReadiness.assignFailed')}

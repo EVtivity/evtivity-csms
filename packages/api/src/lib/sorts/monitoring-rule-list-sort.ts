@@ -24,5 +24,6 @@ export const monitoringRuleListSort = defineListSort(
   {
     tieBreaker: variableMonitoringRules.id,
     defaultOrder: [desc(variableMonitoringRules.createdAt), desc(variableMonitoringRules.id)],
+    worded: ['status'],
   },
 );

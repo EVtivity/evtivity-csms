@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
+import { parseMajorInputToCents } from '@evtivity/lib/currency';
+import { formatNumber } from '@/lib/formatting';
+
+/** A limit as the message names it, in the number format of the page: 10,000.00. */
+const amount = (cents: number): string => formatNumber(cents / 100, 2);
 
 /**
  * Pre-auth amounts are typed in the currency (major units) and stored in cents.
@@ -18,9 +22,9 @@ export function preAuthAmountError(
   const cents = parseMajorInputToCents(value);
   if (cents == null) return t('validation.invalidNumber');
   const { minCents = 0, maxCents } = limits;
-  if (cents < minCents) return t('validation.min', { min: centsToMajorInput(minCents) });
+  if (cents < minCents) return t('validation.min', { min: amount(minCents) });
   if (maxCents != null && cents > maxCents) {
-    return t('validation.max', { max: centsToMajorInput(maxCents) });
+    return t('validation.max', { max: amount(maxCents) });
   }
   return undefined;
 }
@@ -42,8 +46,9 @@ export function rangeError(
 ): string | undefined {
   if (value.trim() === '') return t('validation.required');
   const n = Number(value);
-  if (!Number.isFinite(n) || (range.integer && !Number.isInteger(n))) {
-    return t('validation.invalidNumber');
+  if (!Number.isFinite(n)) return t('validation.invalidNumber');
+  if (range.integer && !Number.isInteger(n)) {
+    return t('validation.wholeNumberRange', { min: range.min, max: range.max });
   }
   if (n < range.min) return t('validation.min', { min: range.min });
   if (n > range.max) return t('validation.max', { max: range.max });

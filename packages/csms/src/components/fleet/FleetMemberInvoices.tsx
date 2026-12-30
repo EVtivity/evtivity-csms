@@ -19,7 +19,9 @@ import {
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { getErrorMessage, isStateConflict } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
+import { invoiceIssuedToast, type InvoiceIssueResult } from '@/lib/invoice-send';
 import { formatCents } from '@/lib/formatting';
 import { BillToButton } from '@/components/bill-to-button';
 import { changedInvoiceTotal, type InvoiceTotalQuestion } from '@/lib/invoice-total';
@@ -70,6 +72,8 @@ export interface FleetMemberInvoicesProps {
   monthLabel: string;
   currency: string;
   members: FleetMemberPreview[];
+  /** The fleet has a discount, so an invoice is issued over less than its sessions. */
+  discounted?: boolean;
   /** Called after "Invoice All Members" was handed to the worker: the preview follows it. */
   onBatchStarted: () => void;
 }
@@ -90,6 +94,7 @@ export function FleetMemberInvoices({
   monthLabel,
   currency,
   members,
+  discounted = false,
   onBatchStarted,
 }: FleetMemberInvoicesProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -117,18 +122,22 @@ export function FleetMemberInvoices({
       driverId: string;
       expectedTotalCents: number;
     }) =>
-      api.post<{ emailed: boolean }>(`/v1/fleets/${fleetId}/member-invoices`, {
+      api.post<InvoiceIssueResult>(`/v1/fleets/${fleetId}/member-invoices`, {
         period,
         driverId,
         expectedTotalCents,
       }),
     onSuccess: (result) => {
-      toast({
-        variant: 'success',
-        title: result.emailed
-          ? t('fleets.invoices.memberGenerated')
-          : t('fleets.invoices.memberGeneratedNotSent'),
-      });
+      toast(
+        invoiceIssuedToast(
+          result,
+          {
+            emailed: t('fleets.invoices.memberGenerated'),
+            noRecipient: t('fleets.invoices.memberGeneratedNotSent'),
+          },
+          t,
+        ),
+      );
       setTarget(null);
       refresh();
     },
@@ -141,8 +150,11 @@ export function FleetMemberInvoices({
         refresh();
         return;
       }
+      // Another person issued it: the question is settled, and the row shows their invoice.
+      if (!isStateConflict(err)) return;
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
       setTarget(null);
+      refresh();
     },
   });
 
@@ -162,8 +174,10 @@ export function FleetMemberInvoices({
       refresh();
     },
     onError: (err: unknown) => {
+      if (!isStateConflict(err)) return;
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
       setAllOpen(false);
+      refresh();
     },
   });
 
@@ -198,6 +212,7 @@ export function FleetMemberInvoices({
               variant="outline"
               disabled={pending.length === 0 || invoiceAll.isPending}
               onClick={() => {
+                invoiceAll.reset();
                 setAllOpen(true);
               }}
             >
@@ -284,6 +299,7 @@ export function FleetMemberInvoices({
                         <Button
                           disabled={!canInvoiceMember(member) || generate.isPending}
                           onClick={() => {
+                            generate.reset();
                             setTarget({
                               member,
                               question: {
@@ -335,6 +351,10 @@ export function FleetMemberInvoices({
         }}
       >
         {target?.question.changed === true && <InvoiceTotalChanged question={target.question} />}
+        {target?.question.changed !== true && <SaveError error={generate.error} />}
+        {discounted && (
+          <p className="text-sm text-muted-foreground">{t('fleets.invoices.afterDiscount')}</p>
+        )}
       </ConfirmDialog>
       {move.dialog}
       <ConfirmDialog
@@ -352,7 +372,9 @@ export function FleetMemberInvoices({
           invoiceAll.mutate();
           return false;
         }}
-      />
+      >
+        <SaveError error={invoiceAll.error} />
+      </ConfirmDialog>
     </div>
   );
 }

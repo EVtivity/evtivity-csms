@@ -211,10 +211,16 @@ describe('SiteSimulationCard', () => {
   });
 
   it('names why no run can start and keeps Start disabled', async () => {
-    renderCard({ ...available, available: false, reason: 'live_payments' });
-    await screen.findByText('loadManagement.simulation.reasonLivePayments');
-    const start = screen.getByRole('button', { name: /loadManagement.simulation.start/ });
-    expect(start.hasAttribute('disabled')).toBe(true);
+    for (const [reason, text] of [
+      ['live_payments', 'loadManagement.simulation.reasonLivePayments'],
+      ['simulator_offline', 'loadManagement.simulation.reasonOffline'],
+    ] as const) {
+      renderCard({ ...available, available: false, reason });
+      await screen.findByText(text);
+      const start = screen.getByRole('button', { name: /loadManagement.simulation.start/ });
+      expect(start.hasAttribute('disabled')).toBe(true);
+      cleanup();
+    }
   });
 
   it('starts a run with the driver, car count and run length', async () => {

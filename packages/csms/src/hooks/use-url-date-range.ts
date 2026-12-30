@@ -30,7 +30,9 @@ export function useUrlDateRange(): UrlDateRange {
   const timezone = useUserTimezone();
   const [searchParams, setSearchParams] = useSearchParams();
   const from = validDay(searchParams.get('from'));
-  const to = validDay(searchParams.get('to'));
+  const lastDay = validDay(searchParams.get('to'));
+  // An address with the days in the wrong order loads the list without the last one.
+  const to = lastDay !== '' && lastDay < from ? '' : lastDay;
 
   const write = useCallback(
     (changes: Record<string, string>) => {

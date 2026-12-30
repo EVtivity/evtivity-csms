@@ -70,6 +70,8 @@ vi.mock('@evtivity/database', () => ({
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
   and: vi.fn((...args: unknown[]) => ({ type: 'and', args })),
+  gt: vi.fn((col: unknown, val: unknown) => ({ type: 'gt', col, val })),
+  or: vi.fn((...args: unknown[]) => ({ type: 'or', args })),
   isNull: vi.fn((col: unknown) => ({ type: 'isNull', col })),
   desc: vi.fn((col: unknown) => ({ type: 'desc', col })),
 }));
@@ -81,6 +83,7 @@ import {
   updateApiKeyLastUsed,
 } from '../services/api-key.service.js';
 import { db } from '@evtivity/database';
+import { gt, or } from 'drizzle-orm';
 
 beforeEach(() => {
   dbResults = [];
@@ -164,6 +167,17 @@ describe('listApiKeys', () => {
 
     expect(result).toEqual(rows);
     expect(db.select).toHaveBeenCalled();
+    expect(gt).not.toHaveBeenCalled();
+  });
+
+  it('leaves out the keys that have expired by now when asked for the active ones', async () => {
+    setupDbResults([]);
+    const before = Date.now();
+    await listApiKeys('usr_abc123', { activeOnly: true });
+    const [column, instant] = vi.mocked(gt).mock.calls[0] as unknown as [string, Date];
+    expect(column).toBe('expiresAt');
+    expect(instant.getTime()).toBeGreaterThanOrEqual(before);
+    expect(or).toHaveBeenCalledWith({ type: 'isNull', col: 'expiresAt' }, expect.anything());
   });
 });
 

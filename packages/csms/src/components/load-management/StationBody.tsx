@@ -117,7 +117,11 @@ export function StationBody({
         )
       )}
       {!onCircuit && (
-        <p className="text-sm text-muted-foreground">{t('loadManagement.stationNotOnCircuit')}</p>
+        <p className="text-sm text-muted-foreground">
+          {canWrite
+            ? t('loadManagement.stationNotOnCircuit')
+            : t('loadManagement.stationNotOnCircuitView')}
+        </p>
       )}
       {onCircuit && strategy === 'priority_based' && (
         <div className="grid gap-2">

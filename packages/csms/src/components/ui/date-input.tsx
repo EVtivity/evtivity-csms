@@ -20,15 +20,14 @@ import {
   weekdayOf,
 } from '@evtivity/lib/calendar-date';
 import { Button } from '@/components/ui/button';
+import { useFieldDisabled } from '@/components/ui/field-lock';
+import { FieldError } from '@/components/ui/field-error';
+import { FieldMessageContext } from '@/components/ui/field-message';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { usePlacedBeside } from '@/hooks/use-placed-beside';
 import { cn } from '@/lib/utils';
 import { formatCalendarDate, uiLocale } from '@/lib/formatting';
-
-/** Space the calendar needs below the field before it opens above it. */
-const CALENDAR_HEIGHT_PX = 380;
-/** Width of the calendar (20rem), to open it toward the side with room. */
-const CALENDAR_WIDTH_PX = 320;
 
 export interface DateInputProps {
   /** Id of the text field, so a `Label htmlFor` names the control. */
@@ -85,7 +84,9 @@ function weekdayNames(firstDay: number, locale: string): string[] {
  * matches none of the app's dropdowns. The value is the native input's
  * `YYYY-MM-DD`, so it replaces `<Input type="date">` without changing how the
  * caller reads it. Like the native input, a typed day outside `min` and
- * `max` is still passed on; the calendar offers only days inside them.
+ * `max` is still passed on; the calendar offers only days inside them. A text
+ * that is no date stays in the field with a message, and the form around the
+ * field is not submitted (outside a form: `stoppedByUnreadableDate`).
  */
 export function DateInput({
   id,
@@ -93,7 +94,7 @@ export function DateInput({
   onChange,
   min,
   max,
-  disabled,
+  disabled: ownDisabled,
   invalid,
   'aria-label': ariaLabel,
   'aria-describedby': describedBy,
@@ -101,13 +102,18 @@ export function DateInput({
   compact = false,
 }: DateInputProps): React.JSX.Element {
   const { t } = useTranslation();
+  const disabled = useFieldDisabled(ownDisabled);
   const locale = uiLocale();
   const [text, setText] = React.useState(value);
+  // Whether the field says that its text is no date: once the person left it or tried to save.
+  const [told, setTold] = React.useState(false);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const messageId = React.useId();
+  const setRowMessage = React.useContext(FieldMessageContext);
   const [open, setOpen] = React.useState(false);
-  const [above, setAbove] = React.useState(false);
-  const [alignEnd, setAlignEnd] = React.useState(false);
   const [focusDay, setFocusDay] = React.useState('');
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const calendarRef = usePlacedBeside<HTMLDivElement>(open, containerRef);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const gridRef = React.useRef<HTMLDivElement>(null);
   // Set by opening the calendar and by the grid keys only: a month change from the
@@ -120,19 +126,40 @@ export function DateInput({
     setText((current) => (parseTypedDay(current, uiLocale()) === value ? current : value));
   }, [value]);
 
+  const unreadable = text.trim() !== '' && text !== value && parseTypedDay(text, locale) == null;
+  const message =
+    unreadable && told ? t('validation.dateUnreadable', { example: todayIsoDay() }) : null;
+  React.useEffect(() => {
+    if (setRowMessage == null || message == null) return;
+    setRowMessage(message);
+    return () => {
+      setRowMessage(null);
+    };
+  }, [setRowMessage, message]);
+  // Outside a FormField the field shows its message itself.
+  const ownMessage = setRowMessage == null ? message : null;
+
+  // The save would use the last day that could be read, not what the field shows.
+  React.useEffect(() => {
+    const form = inputRef.current?.form;
+    if (!unreadable || form == null) return;
+    function stop(e: Event): void {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setTold(true);
+      inputRef.current?.focus();
+    }
+    form.addEventListener('submit', stop, true);
+    return () => {
+      form.removeEventListener('submit', stop, true);
+    };
+  }, [unreadable]);
+
   const today = todayIsoDay();
   const view = splitIsoDay(focusDay) ?? splitIsoDay(isIsoDay(value) ? value : today);
 
   function openCalendar(): void {
     if (disabled === true) return;
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (rect != null && typeof window !== 'undefined') {
-      const below = window.innerHeight - rect.bottom;
-      setAbove(below < CALENDAR_HEIGHT_PX && rect.top > below);
-      setAlignEnd(
-        rect.left + CALENDAR_WIDTH_PX > window.innerWidth && rect.right > CALENDAR_WIDTH_PX,
-      );
-    }
     const start = isIsoDay(value) ? value : today;
     focusGridRef.current = true;
     setFocusDay(dayInRange(start, min, max) ? start : (min ?? max ?? start));
@@ -235,225 +262,244 @@ export function DateInput({
   const showShort = shortDay !== '';
 
   return (
-    <div ref={containerRef} className={cn('relative w-full', className)}>
-      <Input
-        id={id}
-        type="text"
-        inputMode="numeric"
-        placeholder="YYYY-MM-DD"
-        aria-label={ariaLabel}
-        aria-describedby={describedBy}
-        aria-invalid={invalid === true ? true : undefined}
-        // The bounds the field holds, as the native input's min and max did.
-        data-min={min}
-        data-max={max}
-        disabled={disabled}
-        value={text}
-        onChange={(e) => {
-          const typed = e.target.value;
-          setText(typed);
-          if (typed.trim() === '') {
-            if (value !== '') onChange('');
-            return;
+    <div className={cn('w-full', className)}>
+      <div ref={containerRef} className="relative">
+        <Input
+          ref={inputRef}
+          id={id}
+          data-unreadable-date={unreadable ? '' : undefined}
+          type="text"
+          inputMode="numeric"
+          placeholder={t('common.datePicker.placeholder')}
+          aria-label={ariaLabel}
+          aria-describedby={
+            [describedBy, ownMessage != null && messageId].filter(Boolean).join(' ') || undefined
           }
-          const day = parseTypedDay(typed, locale);
-          if (day != null && day !== value) onChange(day);
-        }}
-        onBlur={() => {
-          // The day in use: a typed day the caller did not take goes (a form that keeps a wrong
-          // day, with its message, holds it as its value).
-          setText(value);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' && e.altKey) {
-            e.preventDefault();
-            openCalendar();
-          }
-        }}
-        className={cn(
-          'peer pr-10',
-          compact && 'max-sm:pl-2 max-sm:pr-8',
-          showShort && 'max-sm:text-transparent max-sm:focus:text-foreground',
-          invalid === true && 'border-destructive',
-        )}
-      />
-      {showShort && (
-        <span
-          aria-hidden="true"
-          data-testid="date-input-short"
+          aria-invalid={invalid === true || message != null ? true : undefined}
+          // The bounds the field holds, as the native input's min and max did.
+          data-min={min}
+          data-max={max}
+          disabled={disabled}
+          value={text}
+          onChange={(e) => {
+            const typed = e.target.value;
+            setText(typed);
+            setTold(false);
+            if (typed.trim() === '') {
+              if (value !== '') onChange('');
+              return;
+            }
+            const day = parseTypedDay(typed, locale);
+            if (day != null && day !== value) onChange(day);
+          }}
+          onBlur={() => {
+            if (unreadable) {
+              setTold(true);
+              return;
+            }
+            // The day in use: a typed day the caller did not take goes (a form that keeps a wrong
+            // day, with its message, holds it as its value).
+            setText(value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' && e.altKey) {
+              e.preventDefault();
+              openCalendar();
+            }
+          }}
           className={cn(
-            'pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2 text-xs sm:hidden peer-focus:hidden',
-            disabled === true && 'opacity-50',
+            'peer pr-10',
+            compact && 'max-sm:pl-1.5 max-sm:pr-6',
+            showShort && 'max-sm:text-transparent max-sm:focus:text-foreground',
+            (invalid === true || message != null) && 'border-destructive',
+          )}
+        />
+        {showShort && (
+          <span
+            aria-hidden="true"
+            data-testid="date-input-short"
+            className={cn(
+              'pointer-events-none absolute inset-y-0 left-0 flex items-center pl-1.5 text-xs tracking-tight sm:hidden peer-focus:hidden',
+              disabled === true && 'opacity-50',
+            )}
+          >
+            {shortDay}
+          </span>
+        )}
+        <button
+          ref={buttonRef}
+          type="button"
+          disabled={disabled}
+          aria-label={
+            ariaLabel != null
+              ? `${ariaLabel} ${t('common.datePicker.open')}`
+              : t('common.datePicker.open')
+          }
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? popoverId : undefined}
+          onClick={() => {
+            if (open) closeCalendar(false);
+            else openCalendar();
+          }}
+          className={cn(
+            'absolute inset-y-0 right-0 flex items-center rounded-r-md px-3 text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+            compact && 'max-sm:px-1',
           )}
         >
-          {shortDay}
-        </span>
-      )}
-      <button
-        ref={buttonRef}
-        type="button"
-        disabled={disabled}
-        aria-label={
-          ariaLabel != null
-            ? `${ariaLabel} ${t('common.datePicker.open')}`
-            : t('common.datePicker.open')
-        }
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? popoverId : undefined}
-        onClick={() => {
-          if (open) closeCalendar(false);
-          else openCalendar();
-        }}
-        className={cn(
-          'absolute inset-y-0 right-0 flex items-center rounded-r-md px-3 text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
-          compact && 'max-sm:px-2',
-        )}
-      >
-        <CalendarDays className="h-4 w-4" />
-      </button>
-      {open && (
-        <div
-          id={popoverId}
-          role="dialog"
-          aria-label={t('common.datePicker.title')}
-          onKeyDown={handlePopoverKeyDown}
-          className={cn(
-            'absolute z-30 w-[min(20rem,calc(100vw-2rem))] rounded-md border border-border bg-popover p-3 text-popover-foreground shadow-md',
-            above ? 'bottom-full mb-1' : 'top-full mt-1',
-            alignEnd ? 'right-0' : 'left-0',
-          )}
-        >
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="w-8 shrink-0"
-              aria-label={t('common.datePicker.previousMonth')}
-              disabled={prevDisabled}
-              onClick={() => {
-                showMonth(prev.year, prev.month);
-              }}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Select
-              aria-label={t('common.datePicker.month')}
-              value={String(viewMonth)}
-              onChange={(e) => {
-                showMonth(viewYear, Number(e.target.value));
-              }}
-              className="min-w-0 flex-1"
-            >
-              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                <option key={m} value={String(m)}>
-                  {monthName(m, locale)}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label={t('common.datePicker.year')}
-              value={String(viewYear)}
-              onChange={(e) => {
-                showMonth(Number(e.target.value), viewMonth);
-              }}
-              className="w-24 shrink-0"
-            >
-              {years.map((y) => (
-                <option key={y} value={String(y)}>
-                  {y}
-                </option>
-              ))}
-            </Select>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="w-8 shrink-0"
-              aria-label={t('common.datePicker.nextMonth')}
-              disabled={nextDisabled}
-              onClick={() => {
-                showMonth(next.year, next.month);
-              }}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-          <div ref={gridRef} role="grid" onKeyDown={handleGridKeyDown} className="mt-2">
-            <div role="row" className="grid grid-cols-7">
-              {weekdayNames(firstDay, locale).map((name) => (
+          <CalendarDays className={cn('h-4 w-4', compact && 'max-sm:size-3.5')} />
+        </button>
+        {open && (
+          <div
+            ref={calendarRef}
+            id={popoverId}
+            role="dialog"
+            aria-label={t('common.datePicker.title')}
+            onKeyDown={handlePopoverKeyDown}
+            className="fixed z-30 max-h-[calc(100dvh-1rem)] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-md border border-border bg-popover p-3 text-popover-foreground shadow-md max-[359px]:p-2"
+          >
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="w-8 shrink-0"
+                aria-label={t('common.datePicker.previousMonth')}
+                disabled={prevDisabled}
+                onClick={() => {
+                  showMonth(prev.year, prev.month);
+                }}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <Select
+                aria-label={t('common.datePicker.month')}
+                value={String(viewMonth)}
+                onChange={(e) => {
+                  showMonth(viewYear, Number(e.target.value));
+                }}
+                className="min-w-0 flex-1 pr-7 pl-2"
+                style={{ backgroundPosition: 'right 0.5rem center' }}
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={String(m)}>
+                    {monthName(m, locale)}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                aria-label={t('common.datePicker.year')}
+                value={String(viewYear)}
+                onChange={(e) => {
+                  showMonth(Number(e.target.value), viewMonth);
+                }}
+                className="w-20 shrink-0 pr-7 pl-2"
+                style={{ backgroundPosition: 'right 0.5rem center' }}
+              >
+                {years.map((y) => (
+                  <option key={y} value={String(y)}>
+                    {y}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="w-8 shrink-0"
+                aria-label={t('common.datePicker.nextMonth')}
+                disabled={nextDisabled}
+                onClick={() => {
+                  showMonth(next.year, next.month);
+                }}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+            <div ref={gridRef} role="grid" onKeyDown={handleGridKeyDown} className="mt-2">
+              <div role="row" className="grid grid-cols-7">
+                {weekdayNames(firstDay, locale).map((name) => (
+                  <div
+                    key={name}
+                    role="columnheader"
+                    className="py-1 text-center text-xs font-medium text-muted-foreground"
+                  >
+                    {name}
+                  </div>
+                ))}
+              </div>
+              {weeks.map((week) => (
                 <div
-                  key={name}
-                  role="columnheader"
-                  className="py-1 text-center text-xs font-medium text-muted-foreground"
+                  key={week.find((d) => d != null) ?? ''}
+                  role="row"
+                  className="grid grid-cols-7"
                 >
-                  {name}
+                  {week.map((day, i) =>
+                    day == null ? (
+                      <div key={`empty-${String(i)}`} role="gridcell" />
+                    ) : (
+                      <div key={day} role="gridcell" aria-selected={day === value}>
+                        <button
+                          type="button"
+                          data-day={day}
+                          tabIndex={day === focusDay ? 0 : -1}
+                          disabled={!dayInRange(day, min, max)}
+                          aria-label={dayLabel(day, locale)}
+                          aria-current={day === today ? 'date' : undefined}
+                          onClick={() => {
+                            pick(day);
+                          }}
+                          className={cn(
+                            'mx-auto flex h-9 w-9 items-center justify-center rounded-md text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40',
+                            day === today &&
+                              day !== value &&
+                              'font-semibold ring-1 ring-inset ring-ring',
+                            day === value &&
+                              'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground',
+                          )}
+                        >
+                          {Number(day.slice(8, 10))}
+                        </button>
+                      </div>
+                    ),
+                  )}
                 </div>
               ))}
             </div>
-            {weeks.map((week) => (
-              <div key={week.find((d) => d != null) ?? ''} role="row" className="grid grid-cols-7">
-                {week.map((day, i) =>
-                  day == null ? (
-                    <div key={`empty-${String(i)}`} role="gridcell" />
-                  ) : (
-                    <div key={day} role="gridcell" aria-selected={day === value}>
-                      <button
-                        type="button"
-                        data-day={day}
-                        tabIndex={day === focusDay ? 0 : -1}
-                        disabled={!dayInRange(day, min, max)}
-                        aria-label={dayLabel(day, locale)}
-                        aria-current={day === today ? 'date' : undefined}
-                        onClick={() => {
-                          pick(day);
-                        }}
-                        className={cn(
-                          'mx-auto flex h-9 w-9 items-center justify-center rounded-md text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40',
-                          day === today &&
-                            day !== value &&
-                            'font-semibold ring-1 ring-inset ring-ring',
-                          day === value &&
-                            'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground',
-                        )}
-                      >
-                        {Number(day.slice(8, 10))}
-                      </button>
-                    </div>
-                  ),
-                )}
-              </div>
-            ))}
-          </div>
-          <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!dayInRange(today, min, max)}
-              onClick={() => {
-                pick(today);
-              }}
-            >
-              {t('common.datePicker.today')}
-            </Button>
-            {value !== '' && (
+            <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
+                disabled={!dayInRange(today, min, max)}
                 onClick={() => {
-                  setText('');
-                  onChange('');
-                  closeCalendar(true);
+                  pick(today);
                 }}
               >
-                {t('common.datePicker.clear')}
+                {t('common.datePicker.today')}
               </Button>
-            )}
+              {value !== '' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setText('');
+                    onChange('');
+                    closeCalendar(true);
+                  }}
+                >
+                  {t('common.datePicker.clear')}
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
+      </div>
+      {ownMessage != null && (
+        <FieldError id={messageId} className="mt-1">
+          {ownMessage}
+        </FieldError>
       )}
     </div>
   );

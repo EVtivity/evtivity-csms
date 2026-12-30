@@ -1,6 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PROVIDER_NAMES } from '@/components/sim/sim-connectivity';
+import { URL_IDS, urlFilterValue, type UrlFilterRule } from '@/hooks/use-url-filters';
+
 /**
  * The SIM list filters kept in the URL, in the query parameter names of
  * `GET /v1/sims` and `GET /v1/sims/export`. `status` is the CSMS status
@@ -28,11 +31,19 @@ export const SIM_PROVIDER_STATES = [
   'unknown',
 ] as const;
 
-/** The filters set in the URL, without empty or unknown parameters. */
+const SIM_FILTER_RULES: Readonly<Record<SimFilterKey, UrlFilterRule>> = {
+  provider: Object.keys(PROVIDER_NAMES),
+  attachment: SIM_ATTACHMENT_FILTERS,
+  status: SIM_CSMS_STATUSES,
+  state: SIM_PROVIDER_STATES,
+  stationId: URL_IDS.station,
+};
+
+/** The filters set in the URL, without empty or unknown parameters and values. */
 export function simListParams(searchParams: URLSearchParams): SimFilters {
   const filters: SimFilters = {};
   for (const key of SIM_FILTER_KEYS) {
-    const value = searchParams.get(key) ?? '';
+    const value = urlFilterValue(searchParams.get(key), SIM_FILTER_RULES[key]);
     if (value !== '') filters[key] = value;
   }
   return filters;

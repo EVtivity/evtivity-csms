@@ -143,9 +143,23 @@ export function certificateStatusVariant(
   status: string,
 ): 'default' | 'destructive' | 'secondary' | 'outline' {
   if (status === 'active' || status === 'installed') return 'default';
-  if (status === 'expired' || status === 'rejected' || status === 'refused') return 'destructive';
+  if (status === 'expired' || status === 'rejected') return 'destructive';
+  if (status === 'refused' || status === 'lost') return 'destructive';
   if (status === 'pending' || status === 'submitted' || status === 'sent') return 'secondary';
   return 'outline';
+}
+
+/**
+ * The state of a certificate on a station: one it refused, or no longer lists, was revoked by nobody.
+ */
+export function stationCertificateState(cert: {
+  status: string;
+  refusedByStation?: boolean;
+  revokedReason?: string | null;
+}): string {
+  if (cert.status !== 'revoked') return cert.status;
+  if (cert.refusedByStation === true) return 'refused';
+  return cert.revokedReason === 'not_listed' ? 'lost' : 'revoked';
 }
 
 /** Station certificate status -> badge variant (simplified, for station detail cert tab) */

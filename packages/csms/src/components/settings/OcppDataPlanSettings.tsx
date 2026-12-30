@@ -3,12 +3,14 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   DATA_PLANS,
   DATA_PLAN_DEFAULTS,
   dataPlanIntervalRange,
   dataPlanSettingKeys,
+  unknownMeasurands,
   validateDataPlanSetting,
 } from '@evtivity/lib/station-data-plan';
 import type { DataPlan, DataPlanSettingKeys } from '@evtivity/lib/station-data-plan';
@@ -69,6 +71,15 @@ function settingValue(field: PlanField, raw: string): number | string {
   return raw.trim() === '' || !Number.isFinite(n) ? raw : n;
 }
 
+/** What is wrong with a refused measurand list. */
+function measurandsError(list: string, t: TFunction): string {
+  if (list.trim() === '') return t('validation.required');
+  const unknown = unknownMeasurands(list);
+  return unknown.length > 0
+    ? t('dataPlan.settings.measurandsUnknown', { names: unknown.join(', ') })
+    : t('dataPlan.settings.measurandsEmptyItem');
+}
+
 interface PlanTabProps {
   plan: DataPlan;
   settings: Record<string, unknown> | undefined;
@@ -96,7 +107,9 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
   const errors: Partial<Record<PlanField, string>> = {};
   for (const field of Object.keys(keys) as PlanField[]) {
     if (validateDataPlanSetting(keys[field], settingValue(field, values[field])) != null) {
-      errors[field] = t('validation.invalidValue');
+      errors[field] = NUMBER_FIELDS.includes(field)
+        ? t('validation.invalidValue')
+        : measurandsError(values[field], t);
     }
   }
 

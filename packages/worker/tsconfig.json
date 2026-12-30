@@ -21,6 +21,12 @@
       "path": "../octt"
     },
     {
+      "path": "../css"
+    },
+    {
+      "path": "../ocpp"
+    },
+    {
       "path": "../payments"
     },
     {

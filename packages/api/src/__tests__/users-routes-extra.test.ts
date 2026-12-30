@@ -3997,6 +3997,7 @@ describe('User routes (extended coverage)', () => {
       ['PUT', '/users/me/support-ai-config', { provider: 'anthropic' }],
       ['DELETE', '/users/me/support-ai-config', undefined],
       ['PATCH', '/users/me', { firstName: 'X' }],
+      ['GET', '/users/me/mfa', undefined],
       ['POST', '/users/me/mfa/setup', { method: 'totp' }],
       ['POST', '/users/me/mfa/confirm', { method: 'totp', code: '123456' }],
       ['DELETE', '/users/me/mfa', { password: 'x' }],
@@ -4019,6 +4020,27 @@ describe('User routes (extended coverage)', () => {
       setupDbResults([userRow({ id: ME })], [{ id: ROLE, name: 'admin' }], []);
       const res = await app.inject({ method: 'GET', url: '/users/me', headers: keyAuth() });
       expect(res.statusCode).toBe(200);
+    });
+
+    it('leaves out how the user signs in for an API key, never for a session', async () => {
+      const signIn = {
+        mustResetPassword: false,
+        mfaEnabled: true,
+        mfaMethod: 'totp',
+        authSource: 'password',
+        ssoLinkAllowed: false,
+        ssoLinked: false,
+        lastLoginAt: '2026-01-01T00:00:00.000Z',
+      };
+      const row = userRow({ id: ME, ...signIn });
+      setupDbResults([row], [{ id: ROLE, name: 'admin' }], []);
+      const key = await app.inject({ method: 'GET', url: '/users/me', headers: keyAuth() });
+      expect(key.json()).toMatchObject({ id: ME, permissions: [] });
+      for (const field of Object.keys(signIn)) expect(key.json()).not.toHaveProperty(field);
+
+      setupDbResults([row], [{ id: ROLE, name: 'admin' }], []);
+      const session = await app.inject({ method: 'GET', url: '/users/me', headers: auth });
+      expect(session.json()).toMatchObject({ mfaEnabled: true, mfaMethod: 'totp' });
     });
   });
 
@@ -5204,6 +5226,7 @@ describe('User routes (extended coverage)', () => {
       configured: false,
       provider: null,
       apiKey: null,
+      apiKeyConfigured: false,
       model: null,
       effort: null,
       systemPrompt: null,
@@ -5231,7 +5254,7 @@ describe('User routes (extended coverage)', () => {
       expect(decryptString).not.toHaveBeenCalled();
     });
 
-    it('GET decrypts the key and returns the effort', async () => {
+    it('GET says that a key is stored, never the key, and returns the effort', async () => {
       setupDbResults([
         {
           provider: 'anthropic',
@@ -5249,14 +5272,16 @@ describe('User routes (extended coverage)', () => {
       expect(res.json()).toEqual({
         configured: true,
         provider: 'anthropic',
-        apiKey: 'dec(cipher)',
+        apiKey: null,
+        apiKeyConfigured: true,
         model: 'claude-x',
         effort: 'high',
         systemPrompt: 'Be brief',
       });
+      expect(decryptString).not.toHaveBeenCalled();
     });
 
-    it('GET returns a null key and null optionals when the encryption key is empty', async () => {
+    it('GET still says that a key is stored when the encryption key is empty', async () => {
       state.cfg['SETTINGS_ENCRYPTION_KEY'] = '';
       setupDbResults([
         {
@@ -5272,7 +5297,12 @@ describe('User routes (extended coverage)', () => {
         url: '/users/me/chatbot-ai-config',
         headers: auth,
       });
-      expect(res.json()).toEqual({ ...empty, configured: true, provider: 'openai' });
+      expect(res.json()).toEqual({
+        ...empty,
+        configured: true,
+        apiKeyConfigured: true,
+        provider: 'openai',
+      });
       expect(decryptString).not.toHaveBeenCalled();
     });
 
@@ -5346,6 +5376,71 @@ describe('User routes (extended coverage)', () => {
       });
       expect(res.statusCode).toBe(500);
       expect(state.ops).toHaveLength(0);
+    });
+
+    it('PUT without a key keeps the stored one, only with the provider it was saved for', async () => {
+      state.cfg['SETTINGS_ENCRYPTION_KEY'] = '';
+      setupDbResults(
+        [
+          {
+            provider: 'openai',
+            apiKeyEnc: 'cipher',
+            model: 'm1',
+            effort: null,
+            systemPrompt: null,
+          },
+        ],
+        [{ id: 1 }],
+      );
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/users/me/chatbot-ai-config',
+        headers: auth,
+        payload: { provider: 'openai', model: 'm2' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(opsFor('insert', 'chatbotAiConfigs')).toHaveLength(0);
+      const op = opsFor('update', 'chatbotAiConfigs')[0];
+      expect(argOf(op, 'set')).toEqual({
+        provider: 'openai',
+        model: 'm2',
+        effort: null,
+        systemPrompt: null,
+        updatedAt: expect.any(Date),
+      });
+      // The guard of the update itself, so a save at the same time cannot swap the provider.
+      expect(argOf(op, 'where')).toEqual([
+        'and',
+        ['eq', 'chatbotAiConfigs.userId', ME],
+        ['eq', 'chatbotAiConfigs.provider', 'openai'],
+        ['ne', 'chatbotAiConfigs.apiKeyEnc', ''],
+      ]);
+      expect(auditCall()).toMatchObject({ before: { model: 'm1' }, after: { model: 'm2' } });
+    });
+
+    it('PUT without a key and without a stored one for the provider answers 400', async () => {
+      setupDbResults(
+        [
+          {
+            provider: 'openai',
+            apiKeyEnc: 'cipher',
+            model: null,
+            effort: null,
+            systemPrompt: null,
+          },
+        ],
+        [],
+      );
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/users/me/chatbot-ai-config',
+        headers: auth,
+        payload: { provider: 'gemini' },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('AI_API_KEY_REQUIRED');
+      expect(opsFor('insert', 'chatbotAiConfigs')).toHaveLength(0);
+      expect(writeAudit).not.toHaveBeenCalled();
     });
 
     it('PUT rejects an unknown effort', async () => {
@@ -5477,6 +5572,7 @@ describe('User routes (extended coverage)', () => {
       configured: false,
       provider: null,
       apiKey: null,
+      apiKeyConfigured: false,
       model: null,
       effort: null,
       systemPrompt: null,
@@ -5503,7 +5599,7 @@ describe('User routes (extended coverage)', () => {
       expect(res.json()).toEqual(empty);
     });
 
-    it('GET decrypts the support key and converts numbers', async () => {
+    it('GET says that a support key is stored, never the key', async () => {
       setupDbResults([
         {
           supportAiProvider: 'anthropic',
@@ -5522,12 +5618,14 @@ describe('User routes (extended coverage)', () => {
       expect(res.json()).toEqual({
         configured: true,
         provider: 'anthropic',
-        apiKey: 'dec(scipher)',
+        apiKey: null,
+        apiKeyConfigured: true,
         model: 'm',
         effort: 'medium',
         systemPrompt: 'sp',
         tone: 'formal',
       });
+      expect(decryptString).not.toHaveBeenCalled();
     });
 
     it('GET returns a null key when the stored support key is empty', async () => {
@@ -5622,6 +5720,44 @@ describe('User routes (extended coverage)', () => {
       expect(state.ops).toHaveLength(0);
     });
 
+    it('PUT without a key keeps the stored support key, only with its own provider', async () => {
+      const stored = {
+        supportAiProvider: 'openai',
+        supportAiApiKeyEnc: 'scipher',
+        supportAiModel: null,
+        supportAiEffort: null,
+        supportAiSystemPrompt: null,
+        supportAiTone: null,
+      };
+      setupDbResults([stored], [{ id: 1 }]);
+      const kept = await app.inject({
+        method: 'PUT',
+        url: '/users/me/support-ai-config',
+        headers: auth,
+        payload: { provider: 'openai', tone: 'formal' },
+      });
+      expect(kept.statusCode).toBe(200);
+      const op = opsFor('update', 'chatbotAiConfigs')[0];
+      expect(argOf(op, 'set')).not.toHaveProperty('supportAiApiKeyEnc');
+      expect(argOf(op, 'where')).toEqual([
+        'and',
+        ['eq', 'chatbotAiConfigs.userId', ME],
+        ['eq', 'chatbotAiConfigs.supportAiProvider', 'openai'],
+        ['ne', 'chatbotAiConfigs.supportAiApiKeyEnc', ''],
+      ]);
+
+      setupDbResults([stored], []);
+      const refused = await app.inject({
+        method: 'PUT',
+        url: '/users/me/support-ai-config',
+        headers: auth,
+        payload: { provider: 'gemini' },
+      });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().code).toBe('AI_API_KEY_REQUIRED');
+      expect(opsFor('insert', 'chatbotAiConfigs')).toHaveLength(0);
+    });
+
     it('PUT rejects an unknown tone', async () => {
       const res = await app.inject({
         method: 'PUT',
@@ -5697,6 +5833,7 @@ describe('User routes (extended coverage)', () => {
         [{ id: FM_ROLE, name: 'fleet_manager' }],
         [{ id: FLEET_A }, { id: FLEET_B }],
         [{ id: OTHER, email: 'fm@example.com', firstName: null, lastName: null, roleId: FM_ROLE }],
+        [{ id: FLEET_A }, { id: FLEET_B }], // the fleets, locked
         [], // the fleet assignments
         [], // the permissions
         [], // the setup link
@@ -5888,6 +6025,25 @@ describe('User routes (extended coverage)', () => {
       expect(opsFor('insert', 'users')).toHaveLength(0);
     });
 
+    it('answers INVALID_FLEET_IDS when a fleet is deleted before the user is stored', async () => {
+      setupDbResults(
+        [],
+        [{ id: FM_ROLE, name: 'fleet_manager' }],
+        [{ id: FLEET_A }, { id: FLEET_B }],
+        [{ id: OTHER, email: 'fm@example.com', firstName: null, lastName: null, roleId: FM_ROLE }],
+        [{ id: FLEET_B }], // the fleets, locked
+      );
+      const res = await app.inject({
+        method: 'POST',
+        url: '/users',
+        headers: auth,
+        payload: { email: 'fm@example.com', roleId: FM_ROLE, fleetIds: [FLEET_A, FLEET_B] },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('INVALID_FLEET_IDS');
+      expect(opsFor('insert', 'userFleetAssignments')).toHaveLength(0);
+    });
+
     it('moves a site user to fleets with the Fleet Manager role, clearing its sites', async () => {
       setupDbResults(
         [userRow({ accessScope: 'sites' })], // before
@@ -5900,6 +6056,9 @@ describe('User routes (extended coverage)', () => {
         [{ permission: 'stations:read' }],
         [userRow({ accessScope: 'fleets', roleId: FM_ROLE })], // update returning
         [{ siteId: 'site-old' }], // the sites under the lock
+        [], // clearing the sites
+        [], // the fleets under the lock
+        [{ id: FLEET_A }], // the fleets, locked
       );
       const res = await app.inject({
         method: 'PATCH',
@@ -5918,6 +6077,12 @@ describe('User routes (extended coverage)', () => {
       expect(argOf(opsFor('insert', 'userFleetAssignments')[0], 'values')).toEqual([
         { userId: OTHER, fleetId: FLEET_A },
       ]);
+      // The fleets are held in the order a fleet delete takes them, before their assignments change.
+      const lock = state.ops.findIndex((op) => op.calls.some((c) => c.args[0] === 'key share'));
+      expect(argOf(state.ops[lock], 'orderBy')).toBe('fleets.id');
+      expect(lock).toBeLessThan(
+        state.ops.findIndex((op) => op.kind === 'delete' && op.table === 'userFleetAssignments'),
+      );
       expect(bumpSessionVersion).toHaveBeenCalled();
       expect(invalidateSiteAccessCache).toHaveBeenCalledWith(OTHER);
       expect(invalidatePermissionCache).toHaveBeenCalledWith(OTHER);
@@ -5961,6 +6126,7 @@ describe('User routes (extended coverage)', () => {
         [{ fleetId: FLEET_A }], // fleets before
         [userRow({ accessScope: 'sites' })], // update returning
         [{ fleetId: FLEET_A }], // the fleets under the lock
+        [{ id: FLEET_A }], // the fleets, locked
       );
       const res = await app.inject({
         method: 'PATCH',
@@ -6193,10 +6359,12 @@ describe('User routes (extended coverage)', () => {
         [], // the target's permissions (subset of the actor's)
         [{ name: 'operator' }], // the stored role, read before the lock
         [], // sites before
-        [], // permissions before
         [{ fleetId: FLEET_A }], // fleets before
+        [], // permissions under the lock
         [userRow({ accessScope: 'sites' })], // update returning
+        [], // the session version
         [{ fleetId: FLEET_A }], // the fleets under the lock
+        [{ id: FLEET_A }], // these fleets still exist
         [], // fleet assignments cleared
         [{ accessScope: 'sites', roleName: 'fleet_manager' }], // a role change committed first
       );
@@ -6429,6 +6597,7 @@ describe('User routes (extended coverage)', () => {
       expect(res.json()).toEqual({
         error: 'Invalid permissions: root:everything, x:y',
         code: 'INVALID_PERMISSIONS',
+        details: { permissions: ['root:everything', 'x:y'] },
       });
       expect(opsFor('delete', 'userPermissions')).toHaveLength(0);
     });

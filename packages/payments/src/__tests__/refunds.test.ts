@@ -15,7 +15,10 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@evtivity/database', () => ({ db: { transaction: h.transaction } }));
-vi.mock('../payment-records.js', () => ({
+vi.mock('../payment-records.js', async () => ({
+  inPaymentTransaction: (await import('./helpers/payment-tx.js')).paymentTransactionOf(
+    h.transaction as never,
+  ),
   lockSessionRecord: h.lockSessionRecord,
   // The refund is stored first and asked in a second transaction, which reads it again.
   lockRecord: (...args: unknown[]) =>

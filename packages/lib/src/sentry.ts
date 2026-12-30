@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as Sentry from '@sentry/node';
+import { withoutQueryValues } from './error-log.js';
 
 let initialized = false;
 
@@ -14,13 +15,9 @@ export interface SentryConfig {
 /** The token of a link in a path, such as `/guest/status/<token>` (hexadecimal, no UUID). */
 const PATH_TOKEN = /\/[0-9a-f]{20,}(?=[/?#\s]|$)/gi;
 
-/** What Drizzle puts behind a failed query: its values, such as email addresses. */
-const QUERY_VALUES = '\nparams:';
-
 /** A text without query values and without the query, fragment and path tokens of web addresses. */
 function withoutSecrets(text: string): string {
-  const values = text.indexOf(QUERY_VALUES);
-  return (values === -1 ? text : `${text.slice(0, values)}${QUERY_VALUES} [removed]`)
+  return withoutQueryValues(text)
     .replace(/\S+/g, (word) => {
       // Only what follows a path is a query: a lone `?` of a database query is none.
       const path = word.indexOf('/');

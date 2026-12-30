@@ -332,6 +332,34 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
       expect(res.statusCode).toBe(200);
     });
 
+    it.each(['clientCert', 'caCert'])(
+      'refuses a private key in %s, which the station reads return',
+      async (field) => {
+        const payload = { [field]: '-----BEGIN PRIVATE KEY-----' };
+        for (const [method, url] of [
+          ['POST', '/css/stations'],
+          ['PATCH', '/css/stations/SIM-1'],
+        ] as const) {
+          const res = await app.inject({
+            method,
+            url,
+            headers: headers(),
+            payload: {
+              ...(method === 'POST'
+                ? {
+                    stationId: 'SIM-1',
+                    targetUrl: 'ws://ocpp:3003',
+                    evses: [{ evseId: 1, connectorId: 1, connectorType: 'ac_type2' }],
+                  }
+                : {}),
+              ...payload,
+            },
+          });
+          expect(res.json(), method).toMatchObject({ code: 'CERTIFICATE_ONLY' });
+        }
+      },
+    );
+
     const denied: Array<[string, string, unknown]> = [
       ['GET', '/css/stations/SIM-1', undefined],
       ['PATCH', '/css/stations/SIM-1', { enabled: false }],
@@ -542,6 +570,8 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
           ocppProtocol: 'ocpp2.1',
           securityProfile: 2,
           ocppInterface: 'Wired1',
+          confirmMayStillSwitch: true,
+          confirmCertificateUnknown: true,
           model: 'M2',
           serialNumber: null,
           firmwareVersion: '2.0',
@@ -561,7 +591,12 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
         2,
         'pw-1234567890abcd',
         expect.objectContaining({ log: expect.anything() }),
-        { ocppInterface: 'Wired1' },
+        // L6
+        {
+          ocppInterface: 'Wired1',
+          confirmMayStillSwitch: true,
+          confirmCertificateUnknown: true,
+        },
       );
       expect(vi.mocked(changeStationPassword)).not.toHaveBeenCalled();
       const [csSet, cssSet] = setCalls() as Record<string, unknown>[];
@@ -997,11 +1032,16 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
       await vi.waitFor(() => {
         expect(pubsubState.publishCalls).toHaveLength(1);
       });
-      await vi.advanceTimersByTimeAsync(5_000);
+      let answered = false;
+      void pending.then(() => (answered = true));
+      // A slow simulator still counts: its own wait for the CSMS is 30 s.
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
       const res = await pending;
       expect(res.statusCode).toBe(504);
       expect(res.json()).toEqual({
-        error: 'Simulator did not respond within 5s',
+        error: 'Simulator did not respond within 30 seconds',
         code: 'CSS_ACTION_TIMEOUT',
       });
       expect(pubsubState.unsubscribed).toBe(1);

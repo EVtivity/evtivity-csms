@@ -67,12 +67,13 @@ vi.mock('@evtivity/services/departure.service', () => ({
   createDeparture: m.createDeparture,
   updateDeparture: m.updateDeparture,
   cancelDeparture: m.cancelDeparture,
+  auditDeparturesImported: vi.fn(),
 }));
 vi.mock('@evtivity/services/departure-notice.service', () => ({
   publishDepartureChanged: m.publishDepartureChanged,
 }));
-vi.mock('@evtivity/services/departure-import', () => ({
-  DEPARTURE_IMPORT_MAX_BYTES: 512 * 1024,
+vi.mock('@evtivity/services/departure-import', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/departure-import')>()),
   importDepartures: m.importDepartures,
 }));
 vi.mock('../lib/departure-views.js', async (importOriginal) => ({
@@ -397,6 +398,23 @@ describe('departure routes', () => {
     const deleted = await send('DELETE', '/departure-schedules/vds_000000000001');
     expect(deleted.statusCode).toBe(404);
     expect(deleted.json().code).toBe('DEPARTURE_SCHEDULE_NOT_FOUND');
+  });
+
+  it.each([
+    ['missing', {}],
+    ['empty', { departureTime: '' }],
+    ['null', { departureTime: null }],
+  ])('refuses a schedule whose departure time is %s', async (_case, time) => {
+    const res = await send('POST', `/fleets/${FLEET}/departure-schedules`, {
+      vehicleId: VEHICLE,
+      siteId: SITE,
+      daysOfWeek: [1],
+      targetKind: 'energy',
+      targetEnergyKwh: 120,
+      ...time,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(m.createDepartureSchedule).not.toHaveBeenCalled();
   });
 
   it('updates a schedule with only the fields sent', async () => {

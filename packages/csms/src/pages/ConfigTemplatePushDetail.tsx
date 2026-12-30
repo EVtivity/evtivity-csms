@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { stateText } from '@/lib/state-text';
+import { pushProgress } from '@/lib/push-progress';
+import { stationErrorText } from '@/lib/station-error-text';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { useListSort } from '@/hooks/use-list-sort';
+import { stateTexts } from '@/lib/sort-texts';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,7 +30,6 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState } from '@/components/ui/content-state';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Progress } from '@/components/ui/progress';
-import { FieldError } from '@/components/ui/field-error';
 import { useListPage } from '@/hooks/use-list-page';
 
 /** The sort keys of `GET /v1/config-template-pushes/:pushId (stations)` (the API list sort definition in `lib/sorts/`). */
@@ -68,7 +71,9 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { pushId } = useParams<{ pushId: string }>();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
-  const listSort = useListSort(PUSH_STATION_SORT_KEYS);
+  const listSort = useListSort(PUSH_STATION_SORT_KEYS, {
+    status: stateTexts(t, ['pending', 'accepted', 'rejected', 'failed']),
+  });
   // A new sort starts again at page 1.
   const sort = {
     ...listSort,
@@ -79,7 +84,12 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
 
-  const { data: push, isLoading } = useQuery({
+  const {
+    data: push,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['config-template-pushes', pushId, page, limit, listSort.params],
     queryFn: () =>
       api.get<PushDetail>(
@@ -88,7 +98,8 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
     enabled: pushId != null,
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (data == null) return 3000;
+      // Nothing loaded: the page shows the error and waits for Retry.
+      if (data == null) return false;
       if (data.status === 'active') return 3000;
       // Still has pending stations, keep polling
       if (data.pendingCount > 0) return 3000;
@@ -101,7 +112,14 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
   }
 
   if (push == null) {
-    return <FieldError>{t('configTemplates.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/settings?tab=configuration"
+        title={t('configTemplates.pushProgress')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const stations = push.stations;
@@ -109,8 +127,7 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
   const accepted = push.acceptedCount;
   const rejected = push.rejectedCount;
   const failed = push.failedCount;
-  const processed = accepted + rejected + failed;
-  const pct = total > 0 ? (processed / total) * 100 : 0;
+  const progress = pushProgress(push);
   const totalPages = pageCount(push.stationsTotal);
 
   return (
@@ -147,10 +164,10 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
             )}
           </DescriptionList>
 
-          {total > 0 && <Progress value={pct} className="mb-4" />}
+          {progress != null && <Progress value={progress} className="mb-4" />}
 
           {stations.length === 0 ? (
-            <EmptyState>{t('configTemplates.noPushes')}</EmptyState>
+            <EmptyState>{t('smartCharging.pushStationsDeleted')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">
@@ -178,7 +195,9 @@ export function ConfigTemplatePushDetail(): React.JSX.Element {
                             {stateText(t, station.status)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-xs">{station.errorInfo ?? '-'}</TableCell>
+                        <TableCell className="text-xs">
+                          {station.errorInfo != null ? stationErrorText(t, station.errorInfo) : '-'}
+                        </TableCell>
                         <TableCell className="text-xs">
                           {formatDateTime(station.updatedAt, timezone)}
                         </TableCell>

@@ -13,7 +13,7 @@ interface StatusCellProps {
 
 export function StatusCell({ status, metadata }: StatusCellProps): React.JSX.Element {
   const { t } = useTranslation();
-  const failureText = status === 'failed' ? formatFailureReason(metadata?.failureReason) : null;
+  const failureText = status === 'failed' ? formatFailureReason(t, metadata?.failureReason) : null;
   return (
     <div className="flex flex-col gap-1">
       <Badge className={statusBadgeClass(status)}>{stateText(t, status)}</Badge>

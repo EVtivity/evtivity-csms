@@ -49,6 +49,7 @@ import {
   expireStationAiProposals,
 } from '@evtivity/services/ai-proposal.service';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
+import { announceSiteChanged } from '../lib/site-events.js';
 
 /** The audit note and the reason given to closed insights and actions. */
 const SCOPE_CHANGE_NOTE = 'Removed from the AI insights scope';
@@ -371,6 +372,7 @@ export async function updateAiInsightScope(
   });
 
   await auditScopeChange(outcome.mode, outcome.modeBefore, outcome, actor, log);
+  for (const flip of outcome.siteFlips) announceSiteChanged(flip.id);
 
   // What left the scope: sites, then stations whose site stays in scope (a
   // site's closing covers its stations).

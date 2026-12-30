@@ -17,6 +17,7 @@ import {
   client,
   toIsoOrNull,
   parseUnboundBreach,
+  readUnitsWithoutRatings,
 } from '@evtivity/database';
 import {
   effectiveBalancingMode,
@@ -449,6 +450,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             ...unboundLimitReasons(appliedEntries.get(stationDbId)),
           ],
         ),
+        unitsWithoutRatings: await readUnitsWithoutRatings(status.stations.map((s) => s.id)),
         simulatedEnergyAssetsAllowed: apiConfig.ENERGY_ASSETS_ALLOW_SIMULATED,
       };
     },

@@ -376,6 +376,7 @@ describe('PnC settings routes', () => {
         success: false,
         error: 'Provider returned 503',
         code: 'PROVIDER_TEST_FAILED',
+        details: { reason: 'HTTP 503' },
       });
 
       state.fetchImpl.mockRejectedValueOnce(new Error('ECONNREFUSED'));
@@ -386,6 +387,7 @@ describe('PnC settings routes', () => {
         success: false,
         error: 'ECONNREFUSED',
         code: 'PROVIDER_TEST_FAILED',
+        details: { reason: 'ECONNREFUSED' },
       });
 
       state.fetchImpl.mockRejectedValueOnce('not an error');
@@ -396,6 +398,7 @@ describe('PnC settings routes', () => {
         success: false,
         error: 'Unknown error',
         code: 'PROVIDER_TEST_FAILED',
+        details: { reason: 'Unknown error' },
       });
       expect(state.fetchImpl).toHaveBeenCalledTimes(3);
     });

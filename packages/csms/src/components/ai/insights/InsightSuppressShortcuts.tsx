@@ -87,7 +87,7 @@ export function InsightSuppressShortcuts({
         <Button
           key="station"
           variant="outline"
-          size="sm"
+          size="wrap"
           onClick={() => {
             setDialog('station');
           }}
@@ -113,7 +113,7 @@ export function InsightSuppressShortcuts({
         <Button
           key="site"
           variant="outline"
-          size="sm"
+          size="wrap"
           onClick={() => {
             setDialog('site');
           }}
@@ -128,6 +128,7 @@ export function InsightSuppressShortcuts({
   return (
     <DescriptionItem
       label={t('aiInsights.detail.suppressionLabel')}
+      span={2}
       valueClassName="space-y-2"
       valueTestId="insight-suppress-shortcuts"
     >

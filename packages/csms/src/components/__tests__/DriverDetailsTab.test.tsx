@@ -142,8 +142,9 @@ describe('DriverDetailsTab', () => {
     fireEvent.click(active);
     const blue = screen.getByLabelText<HTMLInputElement>('Blue RFID card, RFID-1 (ISO14443)');
     const plain = screen.getByLabelText<HTMLInputElement>('RFID-2 (ISO14443)');
-    expect([blue.checked, plain.checked]).toEqual([true, true]);
-    fireEvent.click(plain);
+    // None comes back unless somebody chooses it.
+    expect([blue.checked, plain.checked]).toEqual([false, false]);
+    fireEvent.click(blue);
     fireEvent.submit(active.closest('form') as HTMLFormElement);
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith(
@@ -151,6 +152,23 @@ describe('DriverDetailsTab', () => {
         expect.objectContaining({ isActive: true, reactivateTokenIds: ['dtk_1'] }),
       );
     });
+  });
+
+  it('makes the driver active without any token when none is chosen', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab('en', 'km', { isActive: false, tokensRevokedWithDriver: REVOKED });
+    fireEvent.click(screen.getByRole('button', { name: /common\.edit/ }));
+    const active = screen.getByLabelText<HTMLInputElement>('common.active');
+    fireEvent.click(active);
+    fireEvent.submit(active.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/drivers/drv_1',
+        expect.objectContaining({ isActive: true }),
+      );
+    });
+    const body = patchMock.mock.calls[0]?.[1] as { reactivateTokenIds?: string[] };
+    expect(body.reactivateTokenIds ?? []).toEqual([]);
   });
 
   it('never brings tokens back by an edit of an active driver', async () => {

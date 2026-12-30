@@ -353,6 +353,47 @@ describe('Holiday routes', () => {
       expect(res.statusCode).toBe(400);
     });
 
+    it('returns 400 for a day the calendar does not have', async () => {
+      for (const [url, payload] of [
+        ['/pricing-holidays', { name: 'Test', date: '2027-02-30' }],
+        ['/pricing-holidays/bulk', { holidays: [{ name: 'Test', date: '2027-02-30' }] }],
+      ] as const) {
+        const res = await app.inject({
+          method: 'POST',
+          url,
+          headers: { authorization: `Bearer ${token}` },
+          payload,
+        });
+        expect(res.statusCode, url).toBe(400);
+        expect(res.json().code, url).toBe('VALIDATION_ERROR');
+      }
+    });
+
+    it('reports every line of a date named before as skipped', async () => {
+      const first = { id: 1, name: 'First', date: '2026-01-01', createdAt: '2026-01-01T00:00:00Z' };
+      setupDbResults([first]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/pricing-holidays/bulk',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          holidays: [
+            { name: 'First', date: '2026-01-01' },
+            { name: 'Second', date: '2026-01-01' },
+            { name: 'Third', date: '2026-01-01' },
+          ],
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toEqual({
+        created: [first],
+        skipped: [
+          { date: '2026-01-01', reason: 'duplicate' },
+          { date: '2026-01-01', reason: 'duplicate' },
+        ],
+      });
+    });
+
     it('returns 400 when date format is invalid in bulk', async () => {
       const res = await app.inject({
         method: 'POST',

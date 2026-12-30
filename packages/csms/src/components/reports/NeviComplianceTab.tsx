@@ -7,15 +7,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { isEmailAddress } from '@evtivity/lib/email-address';
-import { wholeNumberError } from '@/lib/field-checks';
+import { maxLengthError, optionalEmailError, wholeNumberError } from '@/lib/field-checks';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
-import { downloadApiFile } from '@/lib/csv-download';
+import { apiFileName, downloadApiFile } from '@/lib/csv-download';
+import { dayRangeApiParams } from '@/lib/date-range';
 import { getErrorMessage } from '@/lib/error-message';
 import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDate, formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -63,7 +63,9 @@ import { useCanPickStations } from '@/components/picker-lookups';
 import { useHasPermission } from '@/lib/auth';
 import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { useListPage } from '@/hooks/use-list-page';
-import { quarterProblem } from '@/lib/report-quarter';
+import { FIRST_REPORT_YEAR, quarterProblem } from '@/lib/report-quarter';
+import { formatMajorAmount } from '@/lib/formatting';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
 
 /**
  * The NEVI station data and excluded downtime writes: `reports:write` within a
@@ -86,6 +88,9 @@ const DOWNTIME_REASONS = [
 ] as const;
 
 type DowntimeReason = (typeof DOWNTIME_REASONS)[number];
+
+/** The highest EVSE ID a station can have, as in the EVSE form of the station. */
+const EVSE_ID_MAX = 9999;
 
 /** The sort keys of `GET /v1/nevi/excluded-downtime` (`neviDowntimeListSort` in the API). */
 const DOWNTIME_SORT_KEYS = ['station', 'evseId', 'reason', 'startedAt', 'endedAt'] as const;
@@ -110,9 +115,9 @@ interface StationData {
   operatorAddress: string | null;
   operatorPhone: string | null;
   operatorEmail: string | null;
-  installationCost: number | null;
-  gridConnectionCost: number | null;
-  maintenanceCostAnnual: number | null;
+  installationCost: string | null;
+  gridConnectionCost: string | null;
+  maintenanceCostAnnual: string | null;
   maintenanceCostYear: number | null;
   derType: string | null;
   derCapacityKw: number | null;
@@ -238,7 +243,11 @@ function EvChartExportSection(): React.JSX.Element {
             id="nevi-year"
             label={t('nevi.year')}
             className="min-w-0"
-            error={problem != null ? t(problem) : undefined}
+            error={
+              problem != null
+                ? t(problem, { min: FIRST_REPORT_YEAR, max: new Date().getFullYear() })
+                : undefined
+            }
           >
             <Input
               id="nevi-year"
@@ -285,9 +294,8 @@ function EvChartExportSection(): React.JSX.Element {
                 variant="outline"
                 className="w-full sm:w-auto"
                 onClick={() => {
-                  downloadApiFile(
-                    `/v1/reports/${neviReport.id}/download`,
-                    `${neviReport.name}.xlsx`,
+                  downloadApiFile(`/v1/reports/${neviReport.id}/download`, (headers) =>
+                    apiFileName(headers, `${neviReport.name}.xlsx`),
                   )
                     .catch((err: unknown) => {
                       toast({ title: getErrorMessage(err, t), variant: 'destructive' });
@@ -318,11 +326,9 @@ function stationDataForm(existing: StationData | undefined) {
     operatorAddress: existing?.operatorAddress ?? '',
     operatorPhone: existing?.operatorPhone ?? '',
     operatorEmail: existing?.operatorEmail ?? '',
-    installationCost: existing?.installationCost != null ? String(existing.installationCost) : '',
-    gridConnectionCost:
-      existing?.gridConnectionCost != null ? String(existing.gridConnectionCost) : '',
-    maintenanceCostAnnual:
-      existing?.maintenanceCostAnnual != null ? String(existing.maintenanceCostAnnual) : '',
+    installationCost: existing?.installationCost ?? '',
+    gridConnectionCost: existing?.gridConnectionCost ?? '',
+    maintenanceCostAnnual: existing?.maintenanceCostAnnual ?? '',
     maintenanceCostYear:
       existing?.maintenanceCostYear != null ? String(existing.maintenanceCostYear) : '',
     derType: existing?.derType ?? '',
@@ -358,6 +364,7 @@ function stationDataBody(form: ReturnType<typeof stationDataForm>) {
 
 function StationDataSection(): React.JSX.Element {
   const { t } = useTranslation();
+  const { currency } = useCompanyCurrency();
   const canWriteNevi = useCanWriteNevi();
   const savedToast = useSavedToast();
   const queryClient = useQueryClient();
@@ -372,23 +379,32 @@ function StationDataSection(): React.JSX.Element {
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   // The stations page on the server at the list page size, so every station is listed.
-  const { data: stationsResp } = useQuery({
+  const canReadStations = useHasPermission('stations:read');
+  const stationsQuery = useQuery({
     queryKey: ['stations', 'nevi-station-data', stationPage, stationPageSize],
     queryFn: () =>
       api.get<{ data: NeviStation[]; total: number }>(
         `/v1/stations?page=${String(stationPage)}&limit=${String(stationPageSize)}`,
       ),
     placeholderData: (previous) => previous,
+    enabled: canReadStations,
   });
 
-  const { data: stationDataResp } = useQuery({
+  const dataQuery = useQuery({
     queryKey: ['nevi-station-data'],
     queryFn: () => api.get<{ data: StationData[] }>('/v1/nevi/station-data'),
   });
 
-  const stations = stationsResp?.data ?? [];
-  const stationTotal = stationsResp?.total ?? 0;
-  const stationDataList = stationDataResp?.data ?? [];
+  // Both must be there: a row without its data would look like a station without any.
+  const queries = canReadStations ? [stationsQuery, dataQuery] : [dataQuery];
+  const isError = queries.some((query) => query.isLoadingError);
+  const isLoading = !isError && queries.some((query) => query.data == null);
+  const stationDataList = dataQuery.data?.data ?? [];
+  // Without the station list: the stations that have data, all on one page.
+  const stations = canReadStations
+    ? (stationsQuery.data?.data ?? [])
+    : stationDataList.map((row) => ({ id: row.stationId, stationId: row.stationName }));
+  const stationTotal = canReadStations ? (stationsQuery.data?.total ?? 0) : 0;
   const stationDataMap = useMemo(() => {
     const map = new Map<string, StationData>();
     for (const sd of stationDataList) {
@@ -451,17 +467,22 @@ function StationDataSection(): React.JSX.Element {
     setHasSubmitted(false);
   }
 
-  const emailError =
-    operatorEmail.trim() !== '' && !isEmailAddress(operatorEmail.trim())
-      ? t('validation.email')
-      : undefined;
-  const yearError =
-    maintenanceCostYear === '' ? undefined : wholeNumberError(t, maintenanceCostYear, 2000, 2100);
+  // The lengths `PUT /v1/nevi/station-data/:stationId` takes.
+  const errors = {
+    operatorName: maxLengthError(t, operatorName, 255),
+    operatorAddress: maxLengthError(t, operatorAddress, 500),
+    operatorPhone: maxLengthError(t, operatorPhone, 50),
+    operatorEmail:
+      optionalEmailError(t, operatorEmail) ?? maxLengthError(t, operatorEmail.trim(), 255),
+    maintenanceCostYear:
+      maintenanceCostYear === '' ? undefined : wholeNumberError(t, maintenanceCostYear, 2000, 2100),
+    derType: maxLengthError(t, derType, 100),
+  };
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (editStation == null || emailError != null || yearError != null) return;
+    if (editStation == null || Object.values(errors).some((error) => error != null)) return;
     saveMutation.mutate(editStation.id);
   }
 
@@ -483,22 +504,36 @@ function StationDataSection(): React.JSX.Element {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {stations.length === 0 && (
+              {isLoading && (
+                <TableStateRow colSpan={5}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
+              )}
+              {isError && (
+                <TableStateRow colSpan={5}>
+                  <ErrorState
+                    onRetry={() => {
+                      for (const query of queries) if (query.isError) void query.refetch();
+                    }}
+                  />
+                </TableStateRow>
+              )}
+              {!isLoading && !isError && stations.length === 0 && (
                 <TableStateRow colSpan={5}>
                   <EmptyState>{t('nevi.noStationData')}</EmptyState>
                 </TableStateRow>
               )}
-              {stations.map((station) => {
+              {(isLoading || isError ? [] : stations).map((station) => {
                 const sd = stationDataMap.get(station.id);
                 return (
                   <TableRow key={station.id}>
                     <TableCell>{station.stationId}</TableCell>
                     <TableCell>{sd?.operatorName ?? '-'}</TableCell>
                     <TableCell>
-                      {sd?.installationCost != null ? String(sd.installationCost) : '-'}
+                      {formatMajorAmount(sd?.installationCost ?? null, currency ?? null)}
                     </TableCell>
                     <TableCell>
-                      {sd?.maintenanceCostAnnual != null ? String(sd.maintenanceCostAnnual) : '-'}
+                      {formatMajorAmount(sd?.maintenanceCostAnnual ?? null, currency ?? null)}
                     </TableCell>
                     <TableCell>
                       {canWriteNevi && (
@@ -544,7 +579,12 @@ function StationDataSection(): React.JSX.Element {
               <div className="space-y-3">
                 <SectionHeading title={t('nevi.operatorName')} />
                 <div className="grid gap-3 sm:grid-cols-2 items-start">
-                  <FormField id="nevi-operator-name" label={t('nevi.operatorName')} compact>
+                  <FormField
+                    id="nevi-operator-name"
+                    label={t('nevi.operatorName')}
+                    error={hasSubmitted && errors.operatorName}
+                    compact
+                  >
                     <Input
                       id="nevi-operator-name"
                       value={operatorName}
@@ -553,7 +593,12 @@ function StationDataSection(): React.JSX.Element {
                       }}
                     />
                   </FormField>
-                  <FormField id="nevi-operator-address" label={t('nevi.operatorAddress')} compact>
+                  <FormField
+                    id="nevi-operator-address"
+                    label={t('nevi.operatorAddress')}
+                    error={hasSubmitted && errors.operatorAddress}
+                    compact
+                  >
                     <Input
                       id="nevi-operator-address"
                       value={operatorAddress}
@@ -562,7 +607,12 @@ function StationDataSection(): React.JSX.Element {
                       }}
                     />
                   </FormField>
-                  <FormField id="nevi-operator-phone" label={t('nevi.operatorPhone')} compact>
+                  <FormField
+                    id="nevi-operator-phone"
+                    label={t('nevi.operatorPhone')}
+                    error={hasSubmitted && errors.operatorPhone}
+                    compact
+                  >
                     <Input
                       id="nevi-operator-phone"
                       value={operatorPhone}
@@ -574,7 +624,7 @@ function StationDataSection(): React.JSX.Element {
                   <FormField
                     id="nevi-operator-email"
                     label={t('nevi.operatorEmail')}
-                    error={hasSubmitted && emailError}
+                    error={hasSubmitted && errors.operatorEmail}
                     compact
                   >
                     <Input
@@ -627,7 +677,7 @@ function StationDataSection(): React.JSX.Element {
                   <FormField
                     id="nevi-maintenance-cost-year"
                     label={t('nevi.maintenanceCostYear')}
-                    error={hasSubmitted && yearError}
+                    error={hasSubmitted && errors.maintenanceCostYear}
                     compact
                   >
                     <Input
@@ -645,7 +695,12 @@ function StationDataSection(): React.JSX.Element {
               <div className="space-y-3">
                 <SectionHeading title={t('nevi.derType')} />
                 <div className="grid gap-3 sm:grid-cols-3 items-start">
-                  <FormField id="nevi-der-type" label={t('nevi.derType')} compact>
+                  <FormField
+                    id="nevi-der-type"
+                    label={t('nevi.derType')}
+                    error={hasSubmitted && errors.derType}
+                    compact
+                  >
                     <Input
                       id="nevi-der-type"
                       value={derType}
@@ -737,9 +792,12 @@ function ExcludedDowntimeSection(): React.JSX.Element {
 
   const extraParams: Record<string, string> = {};
   if (stationFilter) extraParams['stationId'] = stationFilter;
-  if (fromFilter) extraParams['from'] = fromFilter;
-  if (toFilter) extraParams['to'] = toFilter;
-  const downtimeSort = useListSort(DOWNTIME_SORT_KEYS);
+  Object.assign(extraParams, dayRangeApiParams(fromFilter, toFilter, timezone));
+  const downtimeSort = useListSort(DOWNTIME_SORT_KEYS, {
+    reason: Object.fromEntries(
+      DOWNTIME_REASONS.map((reason) => [reason, t(`nevi.reasons.${reason}`, reason)]),
+    ),
+  });
   Object.assign(extraParams, downtimeSort.params);
 
   const {
@@ -774,6 +832,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     mutationFn: (data: { id: number; body: Record<string, unknown> }) =>
       api.patch(`/v1/nevi/excluded-downtime/${String(data.id)}`, data.body),
     onSuccess: () => {
+      savedToast();
       void queryClient.invalidateQueries({ queryKey: ['excluded-downtime'] });
       setDialogOpen(false);
       setEdited(null);
@@ -809,9 +868,11 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     if (form.stationId === '') {
       errors.stationId = t('validation.selectRequired');
     }
-    if (form.evseId.trim() === '') {
-      errors.evseId = t('validation.required');
-    }
+    const evseId = wholeNumberError(t, form.evseId, 1, EVSE_ID_MAX);
+    if (evseId != null) errors.evseId = evseId;
+    // The length `POST /v1/nevi/excluded-downtime` takes.
+    const notes = maxLengthError(t, form.notes, 1000);
+    if (notes != null) errors.notes = notes;
     if (form.startedAt.trim() === '') {
       errors.startedAt = t('validation.required');
     }
@@ -845,7 +906,14 @@ function ExcludedDowntimeSection(): React.JSX.Element {
 
   const activeMutation = edited != null ? updateMutation : createMutation;
 
+  // Only the server knows the EVSEs of the station: its answer stands at the field.
+  const unknownEvse =
+    activeMutation.isError && getApiErrorCode(activeMutation.error) === 'EVSE_NOT_FOUND'
+      ? getErrorMessage(activeMutation.error, t)
+      : undefined;
+
   function updateForm(field: keyof DowntimeForm, value: string): void {
+    if (activeMutation.isError) activeMutation.reset();
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
@@ -881,6 +949,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
           )}
           <DateRangeControl
             layout="fields"
+            filter
             id="nevi-downtime-filter"
             labels={{ from: t('nevi.startedAt'), to: t('nevi.endedAt') }}
             from={fromFilter}
@@ -922,11 +991,9 @@ function ExcludedDowntimeSection(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={7}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {downtimeRecords?.map((record) => (
                 <TableRow key={record.id}>
@@ -1010,7 +1077,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
               <FormField
                 id="nevi-downtime-evse-id"
                 label={t('nevi.evseId')}
-                error={hasSubmitted && downtimeErrors.evseId}
+                error={hasSubmitted && (downtimeErrors.evseId ?? unknownEvse)}
                 compact
               >
                 <Input
@@ -1053,7 +1120,12 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                   from: hasSubmitted ? downtimeErrors.startedAt : undefined,
                 }}
               />
-              <FormField id="nevi-notes" label={t('nevi.notes')} compact>
+              <FormField
+                id="nevi-notes"
+                label={t('nevi.notes')}
+                error={hasSubmitted && downtimeErrors.notes}
+                compact
+              >
                 <Textarea
                   id="nevi-notes"
                   value={form.notes}
@@ -1063,7 +1135,9 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                 />
               </FormField>
 
-              {activeMutation.isError && <SaveError error={activeMutation.error} />}
+              {activeMutation.isError && unknownEvse == null && (
+                <SaveError error={activeMutation.error} />
+              )}
 
               <DialogFooter>
                 <CancelButton
@@ -1084,8 +1158,8 @@ function ExcludedDowntimeSection(): React.JSX.Element {
             if (!open) setDeleteId(null);
           }}
           title={t('nevi.deleteDowntime')}
-          description={t('nevi.downtimeDeleted')}
-          confirmLabel={t('nevi.deleteDowntime')}
+          description={t('nevi.confirmDeleteDowntime')}
+          confirmLabel={t('common.delete')}
           confirmIcon={<Trash2 className="h-4 w-4" />}
           onConfirm={() => {
             if (deleteId != null) {

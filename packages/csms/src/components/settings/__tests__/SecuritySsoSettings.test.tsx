@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -45,12 +46,16 @@ vi.mock('@/components/FactorProofField', () => ({
   proofRejection: () => ({ code: null }),
 }));
 
+import { ApiError } from '@/lib/api';
 import { SecuritySsoSettings } from '../SecuritySsoSettings';
 
 // The viewer holds the write permissions of the controls under test, at every site.
+const grantedPermissions = vi.hoisted(
+  () => new Set<string>(['settings.security:write', 'users:read']),
+);
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
-  const granted = new Set<string>(['settings.security:write']);
+  const granted = grantedPermissions;
   const mocked = {
     useHasPermission: (perm: string) => granted.has(perm),
     useHasAllSiteAccess: () => true,
@@ -92,9 +97,11 @@ afterEach(() => {
 function renderForm(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <SecuritySsoSettings settings={undefined} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <SecuritySsoSettings settings={undefined} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
   return client;
 }
@@ -113,6 +120,31 @@ describe('SecuritySsoSettings', () => {
     const body = api.put.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(body['proof']).toBeUndefined();
     expect(body['cert']).toBeUndefined();
+  });
+
+  it('shows no form when the settings do not load, and Retry brings it', async () => {
+    let works = false;
+    const answers = api.get.getMockImplementation() as (url: string) => Promise<unknown>;
+    api.get.mockImplementation((url: string) =>
+      url === '/v1/sso/settings' && !works ? Promise.reject(new Error('down')) : answers(url),
+    );
+    renderForm();
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+    works = true;
+    fireEvent.click(retry);
+    expect(await screen.findByDisplayValue('https://idp.example.com/sso')).toBeTruthy();
+  });
+
+  it.each([
+    [403, 'common.noAccess'],
+    [404, 'common.allSiteAccessRequired'],
+  ])('says after a %s why the settings no longer open', async (status, text) => {
+    api.get.mockRejectedValue(new ApiError(status, null));
+    renderForm();
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
   });
 
   it('asks for the proof when the identity provider changes and sends it', async () => {
@@ -181,6 +213,18 @@ describe('SecuritySsoSettings default role', () => {
     });
     expect(select.querySelector('option[value="rol_000000000004"]')).toBeNull();
     expect(select.querySelector('option[value="rol_000000000005"]')).toBeNull();
+  });
+
+  it('names the missing permission instead of an empty list without users:read', async () => {
+    grantedPermissions.delete('users:read');
+    try {
+      stored = { ...STORED, 'sso.autoProvision': true };
+      renderForm();
+      expect(await screen.findByTestId('missing-permission')).toBeTruthy();
+      expect(api.get).not.toHaveBeenCalledWith('/v1/roles');
+    } finally {
+      grantedPermissions.add('users:read');
+    }
   });
 });
 

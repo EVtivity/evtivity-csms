@@ -5,9 +5,12 @@ import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import { useListSort } from '@/hooks/use-list-sort';
+import { stateTexts } from '@/lib/sort-texts';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { EditButton } from '@/components/edit-button';
@@ -48,23 +51,26 @@ import {
 } from '@/components/smart-charging/TimeSlotEditor';
 import { LoadManagedStationsNote } from '@/components/smart-charging/LoadManagedStationsNote';
 import { StopChargingConfirm } from '@/components/smart-charging/StopChargingConfirm';
+import { templateNumberErrors } from '@/components/smart-charging/template-number-errors';
+import { usePushNotSentToast } from '@/hooks/use-push-not-sent-toast';
 import { changedFields, fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
+import { TEMPLATE_NAME_MAX_LENGTH, TEMPLATE_PROFILE_ID_MAX } from '@evtivity/lib/template-limits';
 import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { useSavedToast } from '@/components/saved-message';
-import { useHasAllSiteAccess } from '@/lib/auth';
+import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { HelpTip } from '@/components/ui/help-tip';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { SectionHeading } from '@/components/ui/section-heading';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useListPage } from '@/hooks/use-list-page';
 
@@ -201,9 +207,11 @@ function templateForm(template: TemplateDetail | undefined, timezone: string) {
 export function SmartChargingTemplateDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
+  const notSentToast = usePushNotSentToast();
   const hasAllSiteAccess = useHasAllSiteAccess();
   const timezone = useUserTimezone();
   const { id } = useParams<{ id: string }>();
+  const canReadAudit = useHasPermission('audit:read');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -221,7 +229,10 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     pageSize: pushesLimit,
     pageCount: pushesPageCount,
   } = useListPage();
-  const listSort = useListSort(SMART_CHARGING_PUSH_SORT_KEYS);
+  const listSort = useListSort(SMART_CHARGING_PUSH_SORT_KEYS, {
+    operation: { set: t('smartCharging.opSet'), clear: t('smartCharging.opClear') },
+    status: stateTexts(t, ['active', 'completed']),
+  });
   // A new sort starts again at page 1.
   const pushesSort = {
     ...listSort,
@@ -232,7 +243,12 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   };
   const sortQuery = new URLSearchParams(listSort.params).toString();
 
-  const { data: template, isLoading } = useQuery({
+  const {
+    data: template,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['smart-charging-templates', id],
     queryFn: () => api.get<TemplateDetail>(`/v1/smart-charging/templates/${id ?? ''}`),
     enabled: id != null,
@@ -325,7 +341,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     },
   });
 
-  const duplicateMutation = useMutation({
+  const duplicateMutation = useCreateMutation({
     meta: { errorToast: true },
     mutationFn: () =>
       api.post<TemplateDetail>(`/v1/smart-charging/templates/${id ?? ''}/duplicate`, {}),
@@ -334,6 +350,14 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
       void navigate(`/smart-charging/${data.id}`);
     },
   });
+
+  function showPushed(pushId: string): void {
+    void queryClient.invalidateQueries({
+      queryKey: ['smart-charging-templates', id, 'pushes'],
+    });
+    if (pushId === '') notSentToast();
+    else void navigate(`/smart-charging/pushes/${pushId}`);
+  }
 
   const pushMutation = useMutation({
     meta: { errorToast: true },
@@ -344,12 +368,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
       ),
     onSuccess: (data) => {
       setPushOpen(false);
-      void queryClient.invalidateQueries({
-        queryKey: ['smart-charging-templates', id, 'pushes'],
-      });
-      if (data.pushId) {
-        void navigate(`/smart-charging/pushes/${data.pushId}`);
-      }
+      showPushed(data.pushId);
     },
   });
 
@@ -362,27 +381,39 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
       ),
     onSuccess: (data) => {
       setClearOpen(false);
-      void queryClient.invalidateQueries({
-        queryKey: ['smart-charging-templates', id, 'pushes'],
-      });
-      if (data.pushId) {
-        void navigate(`/smart-charging/pushes/${data.pushId}`);
-      }
+      showPushed(data.pushId);
     },
   });
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!editName.trim()) errors.editName = t('validation.required');
+    else if (editName.length > TEMPLATE_NAME_MAX_LENGTH) {
+      errors.editName = t('validation.maxLength', { max: TEMPLATE_NAME_MAX_LENGTH });
+    }
+    // A template without a site targets every site.
+    if (!hasAllSiteAccess && editFilterSiteId === '') {
+      errors.editFilterSiteId = t('validation.selectRequired');
+    }
     // Absolute and Recurring profiles both need a start (OCPP 2.1 K01.FR.40).
     if (!editStartSchedule) errors.editStartSchedule = t('validation.required');
     if (endNotAfterStart(editValidFrom, editValidTo, timezone)) {
       errors.editValidTo = t('validation.endAfterStart');
     }
-    if (!/^[1-9]\d*$/.test(editProfileId)) errors.editProfileId = t('validation.required');
-    const slotError = timeSlotsError(editPeriods);
-    if (slotError != null) errors.editPeriods = t(slotError);
-    return errors;
+    const slotError = timeSlotsError(editPeriods, editOcppVersion, t);
+    if (slotError != null) errors.editPeriods = slotError;
+    return {
+      ...errors,
+      ...templateNumberErrors(
+        {
+          profileId: editProfileId,
+          stackLevel: editStackLevel,
+          evseId: editEvseId,
+          duration: editDuration,
+        },
+        t,
+      ),
+    };
   }
 
   const validationErrors = getValidationErrors();
@@ -439,7 +470,14 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   }
 
   if (template == null) {
-    return <FieldError>{t('smartCharging.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/smart-charging"
+        title={t('smartCharging.title')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   const hasFilter =
@@ -633,30 +671,29 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-start">
-                <div className="grid gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Label htmlFor="scd-edit-profile-id">{t('smartCharging.profileId')}</Label>
-                    <HelpTip content={t('smartCharging.tooltips.profileId')} />
-                  </div>
+                <FormField
+                  id="scd-edit-profile-id"
+                  label={t('smartCharging.profileId')}
+                  tip={t('smartCharging.tooltips.profileId')}
+                  error={hasSubmitted && validationErrors.profileId}
+                >
                   <Input
                     id="scd-edit-profile-id"
                     type="number"
                     min={1}
+                    max={TEMPLATE_PROFILE_ID_MAX}
                     value={editProfileId}
-                    invalid={hasSubmitted && validationErrors.editProfileId != null}
                     onChange={(e) => {
                       setEditProfileId(e.target.value);
                     }}
                   />
-                  {hasSubmitted && validationErrors.editProfileId != null && (
-                    <FieldError>{validationErrors.editProfileId}</FieldError>
-                  )}
-                </div>
-                <div className="grid gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Label htmlFor="scd-edit-stack-level">{t('smartCharging.stackLevel')}</Label>
-                    <HelpTip content={t('smartCharging.tooltips.stackLevel')} />
-                  </div>
+                </FormField>
+                <FormField
+                  id="scd-edit-stack-level"
+                  label={t('smartCharging.stackLevel')}
+                  tip={t('smartCharging.tooltips.stackLevel')}
+                  error={hasSubmitted && validationErrors.stackLevel}
+                >
                   <Input
                     id="scd-edit-stack-level"
                     type="number"
@@ -666,12 +703,13 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       setEditStackLevel(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                     }}
                   />
-                </div>
-                <div className="grid gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Label htmlFor="scd-edit-evse-id">{t('smartCharging.evseId')}</Label>
-                    <HelpTip content={t('smartCharging.tooltips.evseId')} />
-                  </div>
+                </FormField>
+                <FormField
+                  id="scd-edit-evse-id"
+                  label={t('smartCharging.evseId')}
+                  tip={t('smartCharging.tooltips.evseId')}
+                  error={hasSubmitted && validationErrors.evseId}
+                >
                   <Input
                     id="scd-edit-evse-id"
                     type="number"
@@ -681,7 +719,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       setEditEvseId(e.target.value === '' ? 0 : parseInt(e.target.value, 10));
                     }}
                   />
-                </div>
+                </FormField>
                 <FormField id="edit-rate-unit-select" label={t('smartCharging.chargingRateUnit')}>
                   <Select
                     id="edit-rate-unit-select"
@@ -720,11 +758,15 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                   onToChange={setEditValidTo}
                   labels={{ from: t('smartCharging.validFrom'), to: t('smartCharging.validTo') }}
                 />
-                <FormField id="scd-edit-duration" label={t('smartCharging.durationSeconds')}>
+                <FormField
+                  id="scd-edit-duration"
+                  label={t('smartCharging.durationSeconds')}
+                  error={hasSubmitted && validationErrors.duration}
+                >
                   <Input
                     id="scd-edit-duration"
                     type="number"
-                    min={0}
+                    min={1}
                     value={editDuration}
                     placeholder="86400"
                     onChange={(e) => {
@@ -739,6 +781,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 onChange={setEditPeriods}
                 showErrors={hasSubmitted}
                 rateUnit={editRateUnit}
+                ocppVersion={editOcppVersion}
                 startSchedule={
                   editStartSchedule
                     ? zonedInputToIso(editStartSchedule, timezone, template.startSchedule)
@@ -753,7 +796,11 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 description={t('configTemplates.targetFilterHelp')}
               />
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-                <FormField id="edit-filter-site-select" label={t('configTemplates.site')}>
+                <FormField
+                  id="edit-filter-site-select"
+                  label={t('configTemplates.site')}
+                  error={hasSubmitted && validationErrors.editFilterSiteId}
+                >
                   <Select
                     id="edit-filter-site-select"
                     value={editFilterSiteId}
@@ -761,7 +808,9 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       setEditFilterSiteId(e.target.value);
                     }}
                   >
-                    <option value="">{t('configTemplates.allSites')}</option>
+                    <option value="">
+                      {hasAllSiteAccess ? t('configTemplates.allSites') : t('common.select')}
+                    </option>
                     {filterOptions?.sites.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
@@ -915,7 +964,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                   }
                 />
                 {template.schedulePeriods.length === 0 ? (
-                  <EmptyState>{t('smartCharging.noTemplates')}</EmptyState>
+                  <EmptyState>{t('smartCharging.noTimeSlots')}</EmptyState>
                 ) : (
                   <div className="overflow-x-auto">
                     <Table>
@@ -1130,10 +1179,12 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
         }}
       />
 
-      <div className="space-y-2">
-        <h2 className="text-xl font-semibold">{t('audit.history')}</h2>
-        <EntityHistoryTab entityType="smart_charging_template" entityId={id ?? ''} />
-      </div>
+      {canReadAudit && (
+        <div className="space-y-2">
+          <h2 className="text-xl font-semibold">{t('audit.history')}</h2>
+          <EntityHistoryTab entityType="smart_charging_template" entityId={id ?? ''} />
+        </div>
+      )}
     </DetailPage>
   );
 }

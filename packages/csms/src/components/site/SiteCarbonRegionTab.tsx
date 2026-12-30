@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GASOLINE_CO2_KG_PER_KWH } from '@evtivity/lib/carbon';
+import { AccessRefused } from '@/components/AccessRefused';
 import { InfoNote } from '@/components/ui/info-note';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
@@ -42,6 +43,8 @@ export function SiteCarbonRegionTab({ site, siteId }: SiteCarbonRegionTabProps):
   const queryClient = useQueryClient();
   const savedToast = useSavedToast();
   const canWrite = useHasPermission('sites:write');
+  // The region list has a read permission of its own.
+  const canReadFactors = useHasPermission('sustainability:read');
 
   const {
     data: carbonFactors,
@@ -51,6 +54,7 @@ export function SiteCarbonRegionTab({ site, siteId }: SiteCarbonRegionTabProps):
   } = useQuery({
     queryKey: ['carbon-factors'],
     queryFn: () => api.get<CarbonFactor[]>('/v1/carbon/factors'),
+    enabled: canReadFactors,
   });
 
   const carbonRegionMutation = useMutation({
@@ -61,6 +65,16 @@ export function SiteCarbonRegionTab({ site, siteId }: SiteCarbonRegionTabProps):
       savedToast();
     },
   });
+
+  if (!canReadFactors) {
+    return (
+      <TabsContent value="carbon-region">
+        <TabPanel title={t('sites.carbonRegion')} description={t('sites.carbonRegionDescription')}>
+          <AccessRefused reason="permission" />
+        </TabPanel>
+      </TabsContent>
+    );
+  }
 
   const grouped: Record<string, CarbonFactor[]> = {};
   for (const f of carbonFactors ?? []) {

@@ -98,6 +98,8 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
+  vehicles: {},
   getSessionsAtOncePerCard: vi.fn(() => Promise.resolve(1)),
   evses: {},
   connectors: {},

@@ -18,6 +18,11 @@ const fmt: InvoiceLineFormatters = {
   date: (iso) => `D(${iso.slice(0, 10)})`,
   time: (iso) => `T(${iso.slice(11, 16)})`,
   kwh: (wh) => `${(wh / 1000).toFixed(2)} kWh`,
+  number: (value, digits) =>
+    new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(value),
 };
 
 const details = {
@@ -57,6 +62,19 @@ describe('describeInvoiceLine', () => {
     expect(describeInvoiceLine(en, 'Stored text', metadata, DEFAULT_INVOICE_DESCRIPTION, fmt)).toBe(
       describeLineItem(en, 'Stored text', metadata),
     );
+  });
+
+  it('prints the kWh and the minutes of a line in the number format of the template', () => {
+    const comma: InvoiceLineFormatters = {
+      ...fmt,
+      number: (value, digits) => value.toFixed(digits).replace('.', ','),
+    };
+    const line = (metadata: unknown): string =>
+      describeInvoiceLine(en, '', metadata, DEFAULT_INVOICE_DESCRIPTION, comma);
+    expect(line({ kind: 'session', sessionDate: '2026-05-03', energyWh: 8_000 })).toBe(
+      'Charging session May 3, 2026 (8,00 kWh)',
+    );
+    expect(line({ kind: 'idleFee', idleMinutes: 1_440 })).toBe('Idle fee, 1440 min');
   });
 
   it('defaults to the summary and the place, joined with a middle dot', () => {

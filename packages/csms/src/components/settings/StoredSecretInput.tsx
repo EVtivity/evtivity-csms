@@ -3,6 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { useFieldLocked } from '@/components/ui/field-lock';
 import { PasswordInput } from '@/components/ui/password-input';
 import { isHiddenSecret, type StoredSecret } from './stored-secret';
 import { InfoNote } from '@/components/ui/info-note';
@@ -43,13 +44,14 @@ export function StoredSecretInput({
   removing,
   onRemovingChange,
   removable = true,
-  canWrite,
+  canWrite: formCanWrite,
   hint,
   className,
   invalid,
   'aria-describedby': describedBy,
 }: StoredSecretInputProps): React.JSX.Element {
   const { t } = useTranslation();
+  const canWrite = !useFieldLocked() && formCanWrite;
   const hidden = isHiddenSecret(secret);
 
   return (

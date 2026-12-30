@@ -22,6 +22,11 @@ vi.mock('../../handlers/local-controller-certificate-alerts.js', () => ({
   lcCertificateExpiryAlerts: vi.fn().mockResolvedValue(0),
 }));
 
+const mockRevokeReplaced = vi.fn().mockResolvedValue(2);
+vi.mock('@evtivity/services/certificate-install', () => ({
+  revokeReplacedCertificates: (...args: unknown[]) => mockRevokeReplaced(...args) as unknown,
+}));
+
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: mockPublish }),
 }));
@@ -106,6 +111,12 @@ describe('certificateExpirationCheckHandler', () => {
       action: 'TriggerMessage',
       payload: { requestedMessage: 'SignChargingStationCertificate' },
     });
+  });
+
+  it('revokes the certificates chargers replaced, also with PnC off', async () => {
+    mockClient.mockResolvedValueOnce(settingsRows(false)).mockResolvedValue([]);
+    await mod.certificateExpirationCheckHandler(log);
+    expect(mockRevokeReplaced).toHaveBeenCalledTimes(1);
   });
 
   it('treats a missing pnc.enabled as disabled', async () => {

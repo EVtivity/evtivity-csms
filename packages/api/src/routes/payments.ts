@@ -188,7 +188,7 @@ const stripeSettingsResponse = z
   })
   .loose()
   .describe(
-    'Stripe settings. The secrets are returned decrypted only to callers that also hold settings.system:read; every caller gets whether each one is stored. The pre-authorization amount and platform fee are in GET /v1/settings/payments.',
+    'Stripe settings. The secrets are never returned: they are null, and each `*Configured` flag says whether one is stored. The pre-authorization amount and platform fee are in GET /v1/settings/payments.',
   );
 
 const driverPaymentMethodItem = z
@@ -455,7 +455,12 @@ import {
   checkPaymentWebhookUrl,
   splitWebhookEndpoints,
 } from '../lib/payment-webhook-url.js';
-import { sendCaptureFailure, sendRefundFailure } from '../lib/provider-failure.js';
+import {
+  refundRequestId,
+  sendCaptureFailure,
+  sendRefundFailure,
+  sendRefundIdReused,
+} from '../lib/provider-failure.js';
 import { isStoredSecret } from '../lib/settings-crypto.js';
 import { siteInScope } from '../lib/site-scope.js';
 
@@ -499,6 +504,9 @@ async function sendRefundRefusal(
         error: 'No captured payment to refund',
         code: 'NO_CAPTURED_PAYMENT',
       });
+      return;
+    case 'request_id_reused':
+      await sendRefundIdReused(reply);
       return;
     case 'missing_payment_id':
       await reply.status(400).send({
@@ -683,6 +691,12 @@ async function sendStripeSetupError(
 // --- Site payment config ---
 
 const upsertSitePaymentConfigBody = z.object({
+  create: z
+    .boolean()
+    .optional()
+    .describe(
+      'True: the caller takes the site for one without payment settings and only creates them. When the site has some, or another save creates them at the same moment, nothing is saved and the answer is 409 SITE_PAYMENT_CONFIG_EXISTS. Omitted or false creates or updates',
+    ),
   payoutAccountId: z
     .string()
     .max(255)
@@ -808,6 +822,7 @@ const settleRequestBody = z.object({
 });
 
 const refundBody = z.object({
+  requestId: refundRequestId,
   amountCents: z
     .number()
     .int()
@@ -1155,6 +1170,9 @@ export function paymentRoutes(app: FastifyInstance): void {
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.PAYMENT_CONFIG_NOT_FOUND,
           ]),
+          409: errorWith('The body has create true and the site has payment settings already', [
+            ERROR_CODES.SITE_PAYMENT_CONFIG_EXISTS,
+          ]),
         },
       },
     },
@@ -1226,6 +1244,15 @@ export function paymentRoutes(app: FastifyInstance): void {
         .from(sitePaymentConfigs)
         .where(eq(sitePaymentConfigs.siteId, id));
 
+      const alreadyExists = {
+        error: 'Another person has just saved payment settings for this site; nothing was saved',
+        code: 'SITE_PAYMENT_CONFIG_EXISTS',
+      };
+      if (body.create === true && existing != null) {
+        await reply.status(409).send(alreadyExists);
+        return;
+      }
+
       // The platform fee is the platform's share of the site's destination
       // charges: only a user with access to every site changes it. A
       // restricted user's save that sends the stored value passes.
@@ -1289,8 +1316,13 @@ export function paymentRoutes(app: FastifyInstance): void {
           }
           throw err;
         }
-        // Another first save got there meanwhile: this one adds what it sent to that row.
         if (created == null) {
+          // Another first save got there meanwhile (the insert decides, not the read above).
+          if (body.create === true) {
+            await reply.status(409).send(alreadyExists);
+            return;
+          }
+          // Without the marker this one adds what it sent to that row.
           [stored] = await db
             .select()
             .from(sitePaymentConfigs)
@@ -1643,7 +1675,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Create the Stripe webhooks',
         description:
-          'Creates two webhook endpoints in the Stripe account at the given URL: the platform endpoint (payment_intent.payment_failed, charge.refunded, refund.updated, refund.failed, charge.dispute.created) and the Connect endpoint (account.updated of connected accounts), and stores their signing secrets encrypted (stripe.webhookSecretEnc, stripe.connectWebhookSecretEnc). The URL must be https and end in exactly /v1/webhooks/payments/stripe. Existing EVtivity endpoints at the same URL (same origin and path) are replaced only with replace: true (deleted after the new ones exist). EVtivity endpoints of other deployments sharing the Stripe account (another URL) are never deleted; the 409 lists them in otherEndpoints. The response carries no secrets (GET /v1/settings/stripe returns them).',
+          'Creates two webhook endpoints in the Stripe account at the given URL: the platform endpoint (payment_intent.payment_failed, charge.refunded, refund.updated, refund.failed, charge.dispute.created) and the Connect endpoint (account.updated of connected accounts), and stores their signing secrets encrypted (stripe.webhookSecretEnc, stripe.connectWebhookSecretEnc). The URL must be https and end in exactly /v1/webhooks/payments/stripe. Existing EVtivity endpoints at the same URL (same origin and path) are replaced only with replace: true (deleted after the new ones exist). EVtivity endpoints of other deployments sharing the Stripe account (another URL) are never deleted; the 409 lists them in otherEndpoints. The signing secrets are never returned: GET /v1/settings/stripe says only whether each one is stored (webhookSecretConfigured, connectWebhookSecretConfigured).',
         operationId: 'createStripeWebhook',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createStripeWebhookBody),
@@ -2413,7 +2445,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Refund a captured payment for a session',
         description:
-          'Refunds the payment record for the session through the provider it was made with; a session paid from a prepaid RFID card goes back to the prepaid balance (409 PREPAID_BALANCE_GONE when the RFID card has none any more, 409 PREPAID_CARD_MOVED when it belongs to another driver now). Supports partial refunds via amountCents; defaults to a full refund of the remaining captured balance. Validates that the requested refund does not exceed the unrefunded captured amount (refunds still pending at the provider count as refunded). Locks the payment record row with SELECT FOR UPDATE so a concurrent capture or refund cannot interleave. refundStatus is succeeded when the refund is done, or pending when an asynchronous provider (Adyen) confirms it later by webhook; the driver is notified when it is done. Returns 409 REFUND_EXCEEDS_REMAINING when the requested amount is greater than what is still refundable, 409 REFUND_TOP_UP_UNKNOWN when the refund reaches a top-up charge with no recorded payment id (a retry top-up made before v0.1.37), 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed the capture, 409 REFUND_REFUSED when the provider refuses the refund (nothing was refunded), 409 REFUND_PARTLY_REFUSED when it refuses a later charge of the payment (the refunds made are recorded), and 503 REFUND_NOT_CONFIRMED when it does not answer.',
+          'Refunds the payment record for the session through the provider it was made with; a session paid from a prepaid RFID card goes back to the prepaid balance (409 PREPAID_BALANCE_GONE when the RFID card has none any more, 409 PREPAID_CARD_MOVED when it belongs to another driver now). Supports partial refunds via amountCents; defaults to a full refund of the remaining captured balance. Validates that the requested refund does not exceed the unrefunded captured amount (refunds still pending at the provider count as refunded). Locks the payment record row with SELECT FOR UPDATE so a concurrent capture or refund cannot interleave. refundStatus is succeeded when the refund is done, or pending when an asynchronous provider (Adyen) confirms it later by webhook; the driver is notified when it is done. Returns 409 REFUND_EXCEEDS_REMAINING when the requested amount is greater than what is still refundable, 409 REFUND_TOP_UP_UNKNOWN when the refund reaches a top-up charge with no recorded payment id (a retry top-up made before v0.1.37), 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed the capture, 409 REFUND_REFUSED when the provider refuses the refund (nothing was refunded), 409 REFUND_PARTLY_REFUSED when it refuses a later charge of the payment (the refunds made are recorded), and 503 REFUND_NOT_CONFIRMED when it does not answer. Send a requestId so that a request sent again after a lost answer is not a second refund.',
         operationId: 'refundSessionPayment',
         security: [{ bearerAuth: [] }],
         params: zodSchema(sessionIdParams),
@@ -2432,6 +2464,7 @@ export function paymentRoutes(app: FastifyInstance): void {
               ERROR_CODES.REFUND_EXCEEDS_REMAINING,
               ERROR_CODES.REFUND_TOP_UP_UNKNOWN,
               ERROR_CODES.PAYMENT_OPERATION_PENDING,
+              ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
               ERROR_CODES.PREPAID_BALANCE_GONE,
               ERROR_CODES.PREPAID_CARD_MOVED,
               ERROR_CODES.PREPAID_CARD_UNUSABLE,
@@ -2469,6 +2502,9 @@ export function paymentRoutes(app: FastifyInstance): void {
           ...(body.acceptUnusableCard === true ? { acceptUnusableCard: true } : {}),
           actorUserId: userId,
           actionReason: (full) => body.reason ?? (full ? 'Full refund' : 'Partial refund'),
+          ...(body.requestId != null
+            ? { requestId: body.requestId, reason: body.reason ?? null }
+            : {}),
         },
         paymentContext(request.log, getAuditActor(request)),
       );
@@ -2482,7 +2518,11 @@ export function paymentRoutes(app: FastifyInstance): void {
       // Driver notification: payment refunded. Fire-and-forget so a slow
       // SMTP/Twilio call does not delay the response; a failure is logged.
       // A pending refund notifies when the provider confirms it (webhook).
-      if (updated.driverId != null && outcome.refundStatus === 'succeeded') {
+      if (
+        updated.driverId != null &&
+        outcome.refundStatus === 'succeeded' &&
+        outcome.repeated !== true
+      ) {
         dispatchDriverNotification(
           client,
           'payment.Refunded',
@@ -2587,7 +2627,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Refund a reservation fee payment',
         description:
-          'Refunds a cancellation or no-show fee of the reservation through the provider it was charged with, with the rules of a session refund: partial refunds via amountCents (default: everything still refundable), refunds still pending at the provider count as refunded, the payment record row is locked, and the idempotency key refund_<paymentId>_<refundedSoFar>_<amount>_<ledgerEntries> makes a retry reuse the provider refund. refundStatus is pending when an asynchronous provider (Adyen) confirms the refund later by webhook; the driver is notified (payment.FeeRefunded) when it is done. Returns 404 PAYMENT_NOT_FOUND when the payment is not a fee of this reservation, 409 REFUND_EXCEEDS_REMAINING when the amount is greater than what is still refundable, 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed an operation, 409 REFUND_REFUSED when the provider refuses the refund, and 503 REFUND_NOT_CONFIRMED when it does not answer.',
+          'Refunds a cancellation or no-show fee of the reservation through the provider it was charged with, with the rules of a session refund: partial refunds via amountCents (default: everything still refundable), refunds still pending at the provider count as refunded, the payment record row is locked, and the idempotency key refund_<paymentId>_<refundedSoFar>_<amount>_<ledgerEntries> makes a retry reuse the provider refund. refundStatus is pending when an asynchronous provider (Adyen) confirms the refund later by webhook; the driver is notified (payment.FeeRefunded) when it is done. Returns 404 PAYMENT_NOT_FOUND when the payment is not a fee of this reservation, 409 REFUND_EXCEEDS_REMAINING when the amount is greater than what is still refundable, 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed an operation, 409 REFUND_REFUSED when the provider refuses the refund, and 503 REFUND_NOT_CONFIRMED when it does not answer. Send a requestId so that a request sent again after a lost answer is not a second refund.',
         operationId: 'refundReservationFeePayment',
         security: [{ bearerAuth: [] }],
         params: zodSchema(feePaymentParams),
@@ -2604,6 +2644,7 @@ export function paymentRoutes(app: FastifyInstance): void {
             ERROR_CODES.REFUND_EXCEEDS_REMAINING,
             ERROR_CODES.REFUND_TOP_UP_UNKNOWN,
             ERROR_CODES.PAYMENT_OPERATION_PENDING,
+            ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
             ERROR_CODES.REFUND_REFUSED,
             ERROR_CODES.REFUND_PARTLY_REFUSED,
           ]),
@@ -2637,6 +2678,9 @@ export function paymentRoutes(app: FastifyInstance): void {
           ...(body.amountCents != null ? { amountCents: body.amountCents } : {}),
           actorUserId: userId,
           actionReason: (full) => body.reason ?? (full ? 'Full refund' : 'Partial refund'),
+          ...(body.requestId != null
+            ? { requestId: body.requestId, reason: body.reason ?? null }
+            : {}),
         },
         paymentContext(request.log, getAuditActor(request)),
       );
@@ -2647,7 +2691,7 @@ export function paymentRoutes(app: FastifyInstance): void {
       // Driver notification (payment.FeeRefunded), fire-and-forget like the
       // session refund. A pending refund notifies when the provider confirms it
       // (webhook notice), so each refund notifies once.
-      if (outcome.refundStatus === 'succeeded') {
+      if (outcome.refundStatus === 'succeeded' && outcome.repeated !== true) {
         const record = outcome.record;
         dispatchFeeRefundNotification(record, outcome.refundedNowCents, {
           templatesDirs: ALL_TEMPLATES_DIRS,

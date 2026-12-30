@@ -50,6 +50,8 @@ export interface DepotSystem {
   lastConnectedAt: string | null;
   lastBootAt: string | null;
   lastMessageAt: string | null;
+  /** A connection is open now, also while the depot system sends nothing. */
+  connected: boolean;
   createdAt: string;
   updatedAt: string;
   refusedRequests?: DepotSystemRefusal[];
@@ -82,6 +84,9 @@ export interface DepotSystemIdentifiers {
   connection: DepotConnection;
 }
 
+/** The connection state follows within this time: no event says when a connection opens or closes. */
+export const DEPOT_SYSTEM_REFRESH_MS = 15_000;
+
 export const DEPOT_SYSTEMS_KEY = ['depot-systems'] as const;
 export const depotSystemKey = (id: string) => ['depot-systems', id] as const;
 export const depotSystemIdentifiersKey = (id: string) =>
@@ -99,15 +104,6 @@ export type DepotTimingKey = (typeof DEPOT_TIMING_FIELDS)[number]['key'];
 /** The presystem id rule of the API: visible ASCII without spaces or a colon, 1 to 255. */
 export function isValidPresystemId(value: string): boolean {
   return value.length >= 1 && value.length <= 255 && /^[\x21-\x39\x3b-\x7e]+$/.test(value);
-}
-
-/**
- * Connected now: a message arrived within the system's keepalive time, after
- * which the API closes a silent connection.
- */
-export function isConnectedNow(system: DepotSystem, now: number = Date.now()): boolean {
-  if (!system.isEnabled || system.lastMessageAt == null) return false;
-  return now - new Date(system.lastMessageAt).getTime() <= system.keepaliveTimeoutSeconds * 1000;
 }
 
 /**

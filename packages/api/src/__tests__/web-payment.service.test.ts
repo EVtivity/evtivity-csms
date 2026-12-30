@@ -395,7 +395,7 @@ describe('enableWebPayments', () => {
       await expect(
         enableWebPayments('sta_1', { validitySeconds: 30, totpLength: 10 }, ctx),
       ).rejects.toMatchObject({
-        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        code: 'WEB_PAYMENTS_REJECTED',
         message: expect.stringContaining('sent back'),
       });
       expect(sentValues(1)).toEqual({
@@ -417,7 +417,7 @@ describe('enableWebPayments', () => {
         .mockResolvedValueOnce(accepted(['Enabled']));
       dbResults = [[STATION], [], [previous], [], [{ stationId: 'sta_1' }]];
       await expect(enableWebPayments('sta_1', {}, ctx)).rejects.toMatchObject({
-        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        code: 'WEB_PAYMENTS_REJECTED',
         message: expect.stringContaining('turned off'),
       });
       expect(sentValues(2)).toEqual({ Enabled: 'false' });
@@ -432,7 +432,7 @@ describe('enableWebPayments', () => {
         .mockResolvedValueOnce(accepted(['Enabled']));
       dbResults = [[STATION], [], [], []];
       await expect(enableWebPayments('sta_1', {}, ctx)).rejects.toMatchObject({
-        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        code: 'WEB_PAYMENTS_REJECTED',
       });
       expect(sentValues(1)).toEqual({ Enabled: 'false' });
       expect(insertValues).not.toHaveBeenCalled();
@@ -446,7 +446,8 @@ describe('enableWebPayments', () => {
       sendOcppCommandAndWait.mockResolvedValue(response);
       dbResults = [[STATION], [], [previous]];
       await expect(enableWebPayments('sta_1', {}, ctx)).rejects.toMatchObject({
-        code: 'STATION_SECURITY_CHANGE_REJECTED',
+        code: 'WEB_PAYMENTS_REJECTED',
+        stationAnswer: expect.stringContaining('WebPaymentsCtrlr.URLTemplate (Rejected)'),
       });
       expect(sendOcppCommandAndWait).toHaveBeenCalledTimes(1);
     });
@@ -461,7 +462,7 @@ describe('enableWebPayments', () => {
 
     await expect(
       enableWebPayments('sta_1', { validitySeconds: 30, totpLength: 8 }, ctx),
-    ).rejects.toMatchObject({ code: 'STATION_SECURITY_CHANGE_REJECTED', statusCode: 502 });
+    ).rejects.toMatchObject({ code: 'WEB_PAYMENTS_REJECTED', statusCode: 502 });
     expect(insertValues).not.toHaveBeenCalled();
   });
 
@@ -492,13 +493,17 @@ describe('enableWebPayments', () => {
     expect(insertValues).not.toHaveBeenCalled();
   });
 
-  it('fails with OCPP_COMMAND_FAILED when the station does not answer', async () => {
-    sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', error: 'No response within 35s' });
+  it('says that the station did not answer', async () => {
+    sendOcppCommandAndWait.mockResolvedValue({
+      commandId: 'c',
+      error: 'No response within 35s',
+      timedOut: true,
+    });
     dbResults = [[STATION]];
 
     await expect(
       enableWebPayments('sta_1', { validitySeconds: 30, totpLength: 8 }, ctx),
-    ).rejects.toMatchObject({ code: 'OCPP_COMMAND_FAILED' });
+    ).rejects.toMatchObject({ code: 'STATION_TIMEOUT' });
     expect(insertValues).not.toHaveBeenCalled();
   });
 
@@ -654,7 +659,8 @@ describe('disableWebPayments', () => {
     sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', error: 'late', timedOut: true });
     dbResults = [[STATION], [{ stationId: 'sta_1' }]];
     await expect(disableWebPayments('sta_1', ctx)).rejects.toMatchObject({
-      code: 'OCPP_COMMAND_FAILED',
+      statusCode: 504,
+      code: 'STATION_TIMEOUT',
     });
     // Only the failure is recorded: the configuration stays.
     expect(writeAudit).toHaveBeenCalledTimes(1);
@@ -947,7 +953,11 @@ describe('checkWebPaymentSupport', () => {
 
   it('reports unknown on a timeout, a failed command or an unclear answer', async () => {
     dbResults = [[STATION]];
-    sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', error: 'No response within 35s' });
+    sendOcppCommandAndWait.mockResolvedValue({
+      commandId: 'c',
+      error: 'No response within 35s',
+      timedOut: true,
+    });
     expect(await checkWebPaymentSupport('sta_1', live, NOW)).toMatchObject({
       status: 'unknown',
       reason: 'timeout',

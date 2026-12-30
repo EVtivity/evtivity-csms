@@ -45,6 +45,11 @@ const LABELS: Record<string, string> = {
   validFrom: 'smartCharging.validFrom',
   validTo: 'smartCharging.validTo',
   startSchedule: 'smartCharging.startSchedule',
+  profileKind: 'smartCharging.profileKind',
+  profilePurpose: 'smartCharging.profilePurpose',
+  recurrencyKind: 'smartCharging.recurrencyKind',
+  chargingRateUnit: 'smartCharging.chargingRateUnit',
+  vendorId: 'stations.vendor',
   schedulePeriods: 'smartCharging.schedulePeriods',
   duration: 'smartCharging.duration',
   profileId: 'smartCharging.profileId',
@@ -68,10 +73,18 @@ const LABELS: Record<string, string> = {
   maxCurrentA: 'pricing.maxCurrent',
   address: 'sites.address',
   state: 'sites.state',
+  concurrentSessionLimit: 'fleets.usageLimits.concurrent',
+  dailySessionLimit: 'fleets.usageLimits.daily',
+  recipientEmails: 'reports.recipientEmails',
+  reportType: 'reports.reportType',
+  retries: 'firmwareCampaigns.retries',
+  bodyType: 'vehicles.bodyType',
+  color: 'vehicles.color',
+  ocpiTariffId: 'roaming.tariffs.ocpiTariffId',
 };
 
 /** Labels a form writes as a sentence, not as a title. */
-const SENTENCES = new Set(['contactIsPublic', 'pricePerMinute', 'pricePerSession']);
+const SENTENCES = new Set(['emaid', 'contactIsPublic', 'pricePerMinute', 'pricePerSession']);
 const SMALL_WORDS = new Set([
   'a',
   'an',
@@ -87,7 +100,7 @@ const SMALL_WORDS = new Set([
   'the',
   'to',
 ]);
-const UNITS = /^\(?(?:kWh|kW|kWp|kVA|%)\)?$/;
+const UNITS = /^\(?(?:base64|kWh|kW|kWp|kVA|%)\)?$/;
 
 function text(texts: Texts, key: string): unknown {
   return key

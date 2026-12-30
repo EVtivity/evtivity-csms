@@ -29,6 +29,7 @@ import type {
   AiUsage,
 } from '@evtivity/ai/core';
 import type { AiSurface } from './tools/policy.js';
+import { withoutRedactedFields } from './tools/redacted-fields.js';
 import type { RedactionCounts } from '@evtivity/ai/redact';
 import type { AiContextKind } from '@evtivity/lib/ai-insights';
 
@@ -332,9 +333,27 @@ export function hideOtherAccessAssistantText(
 }
 
 /**
+ * The rows without the fields a tool must not hand on now (`redactedFields` of its policy): a
+ * result stored before a field was listed still holds it. The provider state of an answer holds
+ * only what the model wrote (its text, thoughts and tool calls), never a tool result.
+ */
+export function dropRedactedFields(rows: readonly AiMessageRow[]): AiMessageRow[] {
+  return rows.map((row) => {
+    const parts = row.parts as AiPart[];
+    const kept = parts.map((part) => {
+      if (part.type !== 'tool_result') return part;
+      const content = withoutRedactedFields(part.name, part.content);
+      return content === part.content ? part : { ...part, content };
+    });
+    return kept.every((part, i) => part === parts[i]) ? row : { ...row, parts: kept };
+  });
+}
+
+/**
  * The conversation's messages as the caller with this access fingerprint may
- * see them (read and replay): tool results of another access are hidden, and
- * for an API key also the assistant text written under another access.
+ * see them (read and replay): tool results of another access are hidden, the
+ * others lose the fields their tool must not hand on, and for an API key the
+ * assistant text written under another access is hidden too.
  */
 export async function listMessages(
   conversationId: string,
@@ -346,7 +365,7 @@ export async function listMessages(
     .from(aiMessages)
     .where(eq(aiMessages.conversationId, conversationId))
     .orderBy(asc(aiMessages.createdAt), asc(aiMessages.id));
-  const visible = hideStaleToolResults(rows, accessScope);
+  const visible = dropRedactedFields(hideStaleToolResults(rows, accessScope));
   return options.isApiKey === true ? hideOtherAccessAssistantText(visible, accessScope) : visible;
 }
 

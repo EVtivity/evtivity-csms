@@ -76,7 +76,11 @@ describe('fleet user without a fleet', () => {
   });
 
   it('keeps the profile and the API keys settings reachable', async () => {
-    useAuth.setState({ accessScope: 'fleets', permissions: ['fleets:read'], fleetIds: [] });
+    useAuth.setState({
+      accessScope: 'fleets',
+      permissions: ['fleets:read', 'settings.apiKeys:read'],
+      fleetIds: [],
+    });
     renderAt('/profile');
     expect(await screen.findByText('profile content')).toBeTruthy();
     cleanup();

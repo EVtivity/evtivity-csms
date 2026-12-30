@@ -64,6 +64,8 @@ function makeChain(): Record<string, unknown> {
   return chain;
 }
 
+const announceSiteChanged = vi.hoisted(() => vi.fn());
+vi.mock('../lib/site-events.js', () => ({ announceSiteChanged }));
 vi.mock('../middleware/rbac.js', () => ({
   authorize:
     (...perms: string[]) =>
@@ -421,11 +423,13 @@ describe('site layout design routes', () => {
         before: { siteType: 'parking_lot', chargerPlacement: 'islands' },
         after: { siteType: stored, chargerPlacement: 'islands' },
       });
+      announceSiteChanged.mockClear();
       const res = await inject(writer, 'PUT', `/sites/${SITE}/layout-design`, {
         revision: 0,
         document: { ...DESIGN, siteType: type },
       });
       expect(res.statusCode).toBe(200);
+      expect(announceSiteChanged.mock.calls).toEqual([[SITE]]);
       expect(h.setSiteType).toHaveBeenCalledWith({ tx: true }, SITE, stored);
       expect(h.writeAudit.mock.calls[0]?.[1]).toMatchObject({
         before: { siteType: 'parking_lot' },
@@ -453,6 +457,7 @@ describe('site layout design routes', () => {
     });
 
     it('writes no second audit row for a retry that already landed', async () => {
+      announceSiteChanged.mockClear();
       h.selectResults = [[{ id: SITE }]];
       h.saveSiteLayoutDesign.mockResolvedValue({
         revision: 4,
@@ -468,6 +473,7 @@ describe('site layout design routes', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(h.writeAudit).not.toHaveBeenCalled();
+      expect(announceSiteChanged).not.toHaveBeenCalled();
     });
 
     it('maps a stale save to 409 SITE_LAYOUT_DESIGN_STALE with the current revision', async () => {

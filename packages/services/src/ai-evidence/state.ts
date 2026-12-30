@@ -101,11 +101,18 @@ async function authorizationFingerprint(attemptId: number): Promise<string | nul
   return row == null ? null : hash([row.last_id]);
 }
 
-/** Member station ids of a site incident. */
+/**
+ * Member station ids of a site incident. The members of an incident that is analyzed again still
+ * belong to the old one until the new one has its result (`activateInsight`).
+ */
 export async function incidentMemberStationIds(incidentId: string): Promise<string[]> {
   const rows = await client<{ station_id: string }[]>`
     SELECT DISTINCT station_id FROM ai_insights
-    WHERE parent_insight_id = ${incidentId} AND station_id IS NOT NULL
+    WHERE station_id IS NOT NULL AND parent_insight_id IN (
+      ${incidentId},
+      (SELECT split_part(trigger_key, ':', 2) FROM ai_insights
+       WHERE id = ${incidentId} AND trigger_key LIKE 'regenerate:%')
+    )
   `;
   return rows.map((r) => r.station_id);
 }

@@ -16,12 +16,14 @@
  * Left out by design: internal notes, operator messages, the assignee,
  * provider payment and customer ids, full token values, group ids, meter
  * values, tariff internals, vendor error text, firmware, configuration and
- * other drivers' rows. Driver-written text (subject, description) and the
- * provider's payment failure text go only into the untrusted list.
+ * the text of the payment provider (a failed payment says its kind only) and
+ * other drivers' rows. Driver-written text (subject, description) goes only
+ * into the untrusted list.
  */
 
 import { client, stationAvailabilitySql, toIsoOrNull } from '@evtivity/database';
 import type { RawTimestamp } from '@evtivity/database';
+import { paymentFailure } from '@evtivity/lib/payment-failure';
 import type { EvidenceItem, EvidencePack, UntrustedEvidence } from './pack.js';
 import { untrustedString } from './pack.js';
 
@@ -159,11 +161,10 @@ export function buildDriverEvidence(rows: DriverEvidenceRows): EvidencePack {
         amountCents: p.amount_cents,
         currency: p.currency,
         status: p.status,
+        failure: p.failure_reason == null ? null : paymentFailure(p.failure_reason).kind,
         at: toIsoOrNull(p.created_at),
       },
     });
-    const failure = untrustedString(id, 'payment_failure_reason', p.failure_reason);
-    if (failure != null) untrusted.push(failure);
   }
   for (const r of rows.reservations) {
     items.push({
@@ -261,7 +262,8 @@ export async function loadDriverEvidenceRows(caseId: string): Promise<DriverEvid
     `,
     client<DriverPaymentRow[]>`
       SELECT id, charge_type::text AS charge_type,
-        COALESCE(captured_amount_cents, pre_auth_amount_cents) AS amount_cents,
+        CASE WHEN status = 'failed' THEN 0
+          ELSE COALESCE(captured_amount_cents, pre_auth_amount_cents) END AS amount_cents,
         currency, status::text AS status, failure_reason, created_at
       FROM payment_records
       WHERE driver_id = ${driverId} AND created_at > now() - ${window}::interval

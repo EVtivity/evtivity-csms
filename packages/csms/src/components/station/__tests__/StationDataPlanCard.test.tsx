@@ -100,4 +100,15 @@ describe('StationDataPlanCard', () => {
       expect(apiMock.patch).toHaveBeenCalledWith('/v1/stations/sta_1', { dataPlan: null });
     });
   });
+
+  it('shows the saved plan again after Cancel', () => {
+    perms.add('stations:write');
+    renderCard();
+    const select = screen.getByLabelText<HTMLSelectElement>('dataPlan.station.choice');
+    fireEvent.change(select, { target: { value: 'cellular' } });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    expect(select.value).toBe('');
+    expect(apiMock.patch).not.toHaveBeenCalled();
+  });
 });

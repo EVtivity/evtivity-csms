@@ -5,7 +5,7 @@
 // `circuits` and `transformers` tables and the panel transformer link
 // (`panels.transformer_id`). The routes and the seeds call it; every
 // write records the site `load_management_changed` audit row in the caller's
-// name (fail-open, writeAudit). A panel delete also unassigns the site's
+// name (fail-open, writeAudit; the capacities of a new country in its transaction). A panel delete also unassigns the site's
 // stations from the panel's circuits, and a circuit delete from the circuit,
 // before the row goes (the database cascades the circuits and unmanaged
 // loads). A panel whose voltage or phases change recomputes the capacity of
@@ -70,7 +70,7 @@ import {
 } from '../schema/load-management.js';
 import { chargingStations, sites } from '../schema/assets.js';
 import { siteAuditLog } from '../schema/audit.js';
-import { writeAudit, type AuditActor } from './audit.js';
+import { insertAudits, writeAudit, type AuditActor } from './audit.js';
 import {
   assertStationPlacement,
   assertTreeDeleteKeepsDelegation,
@@ -466,7 +466,7 @@ export async function siteHasLoadManagementTree(
 /**
  * Recomputes the stored capacity of every panel and circuit of a site after
  * its country changed: a row without its own Continuous Load (%) takes the new
- * country default. Runs on the caller's transaction; writes one audit row with
+ * country default. Runs on the caller's transaction; stores one audit row with
  * the country, its default and the capacities before and after, and the unit
  * box budgets that follow the default (computed at read). None when the
  * default did not move and no capacity changed.
@@ -528,8 +528,7 @@ export async function recomputeSiteContinuousCapacity(
             )
         ).map((r) => r.unitId);
   if (panelIds.length > 0 || circuitIds.length > 0 || unitIds.length > 0) {
-    await writeAudit(
-      { table: siteAuditLog, idColumn: 'site_id' },
+    await insertAudits(executor, { table: siteAuditLog, idColumn: 'site_id' }, [
       {
         entityId: siteId,
         entityIdSnapshot: siteId,
@@ -552,9 +551,7 @@ export async function recomputeSiteContinuousCapacity(
         facts: { unitBudgetsAtDefault: unitIds },
         notes: ctx.notes ?? 'capacity recomputed for the site country',
       },
-      executor,
-      ctx.logger,
-    );
+    ]);
   }
   return { panelIds, circuitIds, unitIds };
 }

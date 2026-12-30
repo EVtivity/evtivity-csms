@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { MoreHorizontal, type LucideIcon } from 'lucide-react';
 import { useEscapeLayer } from '@/components/ui/escape-layer';
 import { IconActionButton } from '@/components/ui/icon-action-button';
+import { usePlacedBeside } from '@/hooks/use-placed-beside';
 import { cn } from '@/lib/utils';
 
 export interface ActionMenuItem {
@@ -90,7 +91,7 @@ function OpenMenu({
   /** Closes and leaves the focus where the click put it. */
   onDismiss: () => void;
 }): React.JSX.Element {
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = usePlacedBeside<HTMLDivElement>(true, trigger, 'end');
   useEscapeLayer(onClose);
   const dismiss = useRef(onDismiss);
   useEffect(() => {
@@ -109,7 +110,7 @@ function OpenMenu({
     return () => {
       document.removeEventListener('mousedown', handleClick);
     };
-  }, [trigger]);
+  }, [trigger, menuRef]);
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
     if (event.key === 'Tab') {
@@ -134,7 +135,7 @@ function OpenMenu({
       tabIndex={-1}
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className="absolute right-0 top-full z-20 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+      className="fixed z-20 w-64 max-w-[calc(100vw-1rem)] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
     >
       {items.map(({ key, label: text, icon: Icon, href, onSelect, disabled, reason, tone }) => (
         <button

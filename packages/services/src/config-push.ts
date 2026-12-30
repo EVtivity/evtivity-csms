@@ -9,7 +9,12 @@ import {
   chargingStations,
   isOperatorStation,
 } from '@evtivity/database';
-import { createLogger, isBootOwnedStationSetting, type PubSubClient } from '@evtivity/lib';
+import {
+  createLogger,
+  isBootOwnedStationSetting,
+  PUSH_STATION_MOVED,
+  type PubSubClient,
+} from '@evtivity/lib';
 import { OCPP_PROTOCOLS, isOcpp2x } from '@evtivity/lib/ocpp-version';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
 import { sendOcppCommandAndWait, type CommandResult } from './ocpp-command.js';
@@ -81,6 +86,30 @@ export function setVariableLabel(
 ): string {
   const base = `${component ?? ''}.${variable ?? ''}`;
   return instance != null && instance !== '' ? `${base}[${instance}]` : base;
+}
+
+/** One entry of a SetVariables answer, as far as a push reads it. */
+interface SetVariableResult {
+  attributeStatus?: string;
+  component?: { name?: string };
+  variable?: { name?: string; instance?: string };
+}
+
+/** The variables the answer of the station leaves out: it does not say that it took them. */
+export function unansweredVariables(
+  variables: readonly ConfigPushVariable[],
+  results: readonly SetVariableResult[],
+): ConfigPushVariable[] {
+  const answered = results.map((r) =>
+    setVariableLabel(r.component?.name, r.variable?.name, r.variable?.instance).toLowerCase(),
+  );
+  return variables.filter((v) => {
+    const { name, instance } = setVariableTarget(v);
+    const at = answered.indexOf(setVariableLabel(v.component, name, instance).toLowerCase());
+    if (at === -1) return true;
+    answered.splice(at, 1);
+    return false;
+  });
 }
 
 /**
@@ -188,7 +217,7 @@ export function wasNotReady(outcome: StationOutcome): boolean {
 }
 
 /** The station took the value; with RebootRequired it holds after the next boot. */
-function isTaken(status: string | undefined): boolean {
+export function isTaken(status: string | undefined): boolean {
   return status === 'Accepted' || status === 'RebootRequired';
 }
 
@@ -223,7 +252,7 @@ function isAnswered(result: CommandResult): boolean {
 
 const LEFT_THE_SITE: StationOutcome = {
   status: 'failed',
-  errorInfo: 'The station moved to another site before the push reached it',
+  errorInfo: PUSH_STATION_MOVED,
 };
 
 /**
@@ -264,13 +293,13 @@ async function sendVariables(
       if (result.error != null) {
         errors.push(`${v.variable}: ${result.error}`);
         answered &&= isAnswered(result);
-      } else if (result.response != null) {
+      } else {
         const setResult = result.response as {
           setVariableResult?: Array<{ attributeStatus?: string }>;
           // OCPP 1.6 mapped response
           status?: string;
-        };
-        const status = setResult.setVariableResult?.[0]?.attributeStatus ?? setResult.status;
+        } | null;
+        const status = setResult?.setVariableResult?.[0]?.attributeStatus ?? setResult?.status;
         if (!isTaken(status)) {
           errors.push(`${v.variable}: ${status ?? 'Unknown'}`);
         }
@@ -298,14 +327,15 @@ async function sendVariables(
   if (result.error != null) {
     return { status: isAnswered(result) ? 'rejected' : 'failed', errorInfo: result.error };
   }
-  const response = result.response as {
-    setVariableResult?: Array<{
-      attributeStatus?: string;
-      component?: { name?: string };
-      variable?: { name?: string; instance?: string };
-    }>;
-  };
-  const rejected = (response.setVariableResult ?? []).filter((r) => !isTaken(r.attributeStatus));
+  const response = result.response as { setVariableResult?: SetVariableResult[] } | null;
+  const results = response?.setVariableResult ?? [];
+  const rejected: SetVariableResult[] = [
+    ...results.filter((r) => !isTaken(r.attributeStatus)),
+    ...unansweredVariables(variables, results).map((v) => ({
+      component: { name: v.component },
+      variable: setVariableTarget(v),
+    })),
+  ];
   if (rejected.length === 0) return { status: 'accepted', errorInfo: null };
   return {
     status: 'rejected',

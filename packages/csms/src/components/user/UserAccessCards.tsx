@@ -19,6 +19,7 @@ import {
 import { MfaResetPanel } from '@/components/user/MfaResetPanel';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { explainUserRefusal } from '@/lib/user-write';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
@@ -69,8 +70,10 @@ export function UserAccessCards({
   });
 
   const revokeMutation = useMutation({
-    mutationFn: (keyId: number) =>
-      api.delete<{ success: boolean }>(`/v1/users/${userId}/api-keys/${String(keyId)}`),
+    mutationFn: (keyId: number) => {
+      const path = `/v1/users/${userId}/api-keys/${String(keyId)}`;
+      return api.delete<{ success: boolean }>(path).catch(explainUserRefusal(path));
+    },
     onSuccess: () => {
       setRevokeKeyId(null);
       void queryClient.invalidateQueries({ queryKey: ['users', userId, 'api-keys'] });

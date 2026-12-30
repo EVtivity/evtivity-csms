@@ -16,15 +16,28 @@ function envString<T extends z.ZodType>(schema: T) {
   return z.preprocess((v) => (v === '' ? undefined : v), schema);
 }
 
+/** The addresses the CSMS serves. */
+export type ServedAddresses = Pick<
+  OcppConfig,
+  | 'CSMS_URL'
+  | 'PORTAL_URL'
+  | 'OCPP_STATION_TLS_URL'
+  | 'OCPP_PUBLIC_URL'
+  | 'OCPP_SERVER_URL'
+  | 'OCPP_TLS_SERVER_URL'
+  | 'OCPI_BASE_URL'
+>;
+
 /**
  * The lower-case hosts the CSMS serves, as this process's configuration names
  * them: the same addresses the API refuses as a controller DNS name.
  */
-export function ocppServedHosts(c: OcppConfig = config): string[] {
+export function ocppServedHosts(c: ServedAddresses = config): string[] {
   return servedHostsOf([
     c.CSMS_URL,
     c.PORTAL_URL,
     c.OCPP_STATION_TLS_URL,
+    c.OCPP_PUBLIC_URL,
     c.OCPP_SERVER_URL,
     c.OCPP_TLS_SERVER_URL,
     c.OCPI_BASE_URL,
@@ -116,6 +129,7 @@ const schema = z.object({
   CSMS_URL: envString(z.string().default('http://localhost:7100')),
   PORTAL_URL: envString(z.string().default('http://localhost:7101')),
   OCPP_STATION_TLS_URL: envString(z.string().optional()),
+  OCPP_PUBLIC_URL: envString(z.string().optional()),
   OCPP_SERVER_URL: envString(z.string().default('ws://ocpp:8080')),
   OCPP_TLS_SERVER_URL: envString(z.string().default('wss://ocpp:8443')),
   OCPI_BASE_URL: envString(z.string().optional()),

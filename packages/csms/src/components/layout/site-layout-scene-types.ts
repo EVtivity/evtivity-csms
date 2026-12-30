@@ -394,6 +394,8 @@ export interface SiteScene {
   setPlanView: (on: boolean) => void;
   /** What a left drag does outside the plan view: orbit (default) or pan. */
   setLeftDrag: (mode: 'orbit' | 'pan') => void;
+  /** One finger on the drawing scrolls the page and two have the view (`site-layout-page-scroll.ts`). */
+  setPageScroll: (on: boolean) => void;
   /** The orbit camera's direction: azimuth round the up axis (0: from +z) and angle from straight down, in degrees. */
   orbitAngles: () => { azimuthDeg: number; polarDeg: number };
   /** Turns the orbit camera to a direction (the polar angle kept inside the orbit limits). */

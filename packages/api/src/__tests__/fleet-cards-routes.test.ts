@@ -6,7 +6,14 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
 const { state, svc } = vi.hoisted(() => {
-  class DuplicateTokenError extends Error {}
+  class DuplicateTokenError extends Error {
+    constructor(
+      readonly inThisFleet?: string,
+      readonly blockedByOperator = false,
+    ) {
+      super();
+    }
+  }
   class TokenDriverNotFoundError extends Error {}
   class TokenDriverInactiveError extends Error {}
   class PncContractTokenError extends Error {}
@@ -40,6 +47,7 @@ const { state, svc } = vi.hoisted(() => {
       FleetCardNotBillableError,
       tokenActorOf,
       createToken: vi.fn(),
+      createFleetCards: vi.fn(),
       updateToken: vi.fn(),
       chargeSitesOfTokens: vi.fn((): Promise<Map<string, string[]>> => Promise.resolve(new Map())),
     },
@@ -88,6 +96,8 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
+  SESSION_REBILL_STATUSES: ['in_progress', 'billed', 'manual'],
+  vehicles: {},
   db: { select: vi.fn(() => makeChain()) },
   client: {},
   cardsMonthSpend: (...args: unknown[]) =>
@@ -442,6 +452,28 @@ describe('fleet card routes', () => {
     expect(res.statusCode).toBe(status);
     expect(res.json().code).toBe(code);
   });
+
+  it.each(['active', 'suspended', 'deactivated'])(
+    'tells a fleet user that the RFID card is in this fleet, and that it is %s',
+    async (status) => {
+      setMockUserAccess(USER_ID, { kind: 'fleets', fleetIds: [FLEET_ID] });
+      setupDbResults([{ id: FLEET_ID }]);
+      svc.createToken.mockRejectedValueOnce(
+        new svc.DuplicateTokenError(status, status === 'suspended'),
+      );
+      const res = await app.inject({
+        method: 'POST',
+        url: `/fleets/${FLEET_ID}/cards`,
+        headers: auth,
+        payload: { idToken: 'CARD-1' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'TOKEN_DUPLICATE',
+        details: { field: 'idToken', status, blockedByOperator: status === 'suspended' },
+      });
+    },
+  );
 
   it.each<() => Error>([
     () => new svc.DuplicateTokenError(),

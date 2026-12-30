@@ -24,6 +24,7 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
+import { textsAt } from '@/lib/sort-texts';
 import { sessionLabel } from '@/lib/session-label';
 import { useUserTimezone, formatDateTime } from '@/lib/timezone';
 import { useCanExplain } from '@/components/ai/ExplainButton';
@@ -118,7 +119,11 @@ export function AuthorizeLogView({
   const [outcome, setOutcome] = useState('');
   // The RFID card search lives in the URL like every list search.
   const idTokenSearch = useUrlSearch();
-  const listSort = useListSort(AUTHORIZE_ATTEMPT_SORT_KEYS);
+  const listSort = useListSort(AUTHORIZE_ATTEMPT_SORT_KEYS, {
+    tokenType: null,
+    outcome: textsAt(t, 'tokens.outcomes'),
+    reason: textsAt(t, 'tokens.reasons'),
+  });
 
   const filters: Record<string, string> = { outcome, ...listSort.params };
   if (!hideIdTokenFilter) filters['idToken'] = idTokenSearch.value;
@@ -130,7 +135,7 @@ export function AuthorizeLogView({
   }
   if (fixedFilters?.stationId != null) filters['stationId'] = fixedFilters.stationId;
 
-  const { data, total, isLoading, isError, refetch, page, totalPages, setPage } =
+  const { data, resultCount, isLoading, isError, refetch, page, totalPages, setPage } =
     usePaginatedQuery<AuthorizeAttempt>(AUTHORIZE_ATTEMPTS_KEY, '/v1/authorize-attempts', filters);
 
   // Refused attempts get an insight icon or an Explain icon (AI roadmap v0.1.44).
@@ -159,7 +164,7 @@ export function AuthorizeLogView({
               id="authorize-log-token"
               value={idTokenSearch.value}
               onDebouncedChange={idTokenSearch.set}
-              resultCount={total}
+              resultCount={resultCount}
               placeholder={t('tokens.filterIdToken')}
               className="max-w-none"
             />

@@ -11,7 +11,7 @@ import { isFleetUser } from '../lib/fleet-scope.js';
 import { endSseClients, writeSseClient } from '../lib/sse-broadcast.js';
 import { operatorTokenRejection } from '../plugins/auth.js';
 import { getUserPermissions, withinUserCeiling } from '../middleware/rbac.js';
-import { noteDashboardEvent } from '../plugins/response-cache.js';
+import { noteCsmsEvent } from '../plugins/response-cache.js';
 import { readSignedCookie } from '../lib/auth-cookies.js';
 
 const logger = createLogger('events-sse');
@@ -119,7 +119,7 @@ export function isEventVisible(allowedSiteIds: string[] | null, payload: unknown
 /**
  * The read permission an event type needs, by its family (the text before the
  * first dot), so a client gets the events of the pages it may read: a support-only user gets no session events.
- * Payment events reach every client, without their failure reasons
+ * Payment events reach every client, as one neutral type without payments:read
  * (`eventForClient`), so session and station pages refresh. A family in
  * neither this map nor `OPEN_EVENT_FAMILIES` reaches no client (deny by
  * default); `sse-event-families.test.ts`
@@ -133,6 +133,7 @@ const EVENT_FAMILY_PERMISSION: Readonly<Record<string, readonly string[]>> = {
   token: ['tokens:read'],
   authorize: ['tokens:read'],
   invoice: ['invoices:read'],
+  site: ['sites:read'],
   station: ['stations:read'],
   localController: ['stations:read'],
   ocpp: ['stations:read'],
@@ -164,10 +165,12 @@ const EVENT_FAMILY_PERMISSION: Readonly<Record<string, readonly string[]>> = {
 /**
  * Event types whose permission differs from their family's: a station
  * security event notice reaches only security event readers (security case
- * 373), not every stations:read holder.
+ * 373), not every stations:read holder. A changed payment terminal reaches
+ * everybody who reads terminals: only its payments need payments:read too.
  */
 const EVENT_TYPE_PERMISSION: Readonly<Record<string, readonly string[]>> = {
   'station.securityEvent': ['securityEvents:read'],
+  'paymentTerminal.changed': ['paymentTerminals:read'],
 };
 
 /**
@@ -220,21 +223,23 @@ function deliverable(client: SseClient, parsed: unknown): boolean {
   );
 }
 
-/** Fields of a payment event that only payments:read may see (failure reasons). */
-const PAYMENT_DETAIL_FIELDS = ['reason', 'failureReason', 'errorMessage'] as const;
+/** What a client without payments:read gets of a payment event: which pages to load again. */
+const PAYMENT_REFRESH_FIELDS = ['stationId', 'siteId', 'sessionId'] as const;
 
 /**
- * The payload a client receives: unchanged, or for a client without
- * payments:read a payment event (`payment.*`) without its failure reasons.
+ * The payload a client receives: unchanged, or for a client without payments:read one neutral
+ * `payment.changed` for every payment event (`payment.*`). The type itself tells what happened
+ * (`payment.preAuthFailed`), so it stays out like the record and the reason.
  */
 export function eventForClient(canSeePayments: boolean, payload: string, parsed: unknown): string {
   if (canSeePayments || typeof parsed !== 'object' || parsed == null) return payload;
   const event = parsed as Record<string, unknown>;
   const type = typeof event['eventType'] === 'string' ? event['eventType'] : event['type'];
   if (typeof type !== 'string' || !type.startsWith('payment.')) return payload;
-  if (!PAYMENT_DETAIL_FIELDS.some((field) => field in event)) return payload;
-  const hidden: ReadonlySet<string> = new Set(PAYMENT_DETAIL_FIELDS);
-  return JSON.stringify(Object.fromEntries(Object.entries(event).filter(([k]) => !hidden.has(k))));
+  return JSON.stringify({
+    eventType: 'payment.changed',
+    ...Object.fromEntries(PAYMENT_REFRESH_FIELDS.map((field) => [field, event[field] ?? null])),
+  });
 }
 
 let nextClientId = 1;
@@ -259,7 +264,7 @@ async function ensureListener(): Promise<void> {
   subscription = await pubsub.subscribe(EVENTS_CHANNEL, (payload: string) => {
     const parsed = tryParseJson(payload);
     if (parsed != null && typeof parsed === 'object') {
-      noteDashboardEvent((parsed as { eventType?: unknown }).eventType);
+      noteCsmsEvent((parsed as { eventType?: unknown }).eventType);
     }
     for (const client of clients) {
       if (client.scopePending) {

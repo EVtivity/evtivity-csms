@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { z } from 'zod';
 import { and, eq, desc, count, notInArray, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -54,16 +55,6 @@ function assertSchedulable(reportType: string): void {
   if (!reportSchedulable(reportType)) {
     throw new ValidationError('This report type runs on demand only, not on a schedule');
   }
-}
-
-/**
- * Whether the caller may run a report of company-wide money (the finance reports): only
- * with access to every site, as the invoice and ledger routes.
- */
-async function hasAllSitesFor(request: FastifyRequest, reportType: string): Promise<boolean> {
-  if (!reportCoversAllSites(reportType)) return true;
-  const { userId } = request.user as { userId: string };
-  return (await getUserSiteIds(userId)) == null;
 }
 
 // A relative period sets the dates itself, so it refuses fixed dates and NEVI.
@@ -138,20 +129,17 @@ import {
   queueReport,
   computeNextRunAtInTz,
   listReportTypes,
-  reportCoversAllSites,
-  reportRequiredPermissions,
   reportFiltersError,
   reportSchedulable,
   reportVolumeError,
   REPORT_GENERATE_CHANNEL,
   REPORT_TYPES,
 } from '@evtivity/services/report.service';
+import { REPORT_FORMATS, REPORT_UI_FILTERS } from '@evtivity/services/report-registry';
 import {
-  REPORT_FORMATS,
-  REPORT_UI_FILTERS,
-  type ReportColumnAccess,
-} from '@evtivity/services/report-registry';
-import {
+  reportAuditScope,
+  scheduleAuditScope,
+  withReportAccess,
   writeReportDownloadedAudit,
   writeReportGeneratedAudit,
 } from '@evtivity/services/report-audit';
@@ -161,13 +149,19 @@ import {
   type ReportSiteScope,
 } from '@evtivity/services/report-scope';
 import { decideScheduleRun } from '@evtivity/services/report-schedule-run';
+import { SCHEDULE_DAY_OF_MONTH_MAX } from '@evtivity/lib/report-period';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { REPORT_PERIODS, type ReportPeriod } from '@evtivity/lib/report-period';
 import { reportFiltersForPeriod, reportPeriodError } from '@evtivity/services/report-period';
 import { ValidationError, getNotificationSettings } from '@evtivity/lib';
 import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { getUserSiteIds } from '../lib/site-access.js';
-import { authorize, requestHasPermission, requestMayUseReportType } from '../middleware/rbac.js';
+import { authorize } from '../middleware/rbac.js';
+import {
+  permittedReportTypes,
+  requestMayProduceReport,
+  requestReportColumns,
+} from '../lib/report-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 
 const reportTypeItem = z
@@ -256,11 +250,19 @@ const scheduleItem = z
       .number()
       .nullable()
       .describe('Day of week for weekly schedules (0=Sunday, 6=Saturday)'),
-    dayOfMonth: z.number().nullable().describe('Day of month for monthly schedules (1-31)'),
+    dayOfMonth: z
+      .number()
+      .nullable()
+      .describe(
+        'Day of month for monthly schedules (1-28). An older schedule can hold 29 to 31 and runs on the last day of a shorter month',
+      ),
     filters: z
       .record(z.string(), z.unknown())
       .nullable()
-      .describe('Filter criteria applied each run'),
+      .describe('Filter criteria applied each run; without drivers:read the driverId is left out'),
+    filteredByDriver: z
+      .boolean()
+      .describe('The reports cover one driver only, also when filters leaves the driverId out'),
     reportPeriod: reportPeriodField,
     recipientEmails: z
       .array(z.string())
@@ -310,16 +312,16 @@ const createScheduleBody = z.object({
     .number()
     .int()
     .min(1)
-    .max(31)
+    .max(SCHEDULE_DAY_OF_MONTH_MAX)
     .optional()
-    .describe('Day of month for monthly schedules (1-31)'),
+    .describe('Day of month for monthly schedules (1-28), a day every month has'),
   filters: z
     .record(z.string(), z.unknown())
     .optional()
     .describe('Key-value filter criteria for the report'),
   reportPeriod: reportPeriodField.optional(),
   recipientEmails: z
-    .array(z.email())
+    .array(z.email().max(EMAIL_ADDRESS_MAX))
     .max(50)
     .optional()
     .describe('Email addresses to receive the generated report'),
@@ -328,6 +330,24 @@ const createScheduleBody = z.object({
 const updateScheduleBody = createScheduleBody.partial().extend({
   isEnabled: z.boolean().optional().describe('Whether the schedule is active'),
 });
+
+/**
+ * A schedule as the caller may read it: without drivers:read the driver of its filter is left
+ * out, and only `filteredByDriver` says that there is one.
+ */
+async function scheduleView<T extends { filters: unknown }>(
+  request: FastifyRequest,
+  rows: readonly T[],
+): Promise<(T & { filteredByDriver: boolean })[]> {
+  const { driverData } = await requestReportColumns(request);
+  return rows.map((row) => {
+    const filters = row.filters as Record<string, unknown> | null | undefined;
+    const filteredByDriver = filters?.['driverId'] != null;
+    if (driverData || !filteredByDriver) return { ...row, filteredByDriver };
+    const shown = Object.entries(filters).filter(([key]) => key !== 'driverId');
+    return { ...row, filters: Object.fromEntries(shown), filteredByDriver };
+  });
+}
 
 /**
  * The schedules the caller may see, list, change, delete or run: only of the report types it
@@ -339,23 +359,6 @@ async function scheduleTypeVisibleTo(request: FastifyRequest): Promise<SQL | und
     .map((t) => t.type)
     .filter((type) => !permitted.has(type));
   return hidden.length > 0 ? notInArray(reportSchedules.reportType, hidden) : undefined;
-}
-
-/**
- * Whether the caller may produce, and so read, reports of the type: the type's own
- * permissions (and drivers:read with a driver filter), a role ceiling that reaches the type's data (a Finance Manager gets no
- * station data report but revenue) and, for a finance report, access to every site.
- */
-async function requestMayProduceReport(
-  request: FastifyRequest,
-  reportType: string,
-  filters: Record<string, unknown> = {},
-): Promise<boolean> {
-  for (const permission of reportRequiredPermissions(reportType, filters)) {
-    if (!(await requestHasPermission(request, permission))) return false;
-  }
-  if (!(await requestMayUseReportType(request, reportType))) return false;
-  return hasAllSitesFor(request, reportType);
 }
 
 /**
@@ -385,30 +388,6 @@ async function refuseReport(
     return true;
   }
   return false;
-}
-
-/**
- * The report types the caller may produce (`requestMayProduceReport`), the same
- * check as generating one.
- */
-async function permittedReportTypes(request: FastifyRequest): Promise<Set<string>> {
-  const types = listReportTypes();
-  const allowed = await Promise.all(
-    types.map(async ({ type }) => requestMayProduceReport(request, type)),
-  );
-  return new Set(types.filter((_type, index) => allowed[index] === true).map((t) => t.type));
-}
-
-/**
- * The report columns this request may see: driver identity with drivers:read,
- * money with payments:read, as the request holds them (an API key's scope
- * included). Stored with a report it generates.
- */
-async function requestReportColumns(request: FastifyRequest): Promise<ReportColumnAccess> {
-  return {
-    driverData: await requestHasPermission(request, 'drivers:read'),
-    money: await requestHasPermission(request, 'payments:read'),
-  };
 }
 
 /**
@@ -603,6 +582,10 @@ export function reportRoutes(app: FastifyInstance): void {
           format: reports.format,
           name: reports.name,
           reportType: reports.reportType,
+          siteScope: reports.siteScope,
+          filters: reports.filters,
+          includesDriverData: reports.includesDriverData,
+          includesMoney: reports.includesMoney,
         })
         .from(reports)
         .where(
@@ -636,6 +619,7 @@ export function reportRoutes(app: FastifyInstance): void {
           format: report.format,
           fileName,
         },
+        reportAuditScope(report),
         getAuditActor(request),
         request.log,
       );
@@ -704,6 +688,7 @@ export function reportRoutes(app: FastifyInstance): void {
         return;
       }
 
+      const columns = await requestReportColumns(request);
       const reportId = await queueReport(
         {
           name: body.name,
@@ -712,7 +697,7 @@ export function reportRoutes(app: FastifyInstance): void {
           filters,
           userId: user.userId,
           siteScope: siteIds,
-          columns: await requestReportColumns(request),
+          columns,
         },
         announceReport,
       );
@@ -725,6 +710,7 @@ export function reportRoutes(app: FastifyInstance): void {
           format: body.format,
           filters,
           siteScope: siteIds,
+          columns,
           scheduleId: null,
         },
         getAuditActor(request),
@@ -774,6 +760,10 @@ export function reportRoutes(app: FastifyInstance): void {
           format: reports.format,
           status: reports.status,
           createdAt: reports.createdAt,
+          siteScope: reports.siteScope,
+          filters: reports.filters,
+          includesDriverData: reports.includesDriverData,
+          includesMoney: reports.includesMoney,
         });
 
       const [deleted] = removed;
@@ -791,7 +781,18 @@ export function reportRoutes(app: FastifyInstance): void {
           entityIdSnapshot: `report:${deleted.id}`,
           action: 'report_deleted',
           ...getAuditActor(request),
-          before: deleted,
+          before: withReportAccess(
+            {
+              id: deleted.id,
+              name: deleted.name,
+              reportType: deleted.reportType,
+              format: deleted.format,
+              status: deleted.status,
+              createdAt: deleted.createdAt,
+              siteScope: deleted.siteScope,
+            },
+            reportAuditScope(deleted),
+          ),
           notes: deleted.id,
         },
         db,
@@ -813,7 +814,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'List report schedules',
         description:
-          'Site-restricted users see only schedules within their sites; all-site users see every schedule.',
+          'Site-restricted users see only schedules within their sites; all-site users see every schedule. Without drivers:read a schedule with a driver filter says filteredByDriver, and its filters leave the driverId out.',
         operationId: 'listReportSchedules',
         security: [{ bearerAuth: [] }],
         response: { 200: itemResponse(z.object({ data: z.array(scheduleItem) }).loose()) },
@@ -832,7 +833,8 @@ export function reportRoutes(app: FastifyInstance): void {
           ),
         )
         .orderBy(desc(reportSchedules.createdAt), desc(reportSchedules.id));
-      return { data: await hideInvisibleUsers(request, rows, ['createdById']) };
+      const views = await scheduleView(request, rows);
+      return { data: await hideInvisibleUsers(request, views, ['createdById']) };
     },
   );
 
@@ -916,14 +918,14 @@ export function reportRoutes(app: FastifyInstance): void {
             entityIdSnapshot: String(row.id),
             action: 'created',
             ...getAuditActor(request),
-            after: row,
+            after: withReportAccess(row, scheduleAuditScope(row)),
           },
           db,
           request.log,
         );
       }
 
-      return row;
+      return row != null ? (await scheduleView(request, [row]))[0] : row;
     },
   );
 
@@ -936,7 +938,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Update a report schedule',
         description:
-          "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites or of a report type the user may not produce. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404. The caller becomes the owner, so a kept or new driverId filter needs drivers:read (else 403).",
+          "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites or of a report type the user may not produce. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404. A changed day runs next on its next occurrence; a monthly schedule that ran this month runs again next month. The caller becomes the owner, so a kept, new or removed driverId filter needs drivers:read (else 403).",
         operationId: 'updateReportSchedule',
         security: [{ bearerAuth: [] }],
         params: zodSchema(scheduleParams),
@@ -983,7 +985,11 @@ export function reportRoutes(app: FastifyInstance): void {
       const mergedFilters =
         body.filters ?? (switchedToRelative ? withoutDates(storedFilters) : storedFilters);
       // The caller must be able to produce the report the schedule keeps, its filters included.
-      if (await refuseReport(request, reply, mergedType, mergedFilters, null)) return;
+      // A stored driver filter counts also when the new filters lack it: who may not see the
+      // driver never saw the filter, and would drop it and widen the report without knowing.
+      const { driverId } = storedFilters;
+      const guarded = driverId != null ? { driverId, ...mergedFilters } : mergedFilters;
+      if (await refuseReport(request, reply, mergedType, guarded, null)) return;
       assertSchedulable(mergedType);
       if (body.reportType != null || body.filters != null || body.reportPeriod != null) {
         assertReportPeriod(mergedType, mergedPeriod, mergedFilters);
@@ -1033,6 +1039,10 @@ export function reportRoutes(app: FastifyInstance): void {
           body.frequency ?? existing.frequency,
           body.dayOfWeek !== undefined ? (body.dayOfWeek ?? null) : existing.dayOfWeek,
           body.dayOfMonth !== undefined ? (body.dayOfMonth ?? null) : existing.dayOfMonth,
+          // Moved to a later day after this month's run, it does not run a second time.
+          (body.frequency ?? existing.frequency) === existing.frequency
+            ? { lastRunAt: existing.lastRunAt }
+            : {},
         );
       }
 
@@ -1056,14 +1066,20 @@ export function reportRoutes(app: FastifyInstance): void {
             entityIdSnapshot: String(updated.id),
             action: 'updated',
             ...getAuditActor(request),
-            before: Object.fromEntries(changed.map((key) => [key, beforeRow[key] ?? null])),
-            after: Object.fromEntries(changed.map((key) => [key, afterRow[key] ?? null])),
+            before: withReportAccess(
+              Object.fromEntries(changed.map((key) => [key, beforeRow[key] ?? null])),
+              scheduleAuditScope(existing),
+            ),
+            after: withReportAccess(
+              Object.fromEntries(changed.map((key) => [key, afterRow[key] ?? null])),
+              scheduleAuditScope(updated),
+            ),
           },
           db,
           request.log,
         );
       }
-      return updated;
+      return (await scheduleView(request, [updated]))[0];
     },
   );
 
@@ -1115,7 +1131,7 @@ export function reportRoutes(app: FastifyInstance): void {
           entityIdSnapshot: String(deleted.id),
           action: 'deleted',
           ...getAuditActor(request),
-          before: deleted,
+          before: withReportAccess(deleted, scheduleAuditScope(deleted)),
         },
         db,
         request.log,
@@ -1246,6 +1262,7 @@ export function reportRoutes(app: FastifyInstance): void {
           format: schedule.format,
           filters,
           siteScope: runScope,
+          columns,
           scheduleId: schedule.id,
         },
         getAuditActor(request),

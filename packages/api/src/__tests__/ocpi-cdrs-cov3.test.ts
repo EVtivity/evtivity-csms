@@ -221,7 +221,7 @@ describe('OCPI CDR routes', () => {
       const cases: Array<[string, number, string]> = [
         ['not_found', 404, 'CDR_NOT_FOUND'],
         ['is_credit', 400, 'INVALID_OPERATION'],
-        ['invalid_cdr', 400, 'VALIDATION_ERROR'],
+        ['invalid_cdr', 400, 'CDR_WITHOUT_TOTAL_COST'],
       ];
       for (const [status, code, errorCode] of cases) {
         vi.mocked(createCreditCdr).mockResolvedValueOnce({ status } as never);
@@ -254,7 +254,7 @@ describe('OCPI CDR routes', () => {
   describe('POST /ocpi/cdrs/:id/reissue', () => {
     const body = { reason: 'Corrected energy' };
 
-    it('supersedes the credited CDRs, audits and requests a new CDR', async () => {
+    it('supersedes the credited CDRs with the reason and requests a new CDR', async () => {
       vi.mocked(supersedeCreditedSessionCdrs).mockResolvedValue({
         status: 'reissued',
         chargingSessionId: 'ses_1',
@@ -265,12 +265,36 @@ describe('OCPI CDR routes', () => {
       const res = await send('POST', `/v1/ocpi/cdrs/${CDR}/reissue`, body);
       expect(res.statusCode).toBe(202);
       expect(res.json()).toEqual({ chargingSessionId: 'ses_1', status: 'reissued' });
-      expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
-        action: 'cdr_reissued',
-        before: { liveCdrIds: [CDR] },
-        notes: 'Corrected energy',
+      // The history row is stored with the change (`ocpi-credit-cdr.test.ts`).
+      expect(supersedeCreditedSessionCdrs).toHaveBeenCalledWith(CDR, {
+        actor: expect.objectContaining({ actor: 'operator' }),
+        reason: 'Corrected energy',
       });
+      expect(writeAudit).not.toHaveBeenCalled();
       expect(publishOcpiCdrRequest).toHaveBeenCalledWith({ sessionId: 'ses_1', generation: 2 });
+    });
+
+    it.each([
+      ['a zero byte', '\u0000'],
+      ['half a surrogate pair', 'Wrong \ud83d tariff'],
+    ])(
+      'refuses a reason with %s before anything changes (security case 1118)',
+      async (_n, reason) => {
+        const res = await send('POST', `/v1/ocpi/cdrs/${CDR}/reissue`, { reason });
+        expect(res.statusCode).toBe(400);
+        expect(supersedeCreditedSessionCdrs).not.toHaveBeenCalled();
+      },
+    );
+
+    it('takes a reason with an emoji and a line break', async () => {
+      vi.mocked(supersedeCreditedSessionCdrs).mockResolvedValueOnce({
+        status: 'pending',
+        chargingSessionId: 'ses_1',
+        generation: 3,
+      } as never);
+      const reason = 'Wrong tariff \u{1f50c}\nsee case 12';
+      const res = await send('POST', `/v1/ocpi/cdrs/${CDR}/reissue`, { reason });
+      expect(res.statusCode).toBe(202);
     });
 
     it('requests the CDR again for a pending reissue without an audit row', async () => {

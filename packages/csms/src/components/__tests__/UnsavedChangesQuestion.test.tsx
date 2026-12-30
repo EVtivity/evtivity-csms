@@ -20,19 +20,33 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { queryClient } from '@/lib/query';
+import { useCreateMutation } from '@/hooks/use-create-mutation';
+import { Collapsible } from '@/components/ui/collapsible';
 import { leavingOf, UnsavedChangesQuestion } from '../UnsavedChangesQuestion';
 
 const save = vi.fn<(value: string) => Promise<string>>();
 
-function EditPage({ leaveAfterSave }: { leaveAfterSave: boolean }): React.JSX.Element {
+/** `create`: the save makes a new record (`useCreateMutation`) and opens its page. */
+type Mode = 'stay' | 'leave' | 'create' | 'create-another';
+
+function EditPage({ mode }: { mode: Mode }): React.JSX.Element {
   const [value, setValue] = useState('first');
   const navigate = useNavigate();
-  const mutation = useMutation({
+  const update = useMutation({
     mutationFn: save,
     onSuccess: () => {
-      if (leaveAfterSave) void navigate('/list');
+      if (mode === 'leave') void navigate('/list');
     },
   });
+  const create = useCreateMutation<string, string>({
+    mutationFn: save,
+    onSuccess: () => {
+      if (mode === 'create-another') return false;
+      void navigate('/list');
+      return true;
+    },
+  });
+  const mutation = mode.startsWith('create') ? create : update;
   return (
     <main>
       <form
@@ -48,6 +62,12 @@ function EditPage({ leaveAfterSave }: { leaveAfterSave: boolean }): React.JSX.El
             setValue(e.target.value);
           }}
         />
+        <div data-keeps-values="">
+          <input aria-label="language" defaultValue="en" />
+        </div>
+        <Collapsible title="more">
+          <input aria-label="details" defaultValue="as stored" />
+        </Collapsible>
         <button type="submit">save</button>
       </form>
       {mutation.isSuccess && <p>saved</p>}
@@ -58,16 +78,24 @@ function EditPage({ leaveAfterSave }: { leaveAfterSave: boolean }): React.JSX.El
   );
 }
 
-function open(leaveAfterSave = false): void {
-  window.history.replaceState(null, '', '/edit');
+function open(mode: Mode = 'stay', start = '/edit'): void {
+  window.history.replaceState(null, '', start);
   const router = createBrowserRouter([
     {
       path: '*',
       element: (
         <>
           <Routes>
-            <Route path="/edit" element={<EditPage leaveAfterSave={leaveAfterSave} />} />
-            <Route path="/list" element={<p>the list</p>} />
+            <Route path="/edit" element={<EditPage mode={mode} />} />
+            <Route
+              path="/list"
+              element={
+                <>
+                  <p>the list</p>
+                  <Link to="/edit">edit</Link>
+                </>
+              }
+            />
           </Routes>
           <UnsavedChangesQuestion />
         </>
@@ -111,6 +139,28 @@ describe('UnsavedChangesQuestion', () => {
     expect(await screen.findByText('the list')).toBeTruthy();
   });
 
+  it('leaves with Back as answered, also after the first answer was to stay', async () => {
+    open('stay', '/list');
+    fireEvent.click(screen.getByText('edit'));
+    await screen.findByLabelText('name');
+    type('second');
+    act(() => {
+      window.history.back();
+    });
+    fireEvent.click(await screen.findByText('common.keepEditing'));
+    await waitFor(() => {
+      expect(question()).toBeNull();
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('name').value).toBe('second');
+
+    act(() => {
+      window.history.back();
+    });
+    fireEvent.click(await screen.findByText('common.leaveWithoutSaving'));
+    expect(await screen.findByText('the list')).toBeTruthy();
+    expect(question()).toBeNull();
+  });
+
   it('asks nothing for an untouched form or one typed back to its first value', async () => {
     open();
     type('second');
@@ -118,6 +168,28 @@ describe('UnsavedChangesQuestion', () => {
     fireEvent.click(screen.getByText('to the list'));
     expect(await screen.findByText('the list')).toBeTruthy();
     expect(question()).toBeNull();
+  });
+
+  it('asks nothing after a group was only opened, and asks after an edit in it', async () => {
+    open();
+    const more = screen.getByRole('button', { name: 'more' });
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+    const details = screen.getByLabelText('details');
+    fireEvent.click(screen.getByText('other tab'));
+    expect(question()).toBeNull();
+
+    // A choice of what is shown is no edit either.
+    const language = screen.getByLabelText('language');
+    fireEvent.focusIn(language);
+    fireEvent.change(language, { target: { value: 'de' } });
+    fireEvent.click(screen.getByText('other tab'));
+    expect(question()).toBeNull();
+
+    fireEvent.focusIn(details);
+    fireEvent.change(details, { target: { value: 'new' } });
+    fireEvent.click(screen.getByText('to the list'));
+    expect(await screen.findByText('common.unsavedChangesTitle')).toBeTruthy();
   });
 
   it('asks before another tab, not before a sort', async () => {
@@ -131,7 +203,7 @@ describe('UnsavedChangesQuestion', () => {
 
   it('lets the page leave after its own save', async () => {
     save.mockResolvedValue('ok');
-    open(true);
+    open('leave');
     type('second');
     fireEvent.click(screen.getByText('save'));
     expect(await screen.findByText('the list')).toBeTruthy();
@@ -145,7 +217,7 @@ describe('UnsavedChangesQuestion', () => {
         finish = resolve;
       }),
     );
-    open(true);
+    open('leave');
     type('second');
     fireEvent.click(screen.getByText('save'));
     // The second click lands while the save is under way.
@@ -156,6 +228,39 @@ describe('UnsavedChangesQuestion', () => {
     });
     expect(await screen.findByText('the list')).toBeTruthy();
     expect(question()).toBeNull();
+  });
+
+  it('asks nothing after a create, whatever was typed while it ran, and asks after a create that stays', async () => {
+    let finish: (value: string) => void = () => {};
+    save.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const typeWhileItRuns = async (): Promise<void> => {
+      type('second');
+      fireEvent.click(screen.getByText('save'));
+      await waitFor(() => {
+        expect(save).toHaveBeenCalled();
+      });
+      type('third');
+      await act(async () => {
+        finish('ok');
+        await Promise.resolve();
+      });
+    };
+    open('create');
+    await typeWhileItRuns();
+    expect(await screen.findByText('the list')).toBeTruthy();
+    expect(question()).toBeNull();
+
+    cleanup();
+    save.mockClear();
+    open('create-another');
+    await typeWhileItRuns();
+    fireEvent.click(screen.getByText('to the list'));
+    expect(await screen.findByText('common.unsavedChangesTitle')).toBeTruthy();
   });
 
   it('takes the saved values as the new start, and asks again after a refused save', async () => {

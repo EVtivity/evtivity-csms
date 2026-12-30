@@ -110,7 +110,11 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
       </TabPanel>
       <ConfirmDialog
         open={confirmOpen}
-        onOpenChange={setConfirmOpen}
+        onOpenChange={(open) => {
+          setConfirmOpen(open);
+          // Cancelled: the field shows the saved plan again.
+          if (!open) setForm({ choice: current });
+        }}
         title={t('dataPlan.confirmTitle')}
         description={t('dataPlan.station.confirmDescription')}
         confirmLabel={t('common.save')}

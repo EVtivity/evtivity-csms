@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { desc } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import { authorizeAttempts } from '@evtivity/database';
 import { defineListSort } from '../list-sort.js';
 
@@ -20,5 +20,8 @@ export const authorizeAttemptListSort = defineListSort(
   {
     tieBreaker: authorizeAttempts.id,
     defaultOrder: [desc(authorizeAttempts.createdAt), desc(authorizeAttempts.id)],
+    worded: ['outcome', 'reason'],
+    // A reason may carry an id after a space (`concurrent_session ses_1`).
+    shownAs: { reason: sql`split_part(${authorizeAttempts.reason}, ' ', 1)` },
   },
 );

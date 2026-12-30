@@ -16,14 +16,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
-import { readCsvText } from '@/lib/csv-parse';
-import { getErrorMessage } from '@/lib/error-message';
+import {
+  DEPARTURE_IMPORT_MAX_BYTES,
+  DEPARTURE_IMPORT_MAX_ROWS,
+} from '@evtivity/lib/departure-import';
+import { readCsvText } from '@evtivity/lib/csv-parse';
+import { csvFileProblem } from '@/lib/csv-table-problem';
+import { importErrorMessage, isAnswerLost } from '@/lib/answer-lost';
 import { formatFileSize } from '@/lib/formatting';
 import { fleetDepartureKeys } from './departure-types';
 import { FieldError, SaveError } from '@/components/ui/field-error';
-
-/** The CSV import limit of the API (512 KB). */
-const MAX_CSV_BYTES = 512 * 1024;
 
 export interface DepartureImportResult {
   created: number;
@@ -50,15 +52,28 @@ export function DepartureImportDialog({
   const [fileError, setFileError] = useState<string | null>(null);
   const [result, setResult] = useState<DepartureImportResult | null>(null);
 
+  function readListAgain(): void {
+    void queryClient.invalidateQueries({ queryKey: fleetDepartureKeys.all(fleetId) });
+    void queryClient.invalidateQueries({ queryKey: ['site-charging-plan'] });
+  }
+
   const mutation = useMutation({
     mutationFn: async (picked: File) => {
       const csv = readCsvText(await picked.text());
+      const problem = csvFileProblem(csv, picked.name, DEPARTURE_IMPORT_MAX_ROWS, t);
+      if (problem != null) {
+        setFileError(problem);
+        return null;
+      }
       return api.post<DepartureImportResult>(`/v1/fleets/${fleetId}/departures/import`, { csv });
     },
     onSuccess: (data) => {
+      if (data == null) return;
       setResult(data);
-      void queryClient.invalidateQueries({ queryKey: fleetDepartureKeys.all(fleetId) });
-      void queryClient.invalidateQueries({ queryKey: ['site-charging-plan'] });
+      readListAgain();
+    },
+    onError: (error) => {
+      if (isAnswerLost(error)) readListAgain();
     },
   });
 
@@ -82,7 +97,7 @@ export function DepartureImportDialog({
     const picked = files[0] ?? null;
     mutation.reset();
     setResult(null);
-    if (picked != null && picked.size > MAX_CSV_BYTES) {
+    if (picked != null && picked.size > DEPARTURE_IMPORT_MAX_BYTES) {
       setFile(null);
       setFileError(t('fleets.departures.importTooLarge'));
       return;
@@ -126,7 +141,7 @@ export function DepartureImportDialog({
           {fileError != null && <FieldError>{fileError}</FieldError>}
           {mutation.isError && (
             <SaveError>
-              {getErrorMessage(mutation.error, t, 'fleets.departures.importFailed')}
+              {importErrorMessage(mutation.error, t, 'fleets.departures.importFailed')}
             </SaveError>
           )}
 

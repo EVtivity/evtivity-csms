@@ -267,12 +267,18 @@ const securitySettingsResponse = z
         'What reCAPTCHA does now: on, off, incomplete (switched on without both keys, so not in effect) or disabled_by_environment (RECAPTCHA_DISABLED of the API)',
       ),
     roleNames: z.array(z.string()).describe('Every role name, the choices of mfa.requiredRoles'),
+    emailConfigured: z
+      .boolean()
+      .describe('Whether an SMTP host is stored, which sign-in codes by email need'),
+    smsConfigured: z
+      .boolean()
+      .describe('Whether a Twilio account SID is stored, which sign-in codes by SMS need'),
     'security.recaptcha.secretKeyEnc': z
       .string()
       .nullable()
       .optional()
       .describe(
-        'The reCAPTCHA secret, decrypted only for a caller that also holds settings.system:read, otherwise null',
+        'Always null: the stored reCAPTCHA secret is never returned. secretKeyConfigured says whether one is stored',
       ),
     'security.recaptcha.secretKeyConfigured': z
       .boolean()
@@ -280,7 +286,9 @@ const securitySettingsResponse = z
       .describe('Whether a reCAPTCHA secret is stored (every caller)'),
   })
   .loose()
-  .describe('Stored security.* setting keys, plus the parsed MFA, password and session groups');
+  .describe(
+    'Stored security.* setting keys, plus the parsed MFA, password and session groups and whether email and SMS are set up',
+  );
 
 const PASSWORD_KEYS: Record<keyof z.infer<typeof passwordPolicyBody>, string> = {
   minLength: 'security.password.minLength',
@@ -306,6 +314,15 @@ function writesOf(keys: Record<string, string>, body: Record<string, unknown>): 
   return Object.entries(keys).flatMap(([field, key]) =>
     body[field] === undefined ? [] : [{ key, value: body[field] }],
   );
+}
+
+const SMTP_HOST_KEY = 'smtp.host';
+const TWILIO_ACCOUNT_KEY = 'twilio.accountSid';
+const CHANNEL_KEYS = [SMTP_HOST_KEY, TWILIO_ACCOUNT_KEY];
+
+function isStored(rows: Array<{ key: string; value: unknown }>, key: string): boolean {
+  const value = rows.find((row) => row.key === key)?.value;
+  return typeof value === 'string' && value !== '';
 }
 
 function withPrefix(rows: Array<{ key: string; value: unknown }>, prefix: string) {
@@ -571,8 +588,9 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const [rows, roleRows] = await Promise.all([
+      const [rows, channelRows, roleRows] = await Promise.all([
         db.select().from(settings).where(like(settings.key, 'security.%')),
+        db.select().from(settings).where(inArray(settings.key, CHANNEL_KEYS)),
         db.select({ name: roles.name }).from(roles).orderBy(asc(roles.name)),
       ]);
       // The reCAPTCHA secret is never returned (case 759): null, and
@@ -587,6 +605,9 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
         sessionLifetimes: normalizeSessionLifetimes(withPrefix(rows, 'security.session.')),
         recaptchaStatus: recaptchaStatus(rows),
         roleNames: roleRows.map((r) => r.name),
+        // Only whether they are set up: the values need settings.system:read.
+        emailConfigured: isStored(channelRows, SMTP_HOST_KEY),
+        smsConfigured: isStored(channelRows, TWILIO_ACCOUNT_KEY),
       };
     },
   );

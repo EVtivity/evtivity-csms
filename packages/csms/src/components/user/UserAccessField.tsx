@@ -20,6 +20,9 @@ import { cn } from '@/lib/utils';
 /** What a user reaches: every site, some sites, or some fleets (a fleet user). */
 export type UserAccessKind = 'all' | 'sites' | 'fleets';
 
+/** The site access somebody chose. A role that decides the access itself does not change it. */
+export type SiteAccessChoice = Exclude<UserAccessKind, 'fleets'>;
+
 export function userAccessKindOf(user: {
   accessScope?: 'sites' | 'fleets' | undefined;
   hasAllSiteAccess: boolean;
@@ -50,12 +53,13 @@ export function userAccessBody(
 /**
  * The access a user takes when its role is picked: Fleets for the Fleet
  * Manager role, All Sites for the Finance Manager role; for another role the
- * site access it had (All Sites or Sites), else Sites, the default of a new user.
+ * site access chosen before, so All Sites of the Finance Manager role never stays
+ * on a user of another role.
  */
-export function accessKindForRole(roleName: string, current: UserAccessKind): UserAccessKind {
+export function accessKindForRole(roleName: string, chosen: SiteAccessChoice): UserAccessKind {
   if (accessScopeForRole(roleName) === 'fleets') return 'fleets';
   if (requiresAllSites(roleName)) return 'all';
-  return current === 'fleets' ? 'sites' : current;
+  return chosen;
 }
 
 /**

@@ -14,6 +14,23 @@ const { sendMock, updates, state, configState } = vi.hoisted(() => ({
 }));
 
 vi.mock('@evtivity/services/ocpp-command', () => ({ sendOcppCommandAndWait: sendMock }));
+const openInstall = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
+const maySwitch = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
+vi.mock('@evtivity/services/station-security-state', async () => {
+  const { stationSecurityStateFake } = await import('./helpers/station-security-state.js');
+  return stationSecurityStateFake({
+    offered: [],
+    mayUseCertificate: false,
+    token: null,
+    onWrite: (columns) => updates.push(columns),
+    inUse: () => state.station?.['basicAuthPasswordHash'],
+  });
+});
+vi.mock('@evtivity/services/certificate-install', () => ({
+  certificateSignIn: vi.fn(() => Promise.resolve('yes')),
+  mayStillSwitch: maySwitch,
+  openCertificateInstall: openInstall,
+}));
 vi.mock('../lib/config.js', () => ({ config: configState }));
 vi.mock('../lib/css-pairing.js', () => ({
   syncCssStationSecurity: vi.fn(() => Promise.resolve(undefined)),
@@ -33,6 +50,7 @@ vi.mock('@evtivity/database', () => {
     where: () => Promise.resolve(undefined),
   };
   return {
+    client: {},
     db: {
       select: () => selectChain,
       update: () => updateChain,
@@ -43,6 +61,7 @@ vi.mock('@evtivity/database', () => {
     },
     chargingStations: {},
     connectionLogs: {},
+    stationConfigurations: {},
     stationAuditLog: {},
     writeAudit: vi.fn(() => Promise.resolve(undefined)),
   };
@@ -100,12 +119,17 @@ function stationReplies(priority: string, override: Record<string, Reply> = {}):
       return Promise.resolve({
         commandId: 'c',
         response: {
-          getVariableResult: items.map((i) => ({
-            attributeStatus: 'Accepted',
-            attributeValue: values[i.variable.name],
-            component: i.component,
-            variable: i.variable,
-          })),
+          getVariableResult: items.map((i) => {
+            // Only the slots of the priority list are set up.
+            const { instance } = i.component;
+            const known = instance == null || priority.split(',').includes(instance);
+            return {
+              attributeStatus: known ? 'Accepted' : 'UnknownComponent',
+              ...(known ? { attributeValue: values[i.variable.name] } : {}),
+              component: i.component,
+              variable: i.variable,
+            };
+          }),
         },
       });
     }
@@ -152,6 +176,7 @@ describe('connection log failures', () => {
 
     await expect(changeStationPassword('sta_1', PW, ctx)).resolves.toEqual({
       appliedTo: 'station',
+      restartNeeded: false,
     });
     expect(updates.some((u) => u['basicAuthPasswordHash'] === `hash(${PW})`)).toBe(true);
     expect(warn).toHaveBeenCalledWith(
@@ -171,15 +196,21 @@ describe('changeSecurityProfile on the same profile', () => {
     await expect(changeSecurityProfile('sta_1', 1, PW, ctx)).resolves.toEqual({
       status: 'unchanged',
     });
-    expect(sendMock).toHaveBeenCalledWith('CS-1', 'SetVariables', {
-      setVariableData: [
-        {
-          component: { name: 'SecurityCtrlr' },
-          variable: { name: 'BasicAuthPassword' },
-          attributeValue: PW,
-        },
-      ],
-    });
+    expect(sendMock).toHaveBeenCalledWith(
+      'CS-1',
+      'SetVariables',
+      {
+        setVariableData: [
+          {
+            component: { name: 'SecurityCtrlr' },
+            variable: { name: 'BasicAuthPassword' },
+            attributeValue: PW,
+          },
+        ],
+      },
+      undefined,
+      { noQueue: true, waitForHolder: true, timeoutMs: 35_000 },
+    );
     expect(pendingUpdates()).toEqual([]);
   });
 });
@@ -228,7 +259,7 @@ describe('OCPP 2.1 upgrade failures', () => {
   it('rejects when Reset gets no answer', async () => {
     stationReplies('1', { Reset: { commandId: 'c', error: 'timeout' } });
     await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
-      code: 'OCPP_COMMAND_FAILED',
+      code: 'STATION_CHANGE_UNCONFIRMED',
     });
     // The station holds the new profile and uses it at its next start.
     expect(pendingUpdates()).toEqual([2]);
@@ -244,7 +275,7 @@ describe('OCPP 2.1 upgrade failures', () => {
     updates.length = 0;
     stationReplies('1', { Reset: { commandId: 'c', response: { status: 'Rejected' } } });
     await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
-      message: 'The station did not accept Reset (Rejected)',
+      code: 'STATION_CHANGE_UNCONFIRMED',
     });
     expect(pendingUpdates()).toEqual([2]);
   });

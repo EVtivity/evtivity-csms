@@ -47,7 +47,7 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 vi.mock('@/components/entity-nav-buttons', () => ({ EntityNavButtons: () => null }));
-vi.mock('@/components/EntityHistoryTab', () => ({ EntityHistoryTab: () => null }));
+vi.mock('@/components/EntityHistoryTab', () => ({ EntityHistoryTab: () => <p>fleet history</p> }));
 vi.mock('@/components/fleet/FleetDetailsTab', () => ({ FleetDetailsTab: () => null }));
 vi.mock('@/components/fleet/FleetSessionsTab', () => ({ FleetSessionsTab: () => null }));
 vi.mock('@/components/fleet/FleetStationsTab', () => ({ FleetStationsTab: () => null }));
@@ -179,6 +179,18 @@ describe('FleetDetail tabs', () => {
       'fleets.bulkReservations',
       'audit.history',
     ]);
+  });
+
+  it('opens the history from the address only with audit:read', async () => {
+    h.permissions = new Set(['fleets:read', 'audit:read']);
+    renderPage('history');
+    expect(await screen.findByText('fleet history')).toBeTruthy();
+    cleanup();
+
+    h.permissions = new Set(['fleets:read']);
+    renderPage('history');
+    expect(await tabNames()).not.toContain('audit.history');
+    expect(screen.queryByText('fleet history')).toBeNull();
   });
 
   it('adds Fleet Managers for an all-site operator who reads users, never for others', async () => {

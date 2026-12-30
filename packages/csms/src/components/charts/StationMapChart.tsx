@@ -5,9 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ErrorState } from '@/components/ui/content-state';
-import { setOptions, importLibrary } from '@googlemaps/js-api-loader';
 import { MapPin } from 'lucide-react';
 import { api } from '@/lib/api';
+import { importGoogleMapsLibrary } from '@/lib/google-maps-loader';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
 import { ChartCard } from '@/components/charts/ChartCard';
 
@@ -18,8 +18,6 @@ interface SiteLocation {
   longitude: string;
   stationCount: number;
 }
-
-let optionsSet = false;
 
 export function StationMapChart({ info }: { info?: string }): React.JSX.Element {
   const { t } = useTranslation();
@@ -41,14 +39,9 @@ export function StationMapChart({ info }: { info?: string }): React.JSX.Element 
     if (mapsSettings == null || mapsSettings.apiKey === '' || mapRef.current == null) return;
     if (mapInstance != null) return;
 
-    if (!optionsSet) {
-      setOptions({ key: mapsSettings.apiKey, v: 'weekly', libraries: ['marker'] });
-      optionsSet = true;
-    }
-
     void (async () => {
       try {
-        const mapsLib = await importLibrary('maps');
+        const mapsLib = await importGoogleMapsLibrary(mapsSettings.apiKey, 'maps');
         if (mapRef.current == null) return;
 
         const map = new mapsLib.Map(mapRef.current, {
@@ -73,11 +66,12 @@ export function StationMapChart({ info }: { info?: string }): React.JSX.Element 
 
   useEffect(() => {
     const map = mapInstance;
-    if (map == null || siteLocations == null || siteLocations.length === 0) return;
+    if (map == null || mapsSettings == null || siteLocations == null || siteLocations.length === 0)
+      return;
 
     void (async () => {
       try {
-        const markerLib = await importLibrary('marker');
+        const markerLib = await importGoogleMapsLibrary(mapsSettings.apiKey, 'marker');
 
         for (const m of markersRef.current) {
           m.map = null;
@@ -105,7 +99,7 @@ export function StationMapChart({ info }: { info?: string }): React.JSX.Element 
         console.warn('Render site markers on the map failed', err);
       }
     })();
-  }, [siteLocations, mapInstance, t]);
+  }, [siteLocations, mapInstance, mapsSettings, t]);
 
   return (
     <ChartCard title={t('dashboard.siteMap')} info={info}>

@@ -370,6 +370,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: `Invalid permissions: ${invalid.join(', ')}`,
           code: 'INVALID_PERMISSIONS',
+          details: { permissions: invalid },
         });
         return;
       }
@@ -551,6 +552,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: `Invalid permissions: ${invalid.join(', ')}`,
           code: 'INVALID_PERMISSIONS',
+          details: { permissions: invalid },
         });
         return;
       }
@@ -631,7 +633,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'User not found', code: 'USER_NOT_FOUND' });
         return;
       }
-      return listApiKeys(id);
+      return listApiKeys(id, { activeOnly: true });
     },
   );
 

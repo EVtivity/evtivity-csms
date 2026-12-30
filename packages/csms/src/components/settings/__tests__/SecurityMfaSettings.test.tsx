@@ -39,10 +39,6 @@ afterEach(() => {
   putMock.mockReset();
 });
 
-getMock.mockImplementation(() =>
-  Promise.resolve({ 'smtp.host': 'smtp.test', 'twilio.accountSid': 'AC1' }),
-);
-
 const ROLE_NAMES = ['admin', 'operator'];
 
 function renderWith(
@@ -104,6 +100,24 @@ describe('SecurityMfaSettings', () => {
     expect(switchState('settings.mfaEmail')).toBe('true');
     expect(switchState('settings.mfaTotp')).toBe('true');
     expect(switchState('settings.mfaSms')).toBe('false');
+  });
+
+  it('names a missing SMTP or Twilio setup only when the API says so, and asks for no setting', () => {
+    const mfa = { emailEnabled: true, totpEnabled: true, smsEnabled: true };
+    renderWith({ mfa, emailConfigured: false, smsConfigured: false });
+    expect(screen.getByText('settings.mfaEmailDisabledHint')).toBeTruthy();
+    expect(screen.getByText('settings.mfaSmsDisabledHint')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'settings.mfaEmail' }).hasAttribute('disabled')).toBe(
+      true,
+    );
+    cleanup();
+    renderWith({ mfa, emailConfigured: true, smsConfigured: true });
+    expect(screen.queryByText('settings.mfaEmailDisabledHint')).toBeNull();
+    expect(screen.queryByText('settings.mfaSmsDisabledHint')).toBeNull();
+    expect(screen.getByRole('switch', { name: 'settings.mfaSms' }).hasAttribute('disabled')).toBe(
+      false,
+    );
+    expect(getMock).not.toHaveBeenCalledWith('/v1/settings');
   });
 
   it('shows every switch off while the reply has no effective values', () => {

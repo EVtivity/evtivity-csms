@@ -169,6 +169,9 @@ export type SimProviderErrorKind =
   | 'not_found'
   | 'rate_limited'
   | 'unsupported'
+  /** It answered with an error, or with a reply that cannot be read. */
+  | 'bad_reply'
+  /** No reply: a timeout or a broken connection. */
   | 'unavailable';
 
 export class SimProviderError extends Error {

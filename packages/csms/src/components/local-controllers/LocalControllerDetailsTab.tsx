@@ -20,6 +20,7 @@ import { SendButton } from '@/components/send-button';
 import { PushButton } from '@/components/push-button';
 import { VerifyButton } from '@/components/verify-button';
 import { useToast } from '@/components/ui/toast';
+import { StationCertificateCard } from '@/components/charger-certificates/StationCertificateCard';
 import { LocalControllerFunctionsPanel } from './LocalControllerFunctionsPanel';
 import { LocalControllerCsoNamePanel } from './LocalControllerCsoNamePanel';
 import { LocalControllerPasswordPanel } from './LocalControllerPasswordPanel';
@@ -28,6 +29,8 @@ import { LocalControllerUpdatePanel } from './LocalControllerUpdatePanel';
 import { LocalControllerHeldMessages } from './LocalControllerHeldMessages';
 import { StackLevelNotice } from './StackLevelNotice';
 import { api } from '@/lib/api';
+import { certificateOnlyError } from '@/lib/field-checks';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import {
   LOCAL_CONTROLLERS_KEY,
@@ -53,6 +56,7 @@ export function LocalControllerDetailsTab({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [signCsrId, setSignCsrId] = useState<number | null>(null);
   const [chain, setChain] = useState('');
+  const [signSubmitted, setSignSubmitted] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [confirmInstall, setConfirmInstall] = useState(false);
   const na = t('common.na');
@@ -95,6 +99,16 @@ export function LocalControllerDetailsTab({
       toast({ title: t('localControllers.certificate.signed'), variant: 'success' });
     },
   });
+  const chainError = caSigns
+    ? undefined
+    : signSubmitted && chain.trim() === ''
+      ? t('validation.required')
+      : certificateOnlyError(t, chain);
+  const { errors: signErrors, saveError: signError } = useFormErrors(
+    sign,
+    chainError == null ? {} : { certificateChain: chainError },
+    { certificateChain: chain },
+  );
 
   const replace = useMutation({
     mutationFn: () =>
@@ -133,6 +147,19 @@ export function LocalControllerDetailsTab({
     <div className="space-y-6">
       <LocalControllerHeldMessages controller={controller} />
       <StackLevelNotice stations={controller.members.filter((m) => m.stackLevelUnknown === true)} />
+      {controller.stationTrustProblem != null && (
+        <Alert variant="warning">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription>
+            {t(
+              controller.stationTrustProblem.reason === 'refused' && controller.versionCompatible
+                ? 'localControllers.trustProblem.refusedUpToDate'
+                : `localControllers.trustProblem.${controller.stationTrustProblem.reason}`,
+              { count: controller.stationTrustProblem.chargers },
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
       <TabPanel
         title={t('common.details')}
         actions={
@@ -164,7 +191,9 @@ export function LocalControllerDetailsTab({
             {controller.dnsName}
           </DescriptionItem>
           <DescriptionItem label={t('localControllers.fields.securityProfile')}>
-            {controller.securityProfile}
+            {controller.securityProfile === 3
+              ? t('localControllers.new.profile3')
+              : t('localControllers.new.profile2')}
           </DescriptionItem>
           <DescriptionItem label={t('localControllers.fields.version')}>
             {controller.firmwareVersion ?? na}
@@ -195,6 +224,8 @@ export function LocalControllerDetailsTab({
 
       <LocalControllerSetupPanel controller={controller} />
 
+      <StationCertificateCard stationId={controller.id} timezone={timezone} ofController />
+
       <LocalControllerFunctionsPanel controller={controller} />
 
       <LocalControllerCsoNamePanel controller={controller} />
@@ -205,7 +236,11 @@ export function LocalControllerDetailsTab({
 
       <TabPanel
         title={t('localControllers.memberList.title')}
-        description={t('localControllers.memberList.description')}
+        description={
+          controller.extension === 'standard'
+            ? undefined
+            : t('localControllers.memberList.description')
+        }
         actions={
           controller.extension === 'standard' ? undefined : (
             <SendButton
@@ -315,6 +350,8 @@ export function LocalControllerDetailsTab({
                   label={t('localControllers.certificate.sign')}
                   onClick={() => {
                     sign.reset();
+                    setChain('');
+                    setSignSubmitted(false);
                     setSignCsrId(csr.id);
                   }}
                 />
@@ -355,12 +392,20 @@ export function LocalControllerDetailsTab({
         isPending={sign.isPending}
         asForm
         onConfirm={() => {
-          if (signCsrId != null && (caSigns || chain.trim() !== '')) sign.mutate(signCsrId);
+          setSignSubmitted(true);
+          if (!caSigns && (chain.trim() === '' || certificateOnlyError(t, chain) != null)) {
+            return false;
+          }
+          if (signCsrId != null) sign.mutate(signCsrId);
           return false;
         }}
       >
         {!caSigns && (
-          <FormField id="lc-certificate-chain" label={t('localControllers.certificate.chain')}>
+          <FormField
+            id="lc-certificate-chain"
+            label={t('localControllers.certificate.chain')}
+            error={signErrors.certificateChain}
+          >
             <Textarea
               id="lc-certificate-chain"
               rows={8}
@@ -373,7 +418,7 @@ export function LocalControllerDetailsTab({
             />
           </FormField>
         )}
-        {sign.isError && <SaveError error={sign.error} />}
+        {signError != null && <SaveError error={signError} />}
       </ConfirmDialog>
 
       <ConfirmDialog

@@ -75,7 +75,7 @@ const asked = (operation: 'capture' | 'top_up', asksAgain: boolean) =>
 
 function show(
   payment: Partial<PaymentRecord>,
-  more: { waitingCents?: number; costCents?: number; owed?: SessionOwed } = {},
+  more: { waitingCents?: number; costCents?: number; owed?: SessionOwed; invoiceId?: string } = {},
 ): void {
   render(
     <MemoryRouter>
@@ -203,6 +203,28 @@ describe('a hold that needs an operator', () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 
+  // The notice goes away as soon as the payment is read again: a text inside it is never read.
+  it.each([
+    ['NO_PRE_AUTH', { releaseCents: 5000 }, 'Release Hold', 404],
+    [
+      'PAYMENT_RECORD_NOT_RECOVERABLE',
+      { reason: 'rest_refused', topUpCents: 1000 },
+      'Try Again',
+      409,
+    ],
+  ] as const)(
+    'says as a message that somebody was faster (%s)',
+    async (code, over, name, status) => {
+      postMock.mockRejectedValue(new ApiError(status, { error: 'x', code }));
+      show({ attention: attention(over) });
+      confirm(open(name), name);
+      await waitFor(() => {
+        expect(toastMock).toHaveBeenCalledWith({ variant: 'warning', title: en.errors[code] });
+      });
+      expect(screen.queryByText(en.errors[code])).toBeNull();
+    },
+  );
+
   it('shows the reason without buttons to a user who only reads payments', () => {
     access.write = false;
     show({ attention: attention({ captureCents: 3000, releaseCents: 5000 }) });
@@ -287,7 +309,9 @@ describe('a request without an answer', () => {
     });
     show({ ...captured, openRequest: null, attention: again });
     expect(screen.getByText(/after you said it was taken/)).toBeTruthy();
-    expect(screen.getByText('Reason from the payment provider: Refused')).toBeTruthy();
+    expect(
+      screen.getByText('Reason from the payment provider: The credit card was declined.'),
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'It Was Not Taken' })).toBeTruthy();
     const dialog = open('It Was Taken');
     expect(dialog.textContent).toContain('The payment stays as it is recorded');
@@ -336,7 +360,12 @@ describe('a refused rest', () => {
       {
         status: 'captured',
         capturedAmountCents: 5000,
-        attention: attention({ reason: 'rest_refused', topUpCents: 2000 }),
+        failureReason: 'Top-up declined: Your card was declined.; shortfall 2000c',
+        attention: attention({
+          reason: 'rest_refused',
+          detail: 'Your card was declined.',
+          topUpCents: 2000,
+        }),
       },
       {
         owed: {
@@ -353,8 +382,35 @@ describe('a refused rest', () => {
     expect(screen.queryByTestId('payment-attention')).toBeNull();
     expect(within(notice).getByText('Still owed: €20.00')).toBeTruthy();
     expect(within(notice).getByRole('button', { name: 'Generate Invoice' })).toBeTruthy();
+    // Never the stored text: a provider's English and an amount in cents.
+    expect(
+      within(notice).getByText('Reason from the payment provider: The credit card was declined.'),
+    ).toBeTruthy();
+    expect(screen.getByText('The credit card was declined.')).toBeTruthy();
+    expect(screen.queryByText(/shortfall/)).toBeNull();
     confirm(open('Try Again'), 'Try Again');
     expect(await within(notice).findByText(/refused to charge the rest/)).toBeTruthy();
+  });
+});
+
+describe('a session that is paid and on an invoice', () => {
+  const paid = {
+    status: 'captured',
+    capturedAmountCents: 450,
+    attention: attention({ reason: 'paid_and_invoiced' }),
+  };
+
+  it('leads to the invoice', () => {
+    show(paid, { invoiceId: 'inv_1' });
+    const notice = screen.getByTestId('payment-attention');
+    expect(within(notice).getByRole('link', { name: 'View Invoice' }).getAttribute('href')).toBe(
+      '/invoices/inv_1',
+    );
+  });
+
+  it('names no invoice in a notice that is not about one', () => {
+    show({ ...paid, attention: attention({ reason: 'differs' }) }, { invoiceId: 'inv_1' });
+    expect(screen.queryByRole('link', { name: 'View Invoice' })).toBeNull();
   });
 });
 

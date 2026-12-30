@@ -90,6 +90,20 @@ describe('TariffCreate', () => {
     expect(h.post).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['1000000', 'validation.max'],
+    ['0.12345', 'validation.numberDecimals'],
+    ['-1', 'validation.numberNegative'],
+  ])('names the price %s at the field instead of sending it', (price, message) => {
+    type('common.name', 'Day');
+    type('pricing.pricePerKwh', price);
+    create();
+    // One message at the field, the exact one.
+    expect(screen.getAllByText(message)).toHaveLength(1);
+    expect(screen.queryByText('validation.invalidNumber')).toBeNull();
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
   it('asks once before an unusually high price', async () => {
     type('common.name', 'Slip');
     type('pricing.pricePerKwh', '4900');

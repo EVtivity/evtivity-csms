@@ -17,7 +17,7 @@
  * (400 `DATA_PLAN_SETTING_IN_TEMPLATE`): the data plan sets them at every boot.
  */
 
-import { AppError, isBootOwnedStationSetting } from '@evtivity/lib';
+import { AppError, ValidationError, isBootOwnedStationSetting } from '@evtivity/lib';
 import {
   holdsStationCredential,
   holdsUnmaskableUrlPassword,
@@ -59,10 +59,12 @@ export const UNMASKABLE_URL_PASSWORD_MESSAGE =
  * firmware URL holds a URL password the stored copies could not mask
  * (`urlPasswordUnmaskable`, `@evtivity/ocpp-protocol/secret-config`): a space or a
  * control character inside the userinfo, which a station parser reads as part
- * of the password while the masker ends the URL there.
+ * of the password while the masker ends the URL there. `field` names the
+ * request field that holds the URL, so a form can mark it.
  */
-export function assertMaskableUrlPasswords(payload: unknown): void {
+export function assertMaskableUrlPasswords(payload: unknown, field?: string): void {
   if (holdsUnmaskableUrlPassword(payload)) {
+    if (field != null) throw new ValidationError(UNMASKABLE_URL_PASSWORD_MESSAGE, { field });
     throw new AppError(UNMASKABLE_URL_PASSWORD_MESSAGE, 400, ERROR_CODES.VALIDATION_ERROR);
   }
 }

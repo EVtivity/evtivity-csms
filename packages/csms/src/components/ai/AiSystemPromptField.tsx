@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { AI_SYSTEM_PROMPT_MAX_LENGTH } from '@evtivity/lib/ai-config';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { InfoNote } from '@/components/ui/info-note';
@@ -89,7 +90,7 @@ export function AiSystemPromptField({
         <Textarea
           id={id}
           rows={6}
-          maxLength={8000}
+          maxLength={AI_SYSTEM_PROMPT_MAX_LENGTH}
           disabled={disabled}
           className={textClass}
           value={value}

@@ -8,8 +8,11 @@ import { INVOICE_RULE_ITEM_KEYS } from '@evtivity/lib/invoice-rules';
 import type { InvoiceRuleItemKey } from '@evtivity/lib/invoice-rules';
 import {
   INVOICE_CUSTOM_COLUMNS,
+  INVOICE_LETTERHEAD_MARGIN_MAX_MM,
+  INVOICE_TEXT_TOO_LONG,
   SESSION_TABLE_COLUMNS,
   flattenInvoiceLabels,
+  invoiceTextMaxLength,
   isCustomColumnKey,
 } from '@evtivity/lib/invoice-template-document';
 import type {
@@ -84,8 +87,39 @@ export function describeTemplateCode(code: string, t: TFunction): string {
   const rule = colon < 0 ? code : code.slice(0, colon);
   const subject = colon < 0 ? '' : code.slice(colon + 1);
   const key = `invoiceTemplates.codes.${rule}`;
-  const text = t(key as never, { subject: subjectLabel(rule, subject, t) });
+  const text = t(key as never, {
+    subject: subjectLabel(rule, subject, t),
+    ...(rule === INVOICE_TEXT_TOO_LONG ? { max: invoiceTextMaxLength(subject) } : {}),
+    ...(rule === LETTERHEAD_MARGIN_INVALID ? { max: INVOICE_LETTERHEAD_MARGIN_MAX_MM } : {}),
+  });
   return text === key ? code : text;
+}
+
+/** The rule of a letterhead margin whose typed value the document cannot hold. */
+export const LETTERHEAD_MARGIN_INVALID = 'letterhead_margin_invalid';
+
+/** The rules that refuse what is typed in one text field; the field shows them as its error. */
+const TEXT_ERROR_RULES = [
+  INVOICE_TEXT_TOO_LONG,
+  'template_not_allowed',
+  'unknown_variable',
+  'raw_variable',
+];
+
+/**
+ * The error of one text field among the editor's problems, or null. `subject` names
+ * the field as the codes do (`de.intro`, `custom.text`, `description.separator`).
+ */
+export function templateTextError(
+  problems: readonly string[],
+  subject: string,
+  t: TFunction,
+): string | null {
+  const rule = TEXT_ERROR_RULES.find((r) => problems.includes(`${r}:${subject}`));
+  if (rule == null) return null;
+  return rule === INVOICE_TEXT_TOO_LONG
+    ? t('validation.maxLength', { max: invoiceTextMaxLength(subject) })
+    : describeTemplateCode(`${rule}:${subject}`, t);
 }
 
 const TEXT_FIELDS = ['intro', 'closing', 'footer'] as const;
@@ -125,6 +159,10 @@ function subjectLabel(rule: string, subject: string, t: TFunction): string {
       return `${t('invoiceTemplates.customColumn.text')} (${customColumnName(key, t)})`;
     }
   }
+  if (subject === 'description.separator') return t('invoiceTemplates.descriptionSeparator');
+  if (subject === 'letterheadTopMm' || subject === 'letterheadBottomMm') {
+    return t(`invoiceTemplates.${subject}`);
+  }
   // The languages whose exemption note is empty: "en,de".
   if (rule === 'zero_rate_note_empty') {
     return subject
@@ -136,8 +174,17 @@ function subjectLabel(rule: string, subject: string, t: TFunction): string {
       )
       .join(', ');
   }
+  // A text field: "<language>.<field>".
+  const [textLanguage, field] = subject.split('.');
+  if (textLanguage != null && field === 'zeroRateNote') {
+    return `${t('invoiceTemplates.zeroRateNote')} (${textLanguage})`;
+  }
+  if (textLanguage != null && field != null && (TEXT_FIELDS as readonly string[]).includes(field)) {
+    const name = t(`invoiceTemplates.textFields.${field as TextField}`);
+    return `${name} (${textLanguage})`;
+  }
   // A label: "<language>.<label key>", named by its standard wording in that language.
-  if (rule === 'label_empty') {
+  if (rule === 'label_empty' || rule === INVOICE_TEXT_TOO_LONG) {
     const dot = subject.indexOf('.');
     const language = subject.slice(0, dot);
     const labelKey = subject.slice(dot + 1);
@@ -152,12 +199,6 @@ function subjectLabel(rule: string, subject: string, t: TFunction): string {
       if (name != null) return `${name} (${language})`;
     }
     return subject;
-  }
-  // A text field: "<language>.<field>".
-  const [language, field] = subject.split('.');
-  if (language != null && field != null && (TEXT_FIELDS as readonly string[]).includes(field)) {
-    const name = t(`invoiceTemplates.textFields.${field as TextField}`);
-    return `${name} (${language})`;
   }
   return subject;
 }

@@ -30,7 +30,7 @@ const STATION_QUERY = /\bchargingStations\b|\bcharging_stations\b/;
 // The helpers, and the shared queries built on them (public portal stations,
 // payment and revenue scopes).
 const HELPER =
-  /\b(?:isOperatorStation|inOperatorStation|operatorStationSql|operatorStationIdSql|publicStationListed|publicStationServed|qrCheckableStation|paymentRecordsOfOperatorStations|sessionItemsSql|revenueItemsSql)\b/;
+  /\b(?:isOperatorStation|inOperatorStation|isCountedStation|inCountedStation|countedStationSql|countedStationIdSql|operatorStationSql|operatorStationIdSql|publicStationListed|publicStationServed|qrCheckableStation|paymentRecordsOfOperatorStations|sessionItemsSql|revenueItemsSql)\b/;
 
 /** Files that only touch stations by id, or define the helpers. */
 const BY_ID_ONLY = new Set([
@@ -59,16 +59,25 @@ const BY_ID_ONLY = new Set([
   'services/src/local-controller-zone.ts',
   // The member stations of one firmware campaign publication, by the campaign rows' station ids.
   'database/src/lib/firmware-campaign-dispatch.ts',
+  // The stations and controllers of campaign updates and publications, by the campaign rows' ids.
+  'database/src/lib/firmware-campaign-endings.ts',
+  'database/src/lib/firmware-campaign-publications.ts',
   // The stations and controllers a saved layout design names, by their ids at the site.
   'database/src/lib/site-layout-design.ts',
   'services/src/local-controller-sync.ts',
   'worker/src/handlers/local-controller-certificate-alerts.ts',
   // The controller of a queued LCCertificate request, by the request's station id.
   'ocpp/src/services/pki/lc-auto-sign.ts',
+  // The station of a queued charger certificate request, by its id; the name it asks for is
+  // compared with every other station on purpose, conformance stations too.
+  'ocpp/src/services/pki/charger-auto-sign.ts',
   // The site of one station whose Monitoring Rules table refreshes, by its id.
   'services/src/variable-monitoring.ts',
   // The station an operator alert names, by its id.
   'services/src/local-controller-alerts.ts',
+  // The certificates of controllers, and of their members by the controller id.
+  'services/src/controller-setup.ts',
+  'services/src/controller-trust.ts',
   // Memberships of a station by id, or of the stations on circuits a tree change unassigns.
   'database/src/lib/local-controller-placement.ts',
   // Audit rows name stations and sessions by the ids they hold.
@@ -110,7 +119,6 @@ const BY_ID_ONLY = new Set([
   'database/src/lib/fleet-usage-limits.ts',
   // A station of the URL site, by its id.
   'api/src/routes/unit-load-budgets.ts',
-  'api/src/routes/fleets.ts',
   // A station of the URL site, by its id (priority and minimum power).
   'api/src/routes/load-management-station-settings.ts',
   // The station of each invoice line's session, by the session id.
@@ -131,6 +139,13 @@ const BY_ID_ONLY = new Set([
   'api/src/services/station-evse-retire.service.ts',
   'api/src/services/station-onboarding.service.ts',
   'api/src/services/station-security.service.ts',
+  // The password one station uses, by its id.
+  'services/src/station-security-state.ts',
+  // The station of a cancelled reservation, by the reservation's station id.
+  'services/src/reservation-cancel.ts',
+  // The station of a certificate and of a signing request, by its id.
+  'services/src/station-certificate-row.ts',
+  'ocpp/src/services/pki/charger-hand-sign.ts',
   'api/src/services/station-simulator.service.ts',
   'api/src/services/station.service.ts',
   'api/src/services/token.service.ts',
@@ -197,11 +212,32 @@ const BY_ID_ONLY = new Set([
   'services/src/sim-inventory.service.ts',
   'services/src/station-data-plan.service.ts',
   'services/src/station-derived-status.ts',
+  // The station of a certificate installation, by its id; the due runs, by the runs.
+  'services/src/certificate-install.ts',
+  // The pending security profile of a station, by its id.
+  'services/src/station-security-switch.ts',
   // The station a Charging Limit Check runs on, by its id.
   'services/src/station-limit-check-steps.ts',
   // The stations of Charging Limit Check runs by their ids; the pending clear sweep is a
   // protocol cron over the runs.
   'services/src/station-limit-check.service.ts',
+  // What depends on a certificate authority: conformance stations are left out, Local Controllers
+  // with a certificate of it are counted, so no shared helper fits.
+  'services/src/charger-authority.ts',
+  // The stations that need a root certificate, without the conformance ones.
+  'services/src/charger-server-roots.ts',
+  // The Certificates page lists stations and Local Controllers, without the conformance ones.
+  'services/src/certificate-devices.ts',
+  // The page of one station, by its id.
+  'api/src/routes/station-certificate.ts',
+  // The chargers of a certificate batch, by its runs. Which ones it takes comes from the
+  // Certificates page's own list (certificate-devices.ts), which leaves the conformance ones out.
+  'api/src/routes/certificate-batches.ts',
+  'services/src/certificate-batch-sql.ts',
+  'services/src/certificate-gate-sql.ts',
+  // Its chargers come from certificate-devices.ts too; it counts the open runs beside it.
+  'services/src/certificate-renewal.ts',
+  'services/src/certificate-batch.ts',
   // The station of one certificate request, by the request's station id.
   'ocpp/src/services/pki/station-certificate-signing.ts',
   'services/src/station-sim.service.ts',

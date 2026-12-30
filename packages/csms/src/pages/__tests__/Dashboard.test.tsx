@@ -167,7 +167,11 @@ vi.mock('@/components/dashboard/SiteLayoutWidget', () => ({
     />
   ),
 }));
-vi.mock('@/components/charts/RevenueChart', () => ({ RevenueChart: () => null }));
+vi.mock('@/components/charts/RevenueChart', () => ({
+  RevenueChart: ({ seriesName }: { seriesName?: string }) => (
+    <div data-testid="revenue-chart" data-series={seriesName} />
+  ),
+}));
 // The load management chart has its own tests (LoadManagementWidget.test.tsx).
 vi.mock('@/components/dashboard/LoadManagementWidget', () => ({
   LoadManagementWidget: () => <div data-testid="load-management-widget" />,
@@ -180,6 +184,8 @@ vi.mock('@/components/SessionsTable', () => ({
   ALL_SESSIONS_SORT_KEYS: ['station'],
   SessionsTable: (props: {
     isLoading?: boolean;
+    compact?: boolean;
+    visibility?: Record<string, boolean>;
     sessions?: unknown[];
     emptyMessage?: string;
     page: number;
@@ -189,6 +195,8 @@ vi.mock('@/components/SessionsTable', () => ({
     <div
       data-testid="sessions-table"
       data-loading={String(props.isLoading === true)}
+      data-hidden-columns={Object.values(props.visibility ?? {}).filter((v) => !v).length}
+      data-compact={String(props.compact === true)}
       data-rows={String(props.sessions?.length ?? -1)}
       data-empty={props.emptyMessage}
       data-total-pages={String(props.totalPages)}
@@ -224,6 +232,7 @@ import {
 import { STAT_TILE_ROW_CLASS } from '@/components/ui/stat-tile';
 import { CHART_CARD_CLASS } from '@/components/charts/ChartCard';
 import { useAuth } from '@/lib/auth';
+import { formatDate } from '@/lib/timezone';
 import { FINANCE_DEFAULTS, createPermissionCatalog } from '@evtivity/lib/permissions';
 import {
   defaultDashboardLayout,
@@ -249,7 +258,9 @@ async function renderDashboard(
     </QueryClientProvider>,
   );
   // A user without charging content or finance items has no panel grid to wait for.
-  await screen.findByTestId(waitForCharts ? 'dashboard-charts' : 'list-page-header');
+  await screen.findByTestId(
+    waitForCharts ? 'dashboard-charts' : /^(list-page-header|access-refused)$/,
+  );
 }
 
 /** True when `a` comes before `b` in the document. */
@@ -502,6 +513,9 @@ describe('Dashboard states and permissions', () => {
     expect(screen.getByText('charts.activeSessions')).toBeTruthy();
     const table = screen.getByTestId('sessions-table');
     expect(table.getAttribute('data-loading')).toBe('true');
+    // Every column in narrow cells: Vehicle, Guest Session and CO2 Avoided included.
+    expect(table.getAttribute('data-compact')).toBe('true');
+    expect(table.getAttribute('data-hidden-columns')).toBe('0');
     expect(table.getAttribute('data-empty')).toBe('charts.noActiveSessions');
     expect(requested).toContain('/v1/sessions?page=1&limit=10&status=active');
     resolve({ data: [{ id: 'ses_1' }], total: 1 });
@@ -992,6 +1006,9 @@ describe('Trend stat row', () => {
       'dashboard.dayRevenue',
       'dashboard.revenuePerSession',
     ]);
+    // The rows grow to the height of the Live cards: no empty band above the charts.
+    const rows = row.closest('[data-testid="stat-grid"]')?.parentElement;
+    expect(rows?.className.split(' ')).toContain('grid');
   });
 });
 
@@ -1088,7 +1105,7 @@ describe('Dashboard fleet items', () => {
     );
     await renderDashboard(
       'fleet_manager',
-      ['fleets:read', 'sessions:read', 'payments:read', 'fleetCards:read'],
+      ['fleets:read', 'sessions:read', 'payments:read', 'invoices:read', 'fleetCards:read'],
       false,
       'fleets',
     );
@@ -1107,6 +1124,25 @@ describe('Dashboard fleet items', () => {
     // The site snapshot modes are for operators.
     expect(screen.queryByText('dashboard.historical')).toBeNull();
     expect(screen.queryByText('dashboard.totalStations')).toBeNull();
+  });
+
+  it('dates the fleet invoices by the day of the company', async () => {
+    featureFlagsState.fleetEnabled = true;
+    // Noon UTC is the next day on Kiritimati.
+    answers.set('/v1/portal/branding', () => Promise.resolve({ timezone: 'Pacific/Kiritimati' }));
+    answers.set(SUMMARY_PATH, () => Promise.resolve(summary));
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({ layout: defaultDashboardLayout({ fleetUser: true }), customized: false }),
+    );
+    await renderDashboard(
+      'fleet_manager',
+      ['fleets:read', 'sessions:read', 'payments:read', 'invoices:read'],
+      false,
+      'fleets',
+    );
+    const day = formatDate('2026-11-01T12:00:00.000Z', 'Pacific/Kiritimati');
+    expect(day).not.toBe(formatDate('2026-11-01T12:00:00.000Z', 'UTC'));
+    expect(await screen.findByText(`Acme Vans · ${day}`)).toBeTruthy();
   });
 
   it('heads the fleet cards with the shared section header, its controls in one row', async () => {
@@ -1143,13 +1179,39 @@ describe('Dashboard fleet items', () => {
     );
     await renderDashboard(
       'fleet_manager',
-      ['fleets:read', 'sessions:read', 'payments:read'],
+      ['fleets:read', 'sessions:read', 'payments:read', 'invoices:read'],
       false,
       'fleets',
     );
     useAuth.setState({ fleetIds: ['flt-1'] });
     const link = await screen.findByTestId('fleet-invoices-view-all');
     expect(link.getAttribute('href')).toBe('/fleets/flt-1?tab=billing&sub=invoices');
+  });
+
+  it('shows no Fleet Invoices without invoices:read, never that there are none', async () => {
+    featureFlagsState.fleetEnabled = true;
+    // The API leaves the invoices out without the permission.
+    answers.set(SUMMARY_PATH, () => Promise.resolve({ ...summary, invoices: undefined }));
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({ layout: defaultDashboardLayout({ fleetUser: true }), customized: false }),
+    );
+    await renderDashboard(
+      'fleet_manager',
+      ['fleets:read', 'sessions:read', 'payments:read'],
+      false,
+      'fleets',
+    );
+    await waitFor(() => {
+      expect(document.querySelector('[data-widget="chart.fleetCost"]')).not.toBeNull();
+      // Its amounts are named a cost, never a revenue.
+      expect(
+        document
+          .querySelector('[data-widget="chart.fleetCost"] [data-testid="revenue-chart"]')
+          ?.getAttribute('data-series'),
+      ).toBe('dashboard.fleet.cost');
+    });
+    expect(document.querySelector('[data-widget="chart.fleetInvoices"]')).toBeNull();
+    expect(screen.queryByText('dashboard.fleet.noInvoices')).toBeNull();
   });
 
   it('says no energy was delivered on the fleet cost card instead of a price per kWh', async () => {
@@ -1480,6 +1542,29 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     expect(requested.filter((p) => p.startsWith('/v1/invoices'))).toEqual([]);
   });
 
+  it('tells a user without any right to the Dashboard so, never an empty page', async () => {
+    await renderDashboard('operator', ['stations:read'], true, 'sites', false);
+    expect(screen.getByTestId('access-refused').textContent).toContain('common.noAccess');
+    // Back to Home would lead to this same page.
+    expect(screen.queryByText('common.backToHome')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/dashboard'))).toEqual([]);
+  });
+
+  it('follows a permission that changes while the page is open', async () => {
+    await renderDashboard('operator', ['stations:read'], false, 'sites', false);
+    expect(screen.getByTestId('access-refused').textContent).toContain('common.noAccess');
+    act(() => {
+      useAuth.setState({ permissions: ['invoices:read'] });
+    });
+    expect(screen.getByTestId('access-refused').textContent).toContain(
+      'common.allSiteAccessRequired',
+    );
+    act(() => {
+      useAuth.setState({ permissions: ['stations:read'] });
+    });
+    expect(screen.getByTestId('access-refused').textContent).toContain('common.noAccess');
+  });
+
   it('shows no finance section to a user restricted to some sites', async () => {
     useAuth.setState({ role: 'operator', permissions: ['invoices:read'], hasAllSiteAccess: false });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1490,7 +1575,9 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await screen.findByTestId('list-page-header');
+    expect((await screen.findByTestId('access-refused')).textContent).toContain(
+      'common.allSiteAccessRequired',
+    );
     await act(async () => {
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
     });
@@ -1647,9 +1734,12 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
    * every dashboard text on screen, the Customize button and every path requested.
    */
   async function view(): Promise<{ texts: string[]; paths: string[]; customize: boolean }> {
-    await waitFor(() => {
-      expect(requested).toContain(LAYOUT_PATH);
-    });
+    // A user without any right to the Dashboard asks for no layout.
+    if (screen.queryByTestId('access-refused') == null) {
+      await waitFor(() => {
+        expect(requested).toContain(LAYOUT_PATH);
+      });
+    }
     await act(async () => {
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
     });
@@ -1764,6 +1854,7 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.uptime',
       ],
       paths: [
+        '/v1/certificates/not-renewed',
         '/v1/dashboard/carbon-stats',
         '/v1/dashboard/energy-history',
         '/v1/dashboard/financial-stats',
@@ -1818,6 +1909,7 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.uptime',
       ],
       paths: [
+        '/v1/certificates/not-renewed',
         '/v1/dashboard/carbon-stats',
         '/v1/dashboard/energy-history',
         '/v1/dashboard/financial-stats',
@@ -1872,6 +1964,7 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.uptime',
       ],
       paths: [
+        '/v1/certificates/not-renewed',
         '/v1/dashboard/carbon-stats',
         '/v1/dashboard/energy-history',
         '/v1/dashboard/financial-stats',
@@ -1924,6 +2017,7 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.uptime',
       ],
       paths: [
+        '/v1/certificates/not-renewed',
         '/v1/dashboard/carbon-stats',
         '/v1/dashboard/energy-history',
         '/v1/dashboard/financial-stats',
@@ -2070,6 +2164,7 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.uptime',
       ],
       paths: [
+        '/v1/certificates/not-renewed',
         '/v1/dashboard/carbon-stats',
         '/v1/dashboard/energy-history',
         '/v1/dashboard/financial-stats',
@@ -2091,9 +2186,10 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
     },
     'no dashboard:read, fleets:read with Fleets on and fleet charts shown': {
       // The money row needs dashboard:read again and the fleet charts are the Fleet
-      // Manager's only (owner 2026-12-13): no card, panel or Customize is left.
-      texts: ['dashboard.title'],
-      paths: ['/v1/portal/branding', '/v1/users/me/dashboard-layout'],
+      // Manager's only (owner 2026-12-13): no card, panel or Customize is left, so the
+      // page says that the role has no access.
+      texts: [],
+      paths: ['/v1/portal/branding'],
       customize: false,
     },
     'fleet manager defaults': {

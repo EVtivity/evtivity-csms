@@ -138,6 +138,24 @@ export async function clearStationMessage(
  */
 export const STATION_MESSAGE_NOT_IMPLEMENTED_SLOT = 0;
 
+/** The message ids of the automatic station messages: Idle (9000) to Unavailable (9005). */
+export const FIRST_STATION_MESSAGE_SLOT = 9000;
+export const LAST_STATION_MESSAGE_SLOT = 9005;
+
+/**
+ * True for the message id of an automatic station message: it belongs to
+ * Settings > Messages, so it is never a row of the station's own display messages.
+ */
+export function isStationMessageSlot(messageId: number): boolean {
+  return messageId >= FIRST_STATION_MESSAGE_SLOT && messageId <= LAST_STATION_MESSAGE_SLOT;
+}
+
+/** The message id after the highest one in use, never one of an automatic station message. */
+export function nextDisplayMessageId(highestInUse: number): number {
+  const next = highestInUse + 1;
+  return isStationMessageSlot(next) ? LAST_STATION_MESSAGE_SLOT + 1 : next;
+}
+
 /**
  * Renders a station-message template and dispatches it as a one-shot OCPP
  * command. Safe to call from any server-side flow (event projections, API

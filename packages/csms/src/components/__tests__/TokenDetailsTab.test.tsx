@@ -171,6 +171,46 @@ describe('TokenDetailsTab prepaid balance', () => {
     expect(body).not.toHaveProperty('expectedPrepaidBalanceCents');
   });
 
+  it('saves and blocks an RFID card whose balance is below zero', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab(-250);
+
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.click(screen.getByLabelText('common.active'));
+    submitForm('tokens.prepaidBalance (USD)');
+
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalled();
+    });
+    const body = patchMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(body).toMatchObject({ isActive: false });
+    // The balance is kept: it is not part of the change.
+    expect(body).not.toHaveProperty('prepaidBalanceCents');
+  });
+
+  it('still refuses a negative balance that was typed', () => {
+    renderTab(-250);
+
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.change(screen.getByLabelText('tokens.prepaidBalance (USD)'), {
+      target: { value: '-3' },
+    });
+    submitForm('tokens.prepaidBalance (USD)');
+
+    expect(patchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a balance above the largest one at the field', () => {
+    renderTab(500);
+    fireEvent.click(screen.getByText('common.edit'));
+    const field = screen.getByLabelText('tokens.prepaidBalance (USD)');
+    fireEvent.change(field, { target: { value: '1000000.01' } });
+    submitForm('tokens.prepaidBalance (USD)');
+    expect(screen.getByText('validation.max')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(patchMock).not.toHaveBeenCalled();
+  });
+
   it('sends a changed balance with the balance it was loaded with', async () => {
     patchMock.mockResolvedValue({});
     renderTab(5000);
@@ -267,8 +307,12 @@ describe('TokenDetailsTab expiry and deactivation', () => {
     expect(date.getAttribute('type')).toBe('text');
     expect(document.querySelector('input[type="datetime-local"]')).toBeNull();
     fireEvent.change(date, { target: { value: '2031-03-04' } });
-    fireEvent.change(screen.getByLabelText('common.hour'), { target: { value: '17' } });
-    fireEvent.change(screen.getByLabelText('common.minute'), { target: { value: '45' } });
+    fireEvent.change(screen.getByLabelText('tokens.expiresAt common.hour'), {
+      target: { value: '17' },
+    });
+    fireEvent.change(screen.getByLabelText('tokens.expiresAt common.minute'), {
+      target: { value: '45' },
+    });
     submitForm('tokens.expiresAt');
 
     await waitFor(() => {
@@ -467,5 +511,23 @@ describe('TokenDetailsTab driver without drivers:read', () => {
       expect(patchMock).toHaveBeenCalledTimes(1);
     });
     expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('driverId');
+  });
+});
+
+describe('TokenDetailsTab with a stored vehicle id of a wrong form', () => {
+  it('saves the other fields, and checks a new value', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab(null, { idToken: 'T-VIN', tokenType: 'VIN' });
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.change(screen.getByLabelText('tokens.token'), { target: { value: 'T-VIN-2' } });
+    submitForm('tokens.token');
+    expect(screen.getByText('vehicles.vinFormat')).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('tokens.token'), { target: { value: 'T-VIN' } });
+    fireEvent.change(screen.getByLabelText('tokens.label'), { target: { value: 'Van' } });
+    submitForm('tokens.token');
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith('/v1/tokens/dtk_1', { label: 'Van' });
+    });
   });
 });

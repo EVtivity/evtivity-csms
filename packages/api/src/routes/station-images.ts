@@ -390,14 +390,6 @@ export function stationImageRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // If setting as main, clear existing main image
-      if (body.isMainImage === true) {
-        await db
-          .update(stationImages)
-          .set({ isMainImage: false })
-          .where(and(eq(stationImages.stationId, id), eq(stationImages.isMainImage, true)));
-      }
-
       const updates: Record<string, unknown> = {};
       if (body.caption !== undefined) updates['caption'] = body.caption ?? null;
       if (body.tags !== undefined) updates['tags'] = body.tags;
@@ -423,6 +415,13 @@ export function stationImageRoutes(app: FastifyInstance): void {
         if (stored == null) return { before: null, updated: null };
         if (body.tags !== undefined && body.base != null) {
           updates['tags'] = mergeEdits(body.tags, body.base.tags, stored.tags).slice(0, MAX_TAGS);
+        }
+        // The new main image takes the place of the old one, once it is known to exist.
+        if (body.isMainImage === true) {
+          await tx
+            .update(stationImages)
+            .set({ isMainImage: false })
+            .where(and(eq(stationImages.stationId, id), eq(stationImages.isMainImage, true)));
         }
         const [row] = await tx.update(stationImages).set(updates).where(image).returning();
         return { before: stored, updated: row ?? null };

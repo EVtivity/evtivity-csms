@@ -24,6 +24,7 @@ export const chargingProfileTemplateListSort = defineListSort(
   {
     tieBreaker: chargingProfileTemplates.id,
     defaultOrder: [desc(chargingProfileTemplates.createdAt), desc(chargingProfileTemplates.id)],
+    worded: ['profilePurpose', 'profileKind'],
   },
 );
 
@@ -37,6 +38,7 @@ export const chargingProfilePushListSort = defineListSort(
   {
     tieBreaker: chargingProfilePushes.id,
     defaultOrder: [desc(chargingProfilePushes.createdAt), desc(chargingProfilePushes.id)],
+    worded: ['operation', 'status'],
   },
 );
 
@@ -50,5 +52,6 @@ export const chargingProfilePushStationListSort = defineListSort(
   {
     tieBreaker: chargingProfilePushStations.id,
     defaultOrder: [asc(chargingStations.stationId)],
+    worded: ['status'],
   },
 );

@@ -39,6 +39,8 @@ export const SIM_CSV_HEADER = [
 export const SIM_IMPORT_MAX_ROWS = 10_000;
 export const SIM_LABEL_MAX = 100;
 export const SIM_NOTES_MAX = 2000;
+/** The length of an OCPP identity (the station's `station_id`). */
+const STATION_ID_MAX = 255;
 const IMSI = /^\d{1,15}$/;
 const IMPORT_NOTE = 'CSV import';
 
@@ -48,18 +50,20 @@ const TEMPLATE_ROWS: string[][] = [
 ];
 
 export interface SimImportRow {
-  iccid: string;
-  imsi?: string | undefined;
-  label?: string | undefined;
-  notes?: string | undefined;
+  iccid?: string | null | undefined;
+  imsi?: string | null | undefined;
+  label?: string | null | undefined;
+  notes?: string | null | undefined;
   /** The OCPP identity of the station to attach the SIM to. */
-  stationId?: string | undefined;
+  stationId?: string | null | undefined;
 }
 
 export interface SimImportResult {
   created: number;
   updated: number;
   attached: number;
+  /** Rows of SIMs that already had every value of the row. */
+  unchanged: number;
   /** One `Row N: <reason>` per refused or skipped row. */
   errors: string[];
 }
@@ -106,13 +110,14 @@ export async function exportSimsCsv(
 /** A refused row: its savepoint rolls back, so the row leaves nothing behind. */
 class RowRefused extends Error {}
 
-function cell(value: string | undefined): string | undefined {
+function cell(value: string | null | undefined): string | undefined {
   const text = value?.trim();
   return text == null || text === '' ? undefined : text;
 }
 
 /** The row's problem, else null. */
 function rowProblem(row: SimImportRow): string | null {
+  if (cell(row.iccid) == null) return 'ICCID missing';
   if (!isValidIccid(row.iccid)) return 'invalid ICCID';
   const imsi = cell(row.imsi);
   if (imsi != null && !IMSI.test(imsi)) return 'invalid IMSI (up to 15 digits)';
@@ -121,6 +126,9 @@ function rowProblem(row: SimImportRow): string | null {
   }
   if ((cell(row.notes)?.length ?? 0) > SIM_NOTES_MAX) {
     return `notes longer than ${String(SIM_NOTES_MAX)} characters`;
+  }
+  if ((cell(row.stationId)?.length ?? 0) > STATION_ID_MAX) {
+    return `station ID longer than ${String(STATION_ID_MAX)} characters`;
   }
   return null;
 }
@@ -153,7 +161,7 @@ export async function importSimsCsv(
   actor: SimActor,
   log?: FastifyBaseLogger,
 ): Promise<SimImportResult> {
-  const result: SimImportResult = { created: 0, updated: 0, attached: 0, errors: [] };
+  const result: SimImportResult = { created: 0, updated: 0, attached: 0, unchanged: 0, errors: [] };
   const input = { actor, notes: IMPORT_NOTE, ...(log != null ? { log } : {}) };
   const seen = new Set<string>();
   // A confirmed SIM moves its station to the Cellular data plan: the plans
@@ -166,11 +174,11 @@ export async function importSimsCsv(
         result.errors.push(`Row ${String(index + 1)}: ${reason}`);
       };
       const problem = rowProblem(row);
-      if (problem != null) {
-        fail(problem);
+      const iccid = normalizeIccid(row.iccid);
+      if (problem != null || iccid == null) {
+        fail(problem ?? 'invalid ICCID');
         continue;
       }
-      const iccid = normalizeIccid(row.iccid) ?? row.iccid;
       // A second row for a SIM an earlier row already wrote; an ICCID whose
       // earlier row was refused may come again.
       if (seen.has(iccid)) {
@@ -237,6 +245,7 @@ export async function importSimsCsv(
         if (outcome.created) result.created += 1;
         else if (outcome.updated) result.updated += 1;
         if (outcome.attached) result.attached += 1;
+        if (!outcome.created && !outcome.updated && !outcome.attached) result.unchanged += 1;
       } catch (err: unknown) {
         if (!(err instanceof RowRefused)) throw err;
         fail(err.message);

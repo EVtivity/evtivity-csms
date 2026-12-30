@@ -55,7 +55,18 @@ const ALLOWED: Readonly<Record<string, ReadonlySet<string>>> = {
     'nav.openMenu',
     'nav.closeMenu',
     'ai.explain.buttonTitle',
+    // A notice that says what happened, a full sentence.
+    'reservations.cancelResult.title',
     'paymentProviders.upgradePending.title',
+    // They end with the name of the charger or a date, so the small word before it is not the last.
+    'chargerCertificates.install.title',
+    'chargerCertificates.install.renewTitle',
+    'chargerCertificates.revoke.title',
+    'chargerCertificates.allowExpired.title',
+    'chargerCertificates.run.failedTitle',
+    'chargerCertificates.batch.groupTitle',
+    'chargerCertificates.run.cancelledTitle',
+    'chargerCertificates.roots.othersTitle',
   ]),
   portal: new Set([]),
 };

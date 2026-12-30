@@ -8,6 +8,8 @@ import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -28,9 +30,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
+import { certificateSortTexts } from '@/lib/certificate-source';
+import { certificateOnlyError } from '@/lib/field-checks';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
@@ -38,7 +43,12 @@ import type { ColumnMeta } from '@/lib/column-visibility';
 import { certificateStatusVariant } from '@/lib/status-variants';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useToast } from '@/components/ui/toast';
+import { HAND_SIGN_PROBLEMS, problemIn } from '@/components/charger-certificates/authority';
+import { useCanChangeCertificates } from '@/components/charger-certificates/batches';
+import { PemField } from '@/components/charger-certificates/PemField';
 import { EntityLink } from '@/components/entity-link';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DownloadButton } from '@/components/download-button';
@@ -68,6 +78,9 @@ export const CSR_COLUMNS: ColumnMeta[] = [
   { key: 'source', label: 'pnc.source', defaultVisible: false, defaultVisibleMobile: false },
 ];
 
+/** Every state `CsrStatus` shows. */
+const CSR_STATES = ['pending', 'submitted', 'signed', 'rejected', 'sent', 'installed', 'refused'];
+
 interface CsrRequest {
   id: number;
   stationId: string | null;
@@ -80,6 +93,8 @@ interface CsrRequest {
   stationStatusReason: string | null;
   providerReference: string | null;
   errorMessage: string | null;
+  /** An open installation waits for it. */
+  endsInstallation: boolean;
   submittedAt: string | null;
   completedAt: string | null;
   createdAt: string;
@@ -90,23 +105,55 @@ function canSign(csr: CsrRequest): boolean {
   return csr.status === 'pending' || (csr.status === 'signed' && csr.stationStatus !== 'installed');
 }
 
+/** The certificate a charger signs in with (security profile 3). */
+const CHARGER_CERTIFICATE = 'ChargingStationCertificate';
+
+/** The requests of every type, in the tabs of Plug and Charge. */
 export function CsrRequestsTab(): React.JSX.Element {
+  return (
+    <TabsContent value="csr">
+      <CsrRequests />
+    </TabsContent>
+  );
+}
+
+/** The requests stations sent; `chargersOnly` leaves out those of Plug and Charge. */
+export function CsrRequests({
+  chargersOnly = false,
+}: {
+  chargersOnly?: boolean;
+}): React.JSX.Element {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const timezone = useUserTimezone();
   const queryClient = useQueryClient();
   const canWriteCertificates = useHasPermission('certificates:write');
+  // Signing lets a charger in and rejecting ends an installation: the permissions of one.
+  const canChangeChargers = useCanChangeCertificates();
+  const hasSignPermission = (csr: CsrRequest): boolean =>
+    csr.certificateType === CHARGER_CERTIFICATE ? canChangeChargers : canWriteCertificates;
+  const mayReject = (csr: CsrRequest): boolean =>
+    csr.endsInstallation ? canChangeChargers : canWriteCertificates;
 
-  const [csrStatusFilter, setCsrStatusFilter] = useState('');
+  const [csrStatusFilter, setCsrStatusFilter] = useState(chargersOnly ? 'pending' : '');
   const { visibility, setVisibility } = useColumnVisibility('csr-requests', CSR_COLUMNS);
 
   // Sign CSR dialog
-  const [signOpen, setSignOpen] = useState(false);
-  const [signCsrId, setSignCsrId] = useState<number | null>(null);
+  const [signing, setSigning] = useState<CsrRequest | null>(null);
   const [signedChain, setSignedChain] = useState('');
   const [viewed, setViewed] = useState<CsrRequest | null>(null);
+  const [rejecting, setRejecting] = useState<CsrRequest | null>(null);
 
-  const csrSort = useListSort(CSR_SORT_KEYS);
-  const csrParams = { ...(csrStatusFilter ? { status: csrStatusFilter } : {}), ...csrSort.params };
+  const csrSort = useListSort(CSR_SORT_KEYS, {
+    certificateType: certificateSortTexts(t, []).certificateType,
+    status: certificateSortTexts(t, CSR_STATES).status,
+    source: null,
+  });
+  const csrParams = {
+    ...(csrStatusFilter ? { status: csrStatusFilter } : {}),
+    ...(chargersOnly ? { certificateType: CHARGER_CERTIFICATE, signable: 'true' } : {}),
+    ...csrSort.params,
+  };
 
   const {
     data: csrRequests,
@@ -119,17 +166,24 @@ export function CsrRequestsTab(): React.JSX.Element {
   } = usePaginatedQuery<CsrRequest>('pnc-csr-requests', '/v1/pnc/csr-requests', csrParams);
 
   const signCsrMutation = useMutation({
-    meta: { errorToast: true },
-    mutationFn: (body: { id: number | null; signedCertificateChain: string }) =>
-      api.post(`/v1/pnc/csr-requests/${String(body.id)}/sign`, {
-        signedCertificateChain: body.signedCertificateChain,
+    mutationFn: ({ id }: CsrRequest) =>
+      api.post(`/v1/pnc/csr-requests/${String(id)}/sign`, {
+        signedCertificateChain: signedChain,
       }),
-    onSuccess: () => {
+    onSuccess: (_answer, { certificateType }) => {
       void queryClient.invalidateQueries({ queryKey: ['pnc-csr-requests'] });
-      setSignOpen(false);
-      setSignedChain('');
+      if (certificateType === CHARGER_CERTIFICATE) {
+        toast({ title: t('chargerCertificates.handSign.stored'), variant: 'success' });
+      }
+      closeSign();
     },
   });
+  const closeSign = (): void => {
+    setSigning(null);
+    setSignedChain('');
+    signCsrMutation.reset();
+  };
+  const problem = problemIn(signCsrMutation.error, HAND_SIGN_PROBLEMS);
 
   const rejectCsrMutation = useMutation({
     meta: { errorToast: true },
@@ -141,166 +195,166 @@ export function CsrRequestsTab(): React.JSX.Element {
 
   return (
     <>
-      <TabsContent value="csr">
-        <Card>
-          <CardHeader
-            variant="actions"
-            title={t('pnc.csrRequests')}
-            filterBar={
-              <ListFilterBar
-                layout="inline"
-                filters={
-                  <Select
-                    aria-label={t('common.filterByStatus')}
-                    value={csrStatusFilter}
-                    onChange={(e) => {
-                      setCsrStatusFilter(e.target.value);
-                    }}
-                    className="w-32"
-                  >
-                    <option value="">{t('common.all')}</option>
-                    <option value="pending">{t('pnc.pending')}</option>
-                    <option value="submitted">{t('pnc.submitted')}</option>
-                    <option value="signed">{t('pnc.signed')}</option>
-                    <option value="rejected">{t('pnc.rejected')}</option>
-                    <option value="expired">{t('pnc.expired')}</option>
-                  </Select>
-                }
-                activeCount={csrStatusFilter ? 1 : 0}
-                columns={
-                  <ColumnVisibilityToggle
-                    tableKey="csr-requests"
-                    columns={CSR_COLUMNS}
-                    visibility={visibility}
-                    onChange={setVisibility}
-                  />
-                }
-              />
-            }
-          />
-          <CardContent>
-            {isLoading ? (
-              <LoadingState />
-            ) : isError ? (
-              <ErrorState onRetry={refetch} />
-            ) : csrRequests == null || csrRequests.length === 0 ? (
-              <EmptyState>{t('pnc.noCsrRequests')}</EmptyState>
-            ) : (
-              <>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t('pnc.station')}</TableHead>
+      <Card>
+        <CardHeader
+          variant="actions"
+          title={t(chargersOnly ? 'chargerCertificates.requests.title' : 'pnc.csrRequests')}
+          description={chargersOnly ? t('chargerCertificates.requests.description') : undefined}
+          filterBar={
+            <ListFilterBar
+              layout="inline"
+              filters={
+                <Select
+                  aria-label={t('common.filterByStatus')}
+                  value={csrStatusFilter}
+                  onChange={(e) => {
+                    setCsrStatusFilter(e.target.value);
+                  }}
+                  className="w-32"
+                >
+                  <option value="">{t('common.all')}</option>
+                  <option value="pending">{t('pnc.pending')}</option>
+                  <option value="submitted">{t('pnc.submitted')}</option>
+                  <option value="signed">{t('pnc.signed')}</option>
+                  <option value="rejected">{t('pnc.rejected')}</option>
+                  <option value="expired">{t('pnc.expired')}</option>
+                </Select>
+              }
+              activeCount={csrStatusFilter ? 1 : 0}
+              columns={
+                <ColumnVisibilityToggle
+                  tableKey="csr-requests"
+                  columns={CSR_COLUMNS}
+                  visibility={visibility}
+                  onChange={setVisibility}
+                />
+              }
+            />
+          }
+        />
+        <CardContent>
+          {isLoading ? (
+            <LoadingState />
+          ) : isError ? (
+            <ErrorState onRetry={refetch} />
+          ) : csrRequests == null || csrRequests.length === 0 ? (
+            <EmptyState>{t('pnc.noCsrRequests')}</EmptyState>
+          ) : (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('pnc.station')}</TableHead>
+                    {visibility['status'] === true && (
+                      <SortableTableHead sortKey="status" sort={csrSort}>
+                        {t('common.status')}
+                      </SortableTableHead>
+                    )}
+                    {visibility['subject'] === true && <TableHead>{t('pnc.subject')}</TableHead>}
+                    {visibility['certificateType'] === true && (
+                      <SortableTableHead sortKey="certificateType" sort={csrSort}>
+                        {t('pnc.certificateType')}
+                      </SortableTableHead>
+                    )}
+                    {visibility['createdAt'] === true && (
+                      <SortableTableHead sortKey="createdAt" sort={csrSort}>
+                        {t('common.created')}
+                      </SortableTableHead>
+                    )}
+                    {visibility['source'] === true && (
+                      <SortableTableHead sortKey="source" sort={csrSort}>
+                        {t('pnc.source')}
+                      </SortableTableHead>
+                    )}
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {csrRequests.map((csr) => (
+                    <TableRow key={csr.id}>
+                      <TableCell>
+                        {csr.stationId != null ? (
+                          <EntityLink
+                            to={`/stations/${csr.stationId}`}
+                            className="text-link hover:underline"
+                          >
+                            {csr.stationOcppId ?? t('common.unnamedStation')}
+                          </EntityLink>
+                        ) : (
+                          '-'
+                        )}
+                      </TableCell>
                       {visibility['status'] === true && (
-                        <SortableTableHead sortKey="status" sort={csrSort}>
-                          {t('common.status')}
-                        </SortableTableHead>
+                        <TableCell>
+                          <CsrStatus csr={csr} />
+                        </TableCell>
                       )}
-                      {visibility['subject'] === true && <TableHead>{t('pnc.subject')}</TableHead>}
+                      {visibility['subject'] === true && (
+                        <TableCell className="max-w-48 truncate" title={csr.subject ?? undefined}>
+                          {csr.subject ?? '-'}
+                        </TableCell>
+                      )}
                       {visibility['certificateType'] === true && (
-                        <SortableTableHead sortKey="certificateType" sort={csrSort}>
-                          {t('pnc.certificateType')}
-                        </SortableTableHead>
+                        <TableCell>
+                          {t(
+                            `pnc.certificateTypes.${csr.certificateType}` as 'pnc.certificateTypes.V2GRootCertificate',
+                            { defaultValue: csr.certificateType },
+                          )}
+                        </TableCell>
                       )}
                       {visibility['createdAt'] === true && (
-                        <SortableTableHead sortKey="createdAt" sort={csrSort}>
-                          {t('common.created')}
-                        </SortableTableHead>
+                        <TableCell>{formatDateTime(csr.createdAt, timezone)}</TableCell>
                       )}
                       {visibility['source'] === true && (
-                        <SortableTableHead sortKey="source" sort={csrSort}>
-                          {t('pnc.source')}
-                        </SortableTableHead>
+                        <TableCell>{csr.providerReference ?? '-'}</TableCell>
                       )}
-                      <TableHead />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {csrRequests.map((csr) => (
-                      <TableRow key={csr.id}>
-                        <TableCell>
-                          {csr.stationId != null ? (
-                            <EntityLink
-                              to={`/stations/${csr.stationId}`}
-                              className="text-link hover:underline"
-                            >
-                              {csr.stationOcppId ?? t('common.unnamedStation')}
-                            </EntityLink>
-                          ) : (
-                            '-'
-                          )}
-                        </TableCell>
-                        {visibility['status'] === true && (
-                          <TableCell>
-                            <CsrStatus csr={csr} />
-                          </TableCell>
-                        )}
-                        {visibility['subject'] === true && (
-                          <TableCell className="max-w-48 truncate" title={csr.subject ?? undefined}>
-                            {csr.subject ?? '-'}
-                          </TableCell>
-                        )}
-                        {visibility['certificateType'] === true && (
-                          <TableCell>
-                            {t(
-                              `pnc.certificateTypes.${csr.certificateType}` as 'pnc.certificateTypes.V2GRootCertificate',
-                              { defaultValue: csr.certificateType },
-                            )}
-                          </TableCell>
-                        )}
-                        {visibility['createdAt'] === true && (
-                          <TableCell>{formatDateTime(csr.createdAt, timezone)}</TableCell>
-                        )}
-                        {visibility['source'] === true && (
-                          <TableCell>{csr.providerReference ?? '-'}</TableCell>
-                        )}
-                        <TableCell>
-                          <div className="flex flex-wrap items-center gap-1 md:flex-nowrap">
-                            <ViewIconButton
-                              title={t('pnc.viewRequest')}
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1 md:flex-nowrap">
+                          <ViewIconButton
+                            title={t('pnc.viewRequest')}
+                            onClick={() => {
+                              setViewed(csr);
+                            }}
+                          />
+                          {hasSignPermission(csr) && canSign(csr) && (
+                            <Button
+                              variant="outline"
+                              size="sm"
                               onClick={() => {
-                                setViewed(csr);
+                                setSigning(csr);
                               }}
-                            />
-                            {canWriteCertificates && canSign(csr) && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setSignCsrId(csr.id);
-                                  setSignOpen(true);
-                                }}
-                              >
-                                {csr.status === 'pending' ? t('pnc.sign') : t('pnc.signAgain')}
-                              </Button>
-                            )}
-                            {canWriteCertificates && csr.status === 'pending' && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                  rejectCsrMutation.mutate(csr.id);
-                                }}
-                                disabled={rejectCsrMutation.isPending}
-                              >
-                                {t('pnc.reject')}
-                              </Button>
-                            )}
-                          </div>
-                          {csr.errorMessage != null && (
-                            <span className="text-xs text-destructive">{csr.errorMessage}</span>
+                            >
+                              {csr.status === 'pending' ? t('pnc.sign') : t('pnc.signAgain')}
+                            </Button>
                           )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                <Pagination page={csrPage} totalPages={csrTotalPages} onPageChange={setCsrPage} />
-              </>
-            )}
-          </CardContent>
-        </Card>
-      </TabsContent>
+                          {mayReject(csr) && csr.status === 'pending' && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setRejecting(csr);
+                              }}
+                              disabled={rejectCsrMutation.isPending}
+                            >
+                              {t('pnc.reject')}
+                            </Button>
+                          )}
+                        </div>
+                        {csr.errorMessage != null && (
+                          <span className="block max-w-64 text-xs whitespace-normal text-destructive">
+                            {csr.errorMessage}
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <Pagination page={csrPage} totalPages={csrTotalPages} onPageChange={setCsrPage} />
+            </>
+          )}
+        </CardContent>
+      </Card>
 
       <Dialog
         open={viewed != null}
@@ -334,35 +388,71 @@ export function CsrRequestsTab(): React.JSX.Element {
         </DialogContent>
       </Dialog>
 
+      {rejecting != null && (
+        <ConfirmDialog
+          open
+          onOpenChange={() => {
+            setRejecting(null);
+          }}
+          title={t('pnc.rejectTitle')}
+          description={t(
+            rejecting.certificateType === CHARGER_CERTIFICATE
+              ? 'pnc.rejectCharger'
+              : 'pnc.rejectDescription',
+            { name: rejecting.stationOcppId ?? t('common.unnamedStation') },
+          )}
+          confirmLabel={t('pnc.reject')}
+          onConfirm={() => {
+            rejectCsrMutation.mutate(rejecting.id);
+          }}
+        >
+          {rejecting.endsInstallation && (
+            <Alert variant="warning">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription>{t('pnc.rejectEndsInstallation')}</AlertDescription>
+            </Alert>
+          )}
+        </ConfirmDialog>
+      )}
+
       {/* Sign CSR Dialog */}
-      <Dialog open={signOpen} onOpenChange={setSignOpen}>
+      <Dialog
+        open={signing != null}
+        onOpenChange={(open) => {
+          if (!open) closeSign();
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('pnc.signCsr')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('pnc.signCsrDescription')}</p>
-            <FormField id="signed-chain" label={t('pnc.signedCertificateChain')}>
-              <Textarea
-                id="signed-chain"
-                className="h-48 font-mono"
-                value={signedChain}
-                onChange={(e) => {
-                  setSignedChain(e.target.value);
-                }}
-                placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-                spellCheck={false}
-              />
-            </FormField>
+            <PemField
+              id="signed-chain"
+              label={t('pnc.signedCertificateChain')}
+              value={signedChain}
+              rows={8}
+              error={
+                problem == null
+                  ? certificateOnlyError(t, signedChain)
+                  : t(`chargerCertificates.handSign.${problem}`)
+              }
+              onChange={(text) => {
+                setSignedChain(text);
+                signCsrMutation.reset();
+              }}
+            />
+            {signCsrMutation.isError && problem == null && (
+              <SaveError error={signCsrMutation.error} />
+            )}
           </div>
           <DialogFooter>
-            {canWriteCertificates && (
+            {signing != null && hasSignPermission(signing) && (
               <Button
                 onClick={() => {
-                  signCsrMutation.mutate({
-                    id: signCsrId,
-                    signedCertificateChain: signedChain,
-                  });
+                  if (certificateOnlyError(t, signedChain) != null) return;
+                  signCsrMutation.mutate(signing);
                 }}
                 disabled={signCsrMutation.isPending || signedChain.trim() === ''}
               >
@@ -386,10 +476,12 @@ function CsrStatus({ csr }: { csr: CsrRequest }): React.JSX.Element {
         {t(`pnc.${state ?? csr.status}` as 'pnc.active', { defaultValue: csr.status })}
       </Badge>
       {state === 'sent' && (
-        <p className="mt-1 max-w-64 text-xs text-muted-foreground">{t('pnc.sentHint')}</p>
+        <p className="mt-1 max-w-64 text-xs whitespace-normal text-muted-foreground">
+          {t('pnc.sentHint')}
+        </p>
       )}
       {state === 'refused' && (
-        <p className="mt-1 max-w-64 text-xs text-muted-foreground">
+        <p className="mt-1 max-w-64 text-xs whitespace-normal text-muted-foreground">
           {csr.stationStatusReason != null
             ? t('pnc.refusedByStation', { reason: csr.stationStatusReason })
             : t('pnc.refusedNoReason')}

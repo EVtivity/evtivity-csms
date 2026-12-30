@@ -8,7 +8,6 @@ import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
 import { SaveButton } from '@/components/save-button';
-import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { TimeInput } from '@/components/ui/time-input';
 import {
@@ -22,7 +21,6 @@ import {
 import { fieldSetter, useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { LoadingState } from '@/components/ui/content-state';
-import { getErrorMessage } from '@/lib/error-message';
 import { depotLocalToIso, formatDepotDateTime, isoToDepotLocal } from '@/lib/depot-time';
 import {
   TargetFields,
@@ -30,6 +28,7 @@ import {
   changedTarget,
   targetError,
   targetMaxError,
+  departureSaveError,
   targetValues,
 } from './DepartureScheduleDialog';
 import { useSavedToast } from '@/components/saved-message';
@@ -39,10 +38,10 @@ import {
   vehicleLabel,
   type Departure,
   type DepotSite,
-  type FleetVehicleOption,
 } from './departure-types';
+import { FleetVehicleCombobox } from './FleetVehicleCombobox';
 import { CancelButton } from '@/components/cancel-button';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { InfoNote } from '@/components/ui/info-note';
 
@@ -56,7 +55,6 @@ interface DepartureDialogProps {
   onOpenChange: (open: boolean) => void;
   /** The departure to edit (time, target, priority); absent for a new one-off departure. */
   departure?: Departure | null | undefined;
-  vehicles: readonly FleetVehicleOption[];
 }
 
 /** Add a one-off departure or change one (times are local to the depot). */
@@ -65,7 +63,6 @@ export function DepartureDialog({
   open,
   onOpenChange,
   departure,
-  vehicles,
 }: DepartureDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   // An edit fills its fields in the depot's time, so it waits for the zone.
@@ -93,7 +90,6 @@ export function DepartureDialog({
           <DepartureForm
             fleetId={fleetId}
             departure={departure ?? null}
-            vehicles={vehicles}
             siteTimezone={departure?.siteTimezone ?? site.data?.timezone ?? null}
             onDone={() => {
               onOpenChange(false);
@@ -130,13 +126,11 @@ function departureForm(departure: Departure | null, timezone: string | null) {
 function DepartureForm({
   fleetId,
   departure,
-  vehicles,
   siteTimezone,
   onDone,
 }: {
   fleetId: string;
   departure: Departure | null;
-  vehicles: readonly FleetVehicleOption[];
   /** The depot's time zone of an edited departure. */
   siteTimezone: string | null;
   onDone: () => void;
@@ -182,12 +176,13 @@ function DepartureForm({
   const errors: Record<string, string> = {};
   if (departure == null && vehicleId === '') errors['vehicle'] = t('validation.selectRequired');
   if (departure == null && siteId === '') errors['site'] = t('validation.selectRequired');
-  if (date === '' || time === '' || departureAt == null) {
-    errors['when'] = t('validation.required');
-  } else {
-    const ahead = new Date(departureAt).getTime() - Date.now();
-    if (ahead < MIN_AHEAD_MS || ahead > MAX_AHEAD_MS)
-      errors['when'] = t('fleets.departures.whenRange');
+  // Each marked field says itself what is wrong with it.
+  if (date === '') errors['date'] = t('validation.required');
+  if (time === '') errors['time'] = t('validation.required');
+  if (date !== '' && time !== '') {
+    const ahead = departureAt == null ? NaN : new Date(departureAt).getTime() - Date.now();
+    if (!(ahead >= MIN_AHEAD_MS && ahead <= MAX_AHEAD_MS))
+      errors['date'] = t('fleets.departures.whenRange');
   }
   const targetProblem = targetError(target, t);
   if (targetProblem != null) errors['target'] = targetProblem;
@@ -199,9 +194,11 @@ function DepartureForm({
       ? depotLocalToIso(arrivalDate, arrivalTime, timezone)
       : null;
   if (arrivalGiven && arrivalAt == null) {
-    errors['arrival'] = t('fleets.departures.arrivalIncomplete');
+    errors[arrivalTime === '' ? 'arrivalTime' : 'arrivalDate'] = t(
+      'fleets.departures.arrivalIncomplete',
+    );
   } else if (arrivalAt != null && departureAt != null && arrivalAt >= departureAt) {
-    errors['arrival'] = t('fleets.departures.arrivalBeforeDeparture');
+    errors['arrivalDate'] = t('fleets.departures.arrivalBeforeDeparture');
   }
   const socText = arrivalSoc.trim();
   const socValue = socText === '' ? null : Number(socText);
@@ -222,7 +219,8 @@ function DepartureForm({
       });
       return api.get<{ data: Departure[] }>(`/v1/fleets/${fleetId}/departures?${query.toString()}`);
     },
-    enabled: vehicleId !== '' && departureAt != null && errors['when'] == null,
+    enabled:
+      vehicleId !== '' && departureAt != null && errors['date'] == null && errors['time'] == null,
   });
   const other = near.data?.data.find((d) => d.id !== departure?.id && d.departureAt != null);
   const shown = (key: string): string | null => (hasSubmitted ? (errors[key] ?? null) : null);
@@ -262,20 +260,13 @@ function DepartureForm({
             label={t('fleets.departures.vehicle')}
             error={shown('vehicle') != null ? shown('vehicle') : undefined}
           >
-            <Select
+            <FleetVehicleCombobox
               id="departure-vehicle"
+              fleetId={fleetId}
               value={vehicleId}
-              onChange={(e) => {
-                setVehicleId(e.target.value);
-              }}
-            >
-              <option value="">{t('fleets.departures.selectVehicle')}</option>
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {vehicleLabel(v)}
-                </option>
-              ))}
-            </Select>
+              onChange={setVehicleId}
+              invalid={shown('vehicle') != null}
+            />
           </FormField>
           <FormField
             id="departure-site"
@@ -302,24 +293,25 @@ function DepartureForm({
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-        <FormField id="departure-date" label={t('fleets.departures.departureDate')}>
+        <FormField
+          id="departure-date"
+          label={t('fleets.departures.departureDate')}
+          error={shown('date')}
+        >
           <DateInput
             id="departure-date"
             value={date}
             onChange={(value) => {
               setDate(value);
             }}
-            invalid={shown('when') != null}
           />
         </FormField>
-        <FormField id="departure-time" label={t('fleets.departures.departureTime')}>
-          <TimeInput
-            id="departure-time"
-            value={time}
-            onChange={setTime}
-            allowEmpty={false}
-            invalid={shown('when') != null}
-          />
+        <FormField
+          id="departure-time"
+          label={t('fleets.departures.departureTime')}
+          error={shown('time')}
+        >
+          <TimeInput id="departure-time" value={time} onChange={setTime} allowEmpty={false} />
         </FormField>
       </div>
       <p className="text-xs text-muted-foreground">
@@ -327,7 +319,6 @@ function DepartureForm({
           ? t('fleets.departures.depotTimeHelp')
           : t('fleets.departures.depotTimeZone', { timezone })}
       </p>
-      {shown('when') != null && <FieldError>{shown('when')}</FieldError>}
       {other?.departureAt != null && (
         <InfoNote tone="warning">
           {t('fleets.departures.sameDeparture', {
@@ -338,25 +329,31 @@ function DepartureForm({
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
-        <FormField id="departure-arrival-date" label={t('fleets.departures.arrivalDate')}>
+        <FormField
+          id="departure-arrival-date"
+          label={t('fleets.departures.arrivalDate')}
+          error={shown('arrivalDate')}
+        >
           <DateInput
             id="departure-arrival-date"
             value={arrivalDate}
             onChange={(value) => {
               setArrivalDate(value);
             }}
-            invalid={shown('arrival') != null}
           />
         </FormField>
-        <FormField id="departure-arrival-time" label={t('fleets.departures.arrivalTime')}>
-          <TimeInput
-            id="departure-arrival-time"
-            value={arrivalTime}
-            onChange={setArrivalTime}
-            invalid={shown('arrival') != null}
-          />
+        <FormField
+          id="departure-arrival-time"
+          label={t('fleets.departures.arrivalTime')}
+          error={shown('arrivalTime')}
+        >
+          <TimeInput id="departure-arrival-time" value={arrivalTime} onChange={setArrivalTime} />
         </FormField>
-        <FormField id="departure-arrival-soc" label={t('fleets.departures.arrivalSocPercent')}>
+        <FormField
+          id="departure-arrival-soc"
+          label={t('fleets.departures.arrivalSocPercent')}
+          error={shown('arrivalSoc')}
+        >
           <Input
             id="departure-arrival-soc"
             type="number"
@@ -365,13 +362,10 @@ function DepartureForm({
             onChange={(e) => {
               setArrivalSoc(e.target.value);
             }}
-            invalid={shown('arrivalSoc') != null}
           />
         </FormField>
       </div>
       <p className="text-xs text-muted-foreground">{t('fleets.departures.arrivalHelp')}</p>
-      {shown('arrival') != null && <FieldError>{shown('arrival')}</FieldError>}
-      {shown('arrivalSoc') != null && <FieldError>{shown('arrivalSoc')}</FieldError>}
 
       <TargetFields
         idPrefix="departure"
@@ -381,9 +375,7 @@ function DepartureForm({
         maxError={shown('targetMax')}
       />
 
-      {mutation.isError && (
-        <SaveError>{getErrorMessage(mutation.error, t, 'fleets.departures.saveFailed')}</SaveError>
-      )}
+      {mutation.isError && <SaveError>{departureSaveError(mutation.error, t)}</SaveError>}
 
       <DialogFooter>
         <CancelButton onClick={onDone} />

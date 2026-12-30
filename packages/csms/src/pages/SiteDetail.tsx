@@ -6,6 +6,7 @@ import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
@@ -25,11 +26,13 @@ import {
 } from '@evtivity/lib/site-layout';
 import { StationsTable, STATION_SORT_KEYS, type StationSortKey } from '@/components/StationsTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { sessionSortTexts, stationSortTexts } from '@/lib/sort-texts';
 import { Select } from '@/components/ui/select';
 import { ListFilterBar } from '@/components/FilterBar';
 import { SiteTimeZone } from '@/lib/site-timezone';
 import { api } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { useReservationsShown } from '@/hooks/use-reservations-shown';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { Pagination } from '@/components/ui/pagination';
@@ -41,6 +44,7 @@ import {
   type SessionSortKey,
 } from '@/components/SessionsTable';
 import { ReservationsTable } from '@/components/ReservationsTable';
+import { ReservationsOffNote } from '@/components/reservation/ReservationsOffNote';
 import { SiteDetailsTab } from '@/components/site/SiteDetailsTab';
 import { RecordInsight } from '@/components/ai/insights/RecordInsight';
 import { RecordInsightsTab } from '@/components/ai/insights/RecordInsightsTab';
@@ -57,7 +61,7 @@ import { SiteMaintenanceTab } from '@/components/SiteMaintenanceTab';
 import { SiteElectricityRatesTab } from '@/components/SiteElectricityRatesTab';
 import { SiteElectricityRatesNotice } from '@/components/ElectricityCostNotices';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { useListPage } from '@/hooks/use-list-page';
 
@@ -131,7 +135,12 @@ export function SiteDetail(): React.JSX.Element {
     pageSize: stationsLimit,
     pageCount,
   } = useListPage();
-  const { page: sessionsPage, setPage: setSessionsPage, pageSize: sessionsLimit } = useListPage();
+  const {
+    page: sessionsPage,
+    setPage: setSessionsPage,
+    pageSize: sessionsLimit,
+    pageCount: sessionsPageCount,
+  } = useListPage();
   const [sessionsStatus, setSessionsStatus] = useState('');
   const [sessionsStationId, setSessionsStationId] = useState('');
   // The Load Management tab keeps its own tab in `sub`; another site tab drops it.
@@ -150,14 +159,20 @@ export function SiteDetail(): React.JSX.Element {
   const canReadLoadManagement = useHasPermission('loadManagement:read');
   const allSites = useHasAllSiteAccess();
   const {
-    flags: { guestChargingEnabled, reservationEnabled, aiInsightsEnabled },
+    flags: { guestChargingEnabled, aiInsightsEnabled },
   } = useFeatureFlags();
+  const reservationsShown = useReservationsShown();
   // AI Usage: the usage card with the site switch and budget. AI Insights: the site's insights.
   const showSiteInsights = useHasPermission('aiInsights:read') && aiInsightsEnabled;
   // The budget field needs settings.ai:write too (SiteAiCard): without it and without
   // aiUsage:read the card has nothing to show.
   const showAiTab = canReadAiUsage || (allSites && canWriteSites && canWriteAiSettings);
-  const { data: site, isLoading } = useQuery({
+  const {
+    data: site,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['sites', id],
     queryFn: () => api.get<Site>(`/v1/sites/${id ?? ''}`),
     enabled: id != null,
@@ -171,7 +186,7 @@ export function SiteDetail(): React.JSX.Element {
   });
   const underMaintenance = maintenanceStatus?.current != null;
 
-  const stationsListSort = useListSort(STATION_SORT_KEYS);
+  const stationsListSort = useListSort(STATION_SORT_KEYS, stationSortTexts(t));
   // A new sort starts again at page 1.
   const stationsSort: ListSort<StationSortKey> = {
     ...stationsListSort,
@@ -199,7 +214,7 @@ export function SiteDetail(): React.JSX.Element {
   const stations = stationsResponse?.data;
   const stationsTotalPages = pageCount(stationsResponse?.total ?? 0);
 
-  const sessionsListSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
+  const sessionsListSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS, sessionSortTexts(t));
   // A new sort starts again at page 1.
   const sessionsSort: ListSort<SessionSortKey> = {
     ...sessionsListSort,
@@ -238,7 +253,7 @@ export function SiteDetail(): React.JSX.Element {
     enabled: id != null && canReadSessions && activeTab === 'sessions',
   });
   const sessionsData = sessionsResponse?.data;
-  const sessionsTotalPages = pageCount(sessionsResponse?.total ?? 0);
+  const sessionsTotalPages = sessionsPageCount(sessionsResponse?.total ?? 0);
 
   const { data: mapsSettings } = useGoogleMapsSettings();
   const googleMapsApiKey = mapsSettings?.apiKey ?? '';
@@ -264,12 +279,14 @@ export function SiteDetail(): React.JSX.Element {
   }
 
   if (site == null) {
-    return <FieldError>{t('sites.siteNotFound')}</FieldError>;
+    return (
+      <DetailLoadError backTo="/sites" title={t('sites.title')} error={error} onRetry={refetch} />
+    );
   }
 
   // Depot sites only, with the planning setting on or off (the tab says what turns planning on).
   // The tab also holds the reservations switch of the site.
-  const showReservations = reservationEnabled && (canReadReservations || canWriteSites);
+  const showReservations = reservationsShown && (canReadReservations || canWriteSites);
   const showFleetReadiness = canReadLoadManagement && site.siteType === 'depot';
 
   return (
@@ -487,6 +504,7 @@ export function SiteDetail(): React.JSX.Element {
                 {reservationToggleMutation.isError && (
                   <SaveError error={reservationToggleMutation.error} className="mt-3" />
                 )}
+                <ReservationsOffNote className="mt-3" />
               </TabPanel>
               {canReadReservations && <ReservationsTable siteId={id} timezone={site.timezone} />}
             </TabsContent>

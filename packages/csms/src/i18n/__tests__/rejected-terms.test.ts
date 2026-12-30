@@ -7,6 +7,7 @@ import csmsDe from '../locales/de.json';
 import csmsEs from '../locales/es.json';
 import csmsZh from '../locales/zh.json';
 import csmsZhTW from '../locales/zh-TW.json';
+import { REJECTED } from './helpers/rejected-words';
 
 // By glob, not by import: the image build of the dashboard type checks this file without the portal.
 const PORTAL = import.meta.glob<Record<string, unknown>>(
@@ -14,14 +15,6 @@ const PORTAL = import.meta.glob<Record<string, unknown>>(
   { eager: true, import: 'default' },
 );
 
-// Words `frontend/i18n.md` replaces, and forms of address it does not use, stay out.
-const REJECTED: Record<string, RegExp> = {
-  de: /Flottenverwalter/,
-  // usted, never tú.
-  es: /(?<!\p{L})(?:tus?|tuy[oa]s?|tú|ti|te|contigo|puedes|quieres|tienes|estás|necesitas|inténtalo|déjalo)(?!\p{L})/iu,
-  zh: /(?<!停)车场(?!站)/,
-  'zh-TW': /(?<!停)車場(?!站)|(?:價格|定價)群組|通行金鑰|韌體/,
-};
 const SITE: Record<string, string> = { zh: '充电站', 'zh-TW': '充電站' };
 
 function flatten(node: unknown, prefix = ''): [string, string][] {
@@ -68,4 +61,41 @@ it('speaks to operators with Sie and to drivers with du in German', () => {
   const sie = /(?<![.!?:] )(?<!\p{L})(?<!^)(?:Sie|Ihnen|Ihr(?:e[mnrs]?)?)(?!\p{L})/u;
   expect(read('csms', 'de').filter(([, text]) => du.test(text))).toEqual([]);
   expect(read('portal', 'de').filter(([, text]) => sie.test(text))).toEqual([]);
+});
+
+it('names a charging session, a connector and a token in error texts as the tables do', () => {
+  // The session of a sign-in is a Sitzung, and the plug a driver plugs in again a Stecker.
+  const signIn = ['SESSION_REQUIRED', 'STATUS_CHECK_TIMEOUT'];
+  const errors = (lang: string): [string, string][] =>
+    ['csms', 'portal'].flatMap((app) =>
+      read(app, lang).filter(([key]) => /^errors\.[A-Z]/.test(key)),
+    );
+  expect(errors('de').length).toBeGreaterThan(1000);
+  expect(
+    errors('de').filter(
+      ([key, text]) =>
+        !signIn.includes(key.replace('errors.', '')) &&
+        /\p{L}*sitzung|Stecker|Ladepunkt/iu.test(text),
+    ),
+  ).toEqual([]);
+  expect(errors('zh-TW').filter(([, text]) => /token/i.test(text))).toEqual([]);
+});
+
+it('never calls a power in kW a money budget in Spanish and Chinese', () => {
+  const power = (lang: string): string[] =>
+    read('csms', lang)
+      .filter(([key]) => /localControllers\.(?:no)?budget|UNIT_LOAD_BUDGET|unit_?budget/i.test(key))
+      .map(([, text]) => text);
+  expect(power('es')).not.toHaveLength(0);
+  expect(power('es').filter((text) => /presupuesto/i.test(text))).toEqual([]);
+  expect(power('zh').filter((text) => /(?<!功率)预算/.test(text))).toEqual([]);
+  expect(power('zh-TW').filter((text) => /(?<!功率)預算/.test(text))).toEqual([]);
+});
+
+it('names the uptime the same way in every traditional Chinese text', () => {
+  const uptime = read('csms', 'zh-TW').filter(
+    ([key]) => /(?:^|\.)uptime\w*$/i.test(key) && /^(?:dashboard|charts|metrics)\./.test(key),
+  );
+  expect(uptime.length).toBeGreaterThan(3);
+  expect(uptime.filter(([, text]) => !text.includes('正常執行時間'))).toEqual([]);
 });

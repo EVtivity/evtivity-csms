@@ -1,8 +1,10 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isSupportedCurrency } from '@evtivity/lib/currency';
 import {
   LEDGER_PAYMENT_STATUSES,
+  NOT_REVERSED,
   PROVIDER_PAYMENT_STATUSES,
   REFUND_STATUSES,
 } from '@evtivity/lib/finance-lists';
@@ -20,7 +22,7 @@ export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
 
 /** The status values the filter offers for a source; every value without one. */
 export function statusesForSource(source: PaymentSource | undefined): readonly string[] {
-  if (source === 'ledger') return LEDGER_PAYMENT_STATUSES;
+  if (source === 'ledger') return [NOT_REVERSED, ...LEDGER_PAYMENT_STATUSES];
   if (source === 'provider' || source === 'prepaid') return PROVIDER_PAYMENT_STATUSES;
   if (source === 'refund') return REFUND_STATUSES;
   return [
@@ -36,7 +38,8 @@ export interface PaymentFilters {
   source?: PaymentSource;
   method?: string;
   status?: string;
-  /** `YYYY-MM-DD` days in the browser time zone, both included. */
+  currency?: string;
+  /** `YYYY-MM-DD` days in the company time zone, both included. */
   from?: string;
   to?: string;
   unassigned?: true;
@@ -51,6 +54,7 @@ export const PAYMENT_FILTER_KEYS = [
   'source',
   'method',
   'status',
+  'currency',
   'from',
   'to',
   'unassigned',
@@ -76,6 +80,8 @@ export function readPaymentFilters(params: URLSearchParams): PaymentFilters {
   if (status != null && statusesForSource(filters.source).includes(status)) {
     filters.status = status;
   }
+  const currency = params.get('currency');
+  if (isSupportedCurrency(currency)) filters.currency = currency;
   const from = validDay(params.get('from'));
   if (from !== '') filters.from = from;
   const to = validDay(params.get('to'));
@@ -86,7 +92,7 @@ export function readPaymentFilters(params: URLSearchParams): PaymentFilters {
   return filters;
 }
 
-/** The query parameters of `GET /v1/finance/payments`: whole days in the user's time zone. */
+/** The query parameters of `GET /v1/finance/payments`: whole days in the company time zone. */
 export function paymentListApiParams(
   filters: PaymentFilters,
   timezone: string,
@@ -95,6 +101,7 @@ export function paymentListApiParams(
   if (filters.source != null) params['source'] = filters.source;
   if (filters.method != null) params['method'] = filters.method;
   if (filters.status != null) params['status'] = filters.status;
+  if (filters.currency != null) params['currency'] = filters.currency;
   if (filters.from != null) params['from'] = zonedDayStart(filters.from, timezone).toISOString();
   if (filters.to != null) params['to'] = zonedDayEnd(filters.to, timezone).toISOString();
   if (filters.unassigned === true) params['unassigned'] = 'true';

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
+import { ApiError } from '@/lib/api';
 
 const { getMock, postMock, deleteMock, toastMock, permission } = vi.hoisted(() => ({
   getMock: vi.fn(),
@@ -17,8 +18,10 @@ const { getMock, postMock, deleteMock, toastMock, permission } = vi.hoisted(() =
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
-    t: (key: string, params?: { timezone?: string }) =>
-      params?.timezone != null ? `${key} ${params.timezone}` : key,
+    t: (key: string, params?: { timezone?: string; count?: number }) => {
+      const value = params?.timezone ?? params?.count;
+      return value != null ? `${key} ${String(value)}` : key;
+    },
     i18n: { language: 'en' },
   }),
 }));
@@ -53,16 +56,22 @@ vi.mock('@/lib/timezone', async () => {
 // The slot row's station and driver pickers query the API; a button that
 // picks a fixed station stands in for them.
 vi.mock('@/components/fleet/BulkReservationSlotRow', () => ({
-  emptyBulkReservationSlot: () => ({ station: null, connectorKey: '', driver: null }),
-  parseSlotEvseId: () => null,
+  emptyBulkReservationSlot: () => ({
+    id: Math.random(),
+    station: null,
+    connectorKey: '',
+    driver: null,
+  }),
   BulkReservationSlotRow: ({
     slot,
     onChange,
-    excludeConnectorKeys,
+    takenEvses,
+    stationShared,
   }: {
     slot: { station: unknown; connectorKey: string };
     onChange: (next: unknown) => void;
-    excludeConnectorKeys?: ReadonlySet<string>;
+    takenEvses?: ReadonlySet<number>;
+    stationShared?: boolean;
   }) => (
     <div>
       <button
@@ -92,9 +101,8 @@ vi.mock('@/components/fleet/BulkReservationSlotRow', () => ({
       >
         pick-connector
       </button>
-      <span data-testid="excluded-connectors">
-        {[...(excludeConnectorKeys ?? new Set<string>())].join(',')}
-      </span>
+      <span data-testid="taken-evses">{[...(takenEvses ?? new Set<number>())].join(',')}</span>
+      <span data-testid="station-shared">{String(stationShared)}</span>
     </div>
   ),
 }));
@@ -110,7 +118,8 @@ const BOOKING = {
   expiresAt: '2030-01-01T00:00:00Z',
   createdAt: '2029-12-31T00:00:00Z',
   updatedAt: '2029-12-31T00:00:00Z',
-  reservationCount: 2,
+  reservationCount: 3,
+  openReservationCount: 2,
 };
 
 function mockList(data: unknown[] | Error): void {
@@ -185,6 +194,15 @@ describe('FleetReservationsTab times', () => {
 });
 
 describe('FleetReservationsTab', () => {
+  it('cuts a long name, so the other columns stay in view, and keeps it whole in the title', async () => {
+    const name = 'A'.repeat(255);
+    mockList([{ ...BOOKING, name }]);
+    renderTab();
+    const shown = await screen.findByTitle(name);
+    expect(shown.textContent).toBe(name);
+    expect(shown.className).toContain('truncate');
+  });
+
   it('hides the create and cancel controls without reservations:write', async () => {
     permission.canWrite = false;
     mockList([BOOKING]);
@@ -200,6 +218,27 @@ describe('FleetReservationsTab', () => {
     await screen.findByText('Morning Shift');
     expect(screen.getByText('fleets.newBulkReservation')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'fleets.cancelFleetReservation' })).toBeTruthy();
+  });
+
+  it('shows a refused cancellation in the question and closes it once cancelled', async () => {
+    mockList([BOOKING]);
+    deleteMock.mockRejectedValueOnce(
+      new ApiError(400, { error: 'Already', code: 'FLEET_RESERVATION_ALREADY_CANCELLED' }),
+    );
+    deleteMock.mockResolvedValueOnce({ status: 'cancelled', cancelledCount: 2 });
+    renderTab();
+    await screen.findByText('Morning Shift');
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.cancelFleetReservation' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'fleets.cancelFleetReservation' });
+    fireEvent.click(confirm);
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(toastMock).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(toastMock).toHaveBeenCalledTimes(1);
   });
 
   it('sorts the list on the server when a header is clicked', async () => {
@@ -279,7 +318,42 @@ describe('FleetReservationsTab', () => {
     );
   });
 
-  it('offers a station in a second slot without the connector the first slot picked', async () => {
+  it('keeps the form open and says why when it could not be created', async () => {
+    mockList([]);
+    postMock.mockRejectedValueOnce(new ApiError(504, null));
+    renderTab();
+    await screen.findByText('reservations.noReservations');
+    fireEvent.click(screen.getByText('fleets.newBulkReservation'));
+    fireEvent.click(await screen.findByText('pick-station'));
+    fireEvent.click(screen.getByText('common.create'));
+    const dialog = await screen.findByRole('dialog');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('errors.networkError');
+    // A new form begins without the old reason.
+    fireEvent.click(within(dialog).getByText('common.cancel'));
+    fireEvent.click(screen.getByText('fleets.newBulkReservation'));
+    expect(within(await screen.findByRole('dialog')).queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the form open while a row has no station or the name is too long', async () => {
+    mockList([]);
+    renderTab();
+    await screen.findByText('reservations.noReservations');
+    fireEvent.click(screen.getByText('fleets.newBulkReservation'));
+    fireEvent.click(await screen.findByText('fleets.addStation'));
+    fireEvent.click(screen.getAllByText('pick-station')[0] as HTMLElement);
+    fireEvent.click(screen.getByText('common.create'));
+    // The empty second row is not dropped in silence.
+    expect(postMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByText('pick-station')[1] as HTMLElement);
+    fireEvent.change(screen.getByLabelText('fleets.fleetReservationName'), {
+      target: { value: 'x'.repeat(256) },
+    });
+    fireEvent.click(screen.getByText('common.create'));
+    expect(screen.getByText('validation.maxLength')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('offers a station in a second slot without the EVSE the first slot picked', async () => {
     mockList([]);
     renderTab();
     await screen.findByText('reservations.noReservations');
@@ -287,12 +361,43 @@ describe('FleetReservationsTab', () => {
     fireEvent.click(await screen.findByText('fleets.addStation'));
     const connectorButtons = screen.getAllByText('pick-connector');
     fireEvent.click(connectorButtons[0] as HTMLElement);
-    const excluded = screen.getAllByTestId('excluded-connectors');
+    const excluded = screen.getAllByTestId('taken-evses');
     expect(excluded[0]?.textContent).toBe('');
     // The second slot has no station yet, so nothing is hidden from it.
     expect(excluded[1]?.textContent).toBe('');
     fireEvent.click(screen.getAllByText('pick-station')[1] as HTMLElement);
-    expect(screen.getAllByTestId('excluded-connectors')[1]?.textContent).toBe('1-1');
+    expect(screen.getAllByTestId('taken-evses')[1]?.textContent).toBe('1');
+    // Both rows name the station now, so neither may take the whole of it.
+    expect(screen.getAllByTestId('station-shared').map((el) => el.textContent)).toEqual([
+      'true',
+      'true',
+    ]);
+    fireEvent.click(screen.getByText('common.create'));
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('shows when an immediate booking started, and asks how many reservations to cancel', async () => {
+    mockList([BOOKING]);
+    renderTab();
+    const row = (await screen.findByText('Morning Shift')).closest('tr') as HTMLElement;
+    // Starts At and Created At: without a start time the booking starts when it is made.
+    expect(within(row).getAllByText(BOOKING.createdAt)).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.cancelFleetReservation' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('fleets.confirmCancelBooking 2')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'fleets.keepBooking' })).toBeTruthy();
+  });
+
+  it('sorts a booking without a name by the text it shows', async () => {
+    window.history.replaceState(null, '', '/fleets/flt_000000000001?sort=name&order=asc');
+    mockList([{ ...BOOKING, name: null }]);
+    renderTab();
+    await screen.findByText('common.unnamedReservation');
+    expect(
+      getMock.mock.calls.some((call: unknown[]) =>
+        String(call[0]).includes('emptyText=common.unnamedReservation'),
+      ),
+    ).toBe(true);
   });
 
   it('sends a reservation name already used in the list', async () => {

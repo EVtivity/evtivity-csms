@@ -192,6 +192,35 @@ describe('writeSitePlan', () => {
     expect(result.changed).toEqual([{ id: 'vdp_moved', readiness: null, readinessReason: null }]);
   });
 
+  it('takes a stored ready from a departure whose warning is held back, and nothing else', async () => {
+    const fake = fakeTx(() => [], [{ id: 'vdp_held' }]);
+    const result = await writeSitePlan(
+      'sit_a',
+      PLAN,
+      [
+        entry('vdp_1'),
+        entry('vdp_left', { readiness: null }),
+        entry('vdp_held', { readiness: null, warningHeldBack: true }),
+      ],
+      fake.tx,
+    );
+    const { sql, params } = render(fake.clearWheres[0]!);
+    expect(sql).toMatch(
+      /"id" not in \(\$\d, \$\d, \$\d\) or \(.*"id" in \(\$\d\) and .*"readiness" = \$\d\)/,
+    );
+    expect(params.slice(-5)).toEqual(['vdp_1', 'vdp_left', 'vdp_held', 'vdp_held', 'ready']);
+    // Its open pages refresh; without a readiness it is no at-risk notice.
+    expect(result.changed).toEqual([{ id: 'vdp_held', readiness: null, readinessReason: null }]);
+  });
+
+  it('stores since when a plan is provisional, and nothing for a plan on confirmed limits', async () => {
+    const fake = fakeTx();
+    const provisionalSince = { vdp_1: '2026-11-01T00:00:00.000Z' };
+    await writeSitePlan('sit_a', { ...PLAN, provisionalSince }, [], fake.tx);
+    await writeSitePlan('sit_a', PLAN, [], fake.tx);
+    expect(fake.planSets.map((set) => set['provisionalSince'])).toEqual([provisionalSince, null]);
+  });
+
   it('splits a large depot into updates of at most 1000 departures', async () => {
     const fake = fakeTx();
     const entries = Array.from({ length: 2001 }, (_, i) => entry(`vdp_${String(i)}`));

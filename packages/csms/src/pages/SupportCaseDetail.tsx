@@ -5,8 +5,9 @@ import { operatorTone } from '@evtivity/lib/record-status';
 import { operatorSessionLabel } from '@/lib/session-status-label';
 import { canRefundPayment } from '@evtivity/lib/payment-refundable';
 import { stateText } from '@/lib/state-text';
-import { useState, useEffect } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import { useParams } from 'react-router';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import {
@@ -24,6 +25,8 @@ import { CopyableId } from '@/components/copyable-id';
 import { useToast } from '@/components/ui/toast';
 import { getErrorMessage } from '@/lib/error-message';
 import { UnusableCardConfirm, unusableCardOf } from '@/components/payments/UnusableCardConfirm';
+import { refundTries, type RefundTry } from '@/components/payments/refund-tries';
+import { ledgerErrorMessage } from '@/components/payments/use-ledger-try';
 import { RefundButton } from '@/components/refund-button';
 import { useHasPermission } from '@/lib/auth';
 import { RemoveIconButton } from '@/components/remove-icon-button';
@@ -52,7 +55,6 @@ import { sessionLabel, sessionSearchQuery } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { formatCents, formatNumber } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
-import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useListPage } from '@/hooks/use-list-page';
 
@@ -140,6 +142,8 @@ export function SupportCaseDetail(): React.JSX.Element {
   const [removeSessionId, setRemoveSessionId] = useState<string | null>(null);
   const [sessionSearch, setSessionSearch] = useState('');
   const [showSessionSearch, setShowSessionSearch] = useState(false);
+  const linkedSessionsRef = useRef<HTMLDivElement>(null);
+  const addSessionRef = useRef<HTMLButtonElement>(null);
 
   const { data: securityPublic } = useQuery({
     queryKey: ['security-public'],
@@ -155,7 +159,12 @@ export function SupportCaseDetail(): React.JSX.Element {
     pageSize: messagePageSize,
     pageCount: messagePageCount,
   } = useListPage();
-  const { data: caseDetail, isLoading } = useQuery({
+  const {
+    data: caseDetail,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['support-cases', id, { messagePage, messagePageSize }],
     queryFn: () =>
       api.get<CaseDetail>(
@@ -218,7 +227,7 @@ export function SupportCaseDetail(): React.JSX.Element {
     currency: string;
   }
 
-  const { data: sessionSearchResults } = useQuery({
+  const sessionSearchQueryState = useQuery({
     queryKey: ['session-search', sessionSearch, caseDetail?.driverId],
     queryFn: () =>
       api.get<{ data: SessionSearchResult[] }>(
@@ -226,6 +235,18 @@ export function SupportCaseDetail(): React.JSX.Element {
       ),
     enabled: sessionSearch.length >= 2,
   });
+  const sessionSearchResults = sessionSearchQueryState.data;
+
+  const { toast } = useToast();
+
+  function closeSessionSearch(): void {
+    // The search field goes away: a focus in it returns to the button that opened it.
+    if (linkedSessionsRef.current?.contains(document.activeElement) === true) {
+      addSessionRef.current?.focus();
+    }
+    setSessionSearch('');
+    setShowSessionSearch(false);
+  }
 
   const addSessionMutation = useMutation({
     meta: { errorToast: true },
@@ -233,8 +254,8 @@ export function SupportCaseDetail(): React.JSX.Element {
       api.patch(`/v1/support-cases/${id ?? ''}`, { addSessionIds: [sessionId] }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['support-cases'] });
-      setSessionSearch('');
-      setShowSessionSearch(false);
+      closeSessionSearch();
+      toast({ variant: 'success', title: t('supportCases.sessionAdded') });
     },
   });
 
@@ -243,24 +264,41 @@ export function SupportCaseDetail(): React.JSX.Element {
     mutationFn: (sessionId: string) =>
       api.patch(`/v1/support-cases/${id ?? ''}`, { removeSessionIds: [sessionId] }),
     onSuccess: () => {
+      toast({ variant: 'success', title: t('supportCases.sessionRemoved') });
       void queryClient.invalidateQueries({ queryKey: ['support-cases'] });
     },
   });
 
-  const { toast } = useToast();
+  const refundPathOf = (sessionId: string) => `/v1/support-cases/${id ?? ''}/refund/${sessionId}`;
   const refundMutation = useMutation({
-    mutationFn: (data: { sessionId: string; amountCents?: number; acceptUnusableCard?: true }) =>
-      api.post(`/v1/support-cases/${id ?? ''}/refund`, data),
-    onSuccess: (_data, variables) => {
+    mutationFn: (sent: RefundTry) =>
+      api.post<{ refundStatus?: 'succeeded' | 'pending' }>(
+        `/v1/support-cases/${id ?? ''}/refund`,
+        sent.body,
+      ),
+    onSuccess: (refund, sent) => {
+      refundTries.succeeded(sent);
+      toast({
+        variant: 'success',
+        title: t(
+          refund.refundStatus === 'pending'
+            ? 'supportCases.refundPending'
+            : 'supportCases.refundIssued',
+        ),
+      });
       void queryClient.invalidateQueries({ queryKey: ['support-cases'] });
-      void queryClient.invalidateQueries({ queryKey: ['session-payment', variables.sessionId] });
+      void queryClient.invalidateQueries({ queryKey: ['session-payment', sent.body.sessionId] });
       setRefundSession(null);
       setRefundAmount('');
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, sent) => {
+      refundTries.failed(err, sent);
       // An RFID card that cannot be used asks first (UnusableCardConfirm).
       if (unusableCardOf(err) != null) return;
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      // The refund may be made, or the session is out of the case: both are read again.
+      void queryClient.invalidateQueries({ queryKey: ['support-cases'] });
+      void queryClient.invalidateQueries({ queryKey: ['session-payment', sent.body.sessionId] });
+      toast({ variant: 'destructive', title: ledgerErrorMessage(err, t) });
     },
   });
 
@@ -269,9 +307,14 @@ export function SupportCaseDetail(): React.JSX.Element {
   }
 
   if (caseDetail == null) {
-    // A 404 (missing case, or a case outside the operator's sites) leaves
-    // caseDetail undefined.
-    return <FieldError>{t('supportCases.notFound')}</FieldError>;
+    return (
+      <DetailLoadError
+        backTo="/support-cases"
+        title={t('supportCases.title')}
+        error={error}
+        onRetry={refetch}
+      />
+    );
   }
 
   function canRefundSession(sessionId: string): boolean {
@@ -279,17 +322,27 @@ export function SupportCaseDetail(): React.JSX.Element {
     return canRefund && payment != null && canRefundPayment(payment);
   }
 
+  // Taken out of the case while the window is open: the server would refuse its refund.
+  const refundSessionGone =
+    refundSession != null &&
+    !refundMutation.isPending &&
+    !caseDetail.sessions.some((session) => session.id === refundSession.id);
+
   function handleRefundConfirm(): boolean {
-    if (refundSession == null) return false;
+    if (refundSession == null || refundSessionGone) return false;
     const cents = parseMajorInputToCents(refundAmount);
     if (cents == null || cents <= 0) {
       setRefundError(t('supportCases.refundAmountRequired'));
       return false;
     }
     const payment = paymentBySessionId.get(refundSession.id);
-    if (payment == null) return false;
+    if (payment == null) {
+      setRefundError(t('common.loadError'));
+      return false;
+    }
     const remaining = payment.refundableCents;
-    if (cents > remaining) {
+    // After a lost answer the refund may be made: what is left says nothing about its repeat.
+    if (cents > remaining && !refundTries.repeats(refundPathOf(refundSession.id), [refundAmount])) {
       setRefundError(
         t('supportCases.refundExceedsRemaining', {
           amount: formatCents(remaining, payment.currency),
@@ -299,7 +352,10 @@ export function SupportCaseDetail(): React.JSX.Element {
     }
     setRefundError('');
     // Closes with the answer (`onSuccess`): a refused refund keeps the amount.
-    refundMutation.mutate({ sessionId: refundSession.id, amountCents: cents });
+    const sessionId = refundSession.id;
+    refundMutation.mutate(
+      refundTries.next(refundPathOf(sessionId), [refundAmount], { sessionId, amountCents: cents }),
+    );
     return false;
   }
 
@@ -359,12 +415,13 @@ export function SupportCaseDetail(): React.JSX.Element {
                   {formatDateTime(caseDetail.resolvedAt, timezone)}
                 </Row>
               )}
-              <div className="space-y-2">
+              <div ref={linkedSessionsRef} className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-muted-foreground">
                     {t('supportCases.linkedSessions')}
                   </span>
                   <AddIconButton
+                    ref={addSessionRef}
                     access="support:write"
                     title={t('supportCases.addSession')}
                     onClick={() => {
@@ -377,13 +434,24 @@ export function SupportCaseDetail(): React.JSX.Element {
                     query={sessionSearch}
                     onQueryChange={setSessionSearch}
                     searched={sessionSearchResults != null && sessionSearch.length >= 2}
+                    loadError={
+                      sessionSearchQueryState.isLoadingError
+                        ? {
+                            message: getErrorMessage(
+                              sessionSearchQueryState.error,
+                              t,
+                              'supportCases.sessionsLoadFailed',
+                            ),
+                            onRetry: () => {
+                              void sessionSearchQueryState.refetch();
+                            },
+                          }
+                        : null
+                    }
                     autoFocus
                     aria-label={t('supportCases.searchSessionPlaceholder')}
                     placeholder={t('supportCases.searchSessionPlaceholder')}
-                    onClose={() => {
-                      setShowSessionSearch(false);
-                      setSessionSearch('');
-                    }}
+                    onClose={closeSessionSearch}
                     closeLabel={t('common.close')}
                     items={
                       sessionSearch.length >= 2
@@ -512,7 +580,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                                   )}
                                   <RemoveIconButton
                                     access="support:write"
-                                    title={t('common.remove')}
+                                    title={t('supportCases.removeSession')}
                                     onClick={() => {
                                       setRemoveSessionId(session.id);
                                     }}
@@ -569,8 +637,10 @@ export function SupportCaseDetail(): React.JSX.Element {
         error={refundMutation.error}
         isPending={refundMutation.isPending}
         onConfirm={() => {
-          const { variables } = refundMutation;
-          if (variables != null) refundMutation.mutate({ ...variables, acceptUnusableCard: true });
+          const sent = refundMutation.variables;
+          if (sent != null) {
+            refundMutation.mutate({ ...sent, body: { ...sent.body, acceptUnusableCard: true } });
+          }
         }}
         onCancel={refundMutation.reset}
       />
@@ -580,32 +650,38 @@ export function SupportCaseDetail(): React.JSX.Element {
         isPending={refundMutation.isPending}
         onOpenChange={(open) => {
           if (!open) {
+            if (refundSession != null) refundTries.closed(refundPathOf(refundSession.id));
             setRefundSession(null);
             setRefundAmount('');
             setRefundError('');
           }
         }}
         title={t('supportCases.issueRefund')}
-        description={t('supportCases.confirmRefund')}
+        closeOnly={refundSessionGone}
+        description={t(
+          refundSessionGone ? 'supportCases.refundSessionGone' : 'supportCases.confirmRefund',
+        )}
         confirmLabel={t('supportCases.issueRefund')}
         confirmIcon={<RotateCcw className="h-4 w-4" />}
         onConfirm={handleRefundConfirm}
       >
-        <FormField
-          id="support-case-refund-amount"
-          label={t('supportCases.refundAmountLabel')}
-          error={refundError !== '' ? refundError : undefined}
-        >
-          <DecimalInput
+        {!refundSessionGone && (
+          <FormField
             id="support-case-refund-amount"
-            decimalScale={2}
-            value={refundAmount}
-            onChange={(value) => {
-              setRefundAmount(value);
-              setRefundError('');
-            }}
-          />
-        </FormField>
+            label={t('supportCases.refundAmountLabel')}
+            error={refundError !== '' ? refundError : undefined}
+          >
+            <DecimalInput
+              id="support-case-refund-amount"
+              decimalScale={2}
+              value={refundAmount}
+              onChange={(value) => {
+                setRefundAmount(value);
+                setRefundError('');
+              }}
+            />
+          </FormField>
+        )}
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -615,7 +691,7 @@ export function SupportCaseDetail(): React.JSX.Element {
         }}
         title={t('supportCases.removeSession')}
         description={t('supportCases.confirmRemoveSession')}
-        confirmLabel={t('common.remove')}
+        confirmLabel={t('supportCases.removeSession')}
         variant="destructive"
         onConfirm={() => {
           if (removeSessionId != null) {

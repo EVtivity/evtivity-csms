@@ -57,6 +57,7 @@ interface DefaultsBody {
   providers: Array<{
     id: string;
     defaultModel: string;
+    defaultModels: Record<'chatbot' | 'support' | 'ops' | 'driver', string>;
     modelsDocsUrl: string;
     models: Array<{ id: string; name: string; vision: boolean; pdf: boolean }>;
   }>;
@@ -151,6 +152,12 @@ describe('AI defaults routes', () => {
     for (const provider of body.providers) {
       const entry = listProviderEntries().find((e) => e.id === provider.id);
       expect(provider.defaultModel).toBe(entry?.defaultModel);
+      expect(provider.defaultModels).toEqual({
+        chatbot: entry?.defaultModel,
+        support: entry?.defaultModel,
+        ops: entry?.routerModel,
+        driver: entry?.routerModel,
+      });
       expect(provider.models.map((m) => m.id)).toContain(provider.defaultModel);
       expect(provider.modelsDocsUrl).toMatch(/^https:\/\//);
       for (const m of provider.models) expect(m.name).not.toBe('');

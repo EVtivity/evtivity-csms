@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { redactToolValue } from '@evtivity/ai/redact';
+import { redactShownArguments } from '@evtivity/ai/redact';
 import type { RedactionSurface } from '@evtivity/ai/redact';
 
 /**
@@ -13,7 +13,7 @@ export function confirmationArguments(
   args: Record<string, unknown>,
   surface: RedactionSurface,
 ): { displayArgs: Record<string, unknown>; maskedCount: number } {
-  const { value, counts } = redactToolValue(args, surface);
+  const { value, counts } = redactShownArguments(args, surface);
   return {
     displayArgs: value as Record<string, unknown>,
     maskedCount: counts.keys + counts.values + counts.pii,

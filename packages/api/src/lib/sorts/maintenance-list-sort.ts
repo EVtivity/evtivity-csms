@@ -20,6 +20,7 @@ export const maintenanceEventListSort = defineListSort(
   {
     tieBreaker: maintenanceEvents.id,
     defaultOrder: [desc(maintenanceEvents.plannedStartAt)],
+    worded: ['status', 'eventType'],
   },
 );
 
@@ -35,5 +36,6 @@ export const maintenanceEventStationListSort = defineListSort(
   {
     tieBreaker: maintenanceEventStations.id,
     defaultOrder: [desc(maintenanceEventStations.createdAt), desc(maintenanceEventStations.id)],
+    worded: ['phase', 'commandStatus'],
   },
 );

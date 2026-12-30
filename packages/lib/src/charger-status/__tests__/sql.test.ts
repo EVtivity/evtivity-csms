@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   availableEvseCountSql,
+  connectorCountStatusSql,
   evseAvailableSql,
   evseOpenToDriversSql,
   stationOpenToDriversSql,
@@ -26,6 +27,14 @@ describe('stationLevelUnavailableSql', () => {
         reportedStatus: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe('connectorCountStatusSql', () => {
+  it('counts a connector of an offline station as offline, else under its own status', () => {
+    expect(connectorCountStatusSql('c', 'st')).toBe(
+      "(CASE WHEN st.is_online THEN c.status::text ELSE 'offline' END)",
+    );
   });
 });
 

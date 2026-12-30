@@ -13,7 +13,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
-vi.mock('@/components/back-button', () => ({ BackButton: () => null }));
+vi.mock('@/components/back-button', () => ({
+  BackButton: ({ to }: { to: string }) => <a href={to}>back</a>,
+}));
 vi.mock('@/components/entity-nav-buttons', () => ({ EntityNavButtons: () => null }));
 
 import { ConformanceDetail } from '../ConformanceDetail';
@@ -128,7 +130,7 @@ describe('ConformanceDetail', () => {
   it('labels a notApplicable result and shows its PICS item and reason', async () => {
     renderPage('results');
     const row = await screen.findByTestId('conformance-result-row-TC_M_26_CSMS');
-    expect(within(row).getByText('conformance.notApplicable')).toBeTruthy();
+    expect(within(row).getByText('conformance.statuses.notApplicable')).toBeTruthy();
 
     fireEvent.click(within(row).getByTestId('row-click-target'));
     const reason = await screen.findByTestId('conformance-not-applicable-reason');
@@ -137,6 +139,40 @@ describe('ConformanceDetail', () => {
       within(reason).getByText('conformance.picsItem: ContractCertificateInstallationEV'),
     ).toBeTruthy();
     expect(screen.queryByText('conformance.noSteps')).toBeNull();
+  });
+
+  it('goes back to the Conformance Testing tab of the settings', async () => {
+    renderPage();
+    const back = await screen.findByText('back');
+    expect(back.getAttribute('href')).toBe('/settings?tab=conformance');
+  });
+
+  it('shows the status of a result in the language of the page', async () => {
+    renderPage('results');
+    const row = await screen.findByTestId('conformance-result-row-TC_M_14_CSMS');
+    expect(within(row).getByText('conformance.statuses.failed')).toBeTruthy();
+  });
+
+  it('keeps every module in the filter after one is chosen', async () => {
+    const [first] = SUMMARY;
+    if (first == null) throw new Error('summary fixture');
+    renderPage('results', [first, { ...first, module: 'B-provisioning' }]);
+    await screen.findByTestId('conformance-result-row-TC_M_26_CSMS');
+    const [filter] = screen.getAllByLabelText('common.filterByModule');
+    if (filter == null) throw new Error('module filter not rendered');
+    fireEvent.change(filter, {
+      target: { value: 'M-certificate-management' },
+    });
+    await vi.waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/octt/runs/7?module=M-certificate-management');
+    });
+    const [select] = await screen.findAllByLabelText('common.filterByModule');
+    if (select == null) throw new Error('module filter not rendered');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => (option as HTMLOptionElement).value),
+    ).toEqual(['all', 'B-provisioning', 'M-certificate-management']);
   });
 
   it('filters results by the notApplicable status', async () => {

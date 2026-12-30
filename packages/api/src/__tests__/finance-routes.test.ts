@@ -96,6 +96,7 @@ const SUMMARY = {
   outstandingCents: 69,
   overdue: { cents: 0, count: 0 },
   unpaidCount: 1,
+  otherCurrencies: [{ currency: 'USD', openCount: 1, overdueCount: 0 }],
   partiallyPaid: { count: 1, cents: 19 },
   refunds: null,
   notInvoiced: null,
@@ -214,6 +215,7 @@ describe('finance routes', () => {
         from: '2026-01-01',
         to: '2026-01-31',
         unpaidCount: 1,
+        otherCurrencies: [{ currency: 'USD', openCount: 1, overdueCount: 0 }],
         partiallyPaid: { count: 1, cents: 19 },
       });
       expect(service.financeSummary.mock.calls[0]?.[0].range).toEqual({
@@ -382,13 +384,14 @@ describe('finance routes', () => {
 
     it('passes every filter, the escaped search and the page', async () => {
       await get(
-        '/finance/payments?source=ledger&method=cash&status=unallocated&from=2026-01-01T00:00:00.000Z&to=2026-01-31T23:59:59.999Z&search=%2050%25_x%20&unassigned=true&page=2&limit=20',
+        '/finance/payments?source=ledger&method=cash&status=not_reversed&currency=EUR&from=2026-01-01T00:00:00.000Z&to=2026-01-31T23:59:59.999Z&search=%2050%25_x%20&unassigned=true&page=2&limit=20',
       );
       expect(service.listFinancePayments).toHaveBeenCalledWith(
         expect.objectContaining({
           source: 'ledger',
           method: 'cash',
-          status: 'unallocated',
+          status: 'not_reversed',
+          currency: 'EUR',
           from: new Date('2026-01-01T00:00:00.000Z'),
           to: new Date('2026-01-31T23:59:59.999Z'),
           searchPattern: '%50\\%\\_x%',
@@ -419,6 +422,7 @@ describe('finance routes', () => {
       'source=refunds',
       'method=mixed',
       'status=paid',
+      'currency=eur',
       'unassigned=yes',
       'from=2026-01-01',
     ])('refuses %s with 400', async (q) => {

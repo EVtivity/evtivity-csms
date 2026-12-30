@@ -7,18 +7,24 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AttachButton } from '@/components/attach-button';
 import { DetachButton } from '@/components/detach-button';
+import { EntityCombobox } from '@/components/entity-combobox';
 import { EntityLink } from '@/components/entity-link';
 import { ResetButton } from '@/components/reset-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { FormField } from '@/components/ui/form-field';
-import { Select } from '@/components/ui/select';
 import { SaveError } from '@/components/ui/field-error';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { NetworkInterfaceField } from './NetworkInterfaceField';
 import { StackLevelNotice } from './StackLevelNotice';
-import { LOCAL_CONTROLLERS_KEY, type LocalController } from './local-controller-types';
+import {
+  LOCAL_CONTROLLERS_KEY,
+  memberListProblemKey,
+  type LocalController,
+  type MemberListDelivery,
+} from './local-controller-types';
 
 /** The station fields this file reads. */
 export interface StationControllerFields {
@@ -38,20 +44,14 @@ interface EndpointResult {
   endpoint: 'sent' | 'manual';
   lcUrl?: string | null;
   csmsUrl?: string | null;
+  memberList?: MemberListDelivery;
   /** Leave only: the station password after the leave. */
-  password?: 'rotated' | 'change_required' | 'not_applicable';
+  password?: 'rotated' | 'restart_required' | 'change_required' | 'not_applicable';
 }
 
-const OCPP201_INTERFACES = [
-  'Wired0',
-  'Wired1',
-  'Wired2',
-  'Wired3',
-  'Wireless0',
-  'Wireless1',
-  'Wireless2',
-  'Wireless3',
-] as const;
+function controllerLabel(controller: LocalController): string {
+  return `${controller.stationId} (${controller.dnsName})`;
+}
 
 /**
  * The station header action that connects the station through a local
@@ -72,16 +72,19 @@ export function StationLocalControllerAction({
   const queryClient = useQueryClient();
   const canConfigure = useHasPermission('settings.stationConfig:write');
   const [open, setOpen] = useState(false);
-  const [controllerId, setControllerId] = useState('');
+  const [controller, setController] = useState<LocalController | null>(null);
+  const controllerId = controller?.id ?? '';
   const [ocppInterface, setOcppInterface] = useState('');
+  const [submitted, setSubmitted] = useState(false);
   const isMember = station.localControllerId != null;
   const needsInterface = station.ocppProtocol === 'ocpp2.0.1';
 
+  // Whether the site has a controller to join at all.
   const controllers = useQuery({
-    queryKey: [...LOCAL_CONTROLLERS_KEY, 'site', station.siteId],
+    queryKey: [...LOCAL_CONTROLLERS_KEY, 'site', station.siteId, 'count'],
     queryFn: () =>
-      api.get<{ data: LocalController[] }>(
-        `/v1/local-controllers?limit=100&siteId=${encodeURIComponent(station.siteId ?? '')}`,
+      api.get<{ total: number }>(
+        `/v1/local-controllers?limit=1&siteId=${encodeURIComponent(station.siteId ?? '')}`,
       ),
     enabled: open && !isMember && station.siteId != null,
   });
@@ -115,6 +118,11 @@ export function StationLocalControllerAction({
                 : t('localControllers.station.noAddressYet'),
         variant: 'success',
       });
+      const listProblem = memberListProblemKey(result.memberList);
+      if (listProblem != null) toast({ title: t(listProblem), variant: 'warning' });
+      if (result.password === 'restart_required') {
+        toast({ title: t('localControllers.station.passwordRestartRequired'), variant: 'warning' });
+      }
       if (result.password === 'change_required') {
         toast({ title: t('localControllers.station.passwordChangeRequired'), variant: 'warning' });
       }
@@ -135,6 +143,7 @@ export function StationLocalControllerAction({
           size="header"
           onClick={() => {
             change.reset();
+            setSubmitted(false);
             setOpen(true);
           }}
         />
@@ -145,6 +154,7 @@ export function StationLocalControllerAction({
           size="header"
           onClick={() => {
             change.reset();
+            setSubmitted(false);
             setOpen(true);
           }}
         />
@@ -169,6 +179,7 @@ export function StationLocalControllerAction({
         isPending={change.isPending}
         asForm
         onConfirm={() => {
+          setSubmitted(true);
           if (!isMember && controllerId === '') return false;
           if (needsInterface && ocppInterface === '') return false;
           change.mutate();
@@ -176,48 +187,39 @@ export function StationLocalControllerAction({
         }}
       >
         {!isMember && (
-          <FormField id="station-lc" label={t('localControllers.station.controller')} as="custom">
-            <Select
+          <FormField
+            id="station-lc"
+            label={t('localControllers.station.controller')}
+            error={submitted && controllerId === '' ? t('validation.selectRequired') : undefined}
+          >
+            <EntityCombobox<LocalController>
               id="station-lc"
               value={controllerId}
-              onChange={(e) => {
-                setControllerId(e.target.value);
+              valueLabel={controller == null ? null : controllerLabel(controller)}
+              onChange={(_id, picked) => {
+                setController(picked);
+                change.reset();
               }}
-            >
-              <option value="">
-                {controllers.data?.data.length === 0
+              placeholder={
+                controllers.data?.total === 0
                   ? t('localControllers.station.noController')
-                  : t('localControllers.station.selectController')}
-              </option>
-              {controllers.data?.data.map((lc) => (
-                <option key={lc.id} value={lc.id}>
-                  {`${lc.stationId} (${lc.dnsName})`}
-                </option>
-              ))}
-            </Select>
+                  : t('localControllers.station.selectController')
+              }
+              source="/local-controllers"
+              queryKey={LOCAL_CONTROLLERS_KEY[0]}
+              listPath="/v1/local-controllers"
+              listParams={{ siteId: station.siteId }}
+              getLabel={controllerLabel}
+            />
           </FormField>
         )}
         {needsInterface && (
-          <FormField
+          <NetworkInterfaceField
             id="station-lc-interface"
-            label={t('localControllers.station.interface')}
-            as="custom"
-          >
-            <Select
-              id="station-lc-interface"
-              value={ocppInterface}
-              onChange={(e) => {
-                setOcppInterface(e.target.value);
-              }}
-            >
-              <option value="">{t('localControllers.station.selectInterface')}</option>
-              {OCPP201_INTERFACES.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </Select>
-          </FormField>
+            value={ocppInterface}
+            onChange={setOcppInterface}
+            submitted={submitted}
+          />
         )}
         {change.isError && <SaveError error={change.error} />}
       </ConfirmDialog>
@@ -238,6 +240,7 @@ export function StationLocalControllerNotice({
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const canWrite = useHasPermission('stations:write');
   const [clearOpen, setClearOpen] = useState(false);
   const clear = useMutation({
     mutationFn: () =>
@@ -259,7 +262,9 @@ export function StationLocalControllerNotice({
           <div className="space-y-2">
             <AlertTitle>{t('localControllers.station.unregisteredTitle')}</AlertTitle>
             <AlertDescription>
-              {t('localControllers.station.unregisteredDescription')}
+              {canWrite
+                ? t('localControllers.station.unregisteredDescription')
+                : t('localControllers.station.unregisteredDescriptionReadOnly')}
             </AlertDescription>
             <ResetButton
               access="stations:write"

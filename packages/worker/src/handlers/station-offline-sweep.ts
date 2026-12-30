@@ -10,6 +10,8 @@ import {
   getDataPlanValues,
   isRoamingEnabled,
   markStationOfflineIfStale,
+  stationAuditLog,
+  writeAudit,
 } from '@evtivity/database';
 import {
   createRedisClient,
@@ -23,6 +25,7 @@ import { cancelHoldsForStationOutage } from '@evtivity/services/reservation-expi
 import type { StationOutageInput } from '@evtivity/services/reservation-expiry';
 import { notifyReservationDriver } from '@evtivity/services/reservation-notify';
 import type { ReservationNoticeTarget } from '@evtivity/services/reservation-notify';
+import { dropStalePasswords } from '@evtivity/services/station-security-state';
 import { paymentContext } from '../lib/payments.js';
 
 let redis: Redis | null = null;
@@ -183,6 +186,30 @@ async function publishStationOffline(
   }
 }
 
+/**
+ * Ends the passwords that were sent to a station and that it does not use a day later, with an audit
+ * row. Runs after the sweep, which has just told who is offline: those keep both.
+ */
+export async function endStalePasswords(sql: postgres.Sql, log: Logger): Promise<void> {
+  for (const id of await dropStalePasswords(sql)) {
+    await writeAudit(
+      { table: stationAuditLog, idColumn: 'station_id' },
+      {
+        entityId: id,
+        entityIdSnapshot: id,
+        action: 'updated',
+        actor: 'system',
+        actorLabel: 'station-offline-sweep',
+        notes:
+          'The new password the station did not confirm is not accepted any more: the station restarted and used the old one for 24 hours',
+      },
+      undefined,
+      log,
+    );
+    log.info({ stationId: id }, 'Unconfirmed station password ended');
+  }
+}
+
 export async function stationOfflineSweepHandler(log: Logger): Promise<void> {
   const pubsub = getPubSub();
   const expiryDeps = {
@@ -209,4 +236,5 @@ export async function stationOfflineSweepHandler(log: Logger): Promise<void> {
   if (result.markedOffline > 0) {
     log.info(result, 'Offline sweep marked stations offline');
   }
+  await endStalePasswords(client, log);
 }

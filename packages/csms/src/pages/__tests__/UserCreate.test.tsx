@@ -85,6 +85,7 @@ const ROLES = [
   { id: 'rol_admin', name: 'admin' },
   { id: 'rol_operator', name: 'operator' },
   { id: 'rol_viewer', name: 'viewer' },
+  { id: 'rol_finance', name: 'finance_manager' },
 ];
 
 function renderCreate(proofKinds: string[] = []): QueryClient {
@@ -154,6 +155,46 @@ describe('UserCreate role defaults', () => {
     renderCreate();
     await selectRole('rol_viewer');
     expect(getMock).not.toHaveBeenCalledWith('/v1/permissions');
+  });
+
+  it('puts the site choice back when the Finance Manager role is left again', async () => {
+    renderCreate();
+    await selectRole('rol_viewer');
+    const access = (): string =>
+      screen.getByLabelText<HTMLSelectElement>('users.access.label').value;
+    expect(access()).toBe('sites');
+    await selectRole('rol_finance');
+    expect(access()).toBe('all');
+    await selectRole('rol_viewer');
+    expect(access()).toBe('sites');
+
+    fireEvent.change(screen.getByLabelText('users.access.label'), { target: { value: 'all' } });
+    await selectRole('rol_finance');
+    await selectRole('rol_operator');
+    expect(access()).toBe('all');
+  });
+
+  it('refuses a malformed email address, and trims what it sends', async () => {
+    postMock.mockResolvedValue({ id: 'usr_9' });
+    renderCreate();
+    await selectRole('rol_viewer');
+    fireEvent.change(screen.getByLabelText('users.access.label'), { target: { value: 'all' } });
+    const email = screen.getByLabelText('common.email');
+    fireEvent.change(email, { target: { value: 'nobody' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }));
+    expect(await screen.findByText('validation.email')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+    fireEvent.change(email, { target: { value: ' a@b.example ' } });
+    fireEvent.change(screen.getByLabelText('users.firstName'), { target: { value: ' Ana ' } });
+    fireEvent.change(screen.getByLabelText('users.lastName'), { target: { value: ' Li ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        '/v1/users',
+        expect.objectContaining({ email: 'a@b.example', firstName: 'Ana', lastName: 'Li' }),
+      );
+    });
+    postMock.mockReset();
   });
 
   it('shows the all-site toggle to an all-site user only', async () => {
@@ -262,7 +303,7 @@ describe('UserCreate while the roles are read again', () => {
       // The query tells the page in a timer of its own, set before this one.
       await new Promise((done) => setTimeout(done, 0));
     });
-    expect(client.getQueryData<unknown[]>(['roles'])).toHaveLength(4);
+    expect(client.getQueryData<unknown[]>(['roles'])).toHaveLength(ROLES.length + 1);
     expect(editorValues.at(-1)).toEqual(['sites:read']);
   });
 });

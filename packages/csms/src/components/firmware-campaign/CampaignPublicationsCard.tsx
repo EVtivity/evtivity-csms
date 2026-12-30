@@ -32,6 +32,9 @@ const PUBLICATION_FAILED = new Set([
   'PublishFailed',
   'Rejected',
   'CommandFailed',
+  'ControllerOffline',
+  'ControllerTimeout',
+  'CampaignCanceled',
 ]);
 
 function publicationVariant(status: string): 'success' | 'destructive' | 'secondary' {

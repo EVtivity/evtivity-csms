@@ -24,6 +24,7 @@ vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
   const mocked = {
     useHasCompanyWidePermission: () => canWrite.value,
+    useHasAllSiteAccess: () => true,
     // The invoice preview button: shown only with settings.invoiceTemplates:read.
     useHasPermission: (perm: string) =>
       perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
@@ -101,6 +102,9 @@ describe('InvoicePaymentSettings', () => {
     });
     save();
     expect(screen.getByText('settings.invoicePaymentIbanInvalid')).toBeTruthy();
+    const iban = screen.getByLabelText('settings.invoicePaymentIban');
+    expect(iban.getAttribute('aria-invalid')).toBe('true');
+    expect(iban.getAttribute('aria-describedby')).toContain(`${iban.id}-error`);
     expect(put).not.toHaveBeenCalled();
   });
 

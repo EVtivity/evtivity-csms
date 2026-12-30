@@ -1,10 +1,11 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { db, settings, AUDIT_TABLES } from '@evtivity/database';
+import { client, db, settings, AUDIT_TABLES } from '@evtivity/database';
 import { eq } from 'drizzle-orm';
 import type { Logger } from '@evtivity/lib';
 import { effectiveRetentionDays } from '@evtivity/lib/data-retention';
+import { pruneCertificateInstalls } from '@evtivity/services/certificate-install';
 import { pruneOldRows } from '../lib/prune-old-rows.js';
 
 // Daily cron: deletes audit rows older than `audit.retentionDays` from every
@@ -12,8 +13,12 @@ import { pruneOldRows } from '../lib/prune-old-rows.js';
 // every Authorize call and shares the same retention semantics). The
 // retention setting is read fresh each run so operator changes take effect
 // on the next schedule. A stored value from 1 to 29 days counts as 30 (the
-// security history floor), also when it was written around the API.
+// security history floor), also when it was written around the API. Finished certificate
+// installations go after 400 days, whatever the setting says.
 export async function auditRetentionPruneHandler(log: Logger): Promise<void> {
+  const installs = await pruneCertificateInstalls(client);
+  if (installs > 0) log.info({ installs }, 'audit-retention-prune: pruned certificate installs');
+
   const [row] = await db
     .select({ value: settings.value })
     .from(settings)

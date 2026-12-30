@@ -1,8 +1,9 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
+  assertMayEndAttachment,
   attachmentOutcome,
   attachSimToStation,
   attachSimToPaymentTerminal,
@@ -18,12 +19,15 @@ import {
   getSimByIccid,
   openSimAttachment,
   openStationAttachment,
+  roles,
   setSimStatus,
   simAuditLog,
   stationAuditLog,
   updateSimFields,
+  userPermissions,
   users,
-  writeAudit,
+  insertAudits,
+  reportLostAuditNotes,
   type ConfirmAttachmentResult,
   type DeleteSimResult,
   type SetSimStatusResult,
@@ -33,8 +37,16 @@ import {
   type SimDb,
   type SimDetachReason,
   type SimFields,
+  type SimHolder,
 } from '@evtivity/database';
-import { normalizeIccid, type ServiceLogger } from '@evtivity/lib';
+import {
+  hasPermission,
+  normalizeIccid,
+  roleCeilings,
+  withinRoleCeilings,
+  type ServiceLogger,
+} from '@evtivity/lib';
+import { FINANCE_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 import { withStationDataPlanPush } from './station-data-plan.service.js';
 
 // The SIM inventory service: the only caller of the SIM writer
@@ -136,41 +148,36 @@ function stationAuditTable() {
   return { table: stationAuditLog, idColumn: 'station_id' };
 }
 
-/** Thrown inside the audit savepoint so a failed audit insert rolls back only the savepoint. */
-class AuditInsertFailed extends Error {
-  constructor(readonly detail: unknown) {
-    super('audit insert failed');
-    this.name = 'AuditInsertFailed';
-  }
-}
-
 /**
  * Writes an audit row fail-open in its own savepoint. Most writes here run
  * inside the caller's transaction (the station PATCH), where a failed insert
- * would abort the whole transaction (25P02) even though writeAudit catches the
- * error. The savepoint rolls back the failed insert only, so the mutation goes
- * on and commits; the failure is logged.
+ * would abort the whole transaction (25P02). The savepoint rolls back the
+ * failed insert only, so the mutation goes on and commits; the failure is
+ * logged and counted.
  */
 async function auditSafely(
-  config: Parameters<typeof writeAudit>[0],
-  args: Parameters<typeof writeAudit>[1],
+  config: Parameters<typeof insertAudits>[1],
+  args: Parameters<typeof insertAudits>[2][number],
   executor: SimDb,
   log?: ServiceLogger,
 ): Promise<void> {
   try {
-    await executor.transaction(async (savepoint) => {
-      const failures: unknown[] = [];
-      // writeAudit reports a failed insert through the logger only.
-      await writeAudit(config, args, savepoint, {
-        warn: (detail: unknown) => failures.push(detail),
-      });
-      if (failures.length > 0) throw new AuditInsertFailed(failures[0]);
-    });
+    await executor.transaction((savepoint) => insertAudits(savepoint, config, [args]));
   } catch (err: unknown) {
-    log?.warn(
-      { err: err instanceof AuditInsertFailed ? err.detail : err, action: args.action },
-      'SIM audit row not written; the change is kept',
-    );
+    reportLostAuditNotes(err, config, [args], log);
+  }
+}
+
+/** The provider a station's SIM note names, `none` while none knows the SIM. */
+async function simProvider(simId: string, executor: SimDb, log?: ServiceLogger): Promise<string> {
+  try {
+    // In a savepoint: a failed read must not end the caller's transaction.
+    const sim = await executor.transaction((tx) => getSim(simId, tx));
+    return sim?.provider ?? 'none';
+  } catch (err: unknown) {
+    // The change itself is made: a failed read only costs the name in the note.
+    log?.warn({ err, simId }, 'SIM provider not read for the audit note');
+    return 'none';
   }
 }
 
@@ -198,6 +205,7 @@ async function auditDetached(
     log,
   );
   if (closed.stationId == null) return;
+  const provider = await simProvider(closed.simId, executor, log);
   await auditSafely(
     stationAuditTable(),
     {
@@ -207,7 +215,7 @@ async function auditDetached(
       ...actor,
       before: { simAttachment: attachmentAudit(open) },
       after: { simAttachment: null },
-      notes: 'sim_detached',
+      notes: `sim_detached (${provider})`,
     },
     executor,
     log,
@@ -365,12 +373,15 @@ export type EnterStationIccidResult =
  * changed. `null` closes the station's attachment
  * (`detached`). With both switches off (`featureOn` false) nothing is read or
  * written: the ICCID stays on the station only. Never throws for a SIM
- * conflict: the station PATCH never fails for one.
+ * conflict: the station PATCH never fails for one. A person who may not change
+ * SIMs (`canChangeSims` false) never ends a confirmed attachment: the entry
+ * throws 403 and nothing of it stays. The caller passes `withAllSites` true
+ * only for a person who may confirm SIMs.
  */
 export async function enterStationIccid(
   stationId: string,
   iccid: string | null,
-  input: ActorInput & { withAllSites: boolean; featureOn: boolean },
+  input: IccidEntryInput & { featureOn: boolean },
   executor: SimDb = db,
 ): Promise<EnterStationIccidResult> {
   if (!input.featureOn) return 'off';
@@ -382,10 +393,46 @@ export async function enterStationIccid(
   );
 }
 
+type IccidEntryInput = ActorInput & { withAllSites: boolean; canChangeSims: boolean };
+
+/**
+ * Whether the station, Local Controller or payment terminal would lose its
+ * confirmed SIM with this ICCID (`null`: with none).
+ */
+export async function endsConfirmedSim(
+  holder: SimHolder,
+  iccid: string | null,
+  executor: SimDb = db,
+): Promise<boolean> {
+  const open =
+    'stationId' in holder
+      ? await openStationAttachment(holder.stationId, executor)
+      : await openTerminalAttachment(holder.paymentTerminalId, executor);
+  if (open?.confirmedAt == null) return false;
+  const entered = normalizeIccid(iccid);
+  if (entered == null) return true;
+  const held = await getSim(open.simId, executor);
+  return normalizeIccid(held?.iccid ?? null) !== entered;
+}
+
+/**
+ * Closes the station's attachment for an entered ICCID. Decides on the closed
+ * row, so a SIM confirmed meanwhile is kept too: the throw rolls the entry back.
+ */
+async function closeForEntry(
+  open: SimAttachment,
+  reason: 'detached' | 'replaced',
+  input: IccidEntryInput,
+  tx: SimDb,
+): Promise<void> {
+  const closed = await closeAudited(open, reason, input.actor, input.log, tx);
+  assertMayEndAttachment(closed, input.canChangeSims);
+}
+
 function enterStationIccidInTx(
   stationId: string,
   iccid: string | null,
-  input: ActorInput & { withAllSites: boolean },
+  input: IccidEntryInput,
   executor: SimDb,
 ): Promise<EnterStationIccidResult> {
   return executor.transaction(async (tx) => {
@@ -407,13 +454,13 @@ function enterStationIccidInTx(
 async function enterIccid(
   stationId: string,
   iccid: string | null,
-  input: ActorInput & { withAllSites: boolean },
+  input: IccidEntryInput,
   tx: SimDb,
 ): Promise<EnterStationIccidResult> {
   const normalized = normalizeIccid(iccid);
   if (normalized == null) {
     const open = await openStationAttachment(stationId, tx);
-    if (open != null) await closeAudited(open, 'detached', input.actor, input.log, tx);
+    if (open != null) await closeForEntry(open, 'detached', input, tx);
     return 'none';
   }
   const { sim } = await ensureSim(normalized, input, tx);
@@ -432,7 +479,7 @@ async function enterIccid(
       // The station's ICCID changed all the same: its attachment of
       // another SIM closes, and nothing is attached.
       if (stationOpen != null && stationOpen.simId !== sim.id) {
-        await closeAudited(stationOpen, 'replaced', input.actor, input.log, tx);
+        await closeForEntry(stationOpen, 'replaced', input, tx);
       }
       return 'sim_inactive';
     }
@@ -440,7 +487,7 @@ async function enterIccid(
     // An entered ICCID never answers station_has_sim; a race is decided again.
     if (decision.kind === 'station_has_sim') continue;
     if (stationOpen != null && decision.replace === stationOpen.id) {
-      await closeAudited(stationOpen, 'replaced', input.actor, input.log, tx);
+      await closeForEntry(stationOpen, 'replaced', input, tx);
     }
     if (decision.kind === 'attached_elsewhere') return 'attached_elsewhere';
     if (simOpen != null && decision.displace === simOpen.id) {
@@ -484,13 +531,30 @@ interface StationIccid {
   enteredWithAllSites: boolean;
 }
 
-/** The person is active and has access to every site now (database, no cache). */
-async function stillAllSiteUser(userId: string, executor: SimDb): Promise<boolean> {
+/**
+ * The person is active, has access to every site and may change SIMs now
+ * (database, no cache). The stored permissions are cut to the role ceiling,
+ * the same cut as for a request (`withinRoleCeilings`).
+ */
+async function mayStillConfirmSims(userId: string, executor: SimDb): Promise<boolean> {
   const [user] = await executor
-    .select({ hasAllSiteAccess: users.hasAllSiteAccess, isActive: users.isActive })
+    .select({
+      hasAllSiteAccess: users.hasAllSiteAccess,
+      isActive: users.isActive,
+      accessScope: users.accessScope,
+      roleName: roles.name,
+      permissions: sql<string[]>`ARRAY(
+        SELECT p.permission FROM ${userPermissions} p WHERE p.user_id = ${userId})`,
+    })
     .from(users)
+    .leftJoin(roles, eq(roles.id, users.roleId))
     .where(eq(users.id, userId));
-  return user?.isActive === true && user.hasAllSiteAccess;
+  if (user?.isActive !== true || !user.hasAllSiteAccess) return false;
+  const ceilings = roleCeilings({
+    fleetUser: user.accessScope === 'fleets',
+    financeRole: user.roleName === FINANCE_ROLE_NAME,
+  });
+  return hasPermission(withinRoleCeilings(user.permissions, ceilings), 'sims:write');
 }
 
 async function stationIccid(stationId: string, executor: SimDb): Promise<StationIccid | null> {
@@ -513,7 +577,7 @@ async function stationIccid(stationId: string, executor: SimDb): Promise<Station
  * attached unconfirmed with source `reported` and no attaching user; one a
  * person entered (the station PATCH while the attach was not possible, or
  * before a Detach) is attached `entered` with that person, confirmed only when
- * they had access to every site at the entry and still have it, active, now
+ * they had access to every site and the right to SIMs at the entry and still have both, active, now
  * (a detach clears the entry's all-site flag). So the Confirm SIM dialog never
  * shows an entered ICCID as reported by the station. A Refresh never displaces: a
  * SIM open elsewhere answers `attached_elsewhere`. An inactive SIM is never
@@ -553,10 +617,10 @@ async function attachReported(
   const source = entered ? 'entered' : 'reported';
   const by = entered ? held.enteredBy : null;
   // The saved all-site flag is a snapshot: the entering person must still be
-  // active with access to every site now, else the attachment stays unconfirmed.
+  // active with access to every site and the right to SIMs now, else the attachment stays unconfirmed.
   // A confirmation names a person, so an entry whose user was deleted stays unconfirmed too.
   const withAllSites =
-    entered && held.enteredWithAllSites && by != null && (await stillAllSiteUser(by, executor));
+    entered && held.enteredWithAllSites && by != null && (await mayStillConfirmSims(by, executor));
   // A SIM made here was asked for by the person who entered the ICCID, if any.
   const simActor: SimActor = { audit: actor, userId: by };
   return executor.transaction(async (tx): Promise<ReportedStationSimResult> => {
@@ -731,6 +795,7 @@ async function confirmStation(
     executor,
     input.log,
   );
+  const provider = await simProvider(confirmed.simId, executor, input.log);
   await auditSafely(
     stationAuditTable(),
     {
@@ -740,7 +805,7 @@ async function confirmStation(
       ...input.actor.audit,
       before: { simAttachment: { ...attachmentAudit(confirmed), confirmed: false } },
       after: { simAttachment: attachmentAudit(confirmed) },
-      notes: 'sim_attachment_confirmed',
+      notes: `sim_attachment_confirmed (${provider})`,
     },
     executor,
     input.log,
@@ -801,12 +866,16 @@ export async function handOffStationSimOnSiteMove(
   );
 }
 
-/** Detach on the station tab: closes the station's open attachment (`detached`). Null without one. */
+/**
+ * Detach on the station tab: closes the station's open attachment
+ * (`detached`). Null without one; `attachment_changed` when it is not the one
+ * the person saw (`attachmentId`; undefined: whichever is open).
+ */
 export async function detachStationSim(
   stationId: string,
-  input: ActorInput,
+  input: ActorInput & { attachmentId?: number | undefined },
   executor: SimDb = db,
-): Promise<SimAttachment | null> {
+): Promise<SimAttachment | 'attachment_changed' | null> {
   return withPlanPush(
     executor,
     () => Promise.resolve([stationId]),
@@ -814,6 +883,9 @@ export async function detachStationSim(
     async () => {
       const open = await openStationAttachment(stationId, executor);
       if (open == null) return null;
+      if (input.attachmentId !== undefined && open.id !== input.attachmentId) {
+        return 'attachment_changed';
+      }
       return closeAudited(open, 'detached', input.actor, input.log, executor);
     },
   );

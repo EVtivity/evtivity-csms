@@ -9,7 +9,6 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => key,
   }),
 }));
-vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 
 import { DateRangeControl } from '../DateRangeControl';
 
@@ -31,14 +30,44 @@ function expectedRange(days: number): { from: string; to: string } {
 
 function getDateInputs(container: HTMLElement): HTMLInputElement[] {
   // The text fields of the two shared DateInput pickers.
-  return [...container.querySelectorAll('input[placeholder="YYYY-MM-DD"]')] as HTMLInputElement[];
+  return [
+    ...container.querySelectorAll('input[placeholder="common.datePicker.placeholder"]'),
+  ] as HTMLInputElement[];
 }
 
 describe('DateRangeControl', () => {
+  it('counts the preset, This Month and the last day in the time zone of the API', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 1 July in Auckland, still 30 June in New York, where the API counts.
+      vi.setSystemTime(new Date('2026-06-30T20:00:00Z'));
+      const onCustomChange = vi.fn();
+      const { container } = render(
+        <DateRangeControl
+          days={7}
+          timezone="America/New_York"
+          from={null}
+          to={null}
+          maxRangeDays={90}
+          onPresetChange={() => {}}
+          onCustomChange={onCustomChange}
+        />,
+      );
+      expect(getDateInputs(container).map((i) => i.value)).toEqual(['2026-06-23', '2026-06-30']);
+      fireEvent.change(screen.getByRole('combobox', { name: 'common.dateRange' }), {
+        target: { value: 'thisMonth' },
+      });
+      expect(onCustomChange).toHaveBeenLastCalledWith('2026-06-01', '2026-06-30');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('populates the date inputs with the preset-derived range', () => {
     const { container } = render(
       <DateRangeControl
         days={7}
+        timezone="America/New_York"
         from={null}
         to={null}
         onPresetChange={() => {}}
@@ -56,6 +85,7 @@ describe('DateRangeControl', () => {
     const control = (from: string | null, to: string | null): React.JSX.Element => (
       <DateRangeControl
         days={30}
+        timezone="America/New_York"
         from={from}
         to={to}
         onPresetChange={() => {}}
@@ -87,6 +117,7 @@ describe('DateRangeControl', () => {
     const { container } = render(
       <DateRangeControl
         days={7}
+        timezone="America/New_York"
         from="2026-06-10"
         to="2026-06-20"
         onPresetChange={() => {}}
@@ -112,6 +143,7 @@ describe('DateRangeControl', () => {
     const { container } = render(
       <DateRangeControl
         days={7}
+        timezone="America/New_York"
         from="2026-06-10"
         to="2026-06-20"
         maxRangeDays={90}
@@ -154,6 +186,7 @@ describe('DateRangeControl', () => {
     const { container } = render(
       <DateRangeControl
         days={7}
+        timezone="America/New_York"
         from="2026-06-01"
         to="2026-06-03"
         onPresetChange={() => {}}
@@ -170,6 +203,7 @@ describe('DateRangeControl', () => {
     const { container } = render(
       <DateRangeControl
         days={7}
+        timezone="America/New_York"
         from={null}
         to={null}
         onPresetChange={() => {}}
@@ -186,6 +220,7 @@ describe('DateRangeControl', () => {
     render(
       <DateRangeControl
         days={7}
+        timezone="America/New_York"
         from="2026-01-01"
         to="2026-06-06"
         onPresetChange={() => {}}
@@ -207,6 +242,7 @@ describe('DateRangeControl', () => {
     const { container } = render(
       <DateRangeControl
         days={30}
+        timezone="America/New_York"
         from="2026-10-20"
         to="2026-11-19"
         onPresetChange={() => {}}
@@ -227,6 +263,13 @@ describe('DateRangeControl', () => {
       expect.stringContaining('sm:hidden'),
     ]);
     expect(getDateInputs(container).map((i) => i.value)).toEqual(['2026-10-20', '2026-11-19']);
+    // The preset is as wide as its picked range and the calendar button narrow, so the button
+    // never covers the end of a short day.
+    expect(screen.getByRole('combobox').className).toContain('max-sm:field-sizing-content');
+    for (const open of screen.getAllByRole('button', { name: /datePicker\.open/ })) {
+      expect(open.className.split(' ')).toContain('max-sm:px-1');
+      expect(open.querySelector('svg')?.getAttribute('class')).toContain('max-sm:size-3.5');
+    }
     // "To" only from sm; the inputs carry their own labels.
     expect(screen.getByText('dashboard.to').className.split(' ')).toEqual(
       expect.arrayContaining(['hidden', 'sm:inline']),
@@ -237,6 +280,7 @@ describe('DateRangeControl', () => {
     render(
       <DateRangeControl
         days={30}
+        timezone="America/New_York"
         from={null}
         to={null}
         onPresetChange={() => {}}
@@ -397,6 +441,8 @@ describe('DateRangeControl', () => {
       expect(screen.getByText('End before start').className).toContain('text-destructive');
       expect(screen.getByLabelText('common.to').getAttribute('aria-invalid')).toBe('true');
       expect(screen.getByLabelText('common.from').getAttribute('aria-invalid')).toBe('true');
+      const described = screen.getByLabelText('common.to').getAttribute('aria-describedby') ?? '';
+      expect(document.getElementById(described)?.textContent).toBe('End before start');
     });
   });
 });

@@ -26,6 +26,7 @@ import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { authorize } from '../middleware/rbac.js';
 import { replanSiteAfterWrite } from '../lib/site-plan-stale.js';
+import { unitRatingMissing } from '../lib/unit-rating-missing.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { loadTreeContext } from '../lib/load-management-audit.js';
 import { sendFieldError, withTreeValidation } from '../lib/load-tree-validation.js';
@@ -285,7 +286,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Set the budget of a Station Unit',
         description:
-          'An AC unit takes a current per phase, a DC unit a power. A field left out keeps its stored value, and the rules check the whole budget that results; the first budget of a unit needs its kind and its rating (400 VALIDATION_ERROR naming the field). A unit whose EVSEs mix AC and DC takes no budget (400 UNIT_LOAD_BUDGET_MIXED_UNIT), and a budget of the other kind answers 400 UNIT_LOAD_BUDGET_KIND_MISMATCH. The first AC budget without phases takes the phases of the station circuit. The first budget of a station balanced per EVSE on the Whole-Station Limit (station_max or no pick) sets its limit method to evse_defaults_l1 in the same commit; that write is refused while the station charges (409 STATION_HAS_ACTIVE_SESSION).',
+          'An AC unit takes a current per phase, a DC unit a power. A field left out keeps its stored value, and the rules check the whole budget that results; the first budget of a unit needs its kind and its rating (400 VALIDATION_ERROR naming the field). A unit whose EVSEs mix AC and DC takes no budget (400 UNIT_LOAD_BUDGET_MIXED_UNIT), and a budget of the other kind answers 400 UNIT_LOAD_BUDGET_KIND_MISMATCH. Every in-service connector of the unit needs the value the budget counts it by (AC: maximum current or power, DC: maximum power), else 400 UNIT_RATING_NEEDS_EVSE_VALUES names the EVSEs. The first AC budget without phases takes the phases of the station circuit. The first budget of a station balanced per EVSE on the Whole-Station Limit (station_max or no pick) sets its limit method to evse_defaults_l1 in the same commit; that write is refused while the station charges (409 STATION_HAS_ACTIVE_SESSION).',
         operationId: 'setStationUnitLoadBudget',
         security: [{ bearerAuth: [] }],
         params: zodSchema(unitParams),
@@ -299,6 +300,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
               ERROR_CODES.UNIT_LOAD_BUDGET_KIND_MISMATCH,
               ERROR_CODES.UNIT_LOAD_BUDGET_MIXED_UNIT,
               ERROR_CODES.UNIT_LOAD_BUDGET_TOO_LOW,
+              ERROR_CODES.UNIT_RATING_NEEDS_EVSE_VALUES,
             ],
             {
               field: z.string().optional().describe('The input to fix'),
@@ -307,7 +309,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
                 .record(z.string(), z.unknown())
                 .optional()
                 .describe(
-                  'UNIT_LOAD_BUDGET_TOO_LOW: minimumA, the lowest fuse rating in A per phase, and percent, the Continuous Load (%) of the unit. For an unknown field, its name',
+                  'UNIT_LOAD_BUDGET_TOO_LOW: minimumA, the lowest fuse rating in A per phase, and percent, the Continuous Load (%) of the unit. UNIT_RATING_NEEDS_EVSE_VALUES: evses, the OCPP EVSE numbers without a value. For an unknown field, its name',
                 ),
             },
           ),
@@ -333,6 +335,10 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
       );
       if (result.refused) return;
       if (!result.value.ok) {
+        if (result.value.reason === 'rating_missing') {
+          await reply.status(400).send(unitRatingMissing(result.value.evseNumbers));
+          return;
+        }
         await sendRefusal(reply, result.value.reason);
         return;
       }

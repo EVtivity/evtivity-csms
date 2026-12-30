@@ -37,7 +37,10 @@ export function SiteCombobox({ placeholder, ...props }: SiteComboboxProps): Reac
         <>
           <span className="font-medium">{site.name}</span>
           {site.city != null && site.city !== '' && (
-            <span className="ml-2 text-muted-foreground">{site.city}</span>
+            <>
+              {' '}
+              <span className="ml-2 text-muted-foreground">{site.city}</span>
+            </>
           )}
         </>
       )}

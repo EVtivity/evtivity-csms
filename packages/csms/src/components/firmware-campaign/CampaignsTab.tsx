@@ -4,7 +4,7 @@
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge';
+import { CampaignStatusBadge } from '@/components/firmware-campaign/CampaignStatusBadge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
 import {
@@ -27,16 +27,6 @@ interface CampaignSummary {
   installedCount: number;
   failedCount: number;
 }
-
-const STATUS_VARIANT: Record<
-  string,
-  'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning'
-> = {
-  draft: 'outline',
-  active: 'warning',
-  completed: 'success',
-  cancelled: 'secondary',
-};
 
 interface Props {
   campaignId: string;
@@ -114,11 +104,7 @@ export function FirmwareCampaignsTab({ campaignId }: Props): React.JSX.Element {
                   {formatDateTime(campaign.updatedAt, timezone)}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={STATUS_VARIANT[displayStatus] ?? 'outline'}>
-                    {t(`firmwareCampaigns.statuses.${displayStatus}`, {
-                      defaultValue: displayStatus,
-                    })}
-                  </Badge>
+                  <CampaignStatusBadge status={displayStatus} />
                 </TableCell>
                 <TableCell>{campaign.stationsTotal}</TableCell>
                 <TableCell>{campaign.installedCount}</TableCell>

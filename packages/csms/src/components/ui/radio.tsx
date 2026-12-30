@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
+import { useFieldDisabled } from '@/components/ui/field-lock';
 import { cn } from '@/lib/utils';
 
 export interface RadioProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
@@ -10,6 +11,7 @@ export interface RadioProps extends Omit<React.InputHTMLAttributes<HTMLInputElem
 
 const Radio = React.forwardRef<HTMLInputElement, RadioProps>(
   ({ className, error, ...props }, ref) => {
+    const disabled = useFieldDisabled(props.disabled);
     return (
       <span className="relative inline-flex h-4 w-4">
         <input
@@ -21,6 +23,7 @@ const Radio = React.forwardRef<HTMLInputElement, RadioProps>(
           )}
           ref={ref}
           {...props}
+          disabled={disabled}
         />
         <span className="pointer-events-none absolute inset-0 m-auto h-2 w-2 rounded-full bg-primary-foreground opacity-0 peer-checked:opacity-100" />
       </span>

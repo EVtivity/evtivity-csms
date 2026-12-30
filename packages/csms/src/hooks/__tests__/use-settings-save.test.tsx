@@ -13,11 +13,14 @@ vi.mock('react-i18next', () => ({
       opts?.fields != null ? `${key}(${opts.fields})` : key,
   }),
 }));
-vi.mock('@/lib/api', () => ({ api: { get: h.get, put: h.put } }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { get: h.get, put: h.put },
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
 import { useLoadedValues } from '../use-loaded-values';
-import { useSettingsSave } from '../use-settings-save';
+import { useSettingsSave, type SettingsTogether } from '../use-settings-save';
 
 const PHONE = 'company.supportPhone';
 const KEYWORDS = 'company.metaKeywords';
@@ -25,10 +28,10 @@ const KEYWORDS = 'company.metaKeywords';
 const LOADED = { [PHONE]: '1', [KEYWORDS]: 'EV' };
 const base = {};
 
-function open() {
+function open(together?: SettingsTogether) {
   const client = new QueryClient();
   client.setQueryData(['settings'], LOADED);
-  const { result } = renderHook(() => useSettingsSave(base), {
+  const { result } = renderHook(() => useSettingsSave(base, together), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -52,6 +55,50 @@ describe('useSettingsSave', () => {
     await open()({ ...before, [KEYWORDS]: 'EV, OCPP' }, before);
     expect(h.put.mock.calls).toEqual([[`/v1/settings/${KEYWORDS}`, { value: 'EV, OCPP' }]]);
     expect(h.toast).not.toHaveBeenCalled();
+  });
+
+  describe('settings that make one value', () => {
+    const NAME = 'company.name';
+    const pair = () => ({ keys: [PHONE, NAME], save: vi.fn(() => Promise.resolve({})) });
+
+    it('writes them in one request when one of them changed, and the others on their own', async () => {
+      const together = pair();
+      const next = { ...before, [PHONE]: '2', [KEYWORDS]: 'EV, OCPP' };
+      await open(together)(next, before);
+      expect(together.save.mock.calls).toEqual([[next]]);
+      expect(h.put.mock.calls).toEqual([[`/v1/settings/${KEYWORDS}`, { value: 'EV, OCPP' }]]);
+    });
+
+    it('leaves them alone while none of them changed', async () => {
+      const together = pair();
+      await open(together)({ ...before, [KEYWORDS]: 'EV, OCPP' }, before);
+      expect(together.save).not.toHaveBeenCalled();
+      expect(h.put).toHaveBeenCalledTimes(1);
+    });
+
+    it('says so when another person changed the one that is written along', async () => {
+      h.get.mockResolvedValue({ ...LOADED, [NAME]: 'Theirs' });
+      const together = pair();
+      await expect(open(together)({ ...before, [PHONE]: '2' }, before)).rejects.toThrow(
+        'settings.changedByOther',
+      );
+      expect(together.save).not.toHaveBeenCalled();
+    });
+  });
+
+  it('fails as offline when there is no network for the read before the save', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    h.get.mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(open()({ ...before, [KEYWORDS]: 'EV, OCPP' }, before)).rejects.toMatchObject({
+      body: { code: 'OFFLINE' },
+    });
+    // A connection that is there and fails says nothing about being offline.
+    onLine.mockReturnValue(true);
+    await expect(open()({ ...before, [KEYWORDS]: 'EV, OCPP' }, before)).rejects.toBeInstanceOf(
+      TypeError,
+    );
+    expect(h.put).not.toHaveBeenCalled();
+    onLine.mockRestore();
   });
 
   it('writes nothing for an unchanged form', async () => {

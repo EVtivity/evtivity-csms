@@ -35,6 +35,7 @@ const ALL_ON = {
   localControllerEnabled: true,
   paymentTerminalsEnabled: true,
   simsExist: true,
+  reservationsShown: true,
 };
 
 describe('NAV_ENTRIES', () => {
@@ -173,6 +174,19 @@ describe('SIMs entry', () => {
   });
 });
 
+describe('Reservations entry', () => {
+  it('stays with reservations off while an open one is left', () => {
+    const paths = (reservationsShown: boolean): string[] =>
+      visibleNavEntries(
+        ['reservations:read'],
+        { ...ALL_ON, reservationEnabled: false, reservationsShown },
+        true,
+      ).map((e) => e.to);
+    expect(paths(true)).toContain('/reservations');
+    expect(paths(false)).not.toContain('/reservations');
+  });
+});
+
 describe('Local Controllers entry', () => {
   it('sits directly below Stations', () => {
     const order = NAV_ENTRIES.map((e) => e.to);
@@ -209,6 +223,28 @@ describe('Payment Terminals entry', () => {
       false,
     );
     expect(paymentTerminalsNavVisible(ALL_ON, false)).toBe(false);
+  });
+});
+
+describe('Settings entry', () => {
+  const shown = (permission: string, allSites: boolean): boolean =>
+    visibleNavEntries([permission], ALL_ON, allSites).some((e) => e.to === '/settings');
+
+  it('shows with every permission that opens a tab, and with no other', () => {
+    for (const permission of ['legalDocuments:read', 'conformance:read']) {
+      expect(shown(permission, true), permission).toBe(true);
+    }
+    expect(shown('settings.invoiceTemplates:read', true)).toBe(true);
+    expect(shown('stations:write', true)).toBe(false);
+    // The audit log alone shows neither settings nor messages nor documents.
+    expect(shown('audit:read', true)).toBe(false);
+    expect(shown('settings.conformance:read', true)).toBe(false);
+  });
+
+  it('hides from a user of some sites who has company-wide tabs only', () => {
+    expect(shown('settings.system:read', false)).toBe(false);
+    expect(shown('legalDocuments:read', false)).toBe(false);
+    expect(shown('settings.firmware:read', false)).toBe(true);
   });
 });
 

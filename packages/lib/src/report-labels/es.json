@@ -10,6 +10,9 @@
     "summaryLabel": "{label}:",
     "noSite": "Sin ubicación",
     "unknown": "Desconocido",
+    "notAvailable": "n. d.",
+    "noData": "No hay datos para este periodo.",
+    "noStations": "Este informe no contiene ninguna estación. Las estaciones que esperan aprobación o están bloqueadas no cuentan.",
     "yes": "sí",
     "no": "no",
     "minutes": "{value} min",
@@ -58,23 +61,23 @@
     "columns": {
       "revenue": "Ingresos",
       "tax": "Impuestos",
-      "electricityCost": "Coste de electricidad",
+      "electricityCost": "Costo de electricidad",
       "profit": "Beneficio",
       "billedOnAccount": "Facturado a la flota (pendiente)",
       "uncollected": "No cobrable (nadie a quien facturar)",
       "paymentStatus": "Estado del pago",
-      "sessionsWithoutElectricityCost": "Sesiones sin coste de electricidad (fuera del beneficio)"
+      "sessionsWithoutElectricityCost": "Sesiones sin costo de electricidad (fuera del beneficio)"
     },
     "summary": {
       "totalRevenueInclTax": "Ingresos totales (imp. incl.)",
       "totalTax": "Impuestos totales",
       "totalRevenueExclTax": "Ingresos totales (sin imp.)",
-      "totalElectricityCost": "Coste total de electricidad",
+      "totalElectricityCost": "Costo total de electricidad",
       "totalProfit": "Beneficio total",
       "totalBilledOnAccount": "Total facturado a la flota (pendiente)",
       "totalUncollected": "Total no cobrable (nadie a quien facturar)",
       "totalSessions": "Sesiones totales",
-      "totalSessionsWithoutElectricityCost": "Total de sesiones sin coste de electricidad (fuera del beneficio)"
+      "totalSessionsWithoutElectricityCost": "Total de sesiones sin costo de electricidad (fuera del beneficio)"
     },
     "profitNote": "Beneficio: Ingresos totales sin impuestos menos el costo total de electricidad. No se incluyen las sesiones sin costo de electricidad ni las sesiones de cuenta impagas hasta que se pague su factura. Tampoco se incluyen las sesiones que no se pueden facturar a nadie."
   },
@@ -127,8 +130,8 @@
       "evse": "EVSE",
       "connector": "Conector",
       "connectorType": "Tipo de conector",
-      "cost": "Coste",
-      "costFinal": "Coste final",
+      "cost": "Costo",
+      "costFinal": "Costo final",
       "net": "Neto",
       "tax": "Impuestos",
       "taxRatePercent": "Tipo impositivo (%)",
@@ -186,7 +189,8 @@
     "summary": {
       "averageUptime": "Disponibilidad media",
       "stationsReported": "Estaciones incluidas"
-    }
+    },
+    "noUptime": "No se registró ningún estado de estación en este periodo, por lo que no se puede mostrar la disponibilidad."
   },
   "sustainability": {
     "title": "Informe de sostenibilidad",
@@ -268,8 +272,8 @@
       "recipient": "Destinatario",
       "driver": "Conductor",
       "fleet": "Flota",
-      "periodStart": "Inicio del período de facturación",
-      "periodEnd": "Fin del período de facturación",
+      "periodStart": "Inicio del periodo de facturación",
+      "periodEnd": "Fin del periodo de facturación",
       "net": "Neto",
       "tax": "Impuesto",
       "gross": "Bruto",
@@ -279,7 +283,7 @@
       "paymentMethod": "Método de pago",
       "creditsInvoice": "Abona la factura",
       "month": "Mes",
-      "billingPeriod": "Período de facturación",
+      "billingPeriod": "Periodo de facturación",
       "credited": "Abonado",
       "received": "Recibido",
       "taxRate": "Tipo impositivo (%)",
@@ -346,5 +350,74 @@
       "failed": "Fallido"
     },
     "total": "Total"
+  },
+  "values": {
+    "paymentStatuses": {
+      "pending": "Pendiente",
+      "pre_authorized": "Pre-autorizado",
+      "captured": "Capturado",
+      "failed": "Fallido",
+      "cancelled": "Cancelado",
+      "refunded": "Reembolsado",
+      "partially_refunded": "Parcialmente reembolsado"
+    },
+    "sessionStatuses": {
+      "active": "Activo",
+      "completed": "Completada",
+      "invalid": "No válida",
+      "faulted": "Con fallo",
+      "failed": "Fallido"
+    },
+    "portStatuses": {
+      "faulted": "Con fallo",
+      "unavailable": "No disponible"
+    },
+    "stopReasons": {
+      "DeAuthorized": "Tarjeta RFID ya no aceptada",
+      "EmergencyStop": "Parada de emergencia pulsada",
+      "EnergyLimitReached": "Límite de energía alcanzado",
+      "EVDisconnected": "Vehículo desenchufado",
+      "GroundFault": "Fallo a tierra",
+      "ImmediateReset": "Estación reiniciada",
+      "HardReset": "Estación reiniciada",
+      "SoftReset": "Estación reiniciada",
+      "Reboot": "Estación reiniciada",
+      "MasterPass": "Detenida con tarjeta RFID maestra",
+      "Local": "Detenida en la estación",
+      "LocalOutOfCredit": "Sin saldo",
+      "Other": "Otro motivo",
+      "OvercurrentFault": "Sobrecorriente",
+      "PowerLoss": "Corte de energía en la estación",
+      "PowerQuality": "Mala calidad de la red",
+      "Remote": "Detenida a distancia",
+      "SOCLimitReached": "Límite de batería alcanzado",
+      "StoppedByEV": "Detenida por el vehículo",
+      "TimeLimitReached": "Límite de tiempo alcanzado",
+      "Timeout": "Ningún vehículo conectado a tiempo",
+      "EVConnectTimeout": "Ningún vehículo conectado a tiempo",
+      "ReqEnergyTransferRejected": "Transferencia de energía rechazada",
+      "UnlockCommand": "Conector desbloqueado",
+      "EndRequestFailed": "Finalizada por el CSMS sin respuesta de la estación",
+      "OperatorEnded": "Finalizada por un operador",
+      "PaymentFailed": "Pago fallido",
+      "MissingPaymentMethod": "Sin método de pago",
+      "PaymentProviderUnavailable": "Proveedor de pagos no disponible",
+      "PreAuthDeclined": "Autorización del pago rechazada",
+      "PreAuthRecordFailed": "Autorización del pago fallida",
+      "GuestHoldExhausted": "Pago del invitado agotado",
+      "PrepaidCreditExhausted": "Saldo prepago agotado",
+      "AccountCreditLimit": "Límite de crédito de la flota alcanzado",
+      "CardMonthlyLimit": "Límite mensual de la tarjeta RFID alcanzado",
+      "UsageLimit": "Límite de uso de la flota alcanzado",
+      "AnonymousSession": "Sin conductor ni invitado conocido",
+      "RemoteStartTimeout": "La estación no inició a tiempo",
+      "RemoteStartRejected": "La estación rechazó el inicio",
+      "GhostRecovered": "Cerrada tras perder la conexión",
+      "StaleSession": "Cerrada sin informes de la estación",
+      "Superseded": "Sustituida por una nueva sesión",
+      "AbnormalCondition": "Fallo en la estación",
+      "GuestPaymentNotAuthorized": "No se autorizó el pago del invitado",
+      "Maintenance": "La estación entró en mantenimiento"
+    }
   }
 }

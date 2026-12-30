@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { UI_LANGUAGES } from '@evtivity/lib/languages';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { takeCurrentTimezone } from '../lib/saved-timezone.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
@@ -121,6 +122,7 @@ import type { PaginatedResponse } from '../lib/pagination.js';
 import type { ListSortParams } from '../lib/list-sort.js';
 import { userListSort } from '../lib/sorts/user-list-sort.js';
 import {
+  badRequestWith,
   successResponse,
   paginatedResponse,
   itemResponse,
@@ -145,6 +147,7 @@ import { loginResponse } from '../lib/login-response.js';
 import { UI_THEMES } from '@evtivity/lib/ui-theme';
 import {
   SESSION_PROOF_ERROR_CODES,
+  isApiKeyRequest,
   requireSessionProof,
   sessionProofErrorFields,
 } from '../lib/session-proof.js';
@@ -192,6 +195,7 @@ import {
   manageableUsersCondition,
   roleDefaultPermissions,
 } from '../lib/user-management-scope.js';
+import { AI_SYSTEM_PROMPT_MAX_LENGTH } from '@evtivity/lib/ai-config';
 import {
   permissionCatalog,
   AI_EFFORTS,
@@ -281,6 +285,7 @@ const accountProof = factorProof
 const createUserBody = z.object({
   email: z
     .email()
+    .max(EMAIL_ADDRESS_MAX)
     .transform((s) => s.trim().toLowerCase())
     .describe('Email address of the new user, stored trimmed and lower case'),
   firstName: z.string().max(100).optional().describe('First name'),
@@ -327,7 +332,7 @@ const userLanguageEnum = z
 const updateUserBody = z.object({
   email: z
     .email()
-    .max(255)
+    .max(EMAIL_ADDRESS_MAX)
     .transform((v) => v.trim().toLowerCase())
     .optional()
     .describe('Sign-in email address, where password reset links go'),
@@ -490,6 +495,45 @@ const userSelect = {
   updatedAt: users.updatedAt,
 };
 
+/** How a user signs in: a session reads it on GET /users/me, an API key does not. */
+const SIGN_IN_FIELDS = [
+  'mustResetPassword',
+  'mfaEnabled',
+  'mfaMethod',
+  'authSource',
+  'ssoLinkAllowed',
+  'ssoLinked',
+  'lastLoginAt',
+  'passkeyCount',
+  'signInLockedUntil',
+] as const satisfies readonly (keyof typeof userSelect | 'passkeyCount' | 'signInLockedUntil')[];
+
+function withoutSignInFields<T extends object>(user: T): Omit<T, (typeof SIGN_IN_FIELDS)[number]> {
+  const hidden: ReadonlySet<string> = new Set(SIGN_IN_FIELDS);
+  return Object.fromEntries(Object.entries(user).filter(([key]) => !hidden.has(key))) as Omit<
+    T,
+    (typeof SIGN_IN_FIELDS)[number]
+  >;
+}
+
+/** The user as the caller reads it: how its own user signs in stays hidden from an API key. */
+function userForCaller<T extends { id: string }>(
+  request: FastifyRequest,
+  user: T,
+): T | Omit<T, (typeof SIGN_IN_FIELDS)[number]> {
+  return isOwnApiKey(request, user.id) ? withoutSignInFields(user) : user;
+}
+
+/** The request comes with an API key of this very user, which must not reach its sign-in. */
+function isOwnApiKey(request: FastifyRequest, targetUserId: string): boolean {
+  return isApiKeyRequest(request) && (request.user as JwtPayload).userId === targetUserId;
+}
+
+const OWN_API_KEY_REFUSAL = {
+  error: 'An API key cannot change the account of its own user',
+  code: 'SESSION_REQUIRED',
+} as const;
+
 const userItem = z
   .object({
     id: z.string().describe('Identifier'),
@@ -501,7 +545,10 @@ const userItem = z
     isActive: z.boolean().describe('Whether the user can log in'),
     mustResetPassword: z
       .boolean()
-      .describe('Whether the user must reset their password on next login'),
+      .optional()
+      .describe(
+        'Whether the user must reset their password on next login. Like every field about the sign-in, left out when an API key reads its own user',
+      ),
     language: z.string().describe('Preferred UI language code'),
     timezone: z.string().describe('IANA timezone identifier'),
     themePreference: z.string().describe('Mode of the dashboard: light or dark'),
@@ -527,6 +574,7 @@ const userItem = z
     lastLoginAt: z.coerce
       .date()
       .nullable()
+      .optional()
       .describe('Timestamp of the most recent successful login'),
     createdAt: z.coerce.date().describe('Timestamp when the user was created'),
     avatar: avatarItem
@@ -581,6 +629,7 @@ const userWithRole = z
     isActive: z.boolean().describe('Whether the user can log in'),
     mustResetPassword: z
       .boolean()
+      .optional()
       .describe('Whether the user must reset their password on next login'),
     language: z.string().describe('Preferred UI language code'),
     timezone: z.string().describe('IANA timezone identifier'),
@@ -605,6 +654,7 @@ const userWithRole = z
     lastLoginAt: z.coerce
       .date()
       .nullable()
+      .optional()
       .describe('Timestamp of the most recent successful login'),
     createdAt: z.coerce.date().describe('Timestamp when the user was created'),
     role: z
@@ -866,6 +916,27 @@ async function fleetsExist(fleetIds: readonly string[]): Promise<boolean> {
   return found.length === fleetIds.length;
 }
 
+type UserTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Holds the fleets until the transaction ends, before their assignments change, in one order for
+ * everybody. A fleet delete locks the fleet and then its assignments: the other way around the two
+ * would wait for each other. Returns the ones that are still there.
+ */
+async function lockFleets(tx: UserTx, fleetIds: readonly string[]): Promise<Set<string>> {
+  if (fleetIds.length === 0) return new Set();
+  const rows = await tx
+    .select({ id: fleets.id })
+    .from(fleets)
+    .where(inArray(fleets.id, [...fleetIds]))
+    .orderBy(fleets.id)
+    .for('key share');
+  return new Set(rows.map((row) => row.id));
+}
+
+/** A fleet of the request was deleted after it was checked. */
+class FleetGoneError extends Error {}
+
 const INVALID_FLEET_IDS_REPLY = {
   error: 'One or more fleetIds do not exist',
   code: 'INVALID_FLEET_IDS',
@@ -925,10 +996,19 @@ async function readAiConfigState(
   };
 }
 
-/** Whether `apiKey` differs from the stored key. */
-function aiKeyReplaced(stored: string, apiKey: string, encKey: string): boolean {
+function encryptAiKey(apiKey: string): string {
+  const encKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
+  if (encKey === '') {
+    throw new Error('SETTINGS_ENCRYPTION_KEY is required to store AI API keys');
+  }
+  return encryptString(apiKey, encKey);
+}
+
+/** Whether the save sent a key that differs from the stored one. */
+function aiKeyReplaced(previous: AiConfigState | null, apiKey: string | undefined): boolean {
+  if (previous == null || apiKey === undefined) return false;
   try {
-    return decryptString(stored, encKey) !== apiKey;
+    return decryptString(previous.apiKeyEnc, apiConfig.SETTINGS_ENCRYPTION_KEY) !== apiKey;
   } catch {
     // fail-open: a stored key this process cannot decrypt counts as replaced.
     return true;
@@ -1773,6 +1853,8 @@ export function userRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Users'],
         summary: 'Get the currently authenticated user',
+        description:
+          'An API key gets the profile, the role, the reach and the permissions of its user, without the fields about the sign-in: mustResetPassword, mfaEnabled, mfaMethod, authSource, ssoLinkAllowed, ssoLinked and lastLoginAt are left out.',
         operationId: 'getCurrentUser',
         security: [{ bearerAuth: [] }],
         response: {
@@ -1782,7 +1864,7 @@ export function userRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
-      const { userId } = request.user as { userId: string; roleId: string };
+      const { userId, isApiKey } = request.user as { userId: string; isApiKey?: boolean };
 
       const [row] = await db
         .select({ ...userSelect, ...userAvatarColumns })
@@ -1808,7 +1890,7 @@ export function userRoutes(app: FastifyInstance): void {
       // with the finance allow-list only, stale rows included.
       const fleetCut = user.accessScope === 'fleets' ? withinFleetUserCeiling(stored) : stored;
       return {
-        ...user,
+        ...(isApiKey === true ? withoutSignInFields(user) : user),
         fleetIds: await fleetIdsOf(user),
         role: role[0] ? { id: role[0].id, name: role[0].name } : null,
         permissions:
@@ -1992,12 +2074,17 @@ export function userRoutes(app: FastifyInstance): void {
             SESSION_PROOF_ERROR_CODES,
             sessionProofErrorFields,
           ),
+          403: errorWith('An API key of the user itself', [ERROR_CODES.SESSION_REQUIRED]),
           404: errorWith('User not found', [ERROR_CODES.USER_NOT_FOUND]),
         },
       },
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof userParams>;
+      if (isOwnApiKey(request, id)) {
+        await reply.status(403).send(OWN_API_KEY_REFUSAL);
+        return;
+      }
       // Optional JSON body { proof }: an API key sends none (parsed here, not by the schema).
       const { proof } = parseZodRequest(ssoUnlinkBody, request.body ?? {});
       if (!(await canAdministerUser(request, await getUserManagementActor(request), id))) {
@@ -2323,7 +2410,7 @@ export function userRoutes(app: FastifyInstance): void {
       const enriched = data.map((u) => {
         const fleetNames = u.accessScope === 'fleets' ? (fleetNameMap.get(u.id) ?? []) : null;
         return {
-          ...u,
+          ...userForCaller(request, u),
           siteCount: u.hasAllSiteAccess ? null : (siteCountMap.get(u.id) ?? 0),
           fleetCount: fleetNames?.length ?? null,
           fleetNames,
@@ -2350,7 +2437,7 @@ export function userRoutes(app: FastifyInstance): void {
         body: zodSchema(createUserBody),
         response: {
           201: itemResponse(userCreated),
-          400: errorWith(
+          400: badRequestWith(
             'Invalid input, or a missing or wrong proof',
             [
               ERROR_CODES.ROLE_NOT_FOUND,
@@ -2470,6 +2557,7 @@ export function userRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: `Invalid permissions: ${invalidPermissions.join(', ')}`,
           code: 'INVALID_PERMISSIONS',
+          details: { permissions: invalidPermissions },
         });
         return;
       }
@@ -2549,56 +2637,67 @@ export function userRoutes(app: FastifyInstance): void {
 
       // One transaction: the user, its site access, its permissions and its
       // setup link are created together or not at all.
-      const user = await db.transaction(async (tx) => {
-        const rows = await tx
-          .insert(users)
-          .values({
-            email: body.email,
-            passwordHash,
-            firstName: body.firstName,
-            lastName: body.lastName,
-            phone: createPhone,
-            roleId: body.roleId,
-            mustResetPassword: true,
-            hasAllSiteAccess: createScope === 'sites' && body.hasAllSiteAccess,
-            accessScope: createScope,
-          })
-          .returning({
-            id: users.id,
-            email: users.email,
-            firstName: users.firstName,
-            lastName: users.lastName,
-            phone: users.phone,
-            roleId: users.roleId,
+      const createUserRow = () =>
+        db.transaction(async (tx) => {
+          const rows = await tx
+            .insert(users)
+            .values({
+              email: body.email,
+              passwordHash,
+              firstName: body.firstName,
+              lastName: body.lastName,
+              phone: createPhone,
+              roleId: body.roleId,
+              mustResetPassword: true,
+              hasAllSiteAccess: createScope === 'sites' && body.hasAllSiteAccess,
+              accessScope: createScope,
+            })
+            .returning({
+              id: users.id,
+              email: users.email,
+              firstName: users.firstName,
+              lastName: users.lastName,
+              phone: users.phone,
+              roleId: users.roleId,
+            });
+          // INSERT RETURNING always yields a row; this guard satisfies noUncheckedIndexedAccess
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+          const created = rows[0]!;
+          if (!body.hasAllSiteAccess && createSiteIds.length > 0) {
+            await tx
+              .insert(userSiteAssignments)
+              .values(createSiteIds.map((siteId) => ({ userId: created.id, siteId })));
+          }
+          if (createFleetIds.length > 0) {
+            const there = await lockFleets(tx, createFleetIds);
+            if (there.size < createFleetIds.length) throw new FleetGoneError();
+            await tx
+              .insert(userFleetAssignments)
+              .values(createFleetIds.map((fleetId) => ({ userId: created.id, fleetId })));
+          }
+          if (createPermissions.length > 0) {
+            await tx
+              .insert(userPermissions)
+              .values(createPermissions.map((p) => ({ userId: created.id, permission: p })))
+              .onConflictDoNothing();
+          }
+          // 24-hour password setup link
+          await tx.insert(userTokens).values({
+            userId: created.id,
+            tokenHash,
+            type: 'password_reset',
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           });
-        // INSERT RETURNING always yields a row; this guard satisfies noUncheckedIndexedAccess
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        const created = rows[0]!;
-        if (!body.hasAllSiteAccess && createSiteIds.length > 0) {
-          await tx
-            .insert(userSiteAssignments)
-            .values(createSiteIds.map((siteId) => ({ userId: created.id, siteId })));
-        }
-        if (createFleetIds.length > 0) {
-          await tx
-            .insert(userFleetAssignments)
-            .values(createFleetIds.map((fleetId) => ({ userId: created.id, fleetId })));
-        }
-        if (createPermissions.length > 0) {
-          await tx
-            .insert(userPermissions)
-            .values(createPermissions.map((p) => ({ userId: created.id, permission: p })))
-            .onConflictDoNothing();
-        }
-        // 24-hour password setup link
-        await tx.insert(userTokens).values({
-          userId: created.id,
-          tokenHash,
-          type: 'password_reset',
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          return created;
         });
-        return created;
-      });
+      let user: Awaited<ReturnType<typeof createUserRow>>;
+      try {
+        user = await createUserRow();
+      } catch (err: unknown) {
+        if (!(err instanceof FleetGoneError)) throw err;
+        await reply.status(400).send(INVALID_FLEET_IDS_REPLY);
+        return;
+      }
 
       if (privileged) {
         sendSecurityNotice(
@@ -2703,9 +2802,11 @@ export function userRoutes(app: FastifyInstance): void {
       ]);
 
       return {
-        ...user,
-        passkeyCount,
-        signInLockedUntil: lockedUntil([loginLockedUntil, mfaLockedUntil]),
+        ...userForCaller(request, {
+          ...user,
+          passkeyCount,
+          signInLockedUntil: lockedUntil([loginLockedUntil, mfaLockedUntil]),
+        }),
         siteIds: assignments.map((a) => a.siteId),
         fleetIds: await fleetIdsOf(user),
         permissions: permRows.map((r) => r.permission),
@@ -2726,7 +2827,7 @@ export function userRoutes(app: FastifyInstance): void {
         body: zodSchema(updateUserBody),
         response: {
           200: itemResponse(userItem),
-          400: errorWith(
+          400: badRequestWith(
             'Invalid input, or a missing or wrong proof',
             [
               ERROR_CODES.ROLE_NOT_FOUND,
@@ -2740,9 +2841,10 @@ export function userRoutes(app: FastifyInstance): void {
             { ...sessionProofErrorFields, ...fleetPermissionErrorFields },
           ),
           403: errorWith(
-            'Self edit forbidden, grant exceeds own access, or the Fleets feature is off',
+            'Self edit forbidden, an API key of the user itself, grant exceeds own access, or the Fleets feature is off',
             [
               ERROR_CODES.SELF_EDIT_FORBIDDEN,
+              ERROR_CODES.SESSION_REQUIRED,
               ERROR_CODES.FORBIDDEN,
               ERROR_CODES.PERMISSIONS_EXCEED_OWN,
               ERROR_CODES.FLEET_DISABLED,
@@ -2756,6 +2858,10 @@ export function userRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { userId } = request.user as JwtPayload;
       const { id } = request.params as z.infer<typeof userParams>;
+      if (isOwnApiKey(request, id)) {
+        await reply.status(403).send(OWN_API_KEY_REFUSAL);
+        return;
+      }
       // Parsed here so the email transform (trim, lowercase) runs.
       const body = parseZodRequest(updateUserBody, request.body);
 
@@ -3143,6 +3249,10 @@ export function userRoutes(app: FastifyInstance): void {
       try {
         updated = await updateUserRow();
       } catch (err: unknown) {
+        if (err instanceof FleetGoneError) {
+          await reply.status(400).send(INVALID_FLEET_IDS_REPLY);
+          return;
+        }
         if (
           await sendLockedUserScopeRefusal(
             reply,
@@ -3210,12 +3320,19 @@ export function userRoutes(app: FastifyInstance): void {
                 .from(userFleetAssignments)
                 .where(eq(userFleetAssignments.userId, id))
             ).map((r) => r.fleetId);
-            const next =
+            const wanted =
               patchFleetIds === fleetIdsAfter ? fleetEdit.onStored(stored) : fleetIdsAfter;
+            const there = await lockFleets(tx, [...new Set([...stored, ...wanted])]);
+            // One the user had goes with its fleet; a new one was refused before, had it been gone.
+            if (wanted.some((fleet) => !there.has(fleet) && !stored.includes(fleet))) {
+              throw new FleetGoneError();
+            }
+            const next = wanted.filter((fleet) => there.has(fleet));
             if (row.accessScope === 'sites' && next.length > 0) {
               throw new LockedUserScopeError({ kind: 'role_scope', scope: 'sites' });
             }
-            if (beforeAccess != null) beforeAccess.fleetIds = [...stored].sort();
+            if (beforeAccess != null)
+              beforeAccess.fleetIds = stored.filter((fleet) => there.has(fleet)).sort();
             await tx.delete(userFleetAssignments).where(eq(userFleetAssignments.userId, id));
             if (next.length > 0) {
               await tx
@@ -4414,13 +4531,16 @@ export function userRoutes(app: FastifyInstance): void {
   app.get(
     '/users/me/mfa',
     {
-      onRequest: [selfService({ allowApiKey: true })],
+      onRequest: [selfService()],
       schema: {
         tags: ['Users'],
         summary: 'Get current MFA status',
         operationId: 'getMfaStatus',
         security: [{ bearerAuth: [] }],
-        response: { 200: itemResponse(mfaStatusResponse) },
+        response: {
+          200: itemResponse(mfaStatusResponse),
+          403: errorWith('API key', [ERROR_CODES.SESSION_REQUIRED]),
+        },
       },
     },
     async (request) => {
@@ -5286,9 +5406,9 @@ export function userRoutes(app: FastifyInstance): void {
         .nullable()
         .describe('Selected AI provider (anthropic, openai, gemini, deepseek)'),
       apiKey: z
-        .string()
-        .nullable()
-        .describe('Provider API key (decrypted from storage; null when unset)'),
+        .null()
+        .describe('Provider API key. Never returned: always null (see apiKeyConfigured).'),
+      apiKeyConfigured: z.boolean().describe('A provider API key is stored'),
       model: z.string().nullable().describe('Model override applied for this user'),
       effort: z
         .enum(AI_EFFORTS)
@@ -5456,22 +5576,19 @@ export function userRoutes(app: FastifyInstance): void {
           configured: false,
           provider: null,
           apiKey: null,
+          apiKeyConfigured: false,
           model: null,
           effort: null,
           systemPrompt: null,
         };
       }
 
-      const encKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
-      let apiKey: string | null = null;
-      if (encKey !== '') {
-        apiKey = decryptString(row.apiKeyEnc, encKey);
-      }
-
+      // A stored key is never returned (case 759).
       return {
         configured: true,
         provider: row.provider,
-        apiKey,
+        apiKey: null,
+        apiKeyConfigured: true,
         model: row.model ?? null,
         effort: isAiEffort(row.effort) ? row.effort : null,
         systemPrompt: row.systemPrompt ?? null,
@@ -5481,13 +5598,23 @@ export function userRoutes(app: FastifyInstance): void {
 
   const aiConfigBody = z.object({
     provider: z.enum(AI_PROVIDER_IDS).describe('AI provider'),
-    apiKey: z.string().min(1).describe('Provider API key'),
+    apiKey: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'Provider API key. Without it the stored key stays, only while the provider is the one it was saved for; otherwise the save is refused with AI_API_KEY_REQUIRED.',
+      ),
     model: z.string().optional().describe('Model override (leave empty for provider default)'),
     effort: z
       .enum(AI_EFFORTS)
       .optional()
       .describe('Reasoning effort (low, medium, high); omit for the default (medium)'),
-    systemPrompt: z.string().max(8000).optional().describe('Custom system prompt (max 8000 chars)'),
+    systemPrompt: z
+      .string()
+      .max(AI_SYSTEM_PROMPT_MAX_LENGTH)
+      .optional()
+      .describe('Custom system prompt (max 8000 chars)'),
   });
 
   app.put(
@@ -5500,53 +5627,62 @@ export function userRoutes(app: FastifyInstance): void {
         operationId: 'updateMyChatbotAiConfig',
         security: [{ bearerAuth: [] }],
         body: zodSchema(aiConfigBody),
-        response: { 200: successResponse },
+        response: {
+          200: successResponse,
+          400: errorWith('Validation error, or no API key sent and none stored for this provider', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.AI_API_KEY_REQUIRED,
+          ]),
+        },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { userId } = request.user as { userId: string; roleId: string };
       const { provider, apiKey, model, effort, systemPrompt } = request.body as z.infer<
         typeof aiConfigBody
       >;
 
-      const encKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
-      if (encKey === '') {
-        throw new Error('SETTINGS_ENCRYPTION_KEY is required to store AI API keys');
-      }
-      const apiKeyEnc = encryptString(apiKey, encKey);
+      const fields = {
+        provider,
+        model: model ?? null,
+        effort: effort ?? null,
+        systemPrompt: personalSystemPrompt('chatbot', systemPrompt),
+      };
+      const apiKeyEnc = apiKey === undefined ? null : encryptAiKey(apiKey);
       const previous = await readAiConfigState(userId, 'chatbot');
 
-      await db
-        .insert(chatbotAiConfigs)
-        .values({
-          userId,
-          provider,
-          apiKeyEnc,
-          model: model ?? null,
-          effort: effort ?? null,
-          systemPrompt: personalSystemPrompt('chatbot', systemPrompt),
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: chatbotAiConfigs.userId,
-          set: {
-            provider,
-            apiKeyEnc,
-            model: model ?? null,
-            effort: effort ?? null,
-            systemPrompt: personalSystemPrompt('chatbot', systemPrompt),
-            updatedAt: new Date(),
-          },
-        });
+      if (apiKeyEnc === null) {
+        // One guarded update: the stored key stays only with its own provider,
+        // also when another save or a cleared key runs at the same time.
+        const kept = await db
+          .update(chatbotAiConfigs)
+          .set({ ...fields, updatedAt: new Date() })
+          .where(
+            and(
+              eq(chatbotAiConfigs.userId, userId),
+              eq(chatbotAiConfigs.provider, provider),
+              ne(chatbotAiConfigs.apiKeyEnc, ''),
+            ),
+          )
+          .returning({ id: chatbotAiConfigs.id });
+        if (kept.length === 0) {
+          await reply.status(400).send({
+            error: 'Enter an API key for this AI provider',
+            code: ERROR_CODES.AI_API_KEY_REQUIRED,
+          });
+          return;
+        }
+      } else {
+        const values = { ...fields, apiKeyEnc, updatedAt: new Date() };
+        await db
+          .insert(chatbotAiConfigs)
+          .values({ userId, ...values })
+          .onConflictDoUpdate({ target: chatbotAiConfigs.userId, set: values });
+      }
 
       await writeAiConfigAudit(request, userId, 'chatbot', previous, {
-        fields: {
-          provider,
-          model: model ?? null,
-          effort: effort ?? null,
-          systemPrompt: personalSystemPrompt('chatbot', systemPrompt),
-        },
-        keyReplaced: previous != null && aiKeyReplaced(previous.apiKeyEnc, apiKey, encKey),
+        fields,
+        keyReplaced: aiKeyReplaced(previous, apiKey),
       });
       return { success: true };
     },
@@ -5613,9 +5749,9 @@ export function userRoutes(app: FastifyInstance): void {
       configured: z.boolean().describe('Whether the user has saved a personal support AI config'),
       provider: z.string().nullable().describe('Selected AI provider for support case drafting'),
       apiKey: z
-        .string()
-        .nullable()
-        .describe('Provider API key (decrypted from storage; null when unset)'),
+        .null()
+        .describe('Provider API key. Never returned: always null (see apiKeyConfigured).'),
+      apiKeyConfigured: z.boolean().describe('A provider API key is stored'),
       model: z.string().nullable().describe('Model override applied for this user'),
       effort: z
         .enum(AI_EFFORTS)
@@ -5664,6 +5800,7 @@ export function userRoutes(app: FastifyInstance): void {
           configured: false,
           provider: null,
           apiKey: null,
+          apiKeyConfigured: false,
           model: null,
           effort: null,
           systemPrompt: null,
@@ -5671,16 +5808,12 @@ export function userRoutes(app: FastifyInstance): void {
         };
       }
 
-      const encKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
-      let apiKey: string | null = null;
-      if (row.supportAiApiKeyEnc != null && row.supportAiApiKeyEnc !== '' && encKey !== '') {
-        apiKey = decryptString(row.supportAiApiKeyEnc, encKey);
-      }
-
       return {
         configured: true,
         provider: row.supportAiProvider,
-        apiKey,
+        // A stored key is never returned (case 759).
+        apiKey: null,
+        apiKeyConfigured: row.supportAiApiKeyEnc != null && row.supportAiApiKeyEnc !== '',
         model: row.supportAiModel ?? null,
         effort: isAiEffort(row.supportAiEffort) ? row.supportAiEffort : null,
         systemPrompt: row.supportAiSystemPrompt ?? null,
@@ -5691,7 +5824,13 @@ export function userRoutes(app: FastifyInstance): void {
 
   const supportAiConfigBody = z.object({
     provider: z.enum(AI_PROVIDER_IDS).describe('AI provider for support case assistance'),
-    apiKey: z.string().min(1).describe('Provider API key'),
+    apiKey: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'Provider API key. Without it the stored key stays, only while the provider is the one it was saved for; otherwise the save is refused with AI_API_KEY_REQUIRED.',
+      ),
     model: z.string().optional().describe('Model override (leave empty for provider default)'),
     effort: z
       .enum(AI_EFFORTS)
@@ -5699,7 +5838,7 @@ export function userRoutes(app: FastifyInstance): void {
       .describe('Reasoning effort (low, medium, high); omit for the default (medium)'),
     systemPrompt: z
       .string()
-      .max(8000)
+      .max(AI_SYSTEM_PROMPT_MAX_LENGTH)
       .optional()
       .describe('Custom system prompt for support AI (max 8000 chars)'),
     tone: z
@@ -5718,52 +5857,75 @@ export function userRoutes(app: FastifyInstance): void {
         operationId: 'updateMySupportAiConfig',
         security: [{ bearerAuth: [] }],
         body: zodSchema(supportAiConfigBody),
-        response: { 200: successResponse },
+        response: {
+          200: successResponse,
+          400: errorWith('Validation error, or no API key sent and none stored for this provider', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.AI_API_KEY_REQUIRED,
+          ]),
+        },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { userId } = request.user as { userId: string; roleId: string };
       const { provider, apiKey, model, effort, systemPrompt, tone } = request.body as z.infer<
         typeof supportAiConfigBody
       >;
 
-      const encKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
-      if (encKey === '') {
-        throw new Error('SETTINGS_ENCRYPTION_KEY is required to store AI API keys');
-      }
-      const supportAiApiKeyEnc = encryptString(apiKey, encKey);
-
       const supportAiFields = {
         supportAiProvider: provider,
-        supportAiApiKeyEnc,
         supportAiModel: model ?? null,
         supportAiEffort: effort ?? null,
         supportAiSystemPrompt: personalSystemPrompt('support', systemPrompt),
         supportAiTone: tone ?? null,
         updatedAt: new Date(),
       };
-
-      // Check if a row exists for this user
+      const supportAiApiKeyEnc = apiKey === undefined ? null : encryptAiKey(apiKey);
       const previous = await readAiConfigState(userId, 'support');
-      const [existing] = await db
-        .select({ id: chatbotAiConfigs.id })
-        .from(chatbotAiConfigs)
-        .where(eq(chatbotAiConfigs.userId, userId));
 
-      if (existing != null) {
-        // Update only support AI columns
-        await db
+      if (supportAiApiKeyEnc === null) {
+        // One guarded update, like the assistant configuration above.
+        const kept = await db
           .update(chatbotAiConfigs)
           .set(supportAiFields)
-          .where(eq(chatbotAiConfigs.userId, userId));
+          .where(
+            and(
+              eq(chatbotAiConfigs.userId, userId),
+              eq(chatbotAiConfigs.supportAiProvider, provider),
+              ne(chatbotAiConfigs.supportAiApiKeyEnc, ''),
+            ),
+          )
+          .returning({ id: chatbotAiConfigs.id });
+        if (kept.length === 0) {
+          await reply.status(400).send({
+            error: 'Enter an API key for this AI provider',
+            code: ERROR_CODES.AI_API_KEY_REQUIRED,
+          });
+          return;
+        }
       } else {
-        // Insert new row with support AI columns and placeholder general AI columns
-        await db.insert(chatbotAiConfigs).values({
-          userId,
-          provider: provider,
-          apiKeyEnc: '',
-          ...supportAiFields,
-        });
+        // Check if a row exists for this user
+        const [existing] = await db
+          .select({ id: chatbotAiConfigs.id })
+          .from(chatbotAiConfigs)
+          .where(eq(chatbotAiConfigs.userId, userId));
+
+        if (existing != null) {
+          // Update only support AI columns
+          await db
+            .update(chatbotAiConfigs)
+            .set({ ...supportAiFields, supportAiApiKeyEnc })
+            .where(eq(chatbotAiConfigs.userId, userId));
+        } else {
+          // Insert new row with support AI columns and placeholder general AI columns
+          await db.insert(chatbotAiConfigs).values({
+            userId,
+            provider: provider,
+            apiKeyEnc: '',
+            ...supportAiFields,
+            supportAiApiKeyEnc,
+          });
+        }
       }
 
       await writeAiConfigAudit(request, userId, 'support', previous, {
@@ -5771,10 +5933,10 @@ export function userRoutes(app: FastifyInstance): void {
           provider,
           model: model ?? null,
           effort: effort ?? null,
-          systemPrompt: personalSystemPrompt('support', systemPrompt),
+          systemPrompt: supportAiFields.supportAiSystemPrompt,
           tone: tone ?? null,
         },
-        keyReplaced: previous != null && aiKeyReplaced(previous.apiKeyEnc, apiKey, encKey),
+        keyReplaced: aiKeyReplaced(previous, apiKey),
       });
       return { success: true };
     },
@@ -5968,7 +6130,7 @@ export function userRoutes(app: FastifyInstance): void {
         body: zodSchema(permissionsArraySchema),
         response: {
           200: arrayResponse(z.string()),
-          400: errorWith(
+          400: badRequestWith(
             'Invalid permissions, a permission a fleet user or Finance Manager cannot hold, a Finance Manager without access to every site, or a missing or wrong proof',
             [
               ERROR_CODES.INVALID_PERMISSIONS,
@@ -6040,6 +6202,7 @@ export function userRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: `Invalid permissions: ${invalid.join(', ')}`,
           code: 'INVALID_PERMISSIONS',
+          details: { permissions: invalid },
         });
         return;
       }

@@ -4,7 +4,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Send, AlertTriangle } from 'lucide-react';
-import { LEGAL_CHANGE_NOTE_MAX_LENGTH, type LegalDocumentKey } from '@evtivity/lib/legal-documents';
+import {
+  LEGAL_CHANGE_NOTE_MAX_LENGTH,
+  type LegalDocumentKey,
+  type LegalRequirement,
+} from '@evtivity/lib/legal-documents';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Label } from '@/components/ui/label';
@@ -32,6 +36,7 @@ export function LegalPublishDialog({
   documentKey,
   documentName,
   nextVersion,
+  requirement,
   placeholders,
   isPending,
   error,
@@ -43,6 +48,8 @@ export function LegalPublishDialog({
   /** The document name in the UI language. */
   documentName: string;
   nextVersion: number;
+  /** What the document asks of drivers: with none, no version asks anybody. */
+  requirement: LegalRequirement;
   /** The template placeholders the text to publish still holds (OD-5). */
   placeholders: readonly string[];
   isPending: boolean;
@@ -55,6 +62,19 @@ export function LegalPublishDialog({
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [placeholdersConfirmed, setPlaceholdersConfirmed] = useState(false);
   const needsPlaceholderConfirm = placeholders.length > 0;
+  // No driver has answered a document without a version: the first one asks them whatever the choice.
+  const firstVersion = nextVersion === 1;
+  const asksDrivers = requirement !== 'none' && (requiresRenewal || firstVersion);
+
+  // Every opening starts empty. The page also closes the dialog itself (after a publish).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setChangeNote('');
+    setRequiresRenewal(true);
+    setHasSubmitted(false);
+    setPlaceholdersConfirmed(false);
+  }
 
   const noteError =
     changeNote.trim() === ''
@@ -63,20 +83,10 @@ export function LegalPublishDialog({
         ? t('validation.maxLength', { max: LEGAL_CHANGE_NOTE_MAX_LENGTH })
         : null;
 
-  function changeOpen(next: boolean): void {
-    if (!next) {
-      setChangeNote('');
-      setRequiresRenewal(true);
-      setHasSubmitted(false);
-      setPlaceholdersConfirmed(false);
-    }
-    onOpenChange(next);
-  }
-
   return (
     <ConfirmDialog
       open={open}
-      onOpenChange={changeOpen}
+      onOpenChange={onOpenChange}
       title={t('legalDocuments.publish.title')}
       description={t('legalDocuments.publish.description', {
         document: documentName,
@@ -126,7 +136,11 @@ export function LegalPublishDialog({
             }}
           />
           <Label htmlFor="legal-renewal-required">
-            {t('legalDocuments.publish.renewalRequired')}
+            {t(
+              firstVersion
+                ? 'legalDocuments.publish.renewalRequiredFirst'
+                : 'legalDocuments.publish.renewalRequired',
+            )}
           </Label>
         </div>
         <div className="flex items-center gap-2">
@@ -138,14 +152,21 @@ export function LegalPublishDialog({
               setRequiresRenewal(false);
             }}
           />
-          <Label htmlFor="legal-renewal-minor">{t('legalDocuments.publish.renewalMinor')}</Label>
+          <Label htmlFor="legal-renewal-minor">
+            {t(
+              firstVersion
+                ? 'legalDocuments.versions.renewalMinor'
+                : 'legalDocuments.publish.renewalMinor',
+            )}
+          </Label>
         </div>
       </fieldset>
       {open && (
         <LegalImpactNotice
           documentKey={documentKey}
           change={{ kind: 'publish', requiresRenewal }}
-          asksDrivers={requiresRenewal}
+          asksDrivers={asksDrivers}
+          firstVersion={firstVersion}
         />
       )}
       {needsPlaceholderConfirm && (

@@ -14,10 +14,13 @@ import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { MoveDownIconButton } from '@/components/move-down-icon-button';
 import { moveItem } from './move-item';
 import { FormField } from '@/components/ui/form-field';
+import { templateTextError } from '@/lib/invoice-templates';
 
 interface Props {
   document: InvoiceTemplateDocument;
   onChange: (document: InvoiceTemplateDocument) => void;
+  /** The editor's save problems: the separator shows its own. */
+  problems?: readonly string[];
   disabled?: boolean;
 }
 
@@ -29,6 +32,7 @@ interface Props {
 export function DescriptionPartsField({
   document,
   onChange,
+  problems = [],
   disabled = false,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -91,6 +95,7 @@ export function DescriptionPartsField({
         id="invoice-description-separator"
         label={t('invoiceTemplates.descriptionSeparator')}
         help={t('invoiceTemplates.descriptionSeparatorHelp')}
+        error={templateTextError(problems, 'description.separator', t)}
         className="max-w-xs"
       >
         <Input

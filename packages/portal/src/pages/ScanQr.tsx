@@ -120,7 +120,7 @@ export function ScanQr(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('scanQr.title')} />
+      <PageHeader title={t('scanQr.title')} fallbackTo="/" />
 
       <p className="text-sm text-muted-foreground">{t('scanQr.instruction')}</p>
 

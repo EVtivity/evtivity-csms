@@ -14,6 +14,7 @@ import {
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import { api } from '@/lib/api';
+import { explainUserRefusal } from '@/lib/user-write';
 import { getErrorMessage } from '@/lib/error-message';
 
 interface AccountProofDialogProps {
@@ -56,7 +57,9 @@ export function AccountProofDialog({
 
   const mutation = useMutation({
     mutationFn: (sent: FactorProof | null) =>
-      api.post<{ success: boolean }>(path, sent != null ? { proof: sent } : {}),
+      api
+        .post<{ success: boolean }>(path, sent != null ? { proof: sent } : {})
+        .catch(explainUserRefusal(path)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey });
       toast({ title: success, variant: 'success' });

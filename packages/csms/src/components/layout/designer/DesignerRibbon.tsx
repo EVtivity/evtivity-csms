@@ -575,7 +575,10 @@ export function DesignerRibbon(props: DesignerRibbonProps): React.JSX.Element {
   const barRef = useRef<HTMLDivElement>(null);
   // In a narrow window the full toolbar moves closer together before it takes a second row.
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
-  const roomy = useCaptionsFit(bar, `${i18n.language}:${String(edit)}`);
+  const roomy = useCaptionsFit(
+    bar,
+    `${i18n.language}:${String(edit)}:${String(props.status != null)}`,
+  );
   const setBarRef = useCallback((el: HTMLDivElement | null) => {
     barRef.current = el;
     setBar(el);
@@ -657,7 +660,8 @@ export function DesignerRibbon(props: DesignerRibbonProps): React.JSX.Element {
           key="status"
           className={cn(
             'flex items-center gap-2 self-center',
-            edit && 'min-w-0 flex-1 basis-0 justify-end overflow-hidden px-2',
+            // It fills the rest of the row, and is never narrower than what it says.
+            edit && 'flex-1 basis-0 justify-end px-2 empty:px-0',
           )}
         >
           {props.status}

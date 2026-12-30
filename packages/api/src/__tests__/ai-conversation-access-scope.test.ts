@@ -29,6 +29,7 @@ vi.mock('@evtivity/database', async (importOriginal) => {
 });
 
 import {
+  dropRedactedFields,
   HIDDEN_ASSISTANT_TEXT,
   HIDDEN_TOOL_RESULT,
   hideOtherAccessAssistantText,
@@ -190,5 +191,36 @@ describe('replaceToolResult', () => {
     tx.row = undefined;
     await replaceToolResult('aim_x', 'c1', '{}', false, scope);
     expect(tx.set).not.toHaveBeenCalled();
+  });
+});
+
+describe('dropRedactedFields', () => {
+  const result = (name: string, content: string) =>
+    row({ parts: [{ type: 'tool_result', toolCallId: 'c1', name, content, isError: false }] });
+  const contentOf = (stored: AiMessageRow | undefined): string =>
+    (stored?.parts as { content: string }[])[0]?.content ?? '';
+
+  it('drops the fields a tool must not hand on from results stored before the rule', () => {
+    const framed = (body: string) =>
+      `<untrusted source="tool" id="c1">\nHTTP 200\n${body}\n</untrusted>`;
+    const stored = [
+      result('list_event_alert_rules', framed('{"data":[{"id":1,"notifyRecipient":"s771"}]}')),
+      result('list_event_alert_rules', '{"data":[{"notifyRecipient":"s771"}]}'),
+      // Cut to its longest length: no JSON any more.
+      result('list_event_alert_rules', framed('{"data":[{"id":1,"notifyRecipient":"s77')),
+    ];
+    const kept = dropRedactedFields(stored);
+    expect(JSON.stringify(kept)).not.toContain('s77');
+    expect(contentOf(kept[0])).toBe(framed('{"data":[{"id":1}]}'));
+    expect(contentOf(kept[2])).toMatch(/^<untrusted [^>]*>\nHTTP 200\n[^{]*\n<\/untrusted>$/);
+  });
+
+  it('leaves every other message as it is', () => {
+    const other = [
+      result('list_sites', '{"notifyRecipient":"x"}'),
+      row({ role: 'assistant', parts: [{ type: 'text', text: 'notifyRecipient' }] }),
+    ];
+    expect(dropRedactedFields(other)).toEqual(other);
+    expect(dropRedactedFields(other)[0]).toBe(other[0]);
   });
 });

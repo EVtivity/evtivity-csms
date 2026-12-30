@@ -13,6 +13,7 @@ import { ImageCarousel } from '@/components/ImageCarousel';
 import { LocationMap } from '@/components/LocationMap';
 import { PopularTimesChart } from '@/components/PopularTimesChart';
 import type { PopularTimesData } from '@/components/PopularTimesChart';
+import { useBackOrTo } from '@/hooks/use-back-to-parent';
 import { api } from '@/lib/api';
 import { EmptyState } from '@/components/ui/content-state';
 import {
@@ -33,6 +34,7 @@ interface LocationInfo {
   latitude: string | null;
   longitude: string | null;
   hoursOfOperation: string | null;
+  timezone: string;
   contactName: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
@@ -73,11 +75,13 @@ export function LocationDetail(): React.JSX.Element {
     enabled: siteId != null,
   });
 
+  const backOrHome = useBackOrTo('/');
+
   function handleBack(): void {
     if (from != null) {
       void navigate(from);
     } else {
-      void navigate(-1);
+      backOrHome();
     }
   }
 
@@ -172,7 +176,7 @@ export function LocationDetail(): React.JSX.Element {
               <CardTitle className="text-base">{t('charts.popularTimes')}</CardTitle>
             </CardHeader>
             <CardContent className="p-4 pt-0">
-              <PopularTimesChart data={popularTimes} weeks={4} />
+              <PopularTimesChart data={popularTimes} weeks={4} timezone={location.timezone} />
             </CardContent>
           </Card>
         )}
@@ -193,7 +197,10 @@ export function LocationDetail(): React.JSX.Element {
               {location.contactEmail != null && (
                 <div className="flex items-center gap-2 text-sm">
                   <Mail className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  <a href={`mailto:${location.contactEmail}`} className="text-link hover:underline">
+                  <a
+                    href={`mailto:${location.contactEmail}`}
+                    className="text-link wrap-anywhere hover:underline"
+                  >
                     {location.contactEmail}
                   </a>
                 </div>

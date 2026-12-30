@@ -20,7 +20,11 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/api', () => ({ api, getApiErrorCode: () => null }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api,
+  getApiErrorCode: () => null,
+}));
 vi.mock('@/hooks/use-password-policy', () => ({
   usePasswordPolicy: () => ({
     minLength: 8,
@@ -102,6 +106,22 @@ describe('UserPermissionsTab fresh proof', () => {
         proof: { kind: 'password', password: 'secret' },
       });
     });
+  });
+
+  it('offers nothing to change and claims nothing while the permissions did not load', async () => {
+    api.get.mockRejectedValue(new Error('down'));
+    wrap(<UserPermissionsTab userId="usr_1" canEdit />);
+    const nothing = (): void => {
+      expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
+      expect(screen.queryByText('users.writeImpliesRead')).toBeNull();
+    };
+    nothing();
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    nothing();
+    api.get.mockResolvedValue(['sites:read']);
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: 'common.edit' })).toBeTruthy();
+    expect(screen.getByText('users.writeImpliesRead')).toBeTruthy();
   });
 
   it('removes a permission without a proof', async () => {

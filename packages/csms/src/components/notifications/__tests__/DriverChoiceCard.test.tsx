@@ -33,11 +33,11 @@ describe('DriverChoiceCard', () => {
       />,
     );
     const email = screen.getByLabelText<HTMLSelectElement>(
-      'notifications.driverChoice.selectLabel:notifications.driverChoice.channelEmail|session.Faulted',
+      'notifications.driverChoice.selectLabel:notifications.driverChoice.channelEmail|Faulted',
     );
     expect(email.value).toBe('mandatory');
     const sms = screen.getByLabelText<HTMLSelectElement>(
-      'notifications.driverChoice.selectLabel:notifications.driverChoice.channelSms|session.Faulted',
+      'notifications.driverChoice.selectLabel:notifications.driverChoice.channelSms|Faulted',
     );
     expect(sms.value).toBe('optional');
     fireEvent.change(sms, { target: { value: 'mandatory' } });

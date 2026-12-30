@@ -83,6 +83,7 @@ vi.mock('@evtivity/database', () => {
   db['transaction'] = (work: (tx: unknown) => Promise<unknown>) => work(db);
   return {
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
+    getSystemTimezone: vi.fn(() => Promise.resolve('UTC')),
     db,
     notifications: {},
     notificationTemplates: {},
@@ -99,6 +100,8 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn(),
   or: vi.fn(),
   ilike: vi.fn(),
+  getTableColumns: vi.fn(() => ({})),
+  inArray: vi.fn(),
   like: vi.fn(),
   sql: vi.fn(),
   desc: vi.fn(),
@@ -159,6 +162,7 @@ describe('security notification templates', () => {
     'mfa.VerificationCode',
     'site.PayoutOnboarding',
     'security.FactorRemoved',
+    'localController.SetupCodeUsed',
   ])('refuses %s without settings.system:write and stores nothing', async (eventType) => {
     mockHasPermission.mockResolvedValue(false);
     const response = await put({ eventType, bodyHtml: '<p>Hi</p>' });
@@ -203,6 +207,13 @@ describe('security notification templates', () => {
       const response = await put({ eventType: 'operator.ForgotPassword', bodyHtml });
       expect(response.statusCode, bodyHtml).toBe(400);
     }
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it('refuses to empty the notice that a setup code was used, even for an admin', async () => {
+    mockHasPermission.mockResolvedValue(true);
+    const response = await put({ eventType: 'localController.SetupCodeUsed', bodyHtml: '' });
+    expect(response.statusCode).toBe(400);
     expect(mockInsert).not.toHaveBeenCalled();
   });
 

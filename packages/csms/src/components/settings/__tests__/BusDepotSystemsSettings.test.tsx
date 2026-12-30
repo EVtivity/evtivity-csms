@@ -86,13 +86,13 @@ vi.mock('@/components/FactorProofField', () => ({
 }));
 
 import { BusDepotSystemsSettings } from '../BusDepotSystemsSettings';
+import { DepotConnectionBadge } from '@/components/depot-systems/DepotConnectionBadge';
 import {
   IDENTIFIER_CSV_HEADERS,
   identifierCsvRows,
 } from '@/components/depot-systems/DepotSystemDetail';
 import {
   VDV463_REFUSAL_REASONS,
-  isConnectedNow,
   isValidPresystemId,
 } from '@/components/depot-systems/depot-system-types';
 import en from '../../../i18n/locales/en.json';
@@ -116,6 +116,7 @@ const system = {
   lastConnectedAt: null,
   lastBootAt: null,
   lastMessageAt: null,
+  connected: false,
   createdAt: '2026-11-01T00:00:00.000Z',
   updatedAt: '2026-11-01T00:00:00.000Z',
 };
@@ -207,6 +208,9 @@ describe('BusDepotSystemsSettings', () => {
     expect(await within(row).findByText('North Depot')).toBeTruthy();
     expect((await screen.findAllByTitle(/\/vdv463$/)).length).toBeGreaterThan(0);
     expect(screen.getAllByTitle('v1.463.vdv.de').length).toBeGreaterThan(0);
+    // The test page is http, so the address is ws: the help must not promise TLS.
+    expect(screen.getByText('depotSystems.webSocketUrlHelpNoTls')).toBeTruthy();
+    expect(screen.queryByText('depotSystems.webSocketUrlHelp')).toBeNull();
     expect(screen.getByRole('switch', { name: 'depotSystems.interfaceEnabled' })).toBeTruthy();
   });
 
@@ -220,14 +224,6 @@ describe('BusDepotSystemsSettings', () => {
     await waitFor(() => {
       expect(putMock).toHaveBeenCalledWith('/v1/settings/vdv463.enabled', { value: false });
     });
-  });
-
-  it('tells a site-restricted user that only all-site users manage them', () => {
-    state.allSites = false;
-    mockReads();
-    wrap();
-    expect(screen.getByText('depotSystems.allSitesOnly')).toBeTruthy();
-    expect(getMock).not.toHaveBeenCalledWith('/v1/depot-systems');
   });
 
   it('creates a system with the proof and shows its password once', async () => {
@@ -303,6 +299,14 @@ describe('BusDepotSystemsSettings', () => {
     });
   });
 
+  it('shows a long system ID in full', async () => {
+    mockReads();
+    wrap('/settings?tab=integrations&sub=depot-systems&depotSystem=dms_1');
+    const id = await screen.findByText('BMS-NORTH');
+    expect(id.className).toContain('wrap-anywhere');
+    expect(id.className).not.toContain('truncate');
+  });
+
   it('saves a name change without the proof and asks for it on a depot change', async () => {
     mockReads();
     patchMock.mockResolvedValue(system);
@@ -315,7 +319,12 @@ describe('BusDepotSystemsSettings', () => {
     });
     patchMock.mockClear();
     fireEvent.click(await screen.findByLabelText('South Depot'));
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    // Save stays off for the half second its spinner shows.
+    const save = screen.getByRole('button', { name: 'common.save' });
+    await waitFor(() => {
+      expect(save.hasAttribute('disabled')).toBe(false);
+    });
+    fireEvent.click(save);
     expect(await screen.findByText('proof-missing')).toBeTruthy();
     expect(patchMock).not.toHaveBeenCalled();
   });
@@ -421,16 +430,18 @@ describe('depot system helpers', () => {
     expect(isValidPresystemId('BMS-NORTH_1')).toBe(true);
     expect(isValidPresystemId('a b')).toBe(false);
     expect(isValidPresystemId('a:b')).toBe(false);
+    expect(isValidPresystemId('Zürich')).toBe(false);
     expect(isValidPresystemId('')).toBe(false);
   });
 
-  it('counts a system connected while its last message is within the keepalive time', () => {
-    const now = Date.parse('2026-11-03T10:00:00.000Z');
+  it('shows the connection as the API knows it, however old or new the last message is', () => {
     const on = { ...system, systemType: 'BMS' as const, isEnabled: true };
-    expect(isConnectedNow({ ...on, lastMessageAt: '2026-11-03T09:58:00.000Z' }, now)).toBe(true);
-    expect(isConnectedNow({ ...on, lastMessageAt: '2026-11-03T09:50:00.000Z' }, now)).toBe(false);
-    expect(
-      isConnectedNow({ ...on, isEnabled: false, lastMessageAt: '2026-11-03T09:59:00.000Z' }, now),
-    ).toBe(false);
+    render(<DepotConnectionBadge system={{ ...on, connected: true }} />);
+    expect(screen.getByText('depotSystems.state.connected')).toBeTruthy();
+    cleanup();
+    // The CSMS closed the connection right after a message.
+    const lastMessageAt = new Date().toISOString();
+    render(<DepotConnectionBadge system={{ ...on, connected: false, lastMessageAt }} />);
+    expect(screen.getByText('depotSystems.state.notConnected')).toBeTruthy();
   });
 });

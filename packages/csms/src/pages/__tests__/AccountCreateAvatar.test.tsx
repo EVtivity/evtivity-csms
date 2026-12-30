@@ -28,6 +28,7 @@ vi.mock('react-router', async (importOriginal) => ({
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, put: putMock, delete: vi.fn() },
   getApiErrorFieldDetails: () => ({}),
+  getApiErrorCode: (err: unknown) => (err as { code?: string }).code ?? null,
   ApiError: class ApiError extends Error {},
 }));
 vi.mock('@/lib/auth', async () => {
@@ -138,6 +139,25 @@ describe('New Driver avatar', () => {
     expect(toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'avatar.applyFailed', variant: 'destructive' }),
     );
+  });
+
+  it('says in its own words that the picture could not be read', async () => {
+    postMock.mockResolvedValue({ id: 'drv_new' });
+    putMock.mockRejectedValue(
+      Object.assign(new Error('The attachment was rejected'), { code: 'AI_ATTACHMENT_REJECTED' }),
+    );
+    wrap(<DriverCreate />);
+    fireEvent.click(screen.getByText('choose-avatar'));
+    fillDriver();
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'avatar.applyFailed',
+          description: 'avatar.unreadable',
+        }),
+      );
+    });
   });
 
   it('sends no avatar request without a choice', async () => {

@@ -27,8 +27,13 @@ vi.mock('@evtivity/database', async (importOriginal) => {
 });
 
 const { reportScheduleAuditLog } = await import('@evtivity/database');
-const { writeReportGeneratedAudit, writeReportDownloadedAudit } =
-  await import('../report-audit.js');
+const {
+  reportAuditScope,
+  scheduleAuditScope,
+  withReportAccess,
+  writeReportGeneratedAudit,
+  writeReportDownloadedAudit,
+} = await import('../report-audit.js');
 
 describe('report audit', () => {
   beforeEach(() => {
@@ -46,6 +51,7 @@ describe('report audit', () => {
         format: 'csv',
         filters: { dateFrom: '2026-01-01', dateTo: '2026-03-31', siteId: 'sit_1' },
         siteScope: ['sit_1'],
+        columns: { driverData: false, money: true },
         scheduleId: 4,
       },
       { actor: 'system', actorLabel: 'report-scheduler' },
@@ -66,6 +72,8 @@ describe('report audit', () => {
         filters: { dateFrom: '2026-01-01', dateTo: '2026-03-31', siteId: 'sit_1' },
         siteScope: ['sit_1'],
         scheduleId: 4,
+        auditSiteIds: ['sit_1'],
+        auditReport: { type: 'revenue', driverData: false, money: true },
       },
       notes: 'rpt_1',
     });
@@ -81,6 +89,7 @@ describe('report audit', () => {
         format: 'xlsx',
         filters: {},
         siteScope: null,
+        columns: { driverData: false, money: false },
         scheduleId: null,
       },
       { actor: 'operator', actorUserId: 'usr_1' },
@@ -97,6 +106,7 @@ describe('report audit', () => {
         format: 'csv',
         filters: {},
         siteScope: null,
+        columns: { driverData: false, money: false },
         scheduleId: null,
       },
       { actor: 'operator', actorUserId: 'usr_1' },
@@ -113,6 +123,11 @@ describe('report audit', () => {
         format: 'csv',
         fileName: 'sessions.csv',
       },
+      {
+        siteScope: ['sit_a'],
+        reportType: 'sessions',
+        columns: { driverData: true, money: false },
+      },
       { actor: 'api_key', actorUserId: 'usr_1', actorApiKeyId: 'key_1' },
     );
     expect(rows[0]).toMatchObject({
@@ -121,7 +136,40 @@ describe('report audit', () => {
       action: 'report_downloaded',
       actor: 'api_key',
       actorApiKeyId: 'key_1',
-      after: { reportId: 'rpt_3', fileName: 'sessions.csv' },
+      after: {
+        reportId: 'rpt_3',
+        fileName: 'sessions.csv',
+        auditSiteIds: ['sit_a'],
+        auditReport: { type: 'sessions', driverData: true, money: false },
+      },
+    });
+  });
+
+  it('says for each report and schedule which data its row is about', () => {
+    const report = {
+      siteScope: null,
+      reportType: 'sessions',
+      filters: {},
+      includesDriverData: false,
+      includesMoney: true,
+    };
+    expect(reportAuditScope(report).columns).toEqual({ driverData: false, money: true });
+    // The driver of the filter stands in the row, also when the file names nobody.
+    expect(reportAuditScope({ ...report, filters: { driverId: 'drv_1' } }).columns).toEqual({
+      driverData: true,
+      money: true,
+    });
+    const schedule = { siteScope: ['sit_a'], reportType: 'sessions', filters: null };
+    expect(withReportAccess({ name: 'A' }, scheduleAuditScope(schedule))).toEqual({
+      name: 'A',
+      auditSiteIds: ['sit_a'],
+      auditReport: { type: 'sessions', driverData: false, money: false },
+    });
+    expect(
+      scheduleAuditScope({ ...schedule, filters: { driverId: 'drv_1' } }).columns.driverData,
+    ).toBe(true);
+    expect(withReportAccess({}, scheduleAuditScope({ ...schedule, siteScope: null }))).toEqual({
+      auditReport: { type: 'sessions', driverData: false, money: false },
     });
   });
 
@@ -137,6 +185,7 @@ describe('report audit', () => {
           format: 'csv',
           filters: {},
           siteScope: null,
+          columns: { driverData: false, money: false },
           scheduleId: null,
         },
         { actor: 'operator', actorUserId: 'usr_1' },
@@ -146,6 +195,7 @@ describe('report audit', () => {
     await expect(
       writeReportDownloadedAudit(
         { reportId: 'rpt_4', name: 'E', reportType: 'energy', format: 'csv', fileName: 'e.csv' },
+        { siteScope: null, reportType: 'energy', columns: { driverData: false, money: false } },
         { actor: 'operator', actorUserId: 'usr_1' },
         logger,
       ),

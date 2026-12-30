@@ -8,7 +8,14 @@ import { tryParseJson } from '@evtivity/lib/safe-json';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { ListFilterBar } from '@/components/FilterBar';
-import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  ExpandedTableRow,
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
@@ -25,6 +32,7 @@ import {
   statusBadgeClass,
   formatTimestamp,
   NOTIFICATION_SORT_KEYS_NO_SUBJECT,
+  notificationSortTexts,
 } from './shared';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useUserTimezone } from '@/lib/timezone';
@@ -57,13 +65,14 @@ export function PushLogTab(): React.JSX.Element {
   const [eventType, setEventType] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
-  const listSort = useListSort(NOTIFICATION_SORT_KEYS_NO_SUBJECT);
+  const listSort = useListSort(NOTIFICATION_SORT_KEYS_NO_SUBJECT, notificationSortTexts(t));
   const extraParams = useMemo(() => {
     const params: Record<string, string> = { channel: 'push', ...listSort.params };
+    if (eventCategory) params.category = eventCategory;
     if (eventType) params.eventType = eventType;
     if (statusFilter) params.status = statusFilter;
     return params;
-  }, [eventType, statusFilter, listSort.params]);
+  }, [eventCategory, eventType, statusFilter, listSort.params]);
 
   const eventNames = eventCategory ? (EVENT_CATEGORIES[eventCategory] ?? []) : [];
   const activeFilterCount = (eventCategory ? 1 : 0) + (eventType ? 1 : 0) + (statusFilter ? 1 : 0);
@@ -71,7 +80,7 @@ export function PushLogTab(): React.JSX.Element {
   const listSearch = useUrlSearch();
   const {
     data: messages,
-    total,
+    resultCount,
     isLoading,
     isError,
     refetch,
@@ -92,8 +101,8 @@ export function PushLogTab(): React.JSX.Element {
             className="flex-1 md:max-w-xs"
             value={search}
             onDebouncedChange={setSearch}
-            resultCount={total}
-            placeholder={t('logs.searchPlaceholder')}
+            resultCount={resultCount}
+            placeholder={t('notifications.logSearchPlaceholder')}
           />
         }
         layout="inline"
@@ -167,11 +176,9 @@ export function PushLogTab(): React.JSX.Element {
           </TableHeader>
           <TableBody>
             {isLoading && (
-              <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground">
-                  <LoadingLogo size="inline" />
-                </TableCell>
-              </TableRow>
+              <TableStateRow colSpan={4}>
+                <LoadingLogo size="inline" />
+              </TableStateRow>
             )}
             {isError && (
               <TableStateRow colSpan={4}>
@@ -207,18 +214,16 @@ export function PushLogTab(): React.JSX.Element {
                     </TableCell>
                   </TableRow>
                   {expandedId === msg.id && (
-                    <TableRow>
-                      <TableCell colSpan={4} className="bg-muted/30 p-4">
-                        {push != null ? (
-                          <div className="space-y-1">
-                            <p className="text-sm font-medium">{push.title}</p>
-                            <p className="text-sm text-muted-foreground">{push.message}</p>
-                          </div>
-                        ) : (
-                          <p className="text-sm whitespace-pre-wrap">{msg.body}</p>
-                        )}
-                      </TableCell>
-                    </TableRow>
+                    <ExpandedTableRow colSpan={4}>
+                      {push != null ? (
+                        <div className="space-y-1">
+                          <p className="text-sm font-medium">{push.title}</p>
+                          <p className="text-sm text-muted-foreground">{push.message}</p>
+                        </div>
+                      ) : (
+                        <p className="text-sm whitespace-pre-wrap">{msg.body}</p>
+                      )}
+                    </ExpandedTableRow>
                   )}
                 </Fragment>
               );

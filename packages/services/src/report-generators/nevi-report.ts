@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import ExcelJS from 'exceljs';
-import { sql, eq, and, type SQL } from 'drizzle-orm';
+import { sql, eq, and, gte, lt, type SQL } from 'drizzle-orm';
 import {
   db,
   chargingStations,
@@ -12,12 +12,12 @@ import {
   chargingSessions,
   paymentRecords,
   neviStationData,
-  getSystemTimezone,
   isOperatorStation,
   operatorStationSql,
 } from '@evtivity/database';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import { portOutageCtes } from '../port-outages.js';
+import { portWindowFigures, uptimeWindows, type UptimeWindow } from './nevi-uptime.js';
 import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
 
 /**
@@ -32,18 +32,14 @@ function csInScope(scope: ReportSiteScope): SQL {
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-// Quarter boundaries are expressed as YYYY-MM-DD strings (operator-local
-// calendar dates) and as ISO instants at UTC midnight for those calendar dates.
-// The SQL queries compare against the strings using `AT TIME ZONE ${tz}`, which
-// projects each session/log timestamp into the operator's local day before
-// comparing to the bound. The Date instants are kept only so existing call
-// sites that pass dates to JS code (date-pickers etc.) still work; the SQL
-// layer never trusts the Date directly because Date.UTC misclassifies sessions
-// near the quarter edge for operators outside UTC.
+/**
+ * The quarter in UTC, the end not included. The file goes to EV-ChART, whose guidance gives
+ * every bound and time in UTC, so the company time zone has no part in it.
+ */
 interface QuarterDates {
-  startDate: string;
-  endDate: string;
-  months: Array<{ month: number; year: number; startDate: string; endDate: string }>;
+  start: Date;
+  end: Date;
+  windows: [UptimeWindow, UptimeWindow, UptimeWindow];
 }
 
 interface StationLocationRow {
@@ -71,17 +67,17 @@ interface SessionRow {
   peakPowerW: string | null;
 }
 
+/** One port with its whole span of outages; times in milliseconds since 1970. */
 interface UptimeRow {
   station_id: string;
   evse_id: number;
-  month_number: number;
-  outage_minutes: string;
-  excluded_minutes: string;
-  /** Minutes of the month so far in which the port was in service; null: not yet in service. */
-  minutes_in_service: string | null;
-  month_started: boolean;
-  /** Whether the status log knows the port for all of the month it counts. */
-  recorded: boolean;
+  now_ms: string;
+  in_service_since: string | null;
+  recorded_from: string | null;
+  retired_at: string | null;
+  outages: Array<[number, number]>;
+  /** An excluded downtime without an end has null. */
+  excluded: Array<[number, number | null]>;
 }
 
 interface OutageRow {
@@ -127,40 +123,10 @@ interface CapitalCostsRow {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
 function getQuarterDates(quarter: number, year: number): QuarterDates {
-  const quarterMonths: Record<number, [number, number, number]> = {
-    1: [0, 1, 2],
-    2: [3, 4, 5],
-    3: [6, 7, 8],
-    4: [9, 10, 11],
-  };
-
-  const months = quarterMonths[quarter];
-  if (months === undefined) {
-    throw new Error(`Invalid quarter: ${String(quarter)}`);
-  }
-
-  const startMonth = months[0];
-  const endMonth = months[2];
-  // Last calendar day of the quarter is the 0th day of the *next* month, in
-  // any timezone — this is a pure calendar identity (e.g. Q1 → Mar 31).
-  const lastDay = new Date(Date.UTC(year, endMonth + 1, 0)).getUTCDate();
-
-  const startDate = `${String(year)}-${pad2(startMonth + 1)}-01`;
-  const endDate = `${String(year)}-${pad2(endMonth + 1)}-${pad2(lastDay)}`;
-
-  const monthDetails = months.map((m) => {
-    const mLastDay = new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
-    const mStartDate = `${String(year)}-${pad2(m + 1)}-01`;
-    const mEndDate = `${String(year)}-${pad2(m + 1)}-${pad2(mLastDay)}`;
-    return { month: m + 1, year, startDate: mStartDate, endDate: mEndDate };
-  });
-
-  return { startDate, endDate, months: monthDetails };
+  if (![1, 2, 3, 4].includes(quarter)) throw new Error(`Invalid quarter: ${String(quarter)}`);
+  const windows = uptimeWindows(quarter, year);
+  return { start: new Date(windows[0].monthStart), end: new Date(windows[2].end), windows };
 }
 
 function styleHeaderRow(sheet: ExcelJS.Worksheet): void {
@@ -302,7 +268,6 @@ async function buildStationLocationTab(
 async function buildSessionsTab(
   sheet: ExcelJS.Worksheet,
   dates: QuarterDates,
-  tz: string,
   scope: ReportSiteScope,
 ): Promise<void> {
   sheet.columns = [
@@ -341,7 +306,8 @@ async function buildSessionsTab(
     .leftJoin(evses, eq(chargingSessions.evseId, evses.id))
     .where(
       and(
-        sql`(${chargingSessions.startedAt} AT TIME ZONE ${tz})::date BETWEEN ${dates.startDate}::date AND ${dates.endDate}::date`,
+        gte(chargingSessions.startedAt, dates.start),
+        lt(chargingSessions.startedAt, dates.end),
         isOperatorStation(),
         stationSiteInScope(chargingStations.siteId, scope),
       ),
@@ -369,21 +335,11 @@ async function buildSessionsTab(
   autoSizeColumns(sheet);
 }
 
-/** Uptime of a month before a port was put into service (EV-ChART columns are English). */
-export const NOT_IN_SERVICE = 'Not in Service';
-
-/**
- * The uptime of a port in a month that begins before the status log knows the port: its
- * outages are not known, so it has no figure.
- */
-export const NOT_RECORDED = 'Not Recorded';
-
 // ── Tab 3: Uptime ──────────────────────────────────────────────────────────────
 
 async function buildUptimeTab(
   sheet: ExcelJS.Worksheet,
   dates: QuarterDates,
-  tz: string,
   scope: ReportSiteScope,
 ): Promise<void> {
   sheet.columns = [
@@ -395,110 +351,71 @@ async function buildUptimeTab(
     { header: 'Excluded Minutes', key: 'excludedMinutes' },
   ];
 
-  for (const monthInfo of dates.months) {
-    // Each month boundary is the operator-local midnight of the first/last
-    // calendar day, projected back into a UTC timestamptz via AT TIME ZONE.
-    // Using Date.UTC bounds skewed the window by the operator's offset and
-    // misclassified outages near month boundaries.
-    const monthLabel = `${String(monthInfo.year)}-${pad2(monthInfo.month)}`;
+  // One query for the span of the three windows; portWindowFigures cuts them out of it.
+  const from = sql`${new Date(dates.windows[0].start).toISOString()}::timestamptz`;
+  const to = sql`LEAST(${dates.end.toISOString()}::timestamptz, now())`;
+  const ms = (time: SQL) => sql`ROUND(EXTRACT(EPOCH FROM ${time}) * 1000)`;
+  const rows = (await db.execute(sql`
+    WITH ports AS (
+      SELECT e.id, e.station_id, e.evse_id
+      FROM evses e
+      INNER JOIN charging_stations cs ON cs.id = e.station_id
+      WHERE true ${csInScope(scope)}
+    ),
+    ${portOutageCtes({ from, to })}
+    SELECT
+      cs.station_id AS station_id,
+      ps.evse_id AS evse_id,
+      ${ms(sql`now()`)} AS now_ms,
+      ${ms(sql`ps.in_service_since`)} AS in_service_since,
+      ${ms(sql`ps.recorded_from`)} AS recorded_from,
+      ${ms(sql`ps.retired_at`)} AS retired_at,
+      COALESCE(o.times, '[]'::json) AS outages,
+      COALESCE(x.times, '[]'::json) AS excluded
+    FROM port_since ps
+    INNER JOIN charging_stations cs ON cs.id = ps.station_id
+    LEFT JOIN (
+      SELECT station_id, evse_id,
+        json_agg(json_build_array(${ms(sql`started_at`)}, ${ms(sql`ended_at`)})) AS times
+      FROM port_outages
+      GROUP BY station_id, evse_id
+    ) o ON o.station_id = ps.station_id AND o.evse_id = ps.evse_id
+    LEFT JOIN (
+      SELECT station_id, evse_id,
+        json_agg(json_build_array(${ms(sql`started_at`)}, ${ms(sql`ended_at`)})) AS times
+      FROM nevi_excluded_downtime
+      WHERE started_at < ${to} AND (ended_at IS NULL OR ended_at > ${from})
+      GROUP BY station_id, evse_id
+    ) x ON x.station_id = ps.station_id AND x.evse_id = ps.evse_id
+    ORDER BY cs.station_id, ps.evse_id
+  `)) as unknown as UptimeRow[];
 
-    const monthStart = sql`(${monthInfo.startDate}::date::timestamp AT TIME ZONE ${tz})`;
-    // A month that is still running counts until now.
-    const monthEnd = sql`LEAST((${monthInfo.endDate}::date + INTERVAL '1 day')::timestamp AT TIME ZONE ${tz}, now())`;
-
-    const rows = await db.execute(sql`
-      WITH bounds AS (
-        SELECT ${monthStart} AS month_start, ${monthEnd} AS month_end
-      ),
-      ports AS (
-        SELECT e.station_id, e.evse_id
-        FROM evses e
-        INNER JOIN charging_stations cs ON cs.id = e.station_id
-        WHERE true ${csInScope(scope)}
-      ),
-      ${portOutageCtes({ from: monthStart, to: monthEnd })},
-      excluded_segments AS (
-        SELECT
-          ned.station_id,
-          ned.evse_id,
-          GREATEST(ned.started_at, bounds.month_start) AS seg_start,
-          LEAST(COALESCE(ned.ended_at, bounds.month_end), bounds.month_end) AS seg_end
-        FROM nevi_excluded_downtime ned, bounds
-        WHERE ned.started_at < bounds.month_end
-          AND COALESCE(ned.ended_at, bounds.month_end) > bounds.month_start
-      ),
-      excluded_per_port AS (
-        SELECT
-          station_id,
-          evse_id,
-          SUM(EXTRACT(EPOCH FROM (seg_end - seg_start)) / 60) AS excluded_minutes
-        FROM excluded_segments
-        GROUP BY station_id, evse_id
-      ),
-      -- A port is in service from the day of its first status or session (stored, the
-      -- status log is pruned). 23 CFR 680.116(b) counts the minutes of a port in operation
-      -- and says nothing of the time before: a port not built yet had no uptime.
-      all_ports AS (
-        SELECT station_id, evse_id,
-          date_trunc('day', in_service_since AT TIME ZONE ${tz}) AT TIME ZONE ${tz} AS in_service_from,
-          date_trunc('day', recorded_from AT TIME ZONE ${tz}) AT TIME ZONE ${tz} AS recorded_from
-        FROM port_since
-      )
-      SELECT
-        cs.station_id AS station_id,
-        ap.evse_id AS evse_id,
-        ${monthInfo.month} AS month_number,
-        COALESCE(pu.down_minutes, 0) AS outage_minutes,
-        COALESCE(epp.excluded_minutes, 0) AS excluded_minutes,
-        CASE WHEN ap.in_service_from < bounds.month_end THEN
-          EXTRACT(EPOCH FROM (bounds.month_end - GREATEST(bounds.month_start, ap.in_service_from))) / 60
-        END AS minutes_in_service,
-        bounds.month_start < now() AS month_started,
-        COALESCE(ap.recorded_from <= GREATEST(bounds.month_start, ap.in_service_from), false)
-          AS recorded
-      FROM all_ports ap
-      CROSS JOIN bounds
-      INNER JOIN charging_stations cs ON cs.id = ap.station_id
-      LEFT JOIN port_uptime pu
-        ON pu.station_id = ap.station_id AND pu.evse_id = ap.evse_id
-      LEFT JOIN excluded_per_port epp
-        ON epp.station_id = ap.station_id AND epp.evse_id = ap.evse_id
-    `);
-
-    for (const row of rows as unknown as UptimeRow[]) {
-      const totalMinutes = Number(row.minutes_in_service ?? 0);
-      if (!(totalMinutes > 0)) {
-        sheet.addRow({
-          stationId: row.station_id,
-          evseId: row.evse_id,
-          month: monthLabel,
-          // A month of the quarter that has not begun says nothing about the port.
-          uptimePercent: row.month_started ? NOT_IN_SERVICE : '',
-        });
-        continue;
-      }
-      if (!row.recorded) {
-        sheet.addRow({
-          stationId: row.station_id,
-          evseId: row.evse_id,
-          month: monthLabel,
-          uptimePercent: NOT_RECORDED,
-        });
-        continue;
-      }
-      const outageMinutes = Number(row.outage_minutes);
-      const excludedMinutes = Math.min(Number(row.excluded_minutes), outageMinutes);
-      const adjustedOutage = outageMinutes - excludedMinutes;
-      const uptimePercent =
-        Math.round(((totalMinutes - adjustedOutage) / totalMinutes) * 10000) / 100;
-
+  const time = (value: string | null): number | null => (value == null ? null : Number(value));
+  const twoDecimals = (value: number): number => Math.round(value * 100) / 100;
+  for (const window of dates.windows) {
+    for (const row of rows) {
+      const figures = portWindowFigures(
+        {
+          inServiceSince: time(row.in_service_since),
+          recordedFrom: time(row.recorded_from),
+          retiredAt: time(row.retired_at),
+          outages: row.outages,
+          excluded: row.excluded.map(([start, end]) => [start, end ?? Infinity]),
+        },
+        window,
+        Number(row.now_ms),
+      );
       sheet.addRow({
         stationId: row.station_id,
         evseId: row.evse_id,
-        month: monthLabel,
-        uptimePercent,
-        outageMinutes: Math.round(outageMinutes * 100) / 100,
-        excludedMinutes: Math.round(excludedMinutes * 100) / 100,
+        month: window.month,
+        ...(figures == null || typeof figures === 'string'
+          ? { uptimePercent: figures ?? '' }
+          : {
+              uptimePercent: figures.uptimePercent ?? '',
+              outageMinutes: twoDecimals(figures.outageMinutes),
+              excludedMinutes: twoDecimals(figures.excludedMinutes),
+            }),
       });
     }
   }
@@ -512,7 +429,6 @@ async function buildUptimeTab(
 async function buildOutageTab(
   sheet: ExcelJS.Worksheet,
   dates: QuarterDates,
-  tz: string,
   scope: ReportSiteScope,
 ): Promise<void> {
   sheet.columns = [
@@ -524,14 +440,11 @@ async function buildOutageTab(
     { header: 'Status', key: 'status' },
   ];
 
-  // Quarter bounds derived from the operator-local calendar dates, same
-  // pattern as buildUptimeTab. Every outage of the quarter with its own start and
-  // end, also one that began before the quarter or ended after it.
-  const periodStart = sql`(${dates.startDate}::date::timestamp AT TIME ZONE ${tz})`;
-  const periodEnd = sql`LEAST((${dates.endDate}::date + INTERVAL '1 day')::timestamp AT TIME ZONE ${tz}, now())`;
+  // Every outage of the quarter with its own start and end, also one that began before the
+  // quarter or ended after it.
   const rows = await db.execute(sql`
     WITH ports AS (
-      SELECT e.station_id, e.evse_id
+      SELECT e.id, e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
       WHERE true ${csInScope(scope)}
@@ -547,7 +460,8 @@ async function buildOutageTab(
       o.status AS new_status
     FROM port_outages o
     INNER JOIN charging_stations cs ON cs.id = o.station_id
-    WHERE o.started_at < ${periodEnd} AND o.ended_at > ${periodStart}
+    WHERE o.started_at < LEAST(${dates.end.toISOString()}::timestamptz, now())
+      AND o.ended_at > ${dates.start.toISOString()}::timestamptz
     ORDER BY cs.station_id, o.evse_id, o.started_at
   `);
 
@@ -781,10 +695,6 @@ export async function generateNeviReport(
   const year = Number(filters['year']);
 
   const dates = getQuarterDates(quarter, year);
-  // The quarter spans the operator's local calendar quarter, not UTC's. NEVI
-  // reporting under CFR Part 680 uses the operator's local time zone for
-  // session/outage attribution.
-  const tz = await getSystemTimezone();
   const workbook = new ExcelJS.Workbook();
 
   const stationLocationSheet = workbook.addWorksheet('Station Location');
@@ -799,9 +709,9 @@ export async function generateNeviReport(
 
   await Promise.all([
     buildStationLocationTab(stationLocationSheet, siteIds),
-    buildSessionsTab(sessionsSheet, dates, tz, siteIds),
-    buildUptimeTab(uptimeSheet, dates, tz, siteIds),
-    buildOutageTab(outageSheet, dates, tz, siteIds),
+    buildSessionsTab(sessionsSheet, dates, siteIds),
+    buildUptimeTab(uptimeSheet, dates, siteIds),
+    buildOutageTab(outageSheet, dates, siteIds),
     buildMaintenanceCostTab(maintenanceCostSheet, siteIds),
     buildOperatorIdentityTab(operatorIdentitySheet, siteIds),
     buildOperatorProgramsTab(operatorProgramsSheet, siteIds),

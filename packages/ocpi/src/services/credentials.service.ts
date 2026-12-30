@@ -12,12 +12,14 @@ import {
   ocpiPartnerAuditLog,
   endsRunningRegistration,
   registrationRefusal,
-  writeAudit,
+  insertAudits,
 } from '@evtivity/database';
 import type { RegistrationRefusal } from '@evtivity/database';
 import { and, eq, ne } from 'drizzle-orm';
 import { createLogger, encryptString, decryptString } from '@evtivity/lib';
+import { webAddressHost } from '@evtivity/lib/recipient-address';
 import { OcpiClient } from '../lib/ocpi-client.js';
+import { RegistrationFailure } from '../lib/registration-failure.js';
 import { OcpiStatusCode } from '../lib/ocpi-response.js';
 import { config } from '../lib/config.js';
 import type {
@@ -71,26 +73,20 @@ interface PartnerAuditView {
 }
 
 /**
- * The `ocpi_partner` audit row of a handshake the partner (or the OCPI
- * server for an operator's outbound registration) carried out: actor
- * `system`, label `ocpi-credentials`. Fail-open (writeAudit).
- */
-/**
  * Declared roles the operator did not approve stay unapproved: logged and
  * audited once per handshake, for the operator to approve or ignore.
  */
 async function auditHeldRoles(
   partnerId: string,
   roles: { approved: string[]; held: string[] },
-  database: Pick<typeof db, 'insert'>,
+  tx: ServiceTx,
 ): Promise<void> {
   if (roles.held.length === 0) return;
   logger.warn(
     { partnerId, approvedRoles: roles.approved, heldRoles: roles.held },
     'OCPI partner declared roles the operator has not approved',
   );
-  await writeAudit(
-    { table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' },
+  await insertAudits(tx, { table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' }, [
     {
       entityId: partnerId,
       entityIdSnapshot: partnerId,
@@ -102,21 +98,23 @@ async function auditHeldRoles(
       facts: { heldRoles: roles.held },
       notes: `Declared roles not approved by the operator, held: ${roles.held.join(', ')}`,
     },
-    database,
-    logger,
-  );
+  ]);
 }
 
+/**
+ * The `ocpi_partner` audit row of a handshake the partner (or the OCPI
+ * server for an operator's outbound registration) carried out: actor
+ * `system`, label `ocpi-credentials`. Stored with the handshake or not at all.
+ */
 async function auditPartnerHandshake(
   partnerId: string,
   action: 'registered' | 'updated' | 'disconnected',
   before: PartnerAuditView | null,
   after: PartnerAuditView,
   notes: string,
-  database: Pick<typeof db, 'insert'> = db,
+  tx: ServiceTx,
 ): Promise<void> {
-  await writeAudit(
-    { table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' },
+  await insertAudits(tx, { table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' }, [
     {
       entityId: partnerId,
       entityIdSnapshot: partnerId,
@@ -127,9 +125,7 @@ async function auditPartnerHandshake(
       after,
       notes,
     },
-    database,
-    logger,
-  );
+  ]);
 }
 
 export function buildOurCredentials(token: string): OcpiCredentials {
@@ -159,6 +155,7 @@ export function buildOurCredentials(token: string): OcpiCredentials {
   };
 }
 
+type ServiceTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type ServiceDb = Pick<typeof db, 'insert' | 'update' | 'delete' | 'select'>;
 
 /** A refused handshake: the HTTP status, the OCPI status and a fixed message. */
@@ -359,9 +356,18 @@ async function fetchPartnerEndpoints(
   });
 
   const versionsResponse = await client.get<OcpiVersionInfo[]>(versionsUrl);
+  // An OCPI client error to a plain GET: the partner does not take the token.
+  if (versionsResponse.status_code >= OcpiStatusCode.CLIENT_ERROR) {
+    throw new RegistrationFailure(
+      versionsResponse.status_code < OcpiStatusCode.SERVER_ERROR
+        ? 'PARTNER_REFUSED_TOKEN'
+        : 'PARTNER_ANSWERED_WITH_ERROR',
+      `Partner answered its versions with ${String(versionsResponse.status_code)}`,
+    );
+  }
   const versions = versionsResponse.data;
   if (!Array.isArray(versions) || versions.length === 0) {
-    throw new Error('Partner returned no versions');
+    throw new RegistrationFailure('PARTNER_ANSWER_UNUSABLE', 'Partner returned no versions');
   }
 
   // Prefer the requested version, fall back to any supported version
@@ -382,21 +388,30 @@ async function fetchPartnerEndpoints(
   }
 
   if (selectedVersion == null) {
-    throw new Error('No compatible OCPI version found');
+    throw new RegistrationFailure('PARTNER_NO_COMMON_VERSION', 'No compatible OCPI version found');
   }
 
   const detailResponse = await client.get<OcpiVersionDetail>(selectedVersion.url);
   const detail = detailResponse.data as OcpiVersionDetail | null;
   if (detail == null || !Array.isArray(detail.endpoints)) {
-    throw new Error('Partner returned invalid version detail');
+    throw new RegistrationFailure(
+      'PARTNER_ANSWER_UNUSABLE',
+      'Partner returned invalid version detail',
+    );
   }
 
   // Every push, pull and CDR goes to these addresses later.
   if (!detail.endpoints.every((e) => isPartnerWebAddress((e as { url?: unknown } | null)?.url))) {
-    throw new Error('Partner returned an endpoint without a usable web address');
+    throw new RegistrationFailure(
+      'PARTNER_ANSWER_UNUSABLE',
+      'Partner returned an endpoint without a usable web address',
+    );
   }
   if (!detail.endpoints.every(hasModuleAndRole)) {
-    throw new Error('Partner returned an endpoint without a usable module or role');
+    throw new RegistrationFailure(
+      'PARTNER_ANSWER_UNUSABLE',
+      'Partner returned an endpoint without a usable module or role',
+    );
   }
 
   return {
@@ -423,7 +438,10 @@ export async function handleRegistration(
   auth: AuthenticatedToken,
   preferredVersion: OcpiVersion = '2.2.1',
 ): Promise<OcpiCredentials> {
-  logger.info({ partnerId: auth.partnerId, url: credentials.url }, 'Processing registration');
+  logger.info(
+    { partnerId: auth.partnerId, host: webAddressHost(credentials.url) },
+    'Processing registration',
+  );
 
   const [partner] = await db
     .select()
@@ -733,14 +751,16 @@ export async function initiateRegistration(
       .for('update');
     const refusal = registrationRefusal(row, null);
     if (row == null || refusal === 'not_found') throw new Error('Partner not found');
-    if (refusal === 'suspended') throw new Error('PARTNER_SUSPENDED');
+    if (refusal === 'suspended') throw new RegistrationFailure('PARTNER_SUSPENDED');
     // A connected partner updates its credentials with PUT, not a new POST.
-    if (refusal != null) throw new Error('Partner already connected');
+    if (refusal != null)
+      throw new RegistrationFailure('PARTNER_ALREADY_CONNECTED', 'Partner already connected');
     if (row.versionUrl == null || row.versionUrl === '') {
       throw new Error('Partner versionUrl not configured');
     }
     if (row.partnerRegistrationTokenEnc == null) {
-      throw new Error(
+      throw new RegistrationFailure(
+        'PARTNER_REGISTRATION_TOKEN_REQUIRED',
         "Partner registration token not configured. Outbound registration requires the partner's OOB-shared Token C; set it via PATCH /v1/ocpi/partners/:id with partnerRegistrationToken.",
       );
     }
@@ -823,7 +843,10 @@ export async function initiateRegistration(
     version = discovered.version;
     const credentialsEndpoint = discovered.endpoints.find((ep) => ep.identifier === 'credentials');
     if (credentialsEndpoint == null) {
-      throw new Error('Partner does not expose a credentials endpoint');
+      throw new RegistrationFailure(
+        'PARTNER_ANSWER_UNUSABLE',
+        'Partner does not expose a credentials endpoint',
+      );
     }
 
     // Step 3: POST our credentials using Token C as bearer
@@ -838,9 +861,15 @@ export async function initiateRegistration(
     });
 
     const response = await client.post<OcpiCredentials>(credentialsEndpoint.url, ourCredentials);
+    if (response.status_code >= OcpiStatusCode.CLIENT_ERROR) {
+      throw new RegistrationFailure(
+        'PARTNER_ANSWERED_WITH_ERROR',
+        `Partner answered our credentials with ${String(response.status_code)}`,
+      );
+    }
     const received = response.data as OcpiCredentials | null;
     if (received == null || typeof received.token !== 'string' || received.token === '') {
-      throw new Error('Partner returned no credentials');
+      throw new RegistrationFailure('PARTNER_ANSWER_UNUSABLE', 'Partner returned no credentials');
     }
     theirCredentials = received;
 
@@ -926,11 +955,11 @@ export async function initiateRegistration(
     outcome = await complete();
   } catch (err) {
     await withdraw();
-    throw new Error(REGISTRATION_NOT_STORED, { cause: err });
+    throw new RegistrationFailure(REGISTRATION_NOT_STORED, REGISTRATION_NOT_STORED, { cause: err });
   }
   if (outcome === 'refused') {
     await withdraw();
-    throw new Error(REGISTRATION_STOPPED);
+    throw new RegistrationFailure(REGISTRATION_STOPPED);
   }
 
   return theirCredentials;

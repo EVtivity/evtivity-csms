@@ -29,7 +29,6 @@ import {
   StationAuthBackoff,
   StationAuthCache,
   StationPasswordVerifier,
-  type PasswordCheck,
 } from '../server/middleware/station-password-verifier.js';
 
 // A verifier whose checks of SLOW_PASSWORD wait until `release` runs: an
@@ -44,14 +43,14 @@ class SlowVerifier extends StationPasswordVerifier {
       this.release = resolve;
     });
   }
-  override async verify(
-    ...args: Parameters<StationPasswordVerifier['verify']>
-  ): Promise<PasswordCheck> {
+  override async verifyAny(
+    ...args: Parameters<StationPasswordVerifier['verifyAny']>
+  ): ReturnType<StationPasswordVerifier['verifyAny']> {
     if (args[2] === SLOW_PASSWORD) {
       await this.hold;
       return { valid: false, cached: false };
     }
-    return super.verify(...args);
+    return super.verifyAny(...args);
   }
 }
 
@@ -109,6 +108,10 @@ let lookupGate: Promise<void> | null = null;
 function createSql(): postgres.Sql {
   const sql = async (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
     const text = strings.join('?');
+    // The password is confirmed under the lock of the station row (station-passwords.ts).
+    if (text.includes('FOR NO KEY UPDATE')) {
+      return [...stations.values()].filter((row) => row['id'] === values[0]);
+    }
     if (text.includes('FROM charging_stations') && text.includes('basic_auth_password_hash')) {
       lookups.running++;
       lookups.peak = Math.max(lookups.peak, lookups.running);
@@ -198,6 +201,42 @@ describe('OcppServer authentication before the WebSocket upgrade', () => {
     if (result.opened) return;
     expect(result.status).toBe(401);
     expect(result.headers['www-authenticate']).toMatch(/^Basic realm="OCPP"/);
+  });
+
+  // A setup code ends the connections of the former host: there was none to close yet.
+  it('closes a connection whose station was closed while it signed in', async () => {
+    const port = await startServer();
+    let open: () => void = () => {};
+    lookupGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const signingIn = handshake(port, 'AUTH-OK', basic('AUTH-OK', 'secret-password'));
+    await vi.waitFor(() => {
+      expect(lookups.running).toBe(1);
+    });
+    server?.closeBlockedStation('AUTH-OK');
+    open();
+    const result = await signingIn;
+    if (result.opened) {
+      const code = await new Promise((resolve) => {
+        if (result.ws.readyState === WebSocket.CLOSED) resolve('closed');
+        result.ws.once('close', resolve);
+      });
+      expect([1008, 'closed']).toContain(code);
+    }
+    await vi.waitFor(() => {
+      expect(server?.getConnectionManager().get('AUTH-OK')).toBeUndefined();
+    });
+
+    // The next sign-in began after that.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const next = await handshake(port, 'AUTH-OK', basic('AUTH-OK', 'secret-password'));
+    expect(next.opened).toBe(true);
+    if (next.opened) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(next.ws.readyState).toBe(WebSocket.OPEN);
+      next.ws.close();
+    }
   });
 
   it('accepts the retry with credentials after the challenge', async () => {

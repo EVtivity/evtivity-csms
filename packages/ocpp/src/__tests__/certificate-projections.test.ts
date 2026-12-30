@@ -18,6 +18,8 @@ vi.mock('@evtivity/database', () => ({
 
 // The store and send itself runs against a real database in v21/106.
 vi.mock('../services/pki/station-certificate-signing.js', () => ({
+  describeCertificate: vi.fn(),
+  leafPem: vi.fn(),
   sendSignedCertificate: mockSend,
 }));
 vi.mock('../services/pki/csr-requests.js', () => ({ markCsrFailed: mockMarkFailed }));

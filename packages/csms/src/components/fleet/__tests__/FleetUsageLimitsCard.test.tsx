@@ -213,6 +213,18 @@ describe('FleetUsageLimitsCard', () => {
     expect(h.patch).not.toHaveBeenCalled();
   });
 
+  it('says one thing about an amount that is no amount', async () => {
+    h.perms = new Set(OPERATOR_WRITE);
+    renderCard(limits());
+    const dialog = await openEdit();
+    const spend = within(dialog).getByLabelText(/fleets.usageLimits.spend/);
+    fireEvent.change(spend, { target: { value: '-5' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    expect(await within(dialog).findByText('validation.numberNegative')).toBeTruthy();
+    expect(within(dialog).queryByText('fleets.usageLimits.invalidAmount')).toBeNull();
+    expect(h.patch).not.toHaveBeenCalled();
+  });
+
   it('closes without a request when nothing changed', async () => {
     h.perms = new Set(OPERATOR_WRITE);
     renderCard(limits());

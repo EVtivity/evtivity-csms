@@ -13,7 +13,8 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -36,6 +37,7 @@ import { InvoiceTemplatesCard } from '@/components/invoice-template/InvoiceTempl
 import { SitePayoutAccountCard } from './SitePayoutAccountCard';
 import { StripePaymentMethodDomainCard } from './StripePaymentMethodDomainCard';
 import { StripeWebhookCard } from './StripeWebhookCard';
+import { providerErrorMessage } from './payment-provider-errors';
 import { StoredSecretInput } from './StoredSecretInput';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
@@ -44,6 +46,7 @@ import { SideList } from '@/components/ui/side-list';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { InfoNote } from '@/components/ui/info-note';
 import { SaveError } from '@/components/ui/field-error';
+import { FieldLock } from '@/components/ui/field-lock';
 import { FormField } from '@/components/ui/form-field';
 
 /**
@@ -112,6 +115,12 @@ interface SiteForm {
   platformFee: string;
 }
 
+/** A stored hold amount, or null when there is none to read. */
+function holdCents(value: unknown): number | null {
+  const cents = value == null || value === '' ? NaN : Number(value);
+  return Number.isInteger(cents) && cents > 0 ? cents : null;
+}
+
 /** The site form as the fields of the route. */
 function siteConfigBody(form: SiteForm) {
   return {
@@ -137,6 +146,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   const ceilingReachesSites = useRoleCeilingAllows('sites:write');
   const canWriteSiteConfig = canWrite && ceilingReachesSites;
   const canWriteProvider = useHasPermission('settings.payment:write');
+  const canReadProvider = useHasPermission('settings.payment:read');
   // The site list and the payment configs of the sites have their own read permissions.
   const canReadPayments = useHasPermission('payments:read');
   const canReadSites = useHasPermission('sites:read');
@@ -156,8 +166,17 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   // settings.system:read and all-site access, editable with settings.system:write.
   const showInvoiceCompanyCards = canReadSystemSettings && hasAllSiteAccess;
 
+  // The page also opens with settings.invoiceTemplates:read, for the Invoices tab alone.
+  const showProviderTabs = hasAllSiteAccess && canReadProvider;
+
   const [paymentSubTab, setPaymentSubTab] = useTab(
-    hasAllSiteAccess ? 'general' : canReadSystemSettings ? 'prepaid' : 'siteConfigs',
+    showProviderTabs
+      ? 'general'
+      : canReadSystemSettings
+        ? 'prepaid'
+        : showInvoicesTab
+          ? 'invoices'
+          : 'siteConfigs',
     'sub',
   );
 
@@ -169,8 +188,18 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     queryKey: ['stripe-settings'],
     queryFn: () => api.get<StripeSettings>('/v1/settings/stripe'),
     staleTime: 30_000,
-    enabled: hasAllSiteAccess,
+    enabled: showProviderTabs,
   });
+  // What the Stripe provider needs (stripeProviderFactory) and is not stored, by its label.
+  const missingStripeKeys =
+    stripeSettings == null
+      ? undefined
+      : [
+          ...(stripeSettings.secretKeyConfigured ? [] : [t('settings.stripeSecretKey')]),
+          ...((stripeSettings.publishableKey ?? '') === ''
+            ? [t('settings.stripePublishableKey')]
+            : []),
+        ];
 
   const siteListQuery = useQuery({
     enabled: canReadSiteConfigs,
@@ -218,16 +247,30 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   const selectedSiteConfig =
     selectedSiteId != null ? paymentConfigMap.get(selectedSiteId) : undefined;
 
+  // A site without settings of its own starts with the hold of the company, as the server
+  // creates them (companyPreAuthAmountCents). Who can read it nowhere types the amount.
+  const { data: companyPayments } = useQuery({
+    queryKey: ['payment-settings'],
+    queryFn: () => api.get<{ preAuthAmountCents: number }>('/v1/settings/payments'),
+    staleTime: 60_000,
+    enabled: showProviderTabs,
+  });
+  const companyHoldCents = holdCents(
+    companyPayments?.preAuthAmountCents ?? settings?.['payments.preAuthAmountCents'],
+  );
+  const startHoldCents =
+    allPaymentConfigs == null ? null : (selectedSiteConfig?.preAuthAmountCents ?? companyHoldCents);
+
   // The site form follows the selected site. A reload of the same site
   // replaces it only while it has no unsaved edits; another site replaces it.
   const siteLoaded = useMemo<SiteForm>(
     () => ({
       siteId: selectedSiteId,
       connectedAccountId: selectedSiteConfig?.payoutAccountId ?? '',
-      preAuthAmount: centsToMajorInput(selectedSiteConfig?.preAuthAmountCents ?? 5000),
+      preAuthAmount: startHoldCents != null ? centsToMajorInput(startHoldCents) : '',
       platformFee: selectedSiteConfig?.platformFeePercent ?? '',
     }),
-    [selectedSiteConfig, selectedSiteId],
+    [selectedSiteConfig, selectedSiteId, startHoldCents],
   );
   const [siteForm, setSiteForm, takeNextSiteLoad, siteBase] = useLoadedValues<SiteForm>(
     siteLoaded,
@@ -326,11 +369,18 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
     }) =>
       api.put<{ holdBelowSessionFee?: boolean; sessionFeeCents?: number }>(
         `/v1/sites/${vals.siteId}/payment-config`,
-        vals.body,
+        // The whole form goes out: it must only create, never replace what another person saved.
+        vals.first ? { create: true, ...vals.body } : vals.body,
       ),
     onSuccess: (_saved, { siteId }) => {
       void queryClient.invalidateQueries({ queryKey: ['all-payment-configs'] });
       // The Payout Account card shows the account of this save.
+      void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'payout-account'] });
+    },
+    onError: (err, { siteId }) => {
+      if (getApiErrorCode(err) !== 'SITE_PAYMENT_CONFIG_EXISTS') return;
+      // Another person saved first: read theirs. The form keeps what was typed.
+      void queryClient.invalidateQueries({ queryKey: ['all-payment-configs'] });
       void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'payout-account'] });
     },
   });
@@ -440,7 +490,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   return (
     <Tabs value={paymentSubTab} onValueChange={setPaymentSubTab}>
       <TabsList>
-        {hasAllSiteAccess && (
+        {showProviderTabs && (
           <TabsTrigger value="general">{t('paymentProviders.general.tab')}</TabsTrigger>
         )}
         {canReadSystemSettings && (
@@ -452,399 +502,426 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
         {showInvoicesTab && (
           <TabsTrigger value="invoices">{t('settings.invoiceSettings')}</TabsTrigger>
         )}
-        {hasAllSiteAccess && (
+        {showProviderTabs && (
           <TabsTrigger value="stripe">{t('settings.paymentSubTabStripe')}</TabsTrigger>
         )}
-        {hasAllSiteAccess && (
+        {showProviderTabs && (
           <TabsTrigger value="adyen">{t('settings.paymentSubTabAdyen')}</TabsTrigger>
         )}
-        {hasAllSiteAccess && (
+        {showProviderTabs && (
           <TabsTrigger value="terminals">{t('settings.paymentSubTabTerminals')}</TabsTrigger>
         )}
         {canReadSiteConfigs && (
           <TabsTrigger value="siteConfigs">{t('settings.paymentSubTabSiteConfigs')}</TabsTrigger>
         )}
       </TabsList>
-      {hasAllSiteAccess && (
-        <TabsContent value="general" className="mt-4 space-y-6">
-          <PaymentProviderSettings />
-        </TabsContent>
+      {showProviderTabs && (
+        <FieldLock locked={!canWriteProvider}>
+          <TabsContent value="general" className="mt-4 space-y-6">
+            <PaymentProviderSettings />
+          </TabsContent>
+        </FieldLock>
       )}
       {canReadSystemSettings && (
-        <TabsContent value="prepaid" className="mt-4 space-y-6">
-          <PrepaidSettings settings={settings} readOnly={systemSettingsReadOnly} />
-        </TabsContent>
+        <FieldLock locked={systemSettingsReadOnly}>
+          <TabsContent value="prepaid" className="mt-4 space-y-6">
+            <PrepaidSettings settings={settings} readOnly={systemSettingsReadOnly} />
+          </TabsContent>
+        </FieldLock>
       )}
       {showInvoiceCompanyCards && (
-        <TabsContent value="dynamicQr" className="mt-4 space-y-6">
-          <WebPaymentSettings settings={settings} readOnly={systemSettingsReadOnly} />
-        </TabsContent>
+        <FieldLock locked={systemSettingsReadOnly}>
+          <TabsContent value="dynamicQr" className="mt-4 space-y-6">
+            <WebPaymentSettings settings={settings} readOnly={systemSettingsReadOnly} />
+          </TabsContent>
+        </FieldLock>
       )}
       {showInvoicesTab && (
-        <TabsContent value="invoices" className="mt-4 space-y-6">
-          <InvoiceTemplatesCard />
-          {canReadSystemSettings && (
-            <InvoiceSettings settings={settings} readOnly={systemSettingsReadOnly} />
-          )}
-          {showInvoiceCompanyCards && <InvoiceSellerSettings settings={settings} />}
-          {showInvoiceCompanyCards && <InvoicePaymentSettings settings={settings} />}
-        </TabsContent>
+        <FieldLock locked={systemSettingsReadOnly}>
+          <TabsContent value="invoices" className="mt-4 space-y-6">
+            <InvoiceTemplatesCard />
+            {canReadSystemSettings && (
+              <InvoiceSettings settings={settings} readOnly={systemSettingsReadOnly} />
+            )}
+            {showInvoiceCompanyCards && <InvoiceSellerSettings settings={settings} />}
+            {showInvoiceCompanyCards && <InvoicePaymentSettings settings={settings} />}
+          </TabsContent>
+        </FieldLock>
       )}
-      {hasAllSiteAccess && (
-        <TabsContent value="stripe" className="mt-4 space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('settings.paymentSubTabStripe')}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleStripeSubmit} noValidate className="space-y-4">
-                <p className="text-sm text-muted-foreground">{t('settings.stripeDescription')}</p>
-
-                <div className="grid gap-4 sm:grid-cols-2 items-start">
-                  <FormField id="stripe-secret-key" label={t('settings.stripeSecretKey')}>
-                    <StoredSecretInput
-                      id="stripe-secret-key"
-                      value={stripeSecretKey}
-                      onChange={(value) => {
-                        setStripeSecretKey(value);
-                        markStripeChanged();
-                      }}
-                      secret={stripeSecret(stripeSettings, 'secretKey')}
-                      removing={stripeRemoving.secretKey}
-                      onRemovingChange={(removing) => {
-                        setStripeRemoving((current) => ({ ...current, secretKey: removing }));
-                        markStripeChanged();
-                      }}
-                      canWrite={canWriteProvider}
-                      hint={t('settings.stripeSecretKeyHint')}
-                    />
-                  </FormField>
-
-                  <FormField id="stripe-publishable-key" label={t('settings.stripePublishableKey')}>
-                    <Input
-                      id="stripe-publishable-key"
-                      value={stripePublishableKey}
-                      disabled={!canWriteProvider}
-                      onChange={(e) => {
-                        setStripePublishableKey(e.target.value);
-                        markStripeChanged();
-                      }}
-                    />
-                  </FormField>
-
-                  <FormField id="stripe-webhook-secret" label={t('settings.stripeWebhookSecret')}>
-                    <StoredSecretInput
-                      id="stripe-webhook-secret"
-                      value={stripeWebhookSecret}
-                      onChange={(value) => {
-                        setStripeWebhookSecret(value);
-                        markStripeChanged();
-                      }}
-                      secret={stripeSecret(stripeSettings, 'webhookSecret')}
-                      removing={stripeRemoving.webhookSecret}
-                      onRemovingChange={(removing) => {
-                        setStripeRemoving((current) => ({ ...current, webhookSecret: removing }));
-                        markStripeChanged();
-                      }}
-                      canWrite={canWriteProvider}
-                      hint={t('settings.stripeWebhookSecretHint')}
-                    />
-                  </FormField>
-
-                  <FormField
-                    id="stripe-connect-webhook-secret"
-                    label={t('settings.stripeConnectWebhookSecret')}
-                  >
-                    <StoredSecretInput
-                      id="stripe-connect-webhook-secret"
-                      value={stripeConnectWebhookSecret}
-                      onChange={(value) => {
-                        setStripeConnectWebhookSecret(value);
-                        markStripeChanged();
-                      }}
-                      secret={stripeSecret(stripeSettings, 'connectWebhookSecret')}
-                      removing={stripeRemoving.connectWebhookSecret}
-                      onRemovingChange={(removing) => {
-                        setStripeRemoving((current) => ({
-                          ...current,
-                          connectWebhookSecret: removing,
-                        }));
-                        markStripeChanged();
-                      }}
-                      canWrite={canWriteProvider}
-                      hint={t('settings.stripeConnectWebhookSecretHint')}
-                    />
-                  </FormField>
-                </div>
-
-                {canWriteProvider && (
-                  <div className="flex items-center justify-end gap-2">
-                    {stripeHasUnsavedChanges && (
-                      <p className="text-sm text-muted-foreground">
-                        {t('settings.unsavedChanges')}
-                      </p>
-                    )}
-                    <SaveButton
-                      access={canWriteProvider}
-                      isPending={stripeSaveMutation.isPending}
-                      disabled={!stripeHasUnsavedChanges || stripeSaveMutation.isPending}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="relative"
-                      onClick={() => {
-                        stripeTestMutation.mutate();
-                      }}
-                      disabled={stripeTestMutation.isPending}
-                    >
-                      <ButtonPendingLabel pending={stripeTestMutation.isPending}>
-                        {t('settings.stripeTestConnection')}
-                      </ButtonPendingLabel>
-                    </Button>
-                  </div>
-                )}
-                {stripeSaveMutation.isSuccess && !stripeHasUnsavedChanges && (
-                  <SavedMessage>{t('settings.stripeSaved')}</SavedMessage>
-                )}
-                {stripeSaveMutation.isError && (
-                  <SaveError>{t('settings.stripeSaveFailed')}</SaveError>
-                )}
-                {stripeTestMutation.isSuccess && (
-                  <StatusMessage tone="success">{t('settings.stripeTestSuccess')}</StatusMessage>
-                )}
-                {stripeTestMutation.isError && (
-                  <SaveError>{t('settings.stripeTestFailed')}</SaveError>
-                )}
-              </form>
-            </CardContent>
-          </Card>
-          <StripeWebhookCard
-            canWrite={canWriteProvider}
-            secretKeyConfigured={stripeSettings?.secretKeyConfigured}
-          />
-          <StripePaymentMethodDomainCard
-            canWrite={canWriteProvider}
-            secretKeyConfigured={stripeSettings?.secretKeyConfigured}
-          />
-        </TabsContent>
-      )}
-      {hasAllSiteAccess && (
-        <TabsContent value="adyen" className="mt-4">
-          <AdyenSettings />
-        </TabsContent>
-      )}
-      {hasAllSiteAccess && (
-        <TabsContent value="terminals" className="mt-4">
-          <PaymentTerminalSettings />
-        </TabsContent>
-      )}
-      {canReadSiteConfigs && (
-        <TabsContent value="siteConfigs" className="mt-4">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
+      {showProviderTabs && (
+        <FieldLock locked={!canWriteProvider}>
+          <TabsContent value="stripe" className="mt-4 space-y-6">
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">
-                  {t('settings.paymentSubTabSiteConfigs')}
-                </CardTitle>
-                <CardDescription>{t('settings.siteOwnPaymentsHelp')}</CardDescription>
+                <CardTitle>{t('settings.paymentSubTabStripe')}</CardTitle>
               </CardHeader>
-              <CardContent className="p-0">
-                <div className="max-h-[400px] overflow-y-auto px-4 pb-4 md:max-h-[600px]">
-                  {siteListQuery.isLoading || paymentConfigsQuery.isLoading ? (
-                    <LoadingState />
-                  ) : siteListQuery.isLoadingError || paymentConfigsQuery.isLoadingError ? (
-                    // The switches show the configurations, so the list needs both.
-                    <ErrorState
-                      onRetry={() => {
-                        for (const query of [siteListQuery, paymentConfigsQuery]) {
-                          if (query.isLoadingError) void query.refetch();
-                        }
-                      }}
-                    />
-                  ) : siteList?.data != null && siteList.data.length > 0 ? (
-                    <SideList
-                      aria-label={t('settings.paymentSubTabSiteConfigs')}
-                      value={selectedSiteId ?? ''}
-                      onChange={setSelectedSiteId}
-                      items={siteList.data.map((site) => ({
-                        value: site.id,
-                        label: site.name,
-                        trailing: (
-                          <ConfirmToggle
-                            checked={paymentConfigMap.get(site.id)?.isEnabled ?? false}
-                            disabled={!canWriteSiteConfig}
-                            aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                            label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                            offDescription={t('settings.siteOwnPaymentsOffEffect')}
-                            onCheckedChange={
-                              canWriteSiteConfig
-                                ? (checked) => {
-                                    sitePaymentToggleMutation.mutate({
-                                      siteId: site.id,
-                                      isEnabled: checked,
-                                    });
-                                  }
-                                : undefined
-                            }
-                          />
-                        ),
-                      }))}
-                    />
-                  ) : (
-                    <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-                      {t('settings.siteConfigsNoSites')}
-                    </p>
+              <CardContent>
+                <form onSubmit={handleStripeSubmit} noValidate className="space-y-4">
+                  <p className="text-sm text-muted-foreground">{t('settings.stripeDescription')}</p>
+
+                  <div className="grid gap-4 sm:grid-cols-2 items-start">
+                    <FormField id="stripe-secret-key" label={t('settings.stripeSecretKey')}>
+                      <StoredSecretInput
+                        id="stripe-secret-key"
+                        value={stripeSecretKey}
+                        onChange={(value) => {
+                          setStripeSecretKey(value);
+                          markStripeChanged();
+                        }}
+                        secret={stripeSecret(stripeSettings, 'secretKey')}
+                        removing={stripeRemoving.secretKey}
+                        onRemovingChange={(removing) => {
+                          setStripeRemoving((current) => ({ ...current, secretKey: removing }));
+                          markStripeChanged();
+                        }}
+                        canWrite={canWriteProvider}
+                        hint={t('settings.stripeSecretKeyHint')}
+                      />
+                    </FormField>
+
+                    <FormField
+                      id="stripe-publishable-key"
+                      label={t('settings.stripePublishableKey')}
+                    >
+                      <Input
+                        id="stripe-publishable-key"
+                        value={stripePublishableKey}
+                        disabled={!canWriteProvider}
+                        onChange={(e) => {
+                          setStripePublishableKey(e.target.value);
+                          markStripeChanged();
+                        }}
+                      />
+                    </FormField>
+
+                    <FormField id="stripe-webhook-secret" label={t('settings.stripeWebhookSecret')}>
+                      <StoredSecretInput
+                        id="stripe-webhook-secret"
+                        value={stripeWebhookSecret}
+                        onChange={(value) => {
+                          setStripeWebhookSecret(value);
+                          markStripeChanged();
+                        }}
+                        secret={stripeSecret(stripeSettings, 'webhookSecret')}
+                        removing={stripeRemoving.webhookSecret}
+                        onRemovingChange={(removing) => {
+                          setStripeRemoving((current) => ({ ...current, webhookSecret: removing }));
+                          markStripeChanged();
+                        }}
+                        canWrite={canWriteProvider}
+                        hint={t('settings.stripeWebhookSecretHint')}
+                      />
+                    </FormField>
+
+                    <FormField
+                      id="stripe-connect-webhook-secret"
+                      label={t('settings.stripeConnectWebhookSecret')}
+                    >
+                      <StoredSecretInput
+                        id="stripe-connect-webhook-secret"
+                        value={stripeConnectWebhookSecret}
+                        onChange={(value) => {
+                          setStripeConnectWebhookSecret(value);
+                          markStripeChanged();
+                        }}
+                        secret={stripeSecret(stripeSettings, 'connectWebhookSecret')}
+                        removing={stripeRemoving.connectWebhookSecret}
+                        onRemovingChange={(removing) => {
+                          setStripeRemoving((current) => ({
+                            ...current,
+                            connectWebhookSecret: removing,
+                          }));
+                          markStripeChanged();
+                        }}
+                        canWrite={canWriteProvider}
+                        hint={t('settings.stripeConnectWebhookSecretHint')}
+                      />
+                    </FormField>
+                  </div>
+
+                  {canWriteProvider && (
+                    <div className="flex items-center justify-end gap-2">
+                      {stripeHasUnsavedChanges && (
+                        <p className="text-sm text-muted-foreground">
+                          {t('settings.unsavedChanges')}
+                        </p>
+                      )}
+                      <SaveButton
+                        access={canWriteProvider}
+                        isPending={stripeSaveMutation.isPending}
+                        disabled={!stripeHasUnsavedChanges || stripeSaveMutation.isPending}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="relative"
+                        onClick={() => {
+                          stripeTestMutation.mutate();
+                        }}
+                        disabled={stripeTestMutation.isPending}
+                      >
+                        <ButtonPendingLabel pending={stripeTestMutation.isPending}>
+                          {t('settings.stripeTestConnection')}
+                        </ButtonPendingLabel>
+                      </Button>
+                    </div>
                   )}
-                </div>
+                  {stripeSaveMutation.isSuccess && !stripeHasUnsavedChanges && (
+                    <SavedMessage>{t('settings.stripeSaved')}</SavedMessage>
+                  )}
+                  {stripeSaveMutation.isError && (
+                    <SaveError>
+                      {t('settings.stripeSaveFailed')}{' '}
+                      {getErrorMessage(stripeSaveMutation.error, t)}
+                    </SaveError>
+                  )}
+                  {stripeTestMutation.isSuccess && (
+                    <StatusMessage tone="success">{t('settings.stripeTestSuccess')}</StatusMessage>
+                  )}
+                  {stripeTestMutation.isError && (
+                    <SaveError>{providerErrorMessage(stripeTestMutation.error, t)}</SaveError>
+                  )}
+                </form>
               </CardContent>
             </Card>
+            <StripeWebhookCard canWrite={canWriteProvider} missingKeys={missingStripeKeys} />
+            <StripePaymentMethodDomainCard
+              canWrite={canWriteProvider}
+              missingKeys={missingStripeKeys}
+            />
+          </TabsContent>
+        </FieldLock>
+      )}
+      {showProviderTabs && (
+        <FieldLock locked={!canWriteProvider}>
+          <TabsContent value="adyen" className="mt-4">
+            <AdyenSettings />
+          </TabsContent>
+        </FieldLock>
+      )}
+      {showProviderTabs && (
+        <FieldLock locked={!canWriteProvider}>
+          <TabsContent value="terminals" className="mt-4">
+            <PaymentTerminalSettings />
+          </TabsContent>
+        </FieldLock>
+      )}
+      {canReadSiteConfigs && (
+        <FieldLock locked={!canWriteSiteConfig}>
+          <TabsContent value="siteConfigs" className="mt-4">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    {t('settings.paymentSubTabSiteConfigs')}
+                  </CardTitle>
+                  <CardDescription>{t('settings.siteOwnPaymentsHelp')}</CardDescription>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <div className="max-h-[400px] overflow-y-auto px-4 pb-4 md:max-h-[600px]">
+                    {siteListQuery.isLoading || paymentConfigsQuery.isLoading ? (
+                      <LoadingState />
+                    ) : siteListQuery.isLoadingError || paymentConfigsQuery.isLoadingError ? (
+                      // The switches show the configurations, so the list needs both.
+                      <ErrorState
+                        onRetry={() => {
+                          for (const query of [siteListQuery, paymentConfigsQuery]) {
+                            if (query.isLoadingError) void query.refetch();
+                          }
+                        }}
+                      />
+                    ) : siteList?.data != null && siteList.data.length > 0 ? (
+                      <SideList
+                        aria-label={t('settings.paymentSubTabSiteConfigs')}
+                        value={selectedSiteId ?? ''}
+                        onChange={setSelectedSiteId}
+                        items={siteList.data.map((site) => ({
+                          value: site.id,
+                          label: site.name,
+                          trailing: (
+                            <ConfirmToggle
+                              checked={paymentConfigMap.get(site.id)?.isEnabled ?? false}
+                              disabled={!canWriteSiteConfig}
+                              aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
+                              label={t('settings.sitePaymentsEnabled', { site: site.name })}
+                              offDescription={t('settings.siteOwnPaymentsOffEffect')}
+                              onCheckedChange={
+                                canWriteSiteConfig
+                                  ? (checked) => {
+                                      sitePaymentToggleMutation.mutate({
+                                        siteId: site.id,
+                                        isEnabled: checked,
+                                      });
+                                    }
+                                  : undefined
+                              }
+                            />
+                          ),
+                        }))}
+                      />
+                    ) : (
+                      <p className="px-2 py-4 text-center text-sm text-muted-foreground">
+                        {t('settings.siteConfigsNoSites')}
+                      </p>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
 
-            <div>
-              {selectedSiteId == null ? (
-                <Card>
-                  <CardContent className="p-6 text-center text-muted-foreground">
-                    {t('settings.siteConfigsEmpty')}
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="space-y-6">
-                  <SitePayoutAccountCard
-                    siteId={selectedSiteId}
-                    usesOwnSettings={
-                      allPaymentConfigs == null
-                        ? undefined
-                        : (paymentConfigMap.get(selectedSiteId)?.isEnabled ?? false)
-                    }
-                  />
+              <div>
+                {selectedSiteId == null ? (
                   <Card>
-                    <CardHeader>
-                      <CardTitle className="text-base">
-                        {siteList?.data.find((s) => s.id === selectedSiteId)?.name ?? ''}
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <form onSubmit={handleSiteSubmit} noValidate className="space-y-4">
-                        <p className="text-sm text-muted-foreground">
-                          {t('settings.siteConfigsDescription')}
-                        </p>
-                        {allPaymentConfigs != null &&
-                          paymentConfigMap.get(selectedSiteId)?.isEnabled !== true && (
-                            <InfoNote>
-                              {t(
-                                paymentConfigMap.has(selectedSiteId)
-                                  ? 'settings.siteOwnPaymentsOff'
-                                  : 'settings.siteOwnPaymentsNone',
-                              )}
-                            </InfoNote>
-                          )}
-
-                        <div className="grid gap-4 sm:grid-cols-2 items-start">
-                          <FormField
-                            id="site-connected-account"
-                            label={t('payments.connectedAccountId')}
-                            help={t('payments.connectedAccountHelpManual')}
-                          >
-                            <Input
-                              id="site-connected-account"
-                              disabled={!canWrite}
-                              value={siteConnectedAccountId}
-                              onChange={(e) => {
-                                setSiteConnectedAccountId(e.target.value);
-                                markSiteChanged();
-                              }}
-                              placeholder="acct_..."
-                            />
-                          </FormField>
-
-                          <FormField
-                            id="site-pre-auth"
-                            label={t('settings.stripePreAuthAmount', {
-                              currency: currency ?? '...',
-                            })}
-                            help={t('settings.stripePreAuthHint')}
-                            error={siteHasSubmitted && siteErrors.preAuthAmountCents}
-                          >
-                            <DecimalInput
-                              id="site-pre-auth"
-                              disabled={!canWrite}
-                              decimalScale={2}
-                              value={sitePreAuthAmount}
-                              onChange={(value) => {
-                                setSitePreAuthAmount(value);
-                                markSiteChanged();
-                              }}
-                            />
-                          </FormField>
-
-                          <FormField
-                            id="site-platform-fee"
-                            label={t('settings.sitePlatformFeeOverride')}
-                            help={t(
-                              hasAllSiteAccess
-                                ? 'settings.sitePlatformFeeHint'
-                                : 'settings.sitePlatformFeeAllSitesOnly',
-                            )}
-                            error={siteHasSubmitted && siteErrors.platformFeePercent}
-                          >
-                            <DecimalInput
-                              id="site-platform-fee"
-                              disabled={!canWrite || !hasAllSiteAccess}
-                              value={sitePlatformFee}
-                              onChange={(value) => {
-                                setSitePlatformFee(value);
-                                markSiteChanged();
-                              }}
-                            />
-                          </FormField>
-                        </div>
-
-                        {canWrite && (
-                          <div className="flex items-center gap-2">
-                            <SaveButton
-                              access={canWriteSiteConfig}
-                              isPending={sitePaymentSaveMutation.isPending}
-                              disabled={!siteHasUnsavedChanges || sitePaymentSaveMutation.isPending}
-                            />
-                            {siteHasUnsavedChanges && (
-                              <p className="text-sm text-muted-foreground">
-                                {t('settings.unsavedChanges')}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {sitePaymentSaveMutation.isSuccess && !siteHasUnsavedChanges && (
-                          <SavedMessage>
-                            {t(
-                              sitePaymentSaveMutation.variables.first
-                                ? 'settings.siteOwnPaymentsStarted'
-                                : 'settings.stripeSaved',
-                            )}
-                          </SavedMessage>
-                        )}
-                        {sitePaymentSaveMutation.data?.holdBelowSessionFee === true &&
-                          currency != null &&
-                          !siteHasUnsavedChanges && (
-                            <InfoNote tone="warning" role="alert">
-                              {t('settings.holdBelowSessionFee', {
-                                fee: formatCurrencyAmount(
-                                  sitePaymentSaveMutation.data.sessionFeeCents ?? 0,
-                                  currency,
-                                ),
-                              })}
-                            </InfoNote>
-                          )}
-                        {sitePaymentSaveMutation.isError && (
-                          <SaveError>{t('settings.stripeSaveFailed')}</SaveError>
-                        )}
-                      </form>
+                    <CardContent className="p-6 text-center text-muted-foreground">
+                      {t('settings.siteConfigsEmpty')}
                     </CardContent>
                   </Card>
-                </div>
-              )}
+                ) : (
+                  <div className="space-y-6">
+                    <SitePayoutAccountCard
+                      siteId={selectedSiteId}
+                      usesOwnSettings={
+                        allPaymentConfigs == null
+                          ? undefined
+                          : (paymentConfigMap.get(selectedSiteId)?.isEnabled ?? false)
+                      }
+                    />
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="text-base">
+                          {siteList?.data.find((s) => s.id === selectedSiteId)?.name ?? ''}
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <form onSubmit={handleSiteSubmit} noValidate className="space-y-4">
+                          <p className="text-sm text-muted-foreground">
+                            {t('settings.siteConfigsDescription')}
+                          </p>
+                          {allPaymentConfigs != null &&
+                            paymentConfigMap.get(selectedSiteId)?.isEnabled !== true && (
+                              <InfoNote>
+                                {t(
+                                  paymentConfigMap.has(selectedSiteId)
+                                    ? 'settings.siteOwnPaymentsOff'
+                                    : 'settings.siteOwnPaymentsNone',
+                                )}
+                              </InfoNote>
+                            )}
+
+                          <div className="grid gap-4 sm:grid-cols-2 items-start">
+                            <FormField
+                              id="site-connected-account"
+                              label={t('payments.connectedAccountId')}
+                              help={t('payments.connectedAccountHelpManual')}
+                            >
+                              <Input
+                                id="site-connected-account"
+                                disabled={!canWrite}
+                                value={siteConnectedAccountId}
+                                onChange={(e) => {
+                                  setSiteConnectedAccountId(e.target.value);
+                                  markSiteChanged();
+                                }}
+                                placeholder="acct_..."
+                              />
+                            </FormField>
+
+                            <FormField
+                              id="site-pre-auth"
+                              label={t('settings.stripePreAuthAmount', {
+                                currency: currency ?? '...',
+                              })}
+                              help={t('settings.stripePreAuthHint')}
+                              error={siteHasSubmitted && siteErrors.preAuthAmountCents}
+                            >
+                              <DecimalInput
+                                id="site-pre-auth"
+                                disabled={!canWrite}
+                                decimalScale={2}
+                                value={sitePreAuthAmount}
+                                onChange={(value) => {
+                                  setSitePreAuthAmount(value);
+                                  markSiteChanged();
+                                }}
+                              />
+                            </FormField>
+
+                            <FormField
+                              id="site-platform-fee"
+                              label={t('settings.sitePlatformFeeOverride')}
+                              help={t(
+                                hasAllSiteAccess
+                                  ? 'settings.sitePlatformFeeHint'
+                                  : 'settings.sitePlatformFeeAllSitesOnly',
+                              )}
+                              error={siteHasSubmitted && siteErrors.platformFeePercent}
+                            >
+                              <DecimalInput
+                                id="site-platform-fee"
+                                disabled={!canWrite || !hasAllSiteAccess}
+                                value={sitePlatformFee}
+                                onChange={(value) => {
+                                  setSitePlatformFee(value);
+                                  markSiteChanged();
+                                }}
+                              />
+                            </FormField>
+                          </div>
+
+                          {canWrite && (
+                            <div className="flex items-center gap-2">
+                              <SaveButton
+                                access={canWriteSiteConfig}
+                                isPending={sitePaymentSaveMutation.isPending}
+                                disabled={
+                                  !siteHasUnsavedChanges || sitePaymentSaveMutation.isPending
+                                }
+                              />
+                              {siteHasUnsavedChanges && (
+                                <p className="text-sm text-muted-foreground">
+                                  {t('settings.unsavedChanges')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {sitePaymentSaveMutation.isSuccess && !siteHasUnsavedChanges && (
+                            <SavedMessage>
+                              {t(
+                                sitePaymentSaveMutation.variables.first
+                                  ? 'settings.siteOwnPaymentsStarted'
+                                  : 'settings.siteOwnPaymentsSaved',
+                              )}
+                            </SavedMessage>
+                          )}
+                          {sitePaymentSaveMutation.data?.holdBelowSessionFee === true &&
+                            currency != null &&
+                            !siteHasUnsavedChanges && (
+                              <InfoNote tone="warning" role="alert">
+                                {t('settings.holdBelowSessionFee', {
+                                  fee: formatCurrencyAmount(
+                                    sitePaymentSaveMutation.data.sessionFeeCents ?? 0,
+                                    currency,
+                                  ),
+                                })}
+                              </InfoNote>
+                            )}
+                          {sitePaymentSaveMutation.isError && (
+                            <SaveError>
+                              {/* This refusal says itself that nothing was saved. */}
+                              {getApiErrorCode(sitePaymentSaveMutation.error) !==
+                                'SITE_PAYMENT_CONFIG_EXISTS' &&
+                                `${t('settings.siteOwnPaymentsSaveFailed')} `}
+                              {getErrorMessage(sitePaymentSaveMutation.error, t)}
+                            </SaveError>
+                          )}
+                        </form>
+                      </CardContent>
+                    </Card>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </TabsContent>
+          </TabsContent>
+        </FieldLock>
       )}
     </Tabs>
   );

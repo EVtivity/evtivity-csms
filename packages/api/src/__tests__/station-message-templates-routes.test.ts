@@ -444,6 +444,20 @@ describe('Station message template routes', () => {
       );
     });
 
+    it.each([
+      ['terminal_card', 'Pay by card\nPresent your card on the payment reader\nHold: €25.00'],
+      ['terminal_result', 'Payment approved.\nPlug in at any connector.'],
+      ['terminal_receipt', 'Paid €25.00\nReceipt: https://example.com/receipt'],
+    ] as const)('fills every place of the text %s', async (state, rendered) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/station-message-templates/preview',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { state, language: 'en', body: STATION_MESSAGE_DEFAULTS.en[state] },
+      });
+      expect(res.json().rendered).toBe(rendered);
+    });
+
     it('shows net sample prices with an excl. note for net display', async () => {
       mockGetCompanyPriceDisplay.mockResolvedValue('net');
       const res = await app.inject({

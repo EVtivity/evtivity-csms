@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { EMAIL_ADDRESS_MAX } from '@evtivity/lib/email-address';
 import { z } from 'zod';
 import { eq, and, isNotNull, or, sql } from 'drizzle-orm';
 import argon2 from 'argon2';
@@ -240,7 +241,7 @@ const portalRefreshResponse = z
 const registerBody = z.object({
   firstName: z.string().min(1).max(100),
   lastName: z.string().min(1).max(100),
-  email: z.email().max(255),
+  email: z.email().max(EMAIL_ADDRESS_MAX),
   password: newPasswordSchema,
   phone: z.string().max(50).optional(),
   recaptchaToken: z.string().optional().describe('reCAPTCHA v3 token'),
@@ -647,23 +648,31 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           distanceUnit: defaults.distanceUnit,
         };
         let driver;
+        let auditAnswers: (() => Promise<void>) | undefined;
         try {
           // The account and its legal answers in one transaction: an answer
           // that is no longer current (a version published since the check
           // above) rolls the account back.
-          driver = await db.transaction(async (tx) => {
+          const registered = await db.transaction(async (tx) => {
             const [created] = await tx
               .insert(drivers)
               .values(newDriverRow)
               .returning(driverSessionColumns);
             if (created == null) throw new Error('The driver insert returned no row');
-            await recordRegistrationLegalAcceptances(tx, created.id, legalAcceptances, {
-              channel: 'registration',
-              ipAddress: request.ip,
-              userAgent: request.headers['user-agent'] ?? null,
-            });
-            return created;
+            const answers = await recordRegistrationLegalAcceptances(
+              tx,
+              created.id,
+              legalAcceptances,
+              {
+                channel: 'registration',
+                ipAddress: request.ip,
+                userAgent: request.headers['user-agent'] ?? null,
+              },
+            );
+            return { created, auditAnswers: answers.audit };
           });
+          driver = registered.created;
+          auditAnswers = registered.auditAnswers;
         } catch (err) {
           // The email lookup above is non-transactional, so two concurrent
           // registrations with the same email both reach this INSERT. The partial
@@ -709,6 +718,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           db,
           request.log,
         );
+        await auditAnswers?.();
 
         // The avatar chosen on the form, through the only writer of the avatar columns.
         if (body.avatar != null) {
@@ -1810,7 +1820,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
 
   // Reset password with token
   const correctEmailBody = z.object({
-    email: z.email().max(255).describe('The corrected address'),
+    email: z.email().max(EMAIL_ADDRESS_MAX).describe('The corrected address'),
     password: z.string().min(1).describe('The password of the account'),
   });
 
@@ -1880,7 +1890,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
       const passwordHash = await argon2.hash(password);
       const now = new Date();
 
-      const driverId = await db.transaction(async (tx) => {
+      const reset = await db.transaction(async (tx) => {
         // Of two requests with the same link, one wins; a link sent to an address the
         // driver no longer has is refused.
         const link = await useDriverEmailLink(tx, token, 'password_reset');
@@ -1920,42 +1930,47 @@ export function portalAuthRoutes(app: FastifyInstance): void {
             setByOperator: false,
           });
         }
-        if (updated != null && reclaimed) {
-          await writeAudit(
-            { table: driverAuditLog, idColumn: 'driver_id' },
-            {
-              entityId: updated.id,
-              entityIdSnapshot: updated.id,
-              action: 'updated',
-              actor: 'driver',
-              actorDriverId: updated.id,
-              before: { emailVerified: false, legalAnswersRound: before.round },
-              after: { emailVerified: true, legalAnswersRound: updated.round },
-              notes:
-                'Address taken back by a password reset: earlier legal answers no longer count',
-            },
-            tx,
-            request.log,
-          );
-        }
         // Forgot-password is the recovery path after credential compromise:
         // every session ends in this transaction, so no session from before
         // the reset (a squatter's) can act once the new answers round counts.
         if (updated != null) await endDriverSessions(updated.id, tx);
         // The link stays used: it was valid, the account is not.
-        return updated?.id ?? null;
+        if (updated == null) return null;
+        return {
+          driverId: updated.id,
+          answersRound: reclaimed ? { before: before.round, after: updated.round } : null,
+        };
       });
 
-      if (driverId == null) {
+      if (reset == null) {
         await reply
           .status(400)
           .send({ error: 'Invalid or expired reset link', code: 'INVALID_TOKEN' });
         return;
       }
+      const { driverId, answersRound } = reset;
 
       // The open portal streams of the ended sessions close on every pod.
       announceDriverSessionChange(driverId);
 
+      // Only notes: a problem with the audit table never keeps a driver from a new password.
+      if (answersRound != null) {
+        await writeAudit(
+          { table: driverAuditLog, idColumn: 'driver_id' },
+          {
+            entityId: driverId,
+            entityIdSnapshot: driverId,
+            action: 'updated',
+            actor: 'driver',
+            actorDriverId: driverId,
+            before: { emailVerified: false, legalAnswersRound: answersRound.before },
+            after: { emailVerified: true, legalAnswersRound: answersRound.after },
+            notes: 'Address taken back by a password reset: earlier legal answers no longer count',
+          },
+          db,
+          request.log,
+        );
+      }
       await recordAuthAudit(request, {
         kind: 'driver',
         accountId: driverId,

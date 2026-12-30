@@ -44,6 +44,10 @@ export const depotSystems = pgTable(
     lastConnectedAt: timestamp('last_connected_at', { withTimezone: true }),
     lastBootAt: timestamp('last_boot_at', { withTimezone: true }),
     lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+    // When the open connection was last seen (every ping interval), null without one.
+    connectionSeenAt: timestamp('connection_seen_at', { withTimezone: true }),
+    // The newest connection: only it refreshes and clears the state.
+    connectionId: text('connection_id'),
     createdBy: text('created_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

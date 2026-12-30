@@ -32,6 +32,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { stateTexts } from '@/lib/sort-texts';
 import { CancelButton } from '@/components/cancel-button';
 import { getErrorMessage } from '@/lib/error-message';
 import { api } from '@/lib/api';
@@ -103,7 +104,10 @@ export function StationLocalAuthList({
   const [tokenSearch, setTokenSearch] = useState('');
   const [selectedTokenIds, setSelectedTokenIds] = useState<Set<string>>(new Set());
 
-  const entriesListSort = useListSort(LOCAL_AUTH_ENTRY_SORT_KEYS);
+  const entriesListSort = useListSort(LOCAL_AUTH_ENTRY_SORT_KEYS, {
+    tokenType: null,
+    authStatus: stateTexts(t, ['Accepted', 'Blocked', 'Expired']),
+  });
   // A new sort starts again at page 1.
   const entriesSort: ListSort<LocalAuthEntrySortKey> = {
     ...entriesListSort,
@@ -146,6 +150,7 @@ export function StationLocalAuthList({
   });
 
   const availableTokens = availableTokensData?.data ?? [];
+  const availableTotal = availableTokensData?.total ?? 0;
 
   const pushMutation = useMutation({
     mutationFn: () =>
@@ -170,14 +175,26 @@ export function StationLocalAuthList({
       api.post<{ status: string; count: number }>(`/v1/stations/${stationId}/local-auth-list/add`, {
         tokenIds,
       }),
-    onSuccess: () => {
+    onSuccess: ({ count }, tokenIds) => {
+      if (count < tokenIds.length) {
+        toast({
+          title: t('stations.tokensNotAdded', {
+            skipped: tokenIds.length - count,
+            total: tokenIds.length,
+          }),
+          variant: 'warning',
+        });
+      }
+      setAddOpen(false);
+      setSelectedTokenIds(new Set());
+      setTokenSearch('');
+    },
+    // Also after a refusal: the tokens or the list have changed since the dialog opened.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['local-auth-list', stationId] });
       void queryClient.invalidateQueries({
         queryKey: ['local-auth-available-tokens', stationId],
       });
-      setAddOpen(false);
-      setSelectedTokenIds(new Set());
-      setTokenSearch('');
     },
   });
 
@@ -188,7 +205,8 @@ export function StationLocalAuthList({
         `/v1/stations/${stationId}/local-auth-list/remove`,
         { entryIds },
       ),
-    onSuccess: () => {
+    // Also after a refusal: the entry may be gone already.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['local-auth-list', stationId] });
       setRemoveTarget(null);
     },
@@ -362,10 +380,10 @@ export function StationLocalAuthList({
         title={t('stations.removeEntry')}
         description={t('stations.confirmRemoveEntry')}
         confirmLabel={t('stations.removeEntry')}
+        isPending={removeMutation.isPending}
         onConfirm={() => {
-          if (removeTarget != null) {
-            removeMutation.mutate([removeTarget.id]);
-          }
+          if (removeTarget != null) removeMutation.mutate([removeTarget.id]);
+          return false;
         }}
       />
 
@@ -386,7 +404,7 @@ export function StationLocalAuthList({
             <div className="max-h-[300px] overflow-y-auto border rounded-md">
               {availableTokens.length === 0 ? (
                 <p className="text-sm text-muted-foreground p-4">
-                  {t('stations.noAvailableTokens')}
+                  {t(tokenSearch !== '' ? 'common.noSearchMatches' : 'stations.noAvailableTokens')}
                 </p>
               ) : (
                 availableTokens.map((token) => (
@@ -411,6 +429,14 @@ export function StationLocalAuthList({
                 ))
               )}
             </div>
+            {availableTotal > availableTokens.length && (
+              <p className="text-xs text-muted-foreground">
+                {t('stations.moreTokensHint', {
+                  shown: availableTokens.length,
+                  total: availableTotal,
+                })}
+              </p>
+            )}
             {selectedTokenIds.size > 0 && (
               <p className="text-xs text-muted-foreground">
                 {t('stations.selectedCount', { count: selectedTokenIds.size })}

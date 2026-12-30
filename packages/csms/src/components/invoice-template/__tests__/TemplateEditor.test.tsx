@@ -277,7 +277,7 @@ describe('TemplateEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
     expect(within(screen.getByTestId('template-problems')).getByText(/exemptionNote/)).toBeTruthy();
     expect(putMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('rules-item-exemptionNote').dataset['status']).toBe('missing');
+    expect(screen.getByTestId('rules-item-exemptionNote').dataset['state']).toBe('problem');
   });
 
   it('warns about the currency when an EU company bills in another currency', () => {
@@ -285,7 +285,7 @@ describe('TemplateEditor', () => {
     expect(
       within(screen.getByTestId('template-warnings')).getAllByText(/rules_warning/).length,
     ).toBe(1);
-    expect(screen.getByTestId('rules-item-currency').dataset['status']).toBe('missing');
+    expect(screen.getByTestId('rules-item-currency').dataset['state']).toBe('warning');
     expect(screen.queryByTestId('template-problems')).toBeNull();
   });
 
@@ -565,6 +565,19 @@ describe('TemplateEditor sections', () => {
     expect(sectionToggle('style').matches(':disabled')).toBe(false);
     fireEvent.click(sectionToggle('style'));
     expect(screen.getByLabelText('invoiceTemplates.name').matches(':disabled')).toBe(true);
+  });
+
+  it('lets a reader open the format of a column, with its fields off', () => {
+    renderEditor(template(), false, false);
+    fireEvent.click(sectionToggle('columns'));
+    const format = within(screen.getByTestId('invoice-column-description-details')).getByRole(
+      'button',
+    );
+    expect(format.matches(':disabled')).toBe(false);
+    fireEvent.click(format);
+    const fields = within(screen.getByTestId('column-list')).getAllByRole('combobox');
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.every((field) => field.matches(':disabled'))).toBe(true);
   });
 
   it('marks a closed section with the problems and warnings of the picked language', () => {

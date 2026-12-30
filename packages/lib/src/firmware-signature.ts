@@ -38,6 +38,18 @@ export type FirmwareSignatureError =
   | 'signatureTooLong';
 
 /**
+ * The reason in the API's refusal, with the fields as a client sends them. The dashboard shows a
+ * text of its own for each one (`firmware-signature-text.ts`).
+ */
+export const FIRMWARE_SIGNATURE_REASONS: Record<FirmwareSignatureError, string> = {
+  incomplete: 'signingCertificate and signature must be set together',
+  invalidCertificate: 'signingCertificate is not a PEM encoded X.509 certificate',
+  certificateTooLong: `signingCertificate exceeds ${String(FIRMWARE_SIGNING_CERTIFICATE_MAX_LENGTH)} characters`,
+  invalidSignature: 'signature is not base64 encoded',
+  signatureTooLong: `signature exceeds ${String(FIRMWARE_SIGNATURE_MAX_LENGTH)} characters`,
+};
+
+/**
  * Checks the signing fields of a firmware update. Both are given or both are
  * empty (an unsigned update). Returns null when valid.
  */

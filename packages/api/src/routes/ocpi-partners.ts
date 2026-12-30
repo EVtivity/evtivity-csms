@@ -19,7 +19,7 @@ import {
   registrationRefusal,
 } from '@evtivity/database';
 import { getAuditActor } from '../lib/audit-actor.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
@@ -30,7 +30,13 @@ import {
   errorWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { AppError, isPrivateUrl, encryptString, OCPI_PULL_MODULES } from '@evtivity/lib';
+import {
+  AppError,
+  RefusedError,
+  isPrivateUrl,
+  encryptString,
+  OCPI_PULL_MODULES,
+} from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { OCPI_ROLE_NAMES, roleNamesOf } from '@evtivity/lib/ocpi-roles';
 import { config as apiConfig } from '../lib/config.js';
@@ -201,9 +207,12 @@ const partnerParams = z.object({
 });
 
 const createPartnerBody = z.object({
-  name: z.string().min(1).max(255),
+  name: z.string().trim().min(1).max(255),
   approvedRoles: approvedRolesField.optional(),
-  countryCode: z.string().length(2).describe('ISO 3166-1 alpha-2 country code'),
+  countryCode: z
+    .string()
+    .regex(/^[A-Za-z]{2}$/)
+    .describe('ISO 3166-1 alpha-2 country code'),
   partyId: z.string().min(1).max(3).describe('OCPI party identifier'),
   versionUrl: z.url().max(2048).optional().describe('OCPI versions endpoint URL'),
   allowPrivateNetwork: z
@@ -229,7 +238,7 @@ const createPartnerBody = z.object({
 });
 
 const updatePartnerBody = z.object({
-  name: z.string().min(1).max(255).optional(),
+  name: z.string().trim().min(1).max(255).optional(),
   approvedRoles: approvedRolesField.optional(),
   base: z
     .object({ approvedRoles: approvedRolesField.describe('The approved roles the caller loaded') })
@@ -246,9 +255,10 @@ const updatePartnerBody = z.object({
   versionUrl: z
     .url()
     .max(2048)
+    .nullable()
     .optional()
     .describe(
-      'OCPI versions endpoint URL. A change without partnerRegistrationToken in the same request clears the stored registration token.',
+      'OCPI versions endpoint URL. A change without partnerRegistrationToken in the same request clears the stored registration token. Null removes the URL of a partner that never registered (400 VALIDATION_ERROR otherwise). A partner reached only through a hub has none: with one the hub no longer reports its status.',
     ),
   allowPrivateNetwork: z
     .boolean()
@@ -300,6 +310,31 @@ async function hasIssuedCredentialsToken(
     .limit(1);
   return row != null;
 }
+
+/**
+ * True once the partner exchanged credentials with us, also when these are retired: its versions
+ * URL is then its own. Without them a partner may be reached through a hub, which reports on it
+ * only while it has no versions URL (`reachedThroughHub` in the OCPI server).
+ */
+async function hasRegistered(
+  reader: Pick<typeof db, 'select'>,
+  partnerId: string,
+): Promise<boolean> {
+  const [row] = await reader
+    .select({ id: ocpiCredentialsTokens.id })
+    .from(ocpiCredentialsTokens)
+    .where(
+      and(
+        eq(ocpiCredentialsTokens.partnerId, partnerId),
+        eq(ocpiCredentialsTokens.kind, 'credentials'),
+      ),
+    )
+    .limit(1);
+  return row != null;
+}
+
+const KEEPS_VERSIONS_URL =
+  'This partner has registered. You can replace its versions URL, but not remove it.';
 
 const syncParams = z.object({
   id: ID_PARAMS.ocpiPartnerId.describe('OCPI partner ID'),
@@ -384,7 +419,16 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         security: [{ bearerAuth: [] }],
         params: zodSchema(partnerParams),
         response: {
-          200: itemResponse(ocpiPartnerItem.extend({ refusedTokens: refusedTokensField })),
+          200: itemResponse(
+            ocpiPartnerItem.extend({
+              hasRegistered: z
+                .boolean()
+                .describe(
+                  'True once the partner exchanged credentials with this CSMS. Only before that can its versions URL be removed.',
+                ),
+              refusedTokens: refusedTokensField,
+            }),
+          ),
           404: errorWith('Partner not found', [ERROR_CODES.PARTNER_NOT_FOUND]),
         },
       },
@@ -435,7 +479,12 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
           : {}),
       };
 
-      return { ...publicPartner(partner), endpoints, refusedTokens };
+      return {
+        ...publicPartner(partner),
+        endpoints,
+        refusedTokens,
+        hasRegistered: await hasRegistered(db, id),
+      };
     },
   );
 
@@ -461,7 +510,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, PARTNER_SCOPE_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof createPartnerBody>;
+      const body = parseZodRequest(createPartnerBody, request.body);
 
       // Check for duplicate
       const existing = await db
@@ -565,7 +614,11 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         body: zodSchema(updatePartnerBody),
         response: {
           200: itemResponse(ocpiPartnerItem),
-          400: errorWith('Private url', [ERROR_CODES.PRIVATE_URL]),
+          400: errorWith(
+            'Private URL, or the versions URL of a registered partner removed',
+            [ERROR_CODES.PRIVATE_URL, ERROR_CODES.PARTNER_VERSIONS_URL_REQUIRED],
+            { field: z.string().optional().describe('The refused field (versionUrl)') },
+          ),
           404: errorWith('Partner not found', [ERROR_CODES.PARTNER_NOT_FOUND]),
           409: errorWith('Partner not registered', [ERROR_CODES.PARTNER_NOT_REGISTERED]),
         },
@@ -574,7 +627,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, PARTNER_SCOPE_NOT_FOUND))) return;
       const { id } = request.params as z.infer<typeof partnerParams>;
-      const body = request.body as z.infer<typeof updatePartnerBody>;
+      const body = parseZodRequest(updatePartnerBody, request.body);
 
       const updateData: Record<string, unknown> = { updatedAt: new Date() };
       if (body.name != null) updateData['name'] = body.name;
@@ -590,10 +643,10 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
       }
       // A running registration reads the versions address and the partner's
       // token at its start: an edit of either ends it.
-      if (body.versionUrl != null || body.partnerRegistrationToken != null) {
+      if (body.versionUrl !== undefined || body.partnerRegistrationToken != null) {
         Object.assign(updateData, endsRunningRegistration());
       }
-      if (body.versionUrl != null) updateData['versionUrl'] = body.versionUrl;
+      if (body.versionUrl !== undefined) updateData['versionUrl'] = body.versionUrl;
       if (body.allowPrivateNetwork != null) {
         updateData['allowPrivateNetwork'] = body.allowPrivateNetwork;
       }
@@ -626,6 +679,15 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
             'PRIVATE_URL',
           );
         }
+        if (
+          body.versionUrl === null &&
+          locked.versionUrl != null &&
+          (await hasRegistered(tx, id))
+        ) {
+          throw new RefusedError(KEEPS_VERSIONS_URL, 400, 'PARTNER_VERSIONS_URL_REQUIRED', {
+            field: 'versionUrl',
+          });
+        }
         // A partner becomes connected through the credentials handshake. By
         // hand, connected only resumes a suspended partner that registered.
         if (
@@ -649,7 +711,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         // new token clears the stored one.
         if (
           body.partnerRegistrationToken == null &&
-          body.versionUrl != null &&
+          body.versionUrl !== undefined &&
           body.versionUrl !== locked.versionUrl
         ) {
           updateData['partnerRegistrationTokenEnc'] = null;

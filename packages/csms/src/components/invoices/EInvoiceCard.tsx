@@ -3,11 +3,13 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQueryClient } from '@tanstack/react-query';
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import { Badge } from '@/components/ui/badge';
 import { DownloadButton } from '@/components/download-button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
+import { type ApiError, getApiErrorCode } from '@/lib/api';
 import { apiFileName, downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 
@@ -40,6 +42,14 @@ export async function downloadEInvoice(
   );
 }
 
+/** What the e-invoice lacks, from the refusal of its download (`EINVOICE_DATA_INCOMPLETE`). */
+function missingData(err: unknown): string[] {
+  if (getApiErrorCode(err) !== 'EINVOICE_DATA_INCOMPLETE') return [];
+  const { details } = (err as ApiError).body as { details?: { problems?: unknown } };
+  const problems = details?.problems;
+  return Array.isArray(problems) ? problems.filter((p) => typeof p === 'string') : [];
+}
+
 /** The invoice's e-invoice: its state and one download in the format frozen at issue. */
 export function EInvoiceCard({
   invoice,
@@ -49,13 +59,21 @@ export function EInvoiceCard({
 }: EInvoiceCardProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
+  const [missing, setMissing] = useState<string[]>([]);
   if (invoice.status === 'draft') return null;
 
   function download(target: EInvoiceFormat): void {
     setPending(true);
+    setMissing([]);
     void downloadEInvoice(invoice, target)
+      .then(() => {
+        // The first download makes the file: the card then says Ready.
+        void queryClient.invalidateQueries({ queryKey: ['invoices', invoice.id] });
+      })
       .catch((err: unknown) => {
+        setMissing(missingData(err));
         toast({
           variant: 'destructive',
           title: getErrorMessage(err, t, 'invoices.einvoice.downloadFailed'),
@@ -88,6 +106,16 @@ export function EInvoiceCard({
             <p className="font-medium">{t(`invoices.einvoice.formats.${einvoice.format}`)}</p>
             {einvoice.status === 'missing' && (
               <p className="text-muted-foreground">{t('invoices.einvoice.missingHelp')}</p>
+            )}
+            {missing.length > 0 && (
+              <div role="alert" data-testid="einvoice-missing-data">
+                <p>{t('invoices.einvoice.missingData')}</p>
+                <ul className="list-disc pl-5">
+                  {missing.map((problem) => (
+                    <li key={problem}>{t(`invoices.einvoice.problems.${problem}`, problem)}</li>
+                  ))}
+                </ul>
+              </div>
             )}
             <DownloadButton
               variant="default"

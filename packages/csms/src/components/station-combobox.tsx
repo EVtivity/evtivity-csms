@@ -10,6 +10,7 @@ interface Station {
   id: string;
   stationId: string;
   isOnline: boolean;
+  siteName?: string | null;
   siteTimezone?: string | null;
 }
 
@@ -36,7 +37,8 @@ interface StationComboboxProps {
 }
 
 /**
- * Search the stations by OCPP id and pick one, optionally within one site. A viewer
+ * Search the stations by OCPP id and pick one, optionally within one site; over several sites
+ * each choice names its site. A viewer
  * with `stations:search` but without `stations:read` searches the lookup (`STATION_LOOKUP`).
  */
 export function StationCombobox({
@@ -80,6 +82,9 @@ export function StationCombobox({
         <>
           <span className="font-medium">{station.stationId}</span>
           <StatusDot tone={station.isOnline ? 'success' : 'muted'} className="ml-2" />
+          {(siteId == null || siteId === '') && station.siteName != null && (
+            <span className="ml-2 text-xs text-muted-foreground">{station.siteName}</span>
+          )}
         </>
       )}
     />

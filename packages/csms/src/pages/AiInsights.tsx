@@ -200,11 +200,9 @@ export function AiInsights(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={COLUMNS}>
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={COLUMNS}>
+                  <LoadingLogo size="inline" />
+                </TableStateRow>
               )}
               {isError && (
                 <TableStateRow colSpan={COLUMNS}>

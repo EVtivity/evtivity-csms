@@ -16,6 +16,7 @@ import {
   AUDIT_ENTITY_TYPES,
   auditActionLabel,
   auditEntityLabel,
+  auditSortTexts,
   humanizeAuditCode,
 } from '../audit-labels';
 
@@ -70,6 +71,17 @@ describe('audit labels', () => {
     const listed = new Set<string>(AUDIT_ACTIONS);
     expect([...schemaActions].filter((a) => !listed.has(a))).toEqual([]);
     expect(AUDIT_ACTIONS.filter((a) => !schemaActions.has(a))).toEqual([]);
+  });
+
+  it('gives a sorted list the text of every value, short enough for one request', () => {
+    const t = ((key: string) => `text ${key}`) as unknown as TFunction;
+    const texts = auditSortTexts(t);
+    expect(texts.action['created']).toBe('text audit.actions.created');
+    expect(texts.actorType['api_key']).toBe('text audit.actors.api_key');
+    expect(texts.entityType['station']).toBe('text audit.entities.station');
+    expect(Object.keys(texts.action)).toEqual([...AUDIT_ACTIONS]);
+    // The limit of `valueOrder` in the API (`valueOrderQuery`).
+    expect(AUDIT_ACTIONS.join(',').length).toBeLessThan(5000);
   });
 
   it('lists every audited entity type with an en label', () => {

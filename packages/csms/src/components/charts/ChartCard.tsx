@@ -4,7 +4,7 @@
 import * as React from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CardContentVariant } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { HelpTip } from '@/components/ui/help-tip';
 import { cn } from '@/lib/utils';
 
 /**
@@ -67,7 +67,12 @@ export const ChartCard = React.forwardRef<HTMLDivElement, ChartCardProps>(
     const heading = (
       <CardTitle className="text-base flex items-center gap-1.5">
         {title}
-        {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
+        {info != null && (
+          <HelpTip
+            content={<div className="max-w-56">{info}</div>}
+            label={typeof info === 'string' ? info : undefined}
+          />
+        )}
       </CardTitle>
     );
     return (

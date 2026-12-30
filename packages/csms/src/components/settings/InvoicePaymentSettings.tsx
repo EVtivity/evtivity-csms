@@ -23,14 +23,13 @@ import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePrevi
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { useSettingsSave } from '@/hooks/use-settings-save';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 type BankValues = Record<InvoicePaymentSettingKey, string>;
@@ -198,10 +197,13 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
                   ? t(field.error, { max: INVOICE_PAYMENT_MAX_LENGTHS[field.key] })
                   : null;
               return (
-                <div key={field.key} className="space-y-2">
-                  <Label htmlFor={field.id} className="leading-6">
-                    {t(field.label)}
-                  </Label>
+                <FormField
+                  key={field.key}
+                  id={field.id}
+                  label={t(field.label)}
+                  help={field.help != null ? t(field.help) : undefined}
+                  error={error}
+                >
                   <Input
                     id={field.id}
                     // An IBAN is typed in groups of four.
@@ -211,16 +213,11 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
                     autoComplete="off"
                     value={values[field.key]}
                     disabled={!canWrite}
-                    aria-invalid={error != null}
                     onChange={(e) => {
                       setValues((prev) => ({ ...prev, [field.key]: e.target.value }));
                     }}
                   />
-                  {error != null && <FieldError>{error}</FieldError>}
-                  {field.help != null && (
-                    <p className="text-xs text-muted-foreground">{t(field.help)}</p>
-                  )}
-                </div>
+                </FormField>
               );
             })}
           </div>

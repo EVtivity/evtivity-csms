@@ -1,8 +1,12 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { endedSessions, takeProofs } from './connection-proofs.js';
+import { X509Certificate } from 'node:crypto';
 import { createServer as createHttpsServer } from 'node:https';
 import type { Server as HttpsServer } from 'node:https';
+import { rootCertificates } from 'node:tls';
+import type { SecureContextOptions } from 'node:tls';
 import { WebSocketServer } from 'ws';
 import type WebSocket from 'ws';
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
@@ -14,6 +18,7 @@ import {
   createLogger,
   InMemoryEventBus,
   OcppError,
+  isChargerTrustMessage,
   parseStationAuthInvalidation,
   parseStationDataPlanInvalidation,
   parseStationDisconnect,
@@ -34,6 +39,7 @@ import { MessageRouter } from './message-router.js';
 import { GracefulShutdown, SERVER_SHUTDOWN_DISCONNECT_REASON } from './graceful-shutdown.js';
 import { PingMonitor } from './ping-monitor.js';
 import { clientAddressKey } from '@evtivity/lib/ip-address';
+import { throughLocalController } from '@evtivity/lib/local-controller';
 import {
   isTlsConnection,
   parseTrustedProxies,
@@ -76,6 +82,7 @@ import {
 import type { ConnectionAuthLimits, ConnectionAuthStats } from './connection-auth-limiter.js';
 import { MessageLifecycle } from './message-lifecycle.js';
 import { CommandDispatcher } from './command-dispatcher.js';
+import { RootWatch } from './root-watch.js';
 import { MESSAGE_LOG_EVENT, publishMessageLog } from './message-log.js';
 import { InboundFrameStats, parseInboundFrame } from './inbound-frame.js';
 import { registerHandlers } from '../handlers/handler-registry.js';
@@ -93,6 +100,14 @@ import { OcppErrorCode, errorCodeForProtocol } from '@evtivity/ocpp-protocol/pro
 
 import { config } from '../lib/config.js';
 import { OCPP_TLS_CIPHERS, OCPP_TLS_MIN_VERSION } from './tls-policy.js';
+import {
+  buildTrustedAuthorities,
+  certificateFingerprints,
+  describeServerCertificate,
+  serverCertificateHosts,
+  readStoredAuthorities,
+} from './charger-trust.js';
+import type { StoredAuthorities } from './charger-trust.js';
 
 const MAX_CONNECTIONS_PER_IP = config.OCPP_MAX_CONNECTIONS_PER_IP;
 const MAX_PENDING_AUTH_PER_IP = config.OCPP_MAX_PENDING_AUTH_PER_IP;
@@ -180,6 +195,8 @@ export interface OcppServerOptions {
 }
 
 // Refused connection authentications are logged at most this often.
+/** No sign-in runs longer: so long is it remembered that a station had to be closed. */
+const SIGN_IN_MAX_MS = 120_000;
 const AUTH_BUSY_LOG_INTERVAL_MS = 5_000;
 
 // A connection with no OCPP message and no WebSocket ping or pong for this long
@@ -189,6 +206,10 @@ const AUTH_BUSY_LOG_INTERVAL_MS = 5_000;
 const MIN_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 // How often the values of both data plans are read again (the readers cache 60 s).
 const PLAN_VALUES_REFRESH_MS = 60_000;
+// How often the charger certificate authorities are read again, beside the charger_trust message.
+const CHARGER_TRUST_REFRESH_MS = 60_000;
+// Until the first read succeeds: every charger with a stored authority is refused meanwhile.
+const CHARGER_TRUST_FIRST_READ_MS = 3_000;
 
 /**
  * The permessage-deflate options of both listeners. Stations send most bytes,
@@ -238,8 +259,16 @@ export class OcppServer {
   private readonly authLimiter: ConnectionAuthLimiter;
   private readonly passwordVerifier: StationPasswordVerifier;
   private readonly maxPendingAuthPerIp: number;
-  // OCPP_TLS_CA is set on the TLS listener (start); profile 3 needs it.
+  // The TLS listener trusts a certificate authority for client certificates (OCPP_TLS_CA or a
+  // stored one); profile 3 needs it.
   private clientCaConfigured = false;
+  private tlsOptions: TlsOptions | null = null;
+  // The fingerprints of the authorities the TLS listener trusts now.
+  private trustedAuthorities: string[] = [];
+  private chargerTrustTimer: ReturnType<typeof setTimeout> | null = null;
+  // The stored authorities were read at least once.
+  private chargerTrustRead = false;
+  private chargerTrustReload: Promise<void> = Promise.resolve();
   private readonly frameStats: InboundFrameStats;
   private authBusyLoggedAt = 0;
   // Peers already warned about as untrusted proxies (bounded).
@@ -252,9 +281,16 @@ export class OcppServer {
   private wss: WebSocketServer | null = null;
   private wssSecure: WebSocketServer | null = null;
   private httpsServer: HttpsServer | null = null;
+  /** SHA-256 of the root of this process's server certificate. */
+  private serverRoot: string | null = null;
   // Auth results from verifyClient, handed to handleConnection for the same
   // upgrade request.
-  private readonly verifiedRequests = new WeakMap<IncomingMessage, AuthResult>();
+  private readonly verifiedRequests = new WeakMap<
+    IncomingMessage,
+    AuthResult & { startedAt: number }
+  >();
+  /** When a station lost its right to connect, for the sign-ins that ran at that moment. */
+  private readonly closedAt = new Map<string, number>();
   private shutdown: GracefulShutdown | null = null;
 
   constructor(options?: Partial<OcppServerOptions>) {
@@ -271,7 +307,12 @@ export class OcppServer {
         persistDenylist: [MESSAGE_LOG_EVENT, 'ocpp.MeterValues', 'ocpp.Heartbeat'],
       });
     this.lifecycle = new MessageLifecycle(this.logger);
-    this.dispatcher = new CommandDispatcher(this.connectionManager, this.correlator, this.logger);
+    this.dispatcher = new CommandDispatcher(
+      this.connectionManager,
+      this.correlator,
+      this.logger,
+      options?.sql == null ? null : new RootWatch(options.sql, this.logger),
+    );
     // Each ping cycle also keeps the known-good records of the stations this
     // process holds fresh, so a connected station never ages out of them.
     this.pingMonitor = new PingMonitor(this.connectionManager, this.logger, () => {
@@ -322,6 +363,7 @@ export class OcppServer {
     // Read before the port opens: nothing waits between the first connection
     // and a started server.
     if (this.sql != null) await this.refreshPlanValues();
+    const storedAuthorities = options.tls == null ? null : await this.readChargerAuthorities();
     this.wss = new WebSocketServer({
       port: options.port,
       host: options.host,
@@ -356,23 +398,22 @@ export class OcppServer {
     });
 
     // TLS server for SP2 (wss://)
-    this.clientCaConfigured = options.tls?.ca != null && options.tls.ca !== '';
-    if (options.tls != null && !this.clientCaConfigured) {
-      this.logger.error(
-        'OCPP_TLS_CA is not set: security profile 3 connections are refused. Set it to the CA that issues station certificates',
-      );
-    }
     if (options.tls != null) {
+      this.tlsOptions = options.tls;
+      const trusted = buildTrustedAuthorities(
+        options.tls.ca,
+        storedAuthorities?.certificates ?? [],
+      );
+      this.clientCaConfigured = trusted != null;
+      this.trustedAuthorities = certificateFingerprints(trusted);
+      if (trusted == null) {
+        this.logger.error(
+          'No charger certificate authority is trusted: security profile 3 connections are refused. Create one in the CSMS, or set OCPP_TLS_CA to the authority that issues station certificates',
+        );
+      }
       const tlsPort = options.tls.port ?? 8443;
       const httpsServer = createHttpsServer({
-        cert: options.tls.cert,
-        key: options.tls.key,
-        ...(options.tls.ca != null ? { ca: options.tls.ca } : {}),
-        // OCPP TLS policy (tls-policy.ts): TLS 1.2 or above and the OCPP cipher suites
-        // plus modern AEAD suites, the server's order first.
-        minVersion: OCPP_TLS_MIN_VERSION,
-        ciphers: OCPP_TLS_CIPHERS,
-        honorCipherOrder: true,
+        ...this.secureContextOptions(options.tls, trusted),
         requestCert: true,
         // Must be false: SP2 stations connect without a client certificate on the
         // same port, and true would drop them during the handshake. Node still
@@ -418,7 +459,33 @@ export class OcppServer {
       );
     }
 
-    this.pingMonitor.start(this.sql, null, options.instanceId, options.processConfig ?? null);
+    const serverCertificate =
+      options.tls == null
+        ? null
+        : describeServerCertificate(options.tls.cert, options.tls.ca, rootCertificates);
+    this.serverRoot =
+      serverCertificate?.root == null
+        ? null
+        : new X509Certificate(serverCertificate.root).fingerprint256;
+    this.pingMonitor.start(
+      this.sql,
+      null,
+      options.instanceId,
+      options.processConfig == null
+        ? null
+        : {
+            ...options.processConfig,
+            trustedAuthorities: this.trustedAuthorities,
+            chargerAuthorities: storedAuthorities?.names ?? [],
+            serverCertificate,
+            servedHosts: [
+              ...new Set([
+                ...(options.processConfig.servedHosts ?? []),
+                ...(options.tls == null ? [] : serverCertificateHosts(options.tls.cert)),
+              ]),
+            ],
+          },
+    );
     this.linkWatch.start();
 
     if (this.sql != null) {
@@ -427,11 +494,120 @@ export class OcppServer {
       }, PLAN_VALUES_REFRESH_MS);
       this.planValuesRefreshTimer.unref();
     }
+    if (this.sql != null) {
+      this.scheduleChargerTrustReload();
+    }
 
     this.logger.info(
       { port: options.port, host: options.host ?? '0.0.0.0' },
       'OCPP server started',
     );
+  }
+
+  /** The TLS settings of the listener with these authorities trusted for client certificates. */
+  private secureContextOptions(tls: TlsOptions, trusted: string[] | null): SecureContextOptions {
+    return {
+      cert: tls.cert,
+      key: tls.key,
+      ...(trusted != null ? { ca: trusted } : {}),
+      // OCPP TLS policy (tls-policy.ts): TLS 1.2 or above and the OCPP cipher suites
+      // plus modern AEAD suites, the server's order first.
+      minVersion: OCPP_TLS_MIN_VERSION,
+      ciphers: OCPP_TLS_CIPHERS,
+      honorCipherOrder: true,
+    };
+  }
+
+  /** The stored charger certificate authorities; null when the database did not answer. */
+  private async readChargerAuthorities(): Promise<StoredAuthorities | null> {
+    if (this.sql == null) return null;
+    try {
+      const stored = await readStoredAuthorities(this.sql);
+      this.chargerTrustRead = true;
+      return stored;
+    } catch (err) {
+      // Recoverable: the listener keeps what it trusts, and the next minute reads again.
+      this.logger.error({ err }, 'Charger certificate authorities not read');
+      return null;
+    }
+  }
+
+  /**
+   * Reads the charger certificate authorities again and trusts them on the running TLS listener:
+   * new connections use them at once, open connections stay. Then closes the open connections
+   * whose certificate was revoked or whose authority is no longer trusted (safety rule S6). Runs
+   * one after another; never rejects.
+   */
+  reloadChargerTrust(): Promise<void> {
+    this.chargerTrustReload = this.chargerTrustReload
+      .then(async () => {
+        try {
+          await this.applyChargerTrust();
+        } finally {
+          // Whatever the listener trusts, a proof that ended keeps no connection.
+          await this.closeEndedConnections();
+        }
+      })
+      .catch((err: unknown) => {
+        this.logger.error({ err }, 'Charger certificate authorities not reloaded');
+      });
+    return this.chargerTrustReload;
+  }
+
+  /** The next reload: every minute, and every few seconds until the first read succeeded. */
+  private scheduleChargerTrustReload(): void {
+    this.chargerTrustTimer = setTimeout(
+      () => {
+        void this.reloadChargerTrust().then(() => {
+          if (this.chargerTrustTimer != null) this.scheduleChargerTrustReload();
+        });
+      },
+      // Without TLS there is nothing to read, only connections to look at.
+      this.chargerTrustRead || this.httpsServer == null
+        ? CHARGER_TRUST_REFRESH_MS
+        : CHARGER_TRUST_FIRST_READ_MS,
+    );
+    this.chargerTrustTimer.unref();
+  }
+
+  private async applyChargerTrust(): Promise<void> {
+    if (this.tlsOptions == null || this.httpsServer == null) return;
+    const stored = await this.readChargerAuthorities();
+    if (stored == null) return;
+    const trusted = buildTrustedAuthorities(this.tlsOptions.ca, stored.certificates);
+    const fingerprints = certificateFingerprints(trusted);
+    if (fingerprints.join() === this.trustedAuthorities.join()) return;
+    // Without an authority Node falls back to its public ones: profile 3 is refused before that.
+    if (trusted == null) this.clientCaConfigured = false;
+    this.httpsServer.setSecureContext(this.secureContextOptions(this.tlsOptions, trusted));
+    this.clientCaConfigured = trusted != null;
+    this.trustedAuthorities = fingerprints;
+    this.pingMonitor.updateProcessConfig({
+      trustedAuthorities: fingerprints,
+      chargerAuthorities: stored.names,
+    });
+    this.logger.info(
+      { trustedAuthorities: fingerprints },
+      'Charger certificate authorities changed',
+    );
+  }
+
+  /**
+   * Closes the connections this process holds of which a proof has ended (`endedSessions`). The
+   * sign-in refuses it from the moment that is stored; this ends what was open before, also after a
+   * lost message.
+   */
+  private async closeEndedConnections(): Promise<void> {
+    if (this.sql == null) return;
+    const sessions = this.connectionManager
+      .allStationIds()
+      .flatMap((stationId) => this.connectionManager.get(stationId)?.session ?? []);
+    for (const session of await endedSessions(this.sql, sessions)) {
+      // It may have connected anew meanwhile, with proofs that count.
+      if (this.connectionManager.get(session.stationId)?.session === session) {
+        this.closeBlockedStation(session.stationId);
+      }
+    }
   }
 
   // Authenticate before the WebSocket upgrade so a rejected station gets an
@@ -516,6 +692,7 @@ export class OcppServer {
       }
     };
 
+    const startedAt = Date.now();
     // A reconnect wave queues here instead of filling the database pool.
     const admit = <T>(task: () => Promise<T>): Promise<T> =>
       knownGood ? task() : this.authLimiter.run(task);
@@ -543,7 +720,7 @@ export class OcppServer {
       .then((auth) => {
         releasePending();
         if (auth.authenticated && auth.stationId != null) {
-          this.verifiedRequests.set(req, auth);
+          this.verifiedRequests.set(req, { ...auth, startedAt });
           callback(true);
           return;
         }
@@ -640,6 +817,10 @@ export class OcppServer {
         this.closeBlockedStation(blockedStationId);
         return;
       }
+      if (isChargerTrustMessage(message)) {
+        void this.reloadChargerTrust();
+        return;
+      }
       const planStationId = parseStationDataPlanInvalidation(message);
       if (planStationId != null) void this.reloadStationDataPlan(planStationId);
     });
@@ -650,6 +831,13 @@ export class OcppServer {
    * of its Local Controller now) when this process has it (1008, policy violation).
    */
   closeBlockedStation(stationId: string): void {
+    const now = Date.now();
+    for (const [id, at] of this.closedAt) {
+      if (now - at <= SIGN_IN_MAX_MS) break;
+      this.closedAt.delete(id);
+    }
+    this.closedAt.delete(stationId);
+    this.closedAt.set(stationId, now);
     const connection = this.connectionManager.get(stationId);
     if (connection == null) return;
     this.logger.info({ stationId }, 'Closing the connection of a station that may not hold it now');
@@ -790,8 +978,14 @@ export class OcppServer {
     // A station awaiting operator approval gets SecurityError for every CALL
     // but BootNotification until a BootNotification is Accepted, even when it
     // never sends one (boot-guard.ts).
-    if (auth.awaitingApproval === true) session.bootStatus = 'Pending';
+    // So does one with an ended certificate that an operator allowed (A00.FR.429): it may renew it,
+    // nothing else.
+    if (auth.awaitingApproval === true || auth.clientCertificate?.expired === true) {
+      session.bootStatus = 'Pending';
+    }
     if (auth.queue != null) session.queue = auth.queue;
+    if (auth.securityProfile != null) session.securityProfile = auth.securityProfile;
+    takeProofs(session, auth);
     if (auth.localController === true) session.localController = true;
     if (auth.localController === true || auth.localControllerMember === true) {
       session.linkWatch = true;
@@ -800,6 +994,8 @@ export class OcppServer {
       session.stationDbId = auth.stationDbId;
     }
     this.connectionManager.add(stationId, ws, session);
+    // Closed while this sign-in ran, before there was a connection to close.
+    if ((this.closedAt.get(stationId) ?? 0) >= auth.startedAt) this.closeBlockedStation(stationId);
     this.watchSilentReconnect(ws, session);
 
     // The station's data plan sets its ping, idle and heartbeat timeouts.
@@ -816,12 +1012,35 @@ export class OcppServer {
         ocppProtocol: ws.protocol || null,
         remoteAddress: remoteIp,
         endpointUrl: stationEndpointUrl(req, isTlsConnection(req, this.trustedProxies)),
+        securityProfile: auth.securityProfile ?? null,
+        clientCertificateId: auth.clientCertificate?.id ?? null,
+        // TLS that a load balancer ended is not this process's: the station checked another
+        // certificate, and its client certificate never arrives here.
+        directTls: 'encrypted' in req.socket && req.socket.encrypted === true,
+        // The root by which the station trusted that certificate.
+        serverRoot: this.serverRoot,
+        throughController: throughLocalController(req.headers.via),
         // LC.083: a member opened with its Local Controller's certificate.
         ...(auth.viaLocalControllerId != null
           ? { viaLocalControllerId: auth.viaLocalControllerId }
           : {}),
       },
     });
+
+    // Proof that the certificate works: the run that installed it waits for this.
+    const certificate = auth.clientCertificate;
+    if (certificate?.use != null) {
+      void this.eventBus.publish({
+        eventType: 'certificate.Used',
+        aggregateType: 'ChargingStation',
+        aggregateId: stationId,
+        payload: {
+          stationDbId: session.stationDbId,
+          certificateId: certificate.id,
+          firstUse: certificate.use === 'first',
+        },
+      });
+    }
 
     this.pingMonitor.writeNow();
 
@@ -1219,6 +1438,11 @@ export class OcppServer {
       clearInterval(this.planValuesRefreshTimer);
       this.planValuesRefreshTimer = null;
     }
+    if (this.chargerTrustTimer != null) {
+      clearTimeout(this.chargerTrustTimer);
+      this.chargerTrustTimer = null;
+    }
+    await this.chargerTrustReload;
     this.linkWatch.stop();
     await this.pingMonitor.stop();
     // The counts of the aggregated failed-connection rows.

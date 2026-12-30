@@ -21,7 +21,7 @@ const SOURCES = import.meta.glob<string>(['../../**/*.{ts,tsx}', '!**/__tests__/
 function silentMutations(source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const silent: string[] = [];
-  for (const match of code.matchAll(/const (\w+) = useMutation(?:<[^(]*>)?\(/g)) {
+  for (const match of code.matchAll(/const (\w+) = use(?:Create)?Mutation(?:<[^(]*>)?\(/g)) {
     const name = match[1] ?? '';
     let end = match.index + match[0].length;
     for (let depth = 1; depth > 0 && end < code.length; end++) {

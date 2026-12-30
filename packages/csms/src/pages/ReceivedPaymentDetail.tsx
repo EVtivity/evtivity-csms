@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { DetailLoadError } from '@/components/ui/detail-load-error';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +18,6 @@ import { RefundButton } from '@/components/refund-button';
 import { VoidButton } from '@/components/void-button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { ErrorState } from '@/components/ui/content-state';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { DetailPage } from '@/components/ui/detail-page';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -41,7 +41,7 @@ import {
   type ReceivedPaymentDetail as Payment,
 } from '@/components/payments/received-payment-types';
 import { useTab } from '@/hooks/use-tab';
-import { api, ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { formatCents } from '@/lib/formatting';
 import { useCompanyTimezone } from '@/hooks/use-company-timezone';
@@ -70,21 +70,13 @@ export function ReceivedPaymentDetail(): React.JSX.Element {
 
   if (payment.isLoading) return <LoadingLogo />;
   if (payment.data == null) {
-    const notFound = payment.error instanceof ApiError && payment.error.status === 404;
     return (
-      <DetailPage backTo="/payments" title={t('finance.payments.title')}>
-        {notFound ? (
-          <p className="text-center text-sm text-muted-foreground">
-            {t('finance.payments.notFound')}
-          </p>
-        ) : (
-          <ErrorState
-            onRetry={() => {
-              void payment.refetch();
-            }}
-          />
-        )}
-      </DetailPage>
+      <DetailLoadError
+        backTo="/payments"
+        title={t('finance.payments.title')}
+        error={payment.error}
+        onRetry={payment.refetch}
+      />
     );
   }
   return <ReceivedPaymentView payment={payment.data} />;
@@ -106,6 +98,8 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
   const [dialog, setDialog] = useState<OpenDialog>(null);
 
   const reversed = payment.reversedAt != null;
+  // A reversed payment has nothing to assign or refund, also when it is reversed under an open dialog.
+  const leftCents = reversed ? 0 : payment.remainderCents;
   const active = payment.allocations.filter((a) => a.releasedAt == null);
   const money = (cents: number): string => formatCents(cents, payment.currency);
   const close = (open: boolean): void => {
@@ -389,7 +383,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
         <AllocatePaymentDialog
           paymentId={payment.id}
           currency={payment.currency}
-          remainderCents={payment.remainderCents}
+          remainderCents={leftCents}
           excludeInvoiceIds={active.map((a) => a.invoiceId)}
           onOpenChange={close}
         />
@@ -407,7 +401,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
           paymentId={payment.id}
           currency={payment.currency}
           receivedAt={payment.receivedAt}
-          remainderCents={payment.remainderCents}
+          remainderCents={leftCents}
           onOpenChange={close}
         />
       )}

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, gte, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, sql as sqlText } from 'drizzle-orm';
 import type postgres from 'postgres';
 import { isLoadAllocationReason } from '@evtivity/load-rules/load-allocation-reasons';
 import type {
@@ -12,7 +12,7 @@ import { db } from '../config.js';
 import { loadAllocationEntries, loadAllocationLog } from '../schema/load-management.js';
 import { siteLoadManagement } from '../schema/load-management.js';
 import { stationUnits } from '../schema/assets.js';
-import { currentLoadManagementFence } from './load-management-fence.js';
+import { currentLoadManagementFence, type LoadManagementFence } from './load-management-fence.js';
 
 export type LoadAllocationLogKind = 'change' | 'refresh' | 'credit';
 export type LoadAllocationReply = 'accepted' | 'rejected' | 'not_sent';
@@ -55,15 +55,27 @@ function decimal(value: number | null, digits: number): string | null {
   return value == null || !Number.isFinite(value) ? null : value.toFixed(digits);
 }
 
+/** The history of a send waits at most this long for one lock. */
+const LOG_LOCK_TIMEOUT_MS = 1_000;
+/** One statement of the history takes at most this long. */
+const LOG_STATEMENT_TIMEOUT_MS = 3_000;
+
 /**
- * Stores the allocations the cycle is about to send and logs every limit of
- * the send. The claim locks the `site_load_management` row (load management
+ * Logs every limit the cycle is about to send, then stores the allocations
+ * (the claim). The claim locks the `site_load_management` row (load management
  * still on) and builds the stored allocations from it (`mergeLocked`), so a
- * station reply stored after the cycle read the row is kept. The log is not
- * critical: its header and entries go in a savepoint, and a failed write (or
- * an entry with an unknown reason) goes to `onLogFailure` while the claim
- * commits, so the limits still go out. Returns false when the site was turned
- * off (nothing is written). A send without entries writes no log row.
+ * station reply stored after the cycle read the row is kept.
+ *
+ * The log is a record, no decision. It comes first, in its own transaction:
+ * the station replies of the site never wait for its rows, every reply finds
+ * its entry, and nothing slow lies between the claim and the send (a limit
+ * claimed and not sent counts as on its way). Its waits are bounded, so it
+ * never holds up a limit. A failed write (or an entry with an unknown reason)
+ * goes to `onLogFailure` and the limits still go out. A send without entries
+ * writes no log row.
+ *
+ * Returns false when the site was turned off or the cycle no longer holds it.
+ * Then, and when the claim throws, the entries are marked `not_sent`.
  * `appliedAt` left out keeps the stored time (a credit profile resend); null
  * clears it, so a send whose raises are still to go out is sent again by the
  * next cycle unless the raise claim completes it.
@@ -80,6 +92,49 @@ export async function claimAndLogAllocations(input: {
   // A cycle whose lock lease was lost, or that a newer lock holder replaced,
   // claims nothing, so its older allocation never goes out after the new one.
   const fence = currentLoadManagementFence(input.siteId);
+  if (fence?.signal?.aborted === true) return false;
+  const logged = await logAllocations(input);
+  let claimed = false;
+  try {
+    claimed = await claimAllocations(input, fence);
+    return claimed;
+  } finally {
+    if (logged && !claimed) {
+      try {
+        await markAllocationEntriesNotSent(input.entries.map((e) => e.commandId));
+      } catch (err: unknown) {
+        // The entries then show no reply.
+        input.onLogFailure?.(err);
+      }
+    }
+  }
+}
+
+type ClaimInput = Parameters<typeof claimAndLogAllocations>[0];
+
+/** Writes the log of a send. False when nothing was logged. */
+async function logAllocations(input: ClaimInput): Promise<boolean> {
+  if (input.entries.length === 0) return false;
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sqlText`SELECT set_config('lock_timeout', ${String(LOG_LOCK_TIMEOUT_MS)}, true),
+          set_config('statement_timeout', ${String(LOG_STATEMENT_TIMEOUT_MS)}, true)`,
+      );
+      await insertAllocationLog(tx, input.siteId, input.header, input.entries);
+    });
+    return true;
+  } catch (err: unknown) {
+    input.onLogFailure?.(err);
+    return false;
+  }
+}
+
+async function claimAllocations(
+  input: ClaimInput,
+  fence: LoadManagementFence | undefined,
+): Promise<boolean> {
+  // The lease may have ended while the log was written.
   if (fence?.signal?.aborted === true) return false;
   return db.transaction(async (tx) => {
     const [locked] = await tx
@@ -103,16 +158,25 @@ export async function claimAndLogAllocations(input: {
         ...(input.appliedAt !== undefined ? { appliedAt: input.appliedAt } : {}),
       })
       .where(eq(siteLoadManagement.siteId, input.siteId));
-    if (input.entries.length === 0) return true;
-    try {
-      await tx.transaction(async (logTx) => {
-        await insertAllocationLog(logTx, input.siteId, input.header, input.entries);
-      });
-    } catch (err: unknown) {
-      input.onLogFailure?.(err);
-    }
     return true;
   });
+}
+
+/**
+ * Marks the log entries of limits that did not go out (`not_sent`, no cause).
+ * An entry that has a reply keeps it.
+ */
+export async function markAllocationEntriesNotSent(commandIds: readonly string[]): Promise<void> {
+  if (commandIds.length === 0) return;
+  await db
+    .update(loadAllocationEntries)
+    .set({ reply: 'not_sent', repliedAt: sqlText`now()` })
+    .where(
+      and(
+        inArray(loadAllocationEntries.commandId, [...commandIds]),
+        isNull(loadAllocationEntries.reply),
+      ),
+    );
 }
 
 type LogTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];

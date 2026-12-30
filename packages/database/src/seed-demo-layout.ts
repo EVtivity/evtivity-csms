@@ -989,7 +989,7 @@ async function repairTerminal(
       AND (${evseBefore}::int IS NULL OR e.evse_id = ${evseBefore})
   `;
   if (row == null) return;
-  const result = await pairTerminal(row.id, { stationId: demo.stationId, evseId });
+  const result = await pairTerminal(row.id, { stationId: demo.stationId, evseId }, true);
   if (result.kind !== 'paired') return;
   await writeAudit(
     { table: paymentTerminalAuditLog, idColumn: 'payment_terminal_id' },

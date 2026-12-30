@@ -104,3 +104,35 @@ describe('a load that failed, read again', () => {
     stopAgain();
   });
 });
+
+describe('an action refused because somebody else was first', () => {
+  const act = (failure: Error) =>
+    queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => Promise.reject(failure) })
+      .execute(undefined)
+      .catch(() => undefined);
+
+  it.each([
+    ['PAYMENT_TERMINAL_NOT_PAIRED', ['payment-terminals', 'pt_1']],
+    ['PAYMENT_TERMINAL_EVSE_TAKEN', ['payment-terminals', 'pt_1']],
+    ['PAYMENT_TERMINAL_HAS_TRANSACTIONS', ['payment-terminals', 'pt_1']],
+    ['PAYMENT_TERMINAL_HAS_SIM', ['payment-terminals', 'pt_1']],
+    ['TERMINAL_TRANSACTION_STATE', ['payment-terminals', 'pt_1', 'transactions']],
+    ['STATION_HAS_RECORDS', ['stations', 'sta_1']],
+    ['LOCAL_CONTROLLER_CA_NOT_CONFIGURED', ['local-controllers', 'sta_1']],
+    ['LOCAL_CONTROLLER_SETUP_UNAVAILABLE', ['local-controllers', 'sta_1']],
+  ])('reads the record again on %s, and nothing else', async (code, queryKey) => {
+    queryClient.setQueryData(queryKey, 'old');
+    queryClient.setQueryData(['drivers'], 'old');
+    await act(new ApiError(409, { error: 'x', code }));
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(['drivers'])?.isInvalidated).toBe(false);
+  });
+
+  it('reads nothing again when the answer was lost', async () => {
+    queryClient.setQueryData(['stations', 'sta_1'], 'old');
+    await act(new TypeError('Failed to fetch'));
+    expect(queryClient.getQueryState(['stations', 'sta_1'])?.isInvalidated).toBe(false);
+  });
+});

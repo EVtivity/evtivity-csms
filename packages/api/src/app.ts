@@ -5,7 +5,7 @@ import { deriveKey, KEY_LABELS } from '@evtivity/lib/derived-keys';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import cookie from '@fastify/cookie';
-import { AppError, ValidationError } from '@evtivity/lib';
+import { AppError, RefusedError, ValidationError } from '@evtivity/lib';
 import type { Redis } from 'ioredis';
 import {
   db,
@@ -19,7 +19,6 @@ import {
 import { drivers } from '@evtivity/database';
 import { InvoiceRulesMissingError } from '@evtivity/services/invoice-rules-guard';
 import { InvoiceTotalChangedError } from '@evtivity/services/invoice.service';
-import { ReservationTooLongError } from '@evtivity/services/reservation-errors';
 import { eq } from 'drizzle-orm';
 import { registerApiAccessLog } from './plugins/api-access-log.js';
 import { registerCors } from './plugins/cors.js';
@@ -45,6 +44,7 @@ import { config } from './lib/config.js';
 import { WeakPasswordError } from './lib/password-validation.js';
 import { DataPlanSettingInTemplateError } from './lib/station-credential-guard.js';
 import { FleetInvitationRateLimitedError } from './services/fleet-invitation.service.js';
+import { OrganizationChangedError } from './services/local-controller.service.js';
 import { registerOpenApi } from './plugins/openapi.js';
 import { existingRecordHook, existingSiteHook, limitNumericIds } from './lib/path-params.js';
 import { registerResponseCache, cacheRoutes } from './plugins/response-cache.js';
@@ -107,6 +107,7 @@ import { portalSessionRoutes } from './routes/portal/sessions.js';
 import { portalChargerRoutes } from './routes/portal/charger.js';
 import { isRunningGuestSessionRoute, portalGuestRoutes } from './routes/portal/guest.js';
 import { portalPayoutOnboardingRoutes } from './routes/portal/payout-onboarding.js';
+import { refusalDetails } from './lib/error-details.js';
 import { reservationRoutes } from './routes/reservations.js';
 import { maintenanceRoutes, maintenancePreviewRoutes } from './routes/maintenance.js';
 import { accessLogRoutes } from './routes/access-logs.js';
@@ -145,7 +146,7 @@ import { paymentTerminalSettingsRoutes } from './routes/payment-terminal-setting
 import { depotSystemRoutes } from './routes/depot-systems.js';
 import { dataRetentionSettingsRoutes } from './routes/data-retention-settings.js';
 import { aiInsightScopeRoutes } from './routes/ai-insight-scope.js';
-import { pncCertificateRoutes } from './routes/pnc-certificates.js';
+import { needsPnc, pncCertificateRoutes } from './routes/pnc-certificates.js';
 import { pncLocalRoutes } from './routes/pnc-local.js';
 import { securitySettingsRoutes } from './routes/security-settings.js';
 import { securityPublicRoutes } from './routes/security-public.js';
@@ -174,6 +175,11 @@ import { transformerRoutes } from './routes/transformers.js';
 import { localControllerRoutes, localControllerSwitchHook } from './routes/local-controllers.js';
 import { localControllerDashboardRoutes } from './routes/local-controller-dashboard.js';
 import { localControllerCaRoutes } from './routes/local-controller-ca.js';
+import { certificateBatchRoutes } from './routes/certificate-batches.js';
+import { stationCertificateRoutes } from './routes/station-certificate.js';
+import { certificateRoutes } from './routes/certificates.js';
+import { chargerCertificateAuthorityRoutes } from './routes/charger-certificate-authority.js';
+import { chargerServerRootRoutes } from './routes/charger-server-roots.js';
 import { localControllerSetupRoutes } from './routes/local-controller-setup.js';
 import { unitLoadBudgetRoutes } from './routes/unit-load-budgets.js';
 import { stationLimitCheckRoutes } from './routes/station-limit-checks.js';
@@ -191,6 +197,13 @@ import { octtRoutes } from './routes/octt.js';
 import { auditRoutes } from './routes/audit.js';
 import { entityNeighborRoutes } from './routes/entity-neighbors.js';
 import { FLEET_USER_FLEETS_OFF } from './middleware/rbac.js';
+
+/** The requests that make new reservations: refused while `reservation.enabled` is off. */
+const RESERVATION_CREATE_ROUTES = new Set([
+  '/v1/reservations',
+  '/v1/portal/reservations',
+  '/v1/fleets/:fleetId/reservations',
+]);
 
 export interface BuildAppOptions extends FastifyServerOptions {
   /** Shared rate limit counters (the API server passes one; see registerRateLimit). */
@@ -250,14 +263,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         });
       return;
     }
-    if (error instanceof ReservationTooLongError) {
-      void reply.status(error.statusCode).send({
-        error: error.message,
-        code: error.code,
-        details: { maxHours: error.maxHours },
-      });
-      return;
-    }
     if (error instanceof InvoiceRulesMissingError) {
       void reply.status(error.statusCode).send({
         error: error.message,
@@ -274,12 +279,33 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       });
       return;
     }
+    if (error instanceof OrganizationChangedError) {
+      void reply.status(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+        details: { csoName: error.csoName },
+      });
+      return;
+    }
     if (error instanceof DataPlanSettingInTemplateError) {
       void reply.status(error.statusCode).send({
         error: error.message,
         code: error.code,
         details: { variables: error.variables },
       });
+      return;
+    }
+    if (error instanceof RefusedError) {
+      void reply
+        .status(error.statusCode)
+        .send({ error: error.message, code: error.code, ...error.about });
+      return;
+    }
+    const refused = refusalDetails(error);
+    if (refused != null && error instanceof AppError) {
+      void reply
+        .status(error.statusCode)
+        .send({ error: error.message, code: error.code, details: refused });
       return;
     }
     if (error instanceof AppError) {
@@ -446,6 +472,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(localControllerRoutes);
       await v1.register(localControllerDashboardRoutes);
       await v1.register(localControllerCaRoutes);
+      await v1.register(chargerCertificateAuthorityRoutes);
+      await v1.register(chargerServerRootRoutes);
+      await v1.register(certificateRoutes);
+      await v1.register(stationCertificateRoutes);
+      await v1.register(certificateBatchRoutes);
       await v1.register(localControllerSetupRoutes);
       await v1.register(unitLoadBudgetRoutes);
       await v1.register(stationLimitCheckRoutes);
@@ -477,28 +508,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
   });
 
-  // Block PnC certificate routes when PnC is disabled (allow settings)
+  // Block PnC certificate routes when PnC is disabled (needsPnc says which)
   app.addHook('onRequest', async (request, reply) => {
     const url = routePath(request);
-    if (!url.startsWith('/v1/pnc/')) return;
-    if (url.startsWith('/v1/pnc/settings')) return;
+    if (!needsPnc(url)) return;
     const enabled = await isPncEnabled();
     if (!enabled) {
       await reply.status(403).send({ error: 'Plug & Charge is disabled', code: 'PNC_DISABLED' });
     }
   });
 
-  // Block reservation routes when Reservation feature is disabled
+  // Reservations off blocks new ones only: an existing one stays visible, can be changed
+  // and cancelled. The create paths check it again themselves (assertNewReservationsAllowed).
   app.addHook('onRequest', async (request, reply) => {
-    const url = routePath(request);
-    if (
-      !url.startsWith('/v1/reservations') &&
-      !url.startsWith('/v1/portal/reservations') &&
-      !url.startsWith('/v1/fleet-reservations')
-    )
-      return;
-    // Fleet reservation creation under /v1/fleets/:id/reservations is also guarded
-    // by assertReservationsAllowed per-slot in the handler
+    if (request.method !== 'POST' || !RESERVATION_CREATE_ROUTES.has(routePath(request))) return;
     const enabled = await isReservationEnabled();
     if (!enabled) {
       await reply

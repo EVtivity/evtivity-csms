@@ -117,6 +117,8 @@ vi.mock('@evtivity/database', () => {
   };
 });
 
+const announceSiteChanged = vi.hoisted(() => vi.fn());
+vi.mock('../lib/site-events.js', () => ({ announceSiteChanged }));
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: () => ({ pubsub: true }) }));
 vi.mock('@evtivity/services/ai-insight.service', () => ({
   dismissSiteInsights: mocks.dismissSiteInsights,
@@ -326,6 +328,7 @@ describe('updateAiInsightScope validation', () => {
 
 describe('updateAiInsightScope writes', () => {
   it('switching to all selects every site, turns every station on and audits each', async () => {
+    announceSiteChanged.mockClear();
     state.storedMode = 'selected';
     state.allReturning = { sites: [{ id: 'sit_b' }], chargingStations: [{ id: 'sta_2' }] };
     state.inScope = [
@@ -354,6 +357,7 @@ describe('updateAiInsightScope writes', () => {
       actionsExpired: 0,
     });
     expect(result.scope.mode).toBe('all');
+    expect(announceSiteChanged.mock.calls).toEqual([['sit_b']]);
     const audits = mocks.writeAudit.mock.calls.map(
       (c) => c as unknown as [{ table: { name: string } }, { notes: string; entityId: string }],
     );

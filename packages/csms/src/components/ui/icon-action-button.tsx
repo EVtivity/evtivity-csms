@@ -18,6 +18,11 @@ const ICON_SIZE = {
 export interface NamedIconButtonProps {
   /** The accessible name and the tooltip text. */
   title: string;
+  /**
+   * What the button acts on, in a list where each row has the same button ("Clear Monitor:
+   * OfflineThreshold"): part of the accessible name, not of the tooltip.
+   */
+  subject?: string | undefined;
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   /** Defaults to button, so the button never submits a form it sits in. */
   type?: 'button' | 'submit';
@@ -56,6 +61,7 @@ export interface IconActionButtonProps extends Omit<NamedIconButtonProps, 'onCli
 export function IconActionButton({
   icon: Icon,
   title,
+  subject,
   onClick,
   href,
   type = 'button',
@@ -85,7 +91,7 @@ export function IconActionButton({
             : onClick
         }
         disabled={disabled === true || isPending}
-        aria-label={title}
+        aria-label={subject != null ? `${title}: ${subject}` : title}
         aria-pressed={pressed}
         data-testid={testId}
       >

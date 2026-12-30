@@ -3,7 +3,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
+// The user's day is ahead of the company's, where the API counts.
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'Pacific/Auckland' }));
+vi.mock('@/hooks/use-company-timezone', () => ({ useCompanyTimezone: () => 'America/New_York' }));
 
 import { useDateRange } from '../useDateRange';
 
@@ -23,6 +25,12 @@ describe('useDateRange', () => {
     expect(result.current.dateQuery).toBe('days=30');
     expect(result.current.effectiveFrom).toBe('2026-05-11');
     expect(result.current.effectiveTo).toBe('2026-06-10');
+  });
+
+  it('counts in the time zone of the caller when its API uses another one, such as a site', () => {
+    const { result } = renderHook(() => useDateRange(7, 'Asia/Tokyo'));
+    expect(result.current.timezone).toBe('Asia/Tokyo');
+    expect(result.current.effectiveTo).toBe('2026-06-11');
   });
 
   it('queries a custom range by its dates, and a preset clears it again', () => {

@@ -24,9 +24,10 @@ import { useToast } from '@/components/ui/toast';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
+import { booleanTexts, textsAt } from '@/lib/sort-texts';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cdrPushStatusVariant } from '@/lib/status-variants';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -115,7 +116,10 @@ export function RoamingCdrs(): React.JSX.Element {
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [reason, setReason] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const listSort = useListSort(ROAMING_CDR_SORT_KEYS);
+  const listSort = useListSort(ROAMING_CDR_SORT_KEYS, {
+    type: booleanTexts(t('roaming.cdrs.credit'), t('roaming.cdrs.charge')),
+    pushStatus: textsAt(t, 'roaming.pushStatuses'),
+  });
 
   const {
     data: cdrs,
@@ -127,14 +131,17 @@ export function RoamingCdrs(): React.JSX.Element {
     setPage,
   } = usePaginatedQuery<CdrEntry>('ocpi-cdrs', '/v1/ocpi/cdrs', listSort.params);
 
-  const { data: missingCosts } = useQuery({
+  const missingCostsQuery = useQuery({
     queryKey: ['ocpi-cdrs', 'missing-costs'],
     queryFn: () => api.get<MissingCosts>('/v1/ocpi/cdrs/missing-costs'),
   });
-  const { data: heldCredits } = useQuery({
+  const missingCosts = missingCostsQuery.data;
+  const heldCreditsQuery = useQuery({
     queryKey: ['ocpi-cdrs', 'held-credits'],
     queryFn: () => api.get<HeldCredits[]>('/v1/ocpi/cdrs/held-credits'),
   });
+
+  const heldCredits = heldCreditsQuery.data;
 
   const actionMutation = useMutation({
     mutationFn: (request: PendingAction) => {
@@ -144,18 +151,21 @@ export function RoamingCdrs(): React.JSX.Element {
           '/v1/ocpi/cdrs/held-credits',
           request.action === 'sendAll'
             ? { partnerId, action: 'send' }
-            : { partnerId, action: 'settled_outside', reason },
+            : { partnerId, action: 'settled_outside', reason: reason.trim() },
         );
       }
       const { action, cdr } = request;
       const id = encodeURIComponent(cdr.ocpiCdrId);
       switch (action) {
         case 'credit':
-          return api.post('/v1/ocpi/cdrs/credit', { originalCdrId: cdr.ocpiCdrId, reason });
+          return api.post('/v1/ocpi/cdrs/credit', {
+            originalCdrId: cdr.ocpiCdrId,
+            reason: reason.trim(),
+          });
         case 'reissue':
-          return api.post(`/v1/ocpi/cdrs/${id}/reissue`, { reason });
+          return api.post(`/v1/ocpi/cdrs/${id}/reissue`, { reason: reason.trim() });
         case 'settle':
-          return api.post(`/v1/ocpi/cdrs/${id}/settle`, { reason });
+          return api.post(`/v1/ocpi/cdrs/${id}/settle`, { reason: reason.trim() });
         case 'send':
         case 'push':
           return api.post(`/v1/ocpi/cdrs/${id}/push`, {});
@@ -166,20 +176,17 @@ export function RoamingCdrs(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['ocpi-cdrs'] });
       setPending(null);
     },
-    onError: (err) => {
-      toast({
-        title: t('roaming.cdrs.actionFailed'),
-        description: getErrorMessage(err, t),
-        variant: 'destructive',
-      });
+    // The dialog stays open with the reason and what was typed (`SaveError`).
+    onError: () => {
       void queryClient.invalidateQueries({ queryKey: ['ocpi-cdrs'] });
-      setPending(null);
     },
   });
 
   const needsReason = pending != null && NEEDS_REASON.has(pending.action);
   const ask = (next: PendingAction): void => {
     setReason('');
+    setHasSubmitted(false);
+    actionMutation.reset();
     setPending(next);
   };
   const columns = canWrite ? 8 : 7;
@@ -187,6 +194,24 @@ export function RoamingCdrs(): React.JSX.Element {
   return (
     <div className="space-y-6">
       <TabPanel title={t('nav.roamingCdrs')} body="flush">
+        {missingCostsQuery.isLoadingError && (
+          <ErrorState
+            message={t('roaming.cdrs.missingCostLoadFailed')}
+            testId="missing-costs-error"
+            onRetry={() => {
+              void missingCostsQuery.refetch();
+            }}
+          />
+        )}
+        {heldCreditsQuery.isLoadingError && (
+          <ErrorState
+            message={t('roaming.cdrs.heldLoadFailed')}
+            testId="held-credits-error"
+            onRetry={() => {
+              void heldCreditsQuery.refetch();
+            }}
+          />
+        )}
         {missingCosts != null && missingCosts.total > 0 && (
           <div className="p-4 pb-0 md:p-6 md:pb-0">
             <Alert variant="warning" className="items-start" data-testid="missing-costs">
@@ -209,6 +234,13 @@ export function RoamingCdrs(): React.JSX.Element {
                     </li>
                   ))}
                 </ul>
+                {missingCosts.total > missingCosts.sessions.length && (
+                  <p>
+                    {t('roaming.cdrs.missingCostMore', {
+                      count: missingCosts.total - missingCosts.sessions.length,
+                    })}
+                  </p>
+                )}
               </AlertDescription>
             </Alert>
           </div>
@@ -398,6 +430,7 @@ export function RoamingCdrs(): React.JSX.Element {
             />
           </FormField>
         )}
+        {actionMutation.isError && <SaveError error={actionMutation.error} />}
       </ConfirmDialog>
     </div>
   );

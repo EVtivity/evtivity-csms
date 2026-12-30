@@ -142,6 +142,38 @@ const ocppProcessConfigSchema = z
     trustedProxiesConfigured: z
       .boolean()
       .describe('Whether OCPP_TRUSTED_PROXY_CIDRS lists any proxy'),
+    trustedAuthorities: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'SHA-256 fingerprints of the certificate authorities the process trusts for station client certificates; absent from an older process',
+      ),
+    chargerAuthorities: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Subjects of the charger certificate authorities stored in the CSMS that the process trusts; absent from an older process',
+      ),
+    serverCertificate: z
+      .object({
+        fingerprint: z.string().describe('SHA-256 fingerprint of the TLS server certificate'),
+        root: z
+          .string()
+          .nullable()
+          .describe('Root certificate a station needs to trust it (PEM); null when not found'),
+      })
+      .nullable()
+      .optional()
+      .describe('The certificate the TLS listener shows to stations'),
+    servedHosts: z
+      .array(z.string())
+      .optional()
+      .describe('Hosts the CSMS serves; a charger certificate never carries one as its name'),
+    stationTlsUrl: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Public web address stations use for TLS (OCPP_STATION_TLS_URL)'),
   })
   .loose();
 

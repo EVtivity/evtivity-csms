@@ -90,6 +90,7 @@ const handlerMocks = {
   reservationExpiryCheckHandler: vi.fn().mockResolvedValue(undefined),
   offlineCommandCleanupHandler: vi.fn().mockResolvedValue(undefined),
   certificateExpirationCheckHandler: vi.fn().mockResolvedValue(undefined),
+  certificateAlertsHandler: vi.fn().mockResolvedValue(undefined),
   stationMessageChargingRefreshHandler: vi.fn().mockResolvedValue(undefined),
   paymentCaptureRetryHandler: vi.fn().mockResolvedValue(undefined),
   paymentSettlementHandler: vi.fn().mockResolvedValue(undefined),
@@ -159,6 +160,9 @@ vi.mock('../handlers/reservation-expiry-check.js', () => ({
 vi.mock('../handlers/offline-command-cleanup.js', () => ({
   offlineCommandCleanupHandler: (...a: unknown[]) =>
     handlerMocks.offlineCommandCleanupHandler(...a),
+}));
+vi.mock('../handlers/certificate-alerts.js', () => ({
+  certificateAlertsHandler: (...a: unknown[]) => handlerMocks.certificateAlertsHandler(...a),
 }));
 vi.mock('../handlers/certificate-expiration-check.js', () => ({
   certificateExpirationCheckHandler: (...a: unknown[]) =>

@@ -5,6 +5,12 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 
 // Mock external dependencies
 const mockSendMail = vi.fn().mockResolvedValue({});
+const logLine = vi.hoisted(() => vi.fn());
+vi.mock('../logger.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../logger.js')>()),
+  createLogger: () => ({ info: logLine, warn: logLine, error: logLine, debug: logLine }),
+}));
+
 vi.mock('nodemailer', () => ({
   default: {
     createTransport: vi.fn(() => ({ sendMail: mockSendMail })),
@@ -157,6 +163,14 @@ describe('notification-dispatch', () => {
       expect(result['refundedAt']).toBe(result['startedAt']);
       expect(result['issuedAt']).not.toContain('T');
       expect(result['issuedAt']).not.toContain('Z');
+    });
+
+    it('formats both times of a local controller that came back', () => {
+      const { formatDateVariables } = notificationDispatchModule;
+      const vars = { offlineSince: '2026-07-05T00:00:00Z', onlineSince: '2026-07-05T01:30:00Z' };
+      const result = formatDateVariables(vars, 'America/New_York');
+      expect(result['offlineSince']).toMatch(/^Jul 4, 2026, 8:00\sPM$/);
+      expect(result['onlineSince']).toMatch(/^Jul 4, 2026, 9:30\sPM$/);
     });
 
     it('shows a departure in the time of its depot and names the zone', () => {
@@ -634,12 +648,18 @@ describe('notification-dispatch', () => {
       const result = await sendWebhook('https://webhook.test.com/hook', 'Subject', 'Body', {});
       expect(result).toBe('http_error');
     });
-  });
 
-  describe('logNotification', () => {
-    it('logs notification without throwing', async () => {
-      const { logNotification } = notificationDispatchModule;
-      expect(() => logNotification('email', 'test@test.com', 'Subject', 'Body')).not.toThrow();
+    it('names only the host in the log, whatever goes wrong', async () => {
+      const { sendWebhook } = notificationDispatchModule;
+      logLine.mockClear();
+      mockFetch.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+      await sendWebhook('https://webhook.test.com/s771?key=s771', 'Subject', 'Body', {});
+      await sendWebhook('http://127.0.0.1/s771', 'Subject', 'Body', {});
+      expect(logLine.mock.calls.map(([fields]) => (fields as { host?: string }).host)).toEqual([
+        'webhook.test.com',
+        '127.0.0.1',
+      ]);
+      expect(JSON.stringify(logLine.mock.calls)).not.toContain('s771');
     });
   });
 

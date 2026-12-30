@@ -148,6 +148,7 @@ describe('local controller events', () => {
   it('lists localController.Offline as an operator event with its variables', () => {
     expect(OPERATOR_LOCAL_CONTROLLER_EVENTS).toContain('localController.Offline');
     expect(OPERATOR_EVENT_TYPES).toContain('localController.Offline');
+    expect(OPERATOR_EVENT_TYPES).toContain('localController.SetupCodeUsed');
     const names = (TEMPLATE_VARIABLES['localController.Offline'] ?? []).map((v) => v.name);
     expect(names).toEqual(
       expect.arrayContaining(['stationId', 'siteName', 'dnsName', 'memberCount', 'offlineSince']),
@@ -159,6 +160,7 @@ describe('local controller events', () => {
       const notifications = locale.notifications as Record<string, unknown>;
       const eventNames = notifications['eventNames'] as Record<string, string>;
       expect(eventNames['localController.Offline'], lang).toBeTruthy();
+      expect(eventNames['localController.SetupCodeUsed'], lang).toBeTruthy();
       const status = locale.status as Record<string, string>;
       expect(status['offlineViaLocalController'], lang).toBeTruthy();
     }

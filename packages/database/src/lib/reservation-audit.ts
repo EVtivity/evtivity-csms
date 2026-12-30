@@ -3,13 +3,7 @@
 
 import { reservationAuditLog } from '../schema/audit.js';
 import { db as defaultDb } from '../config.js';
-import { writeAudit } from './audit.js';
-
-// Structural type covering both the pool-scoped db and a transaction handle.
-// Both expose `insert(...)`; only the pool has `$client`. Typing the helper
-// against the full pool type forces callers inside `db.transaction(tx => ...)`
-// to cast, which obscures intent. Pick what we use.
-type AuditDb = Pick<typeof defaultDb, 'insert'>;
+import { writeAudit, type AuditPool } from './audit.js';
 
 export type ReservationAuditAction =
   | 'created'
@@ -57,6 +51,12 @@ export interface WriteReservationAuditArgs {
    */
   reason?: string | null;
   notes?: string | null;
+  /**
+   * The cancellation fee that was due when the reservation was cancelled, tax included, written
+   * before it is charged. A cancel with it and no payment record means that the charge never
+   * started. Stored as `after.cancellationFeeDueCents` and `after.currency`.
+   */
+  cancellationFeeDue?: { cents: number; currency: string };
 }
 
 /** The fields the caller gave, or null when it gave none. */
@@ -76,12 +76,12 @@ function snapshot(fields: Record<string, unknown>): Record<string, unknown> | nu
  * still accept the same caller shape for ergonomics and pack the fields into
  * the JSONB here.
  *
- * The optional db arg accepts a transaction-scoped Drizzle instance; default
- * uses the shared connection pool from @evtivity/database.
+ * Called after the change is stored: a failure is logged, never thrown, so the
+ * type refuses a transaction (`AuditPool`).
  */
 export async function writeReservationAudit(
   args: WriteReservationAuditArgs,
-  db: AuditDb = defaultDb,
+  db: AuditPool = defaultDb,
   logger?: { warn: (obj: unknown, msg?: string) => void },
 ): Promise<void> {
   const reason = args.reason != null && args.reason !== '' ? args.reason : null;
@@ -101,6 +101,8 @@ export async function writeReservationAudit(
     startsAt: args.startsAtAfter,
     expiresAt: args.expiresAtAfter,
     ...(reason != null ? { reason } : {}),
+    cancellationFeeDueCents: args.cancellationFeeDue?.cents,
+    currency: args.cancellationFeeDue?.currency,
   });
 
   await writeAudit(

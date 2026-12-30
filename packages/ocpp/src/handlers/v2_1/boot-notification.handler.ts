@@ -5,7 +5,7 @@ import { getDataPlanValues } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import type { BootNotificationRequest } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/BootNotificationRequest';
 import type { BootNotificationResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/BootNotificationResponse';
-import { resolveBootStatus } from '../boot-status.js';
+import { bootInterval, resolveBootStatus } from '../boot-status.js';
 import { refreshSessionDataPlan } from '../../server/session-data-plan.js';
 
 export async function handleBootNotification(
@@ -39,6 +39,7 @@ export async function handleBootNotification(
       firmwareVersion: request.chargingStation.firmwareVersion,
       iccid: request.chargingStation.modem?.iccid,
       imsi: request.chargingStation.modem?.imsi,
+      reason: request.reason,
     },
   });
 
@@ -48,7 +49,7 @@ export async function handleBootNotification(
 
   const response: BootNotificationResponse = {
     currentTime: new Date().toISOString(),
-    interval: heartbeatInterval,
+    interval: bootInterval(ctx, heartbeatInterval),
     status,
   };
 

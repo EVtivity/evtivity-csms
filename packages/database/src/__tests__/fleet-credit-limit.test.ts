@@ -303,7 +303,9 @@ describe('claimFleetCreditLimitNotice', () => {
       ['INSERT INTO fleet_credit_limit_notices', [{ fleet_id: 'flt_1' }]],
     ]);
     expect(await claimFleetCreditLimitNotice(sql, check, 'warning')).toBe(true);
-    expect(calls[0]?.text).toContain('ON CONFLICT (fleet_id, period_start, kind) DO NOTHING');
+    expect(calls[0]?.text).toContain(
+      'ON CONFLICT (fleet_id, period_start, kind, limit_cents) DO NOTHING',
+    );
     expect(calls[0]?.values).toEqual(['flt_1', 'Europe/Berlin', 'warning', 8000, 10_000]);
   });
 

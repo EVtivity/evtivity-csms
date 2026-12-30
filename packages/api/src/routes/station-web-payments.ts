@@ -11,6 +11,7 @@ import {
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
+import { stationTimeoutResponse } from '../lib/command-failure.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { checkStationSiteAccess } from '../lib/site-access.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -182,9 +183,10 @@ const changeErrors = {
     ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
   ]),
   502: errorWith('The station did not accept the configuration', [
-    ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
+    ERROR_CODES.WEB_PAYMENTS_REJECTED,
     ERROR_CODES.OCPP_COMMAND_FAILED,
   ]),
+  504: stationTimeoutResponse,
 };
 
 export function stationWebPaymentRoutes(app: FastifyInstance): void {

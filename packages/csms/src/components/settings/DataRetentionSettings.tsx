@@ -36,7 +36,7 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
-import { ErrorState } from '@/components/ui/content-state';
+import { SettingsLoadError } from './LoadedSettings';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
 export const DATA_RETENTION_QUERY_KEY = ['data-retention-settings'] as const;
@@ -89,7 +89,7 @@ function rangeError(key: DataRetentionSettingKey, text: string, t: TFunction): s
   const { min, max, keptMin }: DataRetentionDefinition = DATA_RETENTION_SETTINGS[key];
   if (text.trim() === '') return t('validation.required');
   const n = Number(text);
-  if (!Number.isInteger(n)) return t('validation.invalidNumber');
+  if (!Number.isInteger(n)) return t('validation.wholeNumberRange', { min, max });
   if (n < min) return t('validation.min', { min });
   if (n > max) return t('validation.max', { max });
   // The security history: 0 keeps it forever, else at least 30 days.
@@ -148,7 +148,7 @@ function RetentionGroupCard({
                     onChange(key, e.target.value);
                   }}
                   aria-invalid={error != null}
-                  aria-describedby={`${id}-hint`}
+                  aria-describedby={error != null ? `${id}-error ${id}-hint` : `${id}-hint`}
                   invalid={error != null}
                 />
                 <p id={`${id}-hint`} className="text-xs text-muted-foreground">
@@ -159,7 +159,7 @@ function RetentionGroupCard({
                   })}
                   {def.keepForever && ` ${t('settings.dataRetention.keepForever')}`}
                 </p>
-                {error != null && <FieldError>{error}</FieldError>}
+                {error != null && <FieldError id={`${id}-error`}>{error}</FieldError>}
               </div>
             );
           })}
@@ -307,6 +307,7 @@ export function DataRetentionSettings({ canWrite }: { canWrite: boolean }): Reac
     data,
     isLoading,
     isLoadingError: isError,
+    error,
     refetch,
   } = useQuery({
     queryKey: DATA_RETENTION_QUERY_KEY,
@@ -329,7 +330,8 @@ export function DataRetentionSettings({ canWrite }: { canWrite: boolean }): Reac
       ) : isError || data == null ? (
         <Card data-testid="data-retention-load-error">
           <CardContent>
-            <ErrorState
+            <SettingsLoadError
+              error={error}
               onRetry={() => {
                 void refetch();
               }}

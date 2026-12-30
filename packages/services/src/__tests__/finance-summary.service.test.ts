@@ -52,6 +52,12 @@ const DAY = 24 * 3600_000;
 describe('refundRowsSql', () => {
   // Without it PostgreSQL expects 100 refunds of every payment and compiles the
   // query for longer than it runs (10,000 payments: 1.7 s, with it 0.16 s).
+  it('carries who paid and the reference of the payment of a recorded refund', () => {
+    const { sql } = new PgDialect().sqlToQuery(refundRowsSql({ range: {}, source: 'recorded' }));
+    expect(sql).toContain('rp.payer_fleet_id AS payer_fleet_id');
+    expect(sql).toContain('AS payment_reference');
+  });
+
   it('reads only the payments that have refunds', () => {
     const { sql } = new PgDialect().sqlToQuery(refundRowsSql({ range: {} }));
     expect(sql).toContain("pr.provider_refunds <> '[]'::jsonb");
@@ -197,7 +203,8 @@ describe('financeSummary', () => {
     const chain = {
       from: () => chain,
       where: () => chain,
-      groupBy: () => Promise.resolve(rows),
+      groupBy: () => chain,
+      orderBy: () => chain,
       then: (resolve: (v: unknown) => unknown) => Promise.resolve(rows).then(resolve),
     };
     return chain;
@@ -216,12 +223,27 @@ describe('financeSummary', () => {
       .mockReturnValueOnce(
         selectReturning([
           {
+            currency: 'EUR',
             outstandingCents: 4000,
             overdueCents: 1500,
             overdueCount: 1,
             unpaidCount: 2,
             partiallyPaidCents: 700,
             partiallyPaidCount: 1,
+          },
+          {
+            currency: 'USD',
+            outstandingCents: 900,
+            overdueCents: 900,
+            overdueCount: 1,
+            unpaidCount: 3,
+          },
+          {
+            currency: 'GBP',
+            outstandingCents: 0,
+            overdueCents: 0,
+            overdueCount: 0,
+            unpaidCount: 0,
           },
         ]),
       );
@@ -261,6 +283,8 @@ describe('financeSummary', () => {
       outstandingCents: 4000,
       overdue: { cents: 1500, count: 1 },
       unpaidCount: 2,
+      // Named, in no amount; a currency without open invoices is not told of.
+      otherCurrencies: [{ currency: 'USD', openCount: 3, overdueCount: 1 }],
       partiallyPaid: { count: 1, cents: 700 },
       refunds: null,
       notInvoiced: null,

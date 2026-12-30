@@ -23,6 +23,7 @@ export function Pagination({
   return (
     <div className="flex items-center justify-center gap-4">
       <Button
+        type="button"
         variant="outline"
         size="sm"
         disabled={page === 1}
@@ -37,6 +38,7 @@ export function Pagination({
         {t('common.pageOf', { page, totalPages })}
       </span>
       <Button
+        type="button"
         variant="outline"
         size="sm"
         disabled={page === totalPages}

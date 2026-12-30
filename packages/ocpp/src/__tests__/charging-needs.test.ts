@@ -155,13 +155,13 @@ describe('evScheduleWithinLimits', () => {
     ).toBe(true);
   });
 
-  it('accepts a schedule in another rate unit, which the station already checked', () => {
+  it('does not check a schedule in another rate unit', () => {
     expect(
       evScheduleWithinLimits(
         TB,
         ev([{ startPeriod: 0, limit: 32 }], 'A'),
         csms([{ startPeriod: 0, limit: 10 }]),
       ),
-    ).toBe(true);
+    ).toBeNull();
   });
 });

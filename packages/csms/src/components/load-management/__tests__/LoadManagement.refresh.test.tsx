@@ -101,7 +101,7 @@ describe('Load Management while a refresh fails', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('error-state')).toBeNull();
     });
-    expect(await screen.findByText('loadManagement.noPanels')).toBeTruthy();
+    expect(await screen.findByText('loadManagement.noPanelsView')).toBeTruthy();
   });
 });
 

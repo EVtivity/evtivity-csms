@@ -39,7 +39,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
         }
         if (url.startsWith('/v1/pricing/tariffs')) {
           return Promise.resolve({
-            data: [{ id: 'trf_000000000001', name: 'Standard' }],
+            data: [{ id: 'trf_000000000001', name: 'Standard', pricingGroupName: 'Default group' }],
             total: 1,
           });
         }
@@ -49,7 +49,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   };
 });
 
-import { ApiError } from '@/lib/api';
+import { api } from '@/lib/api';
 import {
   EMPTY_TARIFF_MAPPING,
   TariffMappingFields,
@@ -106,29 +106,58 @@ describe('tariff mapping form helpers', () => {
   });
 
   it('requires the OCPI tariff id and the selected source', () => {
-    expect(tariffMappingErrors(EMPTY_TARIFF_MAPPING, null, t)).toEqual({
+    expect(tariffMappingErrors(EMPTY_TARIFF_MAPPING, t)).toEqual({
       ocpiTariffId: 'validation.required',
       source: 'validation.required',
     });
   });
 
-  it('shows the API conflict on the OCPI tariff id field', () => {
-    const values: TariffMappingValues = {
-      ...EMPTY_TARIFF_MAPPING,
-      ocpiTariffId: 'T-1',
-      pricingGroupId: 'pgr_000000000001',
-    };
-    const error = new ApiError(400, {
-      code: 'VALIDATION_ERROR',
-      details: { ocpiTariffId: 'taken' },
-    });
-    expect(tariffMappingErrors(values, error, t)).toEqual({
-      ocpiTariffId: 'roaming.tariffs.ocpiTariffIdInUse',
-    });
+  it.each([
+    ['T-1.a_b~c', {}],
+    [' T-1 ', {}],
+    ['T 1', { ocpiTariffId: 'roaming.tariffs.ocpiTariffIdFormat' }],
+    ['T/1', { ocpiTariffId: 'roaming.tariffs.ocpiTariffIdFormat' }],
+  ])('takes the characters of an OCPI id only: %j', (ocpiTariffId, expected) => {
+    const values = { ...EMPTY_TARIFF_MAPPING, ocpiTariffId, pricingGroupId: 'pgr_000000000001' };
+    expect(tariffMappingErrors(values, t)).toEqual(expected);
   });
 });
 
 describe('TariffMappingFields', () => {
+  it('says what is missing to a viewer that cannot read pricing', () => {
+    useAuth.setState({ permissions: ['roaming:write'] });
+    try {
+      renderFields({ ...EMPTY_TARIFF_MAPPING, source: 'tariff' });
+      expect(screen.getByText('roaming.tariffs.noPricingAccess')).toBeTruthy();
+      expect(screen.queryByLabelText('roaming.tariffs.internalTariff')).toBeNull();
+    } finally {
+      useAuth.setState({ permissions: permissionCatalog.all() });
+    }
+  });
+
+  it('names the pricing group of each tariff', async () => {
+    renderFields({ ...EMPTY_TARIFF_MAPPING, source: 'tariff' });
+    expect(await screen.findByRole('option', { name: 'Standard (Default group)' })).toBeTruthy();
+  });
+
+  it('shows a failed tariff list with Retry', async () => {
+    // The tariff list only: the partner picker reads its list first.
+    const get = vi.spyOn(api, 'get');
+    const answer = get.getMockImplementation();
+    let failed = false;
+    get.mockImplementation((url: string) => {
+      if (!failed && url.startsWith('/v1/pricing/tariffs')) {
+        failed = true;
+        return Promise.reject(new Error('down'));
+      }
+      return answer?.(url) ?? Promise.resolve({ data: [], total: 0 });
+    });
+    renderFields({ ...EMPTY_TARIFF_MAPPING, source: 'tariff' });
+    expect(await screen.findByText('roaming.tariffs.loadFailed')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByRole('option', { name: /Standard/ })).toBeTruthy();
+  });
+
   function renderFields(values: TariffMappingValues, onChange = vi.fn()) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -179,7 +208,7 @@ describe('TariffMappingFields', () => {
 
   it('lists tariffs for a tariff source', async () => {
     renderFields({ ...EMPTY_TARIFF_MAPPING, source: 'tariff' });
-    expect(await screen.findByText('Standard')).toBeDefined();
+    expect(await screen.findByRole('option', { name: 'Standard (Default group)' })).toBeDefined();
     expect(screen.getByText('roaming.tariffs.sourceTariffHint')).toBeDefined();
   });
 });

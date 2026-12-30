@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('EntityHistoryTab', () => {
-  it('shows a security profile upgrade by its label and any other actor label as stored', () => {
+  it('shows a security profile upgrade by its label and written words as stored', () => {
     const actor = (actorLabel: string): string =>
       actorDisplay(
         ((key: string) => key) as never,
@@ -47,7 +47,9 @@ describe('EntityHistoryTab', () => {
     expect(actor('security_profile_upgraded')).toBe(
       'stations.connectionEvents.security_profile_upgraded',
     );
-    expect(actor('ops@example.com')).toBe('ops@example.com');
+    for (const words of ['ops@example.com', 'Station deleted', 'BootNotification']) {
+      expect(actor(words)).toBe(words);
+    }
   });
 
   it('lists every row of one entity type', async () => {
@@ -86,7 +88,9 @@ describe('EntityHistoryTab', () => {
     );
     await waitFor(() => {
       expect(h.get).toHaveBeenCalledWith(
-        '/v1/audit/session/ses_1?page=1&limit=10&sort=action&order=desc',
+        expect.stringMatching(
+          /^\/v1\/audit\/session\/ses_1\?page=1&limit=10&sort=action&order=desc&valueOrder=/,
+        ),
       );
     });
     cleanup();
@@ -95,5 +99,35 @@ describe('EntityHistoryTab', () => {
     await waitFor(() => {
       expect(h.get).toHaveBeenCalledWith('/v1/audit/session/ses_1?page=1&limit=10');
     });
+  });
+
+  it('says that the assignment of a support case was removed', async () => {
+    const row = {
+      entityType: 'support_case',
+      entityId: 'case_1',
+      entityIdSnapshot: 'case_1',
+      action: 'assigned',
+      actor: 'operator',
+      actorUserId: null,
+      actorDriverId: null,
+      actorApiKeyId: null,
+      actorLabel: null,
+      actorName: null,
+      notes: null,
+      viaAi: null,
+      createdAt: '2026-10-14T10:00:00.000Z',
+    };
+    h.get.mockResolvedValue({
+      data: [
+        { ...row, id: 1, before: { assignedTo: 'usr_1' }, after: { assignedTo: null } },
+        { ...row, id: 2, before: { assignedTo: null }, after: { assignedTo: 'usr_1' } },
+      ],
+      total: 2,
+    });
+    renderTab(<EntityHistoryTab entityType="support_case" entityId="case_1" />);
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('audit.assignmentRemoved');
+    });
+    expect(document.body.textContent.split('audit.assignmentRemoved')).toHaveLength(2);
   });
 });

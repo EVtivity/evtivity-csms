@@ -9,7 +9,8 @@ import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import type { ListSortOrder } from '@/hooks/use-list-sort';
+import { valueOrderOf, type ListSortOrder } from '@/hooks/use-list-sort';
+import { onlineTexts } from '@/lib/sort-texts';
 import { api } from '@/lib/api';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { useListPage } from '@/hooks/use-list-page';
@@ -60,7 +61,7 @@ export function MatchingStationsCard({
   showFirmwareVersion = false,
   title,
 }: MatchingStationsCardProps): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   // The card sits on detail pages next to other sorted lists, so its sort is its own
@@ -84,13 +85,16 @@ export function MatchingStationsCard({
     isLoadingError: isError,
     refetch,
   } = useQuery({
-    queryKey: [...queryKey, page, limit, statusFilter, cardSort],
+    queryKey: [...queryKey, page, limit, statusFilter, cardSort, i18n.language],
     queryFn: () => {
       const params = new URLSearchParams({ page: String(page), limit: String(limit) });
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (cardSort.sort != null) {
         params.set('sort', cardSort.sort);
         params.set('order', cardSort.order);
+        if (cardSort.sort === 'status') {
+          params.set('valueOrder', valueOrderOf(onlineTexts(t), i18n.language));
+        }
       }
       return api.get<{ data: MatchingStation[]; total: number }>(
         `${endpoint}?${params.toString()}`,

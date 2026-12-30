@@ -19,6 +19,7 @@ import {
   evses,
   isStationUnitsFeatureEnabled,
   readStationUnits,
+  readUnitsWithoutRatings,
   setEvseUnit,
   stationAuditLog,
   updateStationUnit,
@@ -30,6 +31,7 @@ import {
   type UnitWriteResult,
 } from '@evtivity/database';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
+import { ERROR_CODES, ERROR_MESSAGES } from '../lib/error-codes.generated.js';
 import { publishStationStatusChanged } from '../lib/station-status-events.js';
 import { stationUnitsFeatureOffError } from '../lib/station-units-feature.js';
 
@@ -152,6 +154,17 @@ export function checkUnitDetails(input: {
   return out;
 }
 
+/** The unit has a load budget, and these EVSEs lack the value it counts them by. */
+export class UnitRatingMissingError extends AppError {
+  constructor(public readonly evseNumbers: number[]) {
+    super(
+      ERROR_MESSAGES.UNIT_RATING_NEEDS_EVSE_VALUES,
+      400,
+      ERROR_CODES.UNIT_RATING_NEEDS_EVSE_VALUES,
+    );
+  }
+}
+
 function unwrap<T>(result: UnitWriteResult<T>): Extract<UnitWriteResult<T>, { ok: true }> {
   if (result.ok) return result;
   switch (result.reason) {
@@ -189,6 +202,8 @@ function unwrap<T>(result: UnitWriteResult<T>): Extract<UnitWriteResult<T>, { ok
         409,
         'UNIT_LOAD_BUDGET_EVSE_KIND_MISMATCH',
       );
+    case 'rating_missing':
+      throw new UnitRatingMissingError(result.evseNumbers);
   }
 }
 
@@ -271,8 +286,18 @@ export function unitUpdateNote(fields: readonly UnitField[]): string {
   return `Unit ${parts.length > 0 ? `${parts.join(', ')} and ${last}` : last}`;
 }
 
-export async function listUnits(stationUuid: string): Promise<StationUnitView[]> {
-  return readStationUnits(stationUuid);
+/** The units of a station, each with the EVSEs its rating lacks a value for. */
+export async function listUnits(
+  stationUuid: string,
+): Promise<(StationUnitView & { evsesWithoutRating: number[] })[]> {
+  const [units, without] = await Promise.all([
+    readStationUnits(stationUuid),
+    readUnitsWithoutRatings([stationUuid]),
+  ]);
+  return units.map((unit) => ({
+    ...unit,
+    evsesWithoutRating: without.find((w) => w.unitId === unit.id)?.evseNumbers ?? [],
+  }));
 }
 
 async function evseRowIds(stationUuid: string, evseNumbers: number[]): Promise<string[]> {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { expect, it } from 'vitest';
-import { isLateCancel } from '../reservation-window.js';
+import { isLateCancel, reservationStart } from '../reservation-window.js';
 
 const start = '2026-12-27T12:00:00.000Z';
 
@@ -14,4 +14,10 @@ it('costs the fee once less than the window is left, in whole minutes', () => {
 
 it('never costs it without a window', () => {
   expect(isLateCancel(start, 0, new Date('2026-12-27T11:59:59.000Z'))).toBe(false);
+});
+
+it('starts a reservation without a start time when it is made', () => {
+  const createdAt = '2026-12-27T11:00:00.000Z';
+  expect(reservationStart({ startsAt: null, createdAt })).toBe(createdAt);
+  expect(reservationStart({ startsAt: start, createdAt })).toBe(start);
 });

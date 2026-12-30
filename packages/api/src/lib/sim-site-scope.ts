@@ -2,9 +2,36 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { sql, type SQL } from 'drizzle-orm';
+import { sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { sims } from '@evtivity/database';
 import { anySimProviderEnabled, isSimFeatureOn, readSimSettings } from './sim.js';
+
+/**
+ * The site an attachment belongs to: a final site as stored, also when it is
+ * null (the station had no site then, or the site was deleted since: only
+ * people with access to every site see that time), else the current site of
+ * its station (security case 1032). A stored site counts without the mark too:
+ * a process of the previous release writes none. The only reading of
+ * `sim_attachments.site_id` for what a reply shows and for who sees it.
+ */
+export function attachmentSiteSql(columns: {
+  siteFixed: SQL | AnyColumn;
+  siteId: SQL | AnyColumn;
+  /** The current site of the attachment's station; null for a terminal's. */
+  stationSiteId: SQL | AnyColumn;
+}): SQL<string | null> {
+  const { siteFixed, siteId, stationSiteId } = columns;
+  return sql<string | null>`CASE WHEN ${siteFixed} THEN ${siteId}
+    ELSE COALESCE(${siteId}, ${stationSiteId}) END`;
+}
+
+function attachmentSiteOf(attachment: string, station: string): SQL<string | null> {
+  return attachmentSiteSql({
+    siteFixed: sql.raw(`${attachment}.site_fixed`),
+    siteId: sql.raw(`${attachment}.site_id`),
+    stationSiteId: sql.raw(`${station}.site_id`),
+  });
+}
 
 /** The 404 body of every SIM route: unknown SIMs and SIMs out of scope look the same. */
 export const SIM_NOT_FOUND = { error: 'SIM not found', code: 'SIM_NOT_FOUND' } as const;
@@ -30,10 +57,10 @@ export function simVisibleWhere(siteIds: readonly string[]): SQL {
  * confirmed-attached to a station of one of the sites (attached to closed,
  * open without an end): what a site-restricted reader may see of its fetch
  * state. False for a null time. A correlated condition on `sims`. An
- * attachment counts by the site stored on it, else its station's current
- * site: a station site change stamps the old site on the station's rows and
- * opens the attachment again, and a payment terminal
- * attachment stores its site at attach time (security case 276).
+ * attachment counts by its own site (`attachmentSiteSql`): a station site
+ * change fixes the old site, or none, on the station's rows and opens the
+ * attachment again, and a payment terminal attachment stores its site at
+ * attach time (security case 276).
  */
 export function fetchedInSiteWindowsSql(at: SQL, siteIds: readonly string[]): SQL {
   return inSimSiteWindowsSql(sql`${sims.id}`, at, siteIds);
@@ -51,7 +78,7 @@ export function inSimSiteWindowsSql(simIdExpr: SQL, at: SQL, siteIds: readonly s
     WHERE win_a.sim_id = ${simIdExpr} AND win_a.confirmed_at IS NOT NULL
       AND win_a.attached_at <= ${at}
       AND (win_a.detached_at IS NULL OR win_a.detached_at >= ${at})
-      AND COALESCE(win_a.site_id, win_cs.site_id) IN (${sql.join(
+      AND ${attachmentSiteOf('win_a', 'win_cs')} IN (${sql.join(
         siteIds.map((siteId) => sql`${siteId}`),
         sql`, `,
       )})))`;
@@ -68,7 +95,7 @@ export function simVisibleSql(simIdExpr: SQL, siteIds: readonly string[]): SQL {
     LEFT JOIN charging_stations vis_cs ON vis_cs.id = vis_a.station_id
     WHERE vis_a.sim_id = ${simIdExpr} AND vis_a.detached_at IS NULL
       AND vis_a.confirmed_at IS NOT NULL
-      AND COALESCE(vis_a.site_id, vis_cs.site_id) IN (${sql.join(
+      AND ${attachmentSiteOf('vis_a', 'vis_cs')} IN (${sql.join(
         siteIds.map((siteId) => sql`${siteId}`),
         sql`, `,
       )}))`;

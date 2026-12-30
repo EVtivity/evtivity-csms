@@ -53,20 +53,29 @@ function makeChain() {
   return chain;
 }
 
-const { announceAuditChange, applyLimitsToRunningSessions, lockCardFleets } = vi.hoisted(() => ({
-  announceAuditChange: vi.fn(),
-  applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
-  lockCardFleets: vi.fn(),
-}));
+const { insertAudits, reportLostAuditNotes, applyLimitsToRunningSessions, lockCardFleets } =
+  vi.hoisted(() => ({
+    reportLostAuditNotes: vi.fn(),
+    insertAudits: vi.fn(
+      (
+        db: { insert: (table: unknown) => { values: (rows: unknown) => PromiseLike<unknown> } },
+        config: { table: unknown },
+        rows: unknown,
+      ) => db.insert(config.table).values(rows),
+    ),
+    applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
+    lockCardFleets: vi.fn(),
+  }));
 vi.mock('@evtivity/database', async () => ({
   // The real SQLSTATE readers, so the mocked errors map as in production.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
-  currentAuditViaAi: () => undefined,
-  announceAuditChange,
+  insertAudits,
+  reportLostAuditNotes,
   applyLimitsToRunningSessions,
   lockCardFleets,
   isDriverRfidSelfServiceEnabled: vi.fn(async () => true),
   isFleetEnabled: vi.fn(async () => true),
+  getSystemTimezone: vi.fn(async () => 'America/Los_Angeles'),
   db: {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeChain()),
@@ -148,6 +157,7 @@ vi.mock('drizzle-orm', () => ({
   notInArray: vi.fn(),
   ne: vi.fn(),
   isNull: vi.fn(),
+  isNotNull: vi.fn(),
 }));
 
 vi.mock('@evtivity/lib', async (importOriginal) => {
@@ -206,6 +216,7 @@ import {
   bulkSetActive,
   exportTokensCsv,
   importTokensCsv,
+  createFleetCards,
   normalizeTokenLabel,
   clearDriverTokenLabels,
   DuplicateTokenError,
@@ -460,6 +471,54 @@ describe('createToken', () => {
     expect(result).toEqual(token);
   });
 
+  it.each([
+    ['a driver', { type: 'driver', driverId: 'drv_1' } as const, {}, true],
+    ['an operator', { type: 'operator', userId: 'usr_1' } as const, {}, false],
+  ])(
+    'for %s the same number in another type is a collision: %s',
+    async (_, actor, options, any) => {
+      const { eq } = await import('drizzle-orm');
+      vi.mocked(eq).mockClear();
+      setupDbResults([{ id: 't1', idToken: 'ABC', tokenType: 'ISO14443', isActive: false }]);
+      await expect(
+        createToken({ idToken: 'ABC', tokenType: 'ISO15693', driverId: 'drv_1' }, actor, options),
+      ).rejects.toBeInstanceOf(DuplicateTokenError);
+      // An operator's lookup is held to the type, a driver's is not.
+      expect(vi.mocked(eq).mock.calls.some((c) => c[1] === 'ISO15693')).toBe(!any);
+    },
+  );
+
+  it('refuses a typed vehicle id no station can send, and still adds a stored one again', async () => {
+    for (const [tokenType, idToken] of [
+      ['MacAddress', '00:1A:2B:3C:4D:5G'],
+      ['EVCCID', '00-1A-2B-3C-4D-5G'],
+      ['VIN', 'WVWZZZ1JZXW00000'],
+    ] as const) {
+      setupDbResults([]);
+      await expect(createToken({ idToken, tokenType })).rejects.toMatchObject({
+        details: { field: 'idToken' },
+      });
+    }
+    const stored = {
+      id: 't1',
+      idToken: 'WVWZZZ1JZXW00000',
+      tokenType: 'VIN',
+      driverId: 'drv_1',
+      isActive: false,
+    };
+    setupDbResults(
+      [stored],
+      [],
+      [stored],
+      [{ isActive: true }],
+      [{ ...stored, isActive: true }],
+      [],
+    );
+    await expect(
+      createToken({ idToken: stored.idToken, tokenType: 'VIN', driverId: 'drv_1' }),
+    ).resolves.toMatchObject({ isActive: true });
+  });
+
   it('notifies the driver and fires SSE when a token is created with a driver', async () => {
     const token = {
       id: 't9',
@@ -495,7 +554,13 @@ describe('createToken', () => {
     // 2. updateToken: select current row
     // 3. updateToken: update returning (reactivated)
     // 4. bumpStationsHoldingToken: select entries (empty -> no version bump)
-    const existing = { id: 't1', idToken: 'RFID-1', driverId: 'drv_1', isActive: false };
+    const existing = {
+      id: 't1',
+      idToken: 'RFID-1',
+      tokenType: 'ISO14443',
+      driverId: 'drv_1',
+      isActive: false,
+    };
     const reactivated = {
       id: 't1',
       idToken: 'RFID-1',
@@ -511,9 +576,17 @@ describe('createToken', () => {
       isActive: false,
       deactivatedBy: 'driver',
     };
-    // existing row, current (locked), the driver actor (FOR SHARE), the driver
+    // existing row, the memberships, current (locked), the driver actor (FOR SHARE), the driver
     // (active), update returning, stations holding the token
-    setupDbResults([existing], [currentRow], [OWNER_ROW], [{ isActive: true }], [reactivated], []);
+    setupDbResults(
+      [existing],
+      [],
+      [currentRow],
+      [OWNER_ROW],
+      [{ isActive: true }],
+      [reactivated],
+      [],
+    );
 
     const result = await createToken(
       { idToken: 'RFID-1', tokenType: 'ISO14443', driverId: 'drv_1' },
@@ -532,7 +605,13 @@ describe('createToken', () => {
   });
 
   it("re-adds a card with its vehicle checked like an update: another driver's vehicle is refused", async () => {
-    const existing = { id: 't1', idToken: 'RFID-1', driverId: 'drv_1', isActive: false };
+    const existing = {
+      id: 't1',
+      idToken: 'RFID-1',
+      tokenType: 'ISO14443',
+      driverId: 'drv_1',
+      isActive: false,
+    };
     const currentRow = {
       id: 't1',
       idToken: 'RFID-1',
@@ -542,8 +621,8 @@ describe('createToken', () => {
       deactivatedBy: 'operator',
       vehicleId: null,
     };
-    // existing row, current (locked), the driver (active), the vehicle lookup for drv_1 (none)
-    setupDbResults([existing], [currentRow], [{ isActive: true }], []);
+    // existing row, the memberships, current (locked), the driver (active), the vehicle lookup for drv_1 (none)
+    setupDbResults([existing], [], [currentRow], [{ isActive: true }], []);
     await expect(
       createToken({
         idToken: 'RFID-1',
@@ -555,7 +634,13 @@ describe('createToken', () => {
   });
 
   it("re-adds a card with a vehicle of the card's driver", async () => {
-    const existing = { id: 't1', idToken: 'RFID-1', driverId: 'drv_1', isActive: false };
+    const existing = {
+      id: 't1',
+      idToken: 'RFID-1',
+      tokenType: 'ISO14443',
+      driverId: 'drv_1',
+      isActive: false,
+    };
     const currentRow = {
       id: 't1',
       idToken: 'RFID-1',
@@ -568,6 +653,7 @@ describe('createToken', () => {
     const reactivated = { ...currentRow, isActive: true, vehicleId: 'veh_1' };
     setupDbResults(
       [existing],
+      [],
       [currentRow],
       [{ isActive: true }],
       [{ id: 'veh_1' }],
@@ -803,6 +889,20 @@ describe('updateToken', () => {
       updateToken('t1', { isActive: true }, { type: 'driver', driverId: 'drv_1' }),
     ).rejects.toBeInstanceOf(TokenReactivationBlockedError);
     expect(dispatchDriverNotification).not.toHaveBeenCalled();
+  });
+
+  it('checks a vehicle id only when the value or the type changes', async () => {
+    const stored = { idToken: 'T-VIN', tokenType: 'VIN', driverId: null, isActive: true };
+    setupDbResults([stored], [{ ...stored, id: 't1', label: 'Van' }], []);
+    await expect(
+      updateToken('t1', { idToken: 'T-VIN', tokenType: 'VIN', label: 'Van' }),
+    ).resolves.toMatchObject({ label: 'Van' });
+    for (const change of [{ idToken: 'T-VIN-2' }, { tokenType: 'MacAddress' }]) {
+      setupDbResults([stored]);
+      await expect(updateToken('t1', change)).rejects.toMatchObject({
+        details: { field: 'idToken' },
+      });
+    }
   });
 
   it('lets a driver reactivate a token the driver deactivated', async () => {
@@ -1050,7 +1150,7 @@ describe('bulkSetActive', () => {
 
   it('changes only tokens not already in the target state', async () => {
     const { ne } = await import('drizzle-orm');
-    setupDbResults([]);
+    setupDbResults([], []);
 
     await bulkSetActive(['t1'], false, { type: 'operator', userId: 'usr_1' });
 
@@ -1060,23 +1160,60 @@ describe('bulkSetActive', () => {
     expect(dispatchDriverNotification).not.toHaveBeenCalled();
   });
 
+  it('keeps the change and reports every lost note when the audit batch fails', async () => {
+    const card = { idToken: 'A', tokenType: 'ISO14443', driverId: null };
+    // The contracts, the cards of inactive drivers, the update.
+    setupDbResults(
+      [],
+      [],
+      [
+        { id: 't1', ...card },
+        { id: 't2', ...card },
+      ],
+      [],
+    );
+    const refused = new Error('audit refused');
+    insertAudits.mockReturnValueOnce(Promise.reject(refused));
+
+    expect(await bulkSetActive(['t1', 't2'], true)).toEqual({ updated: 2 });
+    expect(reportLostAuditNotes).toHaveBeenCalledExactlyOnceWith(
+      refused,
+      expect.objectContaining({ idColumn: 'token_id' }),
+      [
+        expect.objectContaining({ entityIdSnapshot: 't1', action: 'activated' }),
+        expect.objectContaining({ entityIdSnapshot: 't2', action: 'activated' }),
+      ],
+      expect.anything(),
+    );
+  });
+
   it('deactivates tokens, writes one audit batch, bumps stations, and notifies drivers', async () => {
     const updatedRows = [
       { id: 't1', idToken: 'A', tokenType: 'ISO14443', driverId: 'drv_1' },
       { id: 't2', idToken: 'B', tokenType: 'ISO14443', driverId: 'drv_2' },
     ];
-    // 1. update returning -> two rows
-    // 2. insert tokenAuditLog (no result)
-    // 3. select entries -> one station
-    // 4. update stationLocalAuthVersions
-    setupDbResults(updatedRows, [], [{ stationId: 'sta_1' }], []);
+    // 1. fleet cards that were off already -> none
+    // 2. update returning -> two rows
+    // 3. insert tokenAuditLog (no result)
+    // 4. select entries -> one station
+    // 5. update stationLocalAuthVersions
+    setupDbResults([], updatedRows, [], [{ stationId: 'sta_1' }], []);
 
-    announceAuditChange.mockClear();
+    insertAudits.mockClear();
     const result = await bulkSetActive(['t1', 't2'], false, { type: 'operator', userId: 'usr_1' });
 
     expect(result).toEqual({ updated: 2 });
-    // The audit batch was written on the pool: the History tabs refresh at once.
-    expect(announceAuditChange.mock.calls).toEqual([[]]);
+    // One statement for both rows, through the writer that adds the AI tool call.
+    expect(insertAudits.mock.calls).toEqual([
+      [
+        expect.anything(),
+        expect.objectContaining({ idColumn: 'token_id' }),
+        [
+          expect.objectContaining({ entityId: 't1', action: 'deactivated', actorUserId: 'usr_1' }),
+          expect.objectContaining({ entityId: 't2', action: 'deactivated', actorUserId: 'usr_1' }),
+        ],
+      ],
+    ]);
     expect(dispatchDriverNotification).toHaveBeenCalledWith(
       expect.anything(),
       'token.Deactivated',
@@ -1491,10 +1628,81 @@ describe('token label', () => {
 
     expect(result.imported).toBe(1);
     expect(result.errors).toEqual(['Row 2: label is longer than 100 characters']);
+    expect(result.rowErrors).toEqual([{ row: 2, code: 'label_too_long', details: { max: 100 } }]);
+  });
+});
+
+describe('createFleetCards', () => {
+  const OPERATOR = { type: 'operator', userId: 'usr_1' } as const;
+  const SCOPE = { fleetId: 'flt_1', byFleetUser: false };
+  const card = (idToken: string, driverId: string | null = null) => ({
+    ...{ idToken, tokenType: 'ISO14443', label: null, driverId },
+  });
+
+  it('adds 2,000 cards with 6 statements, not some for each card', async () => {
+    const cards = Array.from({ length: 2000 }, (_, i) => card(`C-${String(i)}`));
+    const stored = cards.map((one, i) => ({ ...one, id: `dtk_${String(i)}`, fleetId: 'flt_1' }));
+    // The fleet, the stored values, the vehicles, two inserts of 1,000 rows, the audit.
+    setupDbResults([FLEET_ROW], [], [], stored.slice(0, 1000), stored.slice(1000), []);
+    const outcomes = await createFleetCards(cards, OPERATOR, SCOPE);
+    expect(outcomes).toEqual(cards.map(() => 'created'));
+    expect(dbCallIndex).toBe(6);
+    // One audit row a card: it is the history of the card.
+    expect(insertAudits.mock.lastCall?.[2]).toHaveLength(2000);
+  });
+
+  it('names what became of each card, in the order of the file', async () => {
+    const held = { isActive: false, driverId: 'drv_1', fleetId: 'flt_1', tokenType: 'ISO14443' };
+    const inserted = [{ ...card('NEW', 'drv_1'), id: 'dtk_new', fleetId: 'flt_1' }];
+    setupDbResults(
+      ...[[FLEET_ROW], [{ id: 'drv_1' }]],
+      [
+        { ...held, id: 'dtk_off', idToken: 'OFF' },
+        { ...held, id: 'dtk_on', idToken: 'ON', isActive: true },
+        { ...held, id: 'dtk_x', idToken: 'other', driverId: null },
+      ],
+      [{ vin: 'WBA12345678901234', evccid: null, driverId: 'drv_9' }],
+      ...[inserted, []],
+    );
+    const outcomes = await createFleetCards(
+      [
+        card('OFF', 'drv_1'),
+        card('ON', 'drv_1'),
+        card('OTHER'),
+        card('WBA12345678901234'),
+        card('LEFT', 'drv_2'),
+        card('NEW', 'drv_1'),
+        card('new'),
+        card('RACED'),
+      ],
+      ...([OPERATOR, SCOPE] as const),
+    );
+    expect(outcomes).toEqual([
+      ...['stored_off', 'token_exists', 'token_exists', 'vehicle_id_in_use', 'not_member'],
+      // RACED was read as free, but another request stored it before the insert.
+      ...['created', 'token_exists', 'token_exists'],
+    ]);
+  });
+
+  it('writes nothing for a fleet that does not bill on account', async () => {
+    setupDbResults([{ ...FLEET_ROW, accountBillingEnabled: false }]);
+    await expect(createFleetCards([card('NEW')], OPERATOR, SCOPE)).rejects.toThrow();
+    expect(dbCallIndex).toBe(1);
   });
 });
 
 describe('importTokensCsv', () => {
+  it('imports 10,000 rows in sets of 1,000: one INSERT takes 65,534 values at most', async () => {
+    const rows = Array.from({ length: 10_000 }, (_, i) => ({
+      ...{ idToken: `T-${String(i)}`, tokenType: 'ISO14443' },
+    }));
+    const stored = rows.map((row, i) => ({ ...row, id: `dtk_${String(i)}`, driverId: null }));
+    const sets = Array.from({ length: 10 }, (_, i) => stored.slice(i * 1000, (i + 1) * 1000));
+    setupDbResults([], [], ...sets, []);
+    expect(await importTokensCsv(rows)).toMatchObject({ imported: 10_000, errors: [] });
+    expect(dbCallIndex).toBe(13);
+  });
+
   const READ_DRIVERS = { canBindDrivers: true };
 
   it('refuses every row with a driver email without drivers:write, before any driver lookup', async () => {
@@ -1512,6 +1720,25 @@ describe('importTokensCsv', () => {
       'Row 2: linking a card to a driver needs the drivers:write permission',
     ]);
     expect(result.imported).toBe(1);
+  });
+
+  it('refuses a vehicle id with a wrong form by its row', async () => {
+    const inserted = [
+      { id: 't2', idToken: '001A2B3C4D5E', tokenType: 'MacAddress', driverId: null },
+    ];
+    setupDbResults([], [], inserted, []);
+    const result = await importTokensCsv([
+      { idToken: '00:1A:2B:3C:4D:5G', tokenType: 'MacAddress' },
+      { idToken: '001A2B3C4D5E', tokenType: 'MacAddress' },
+    ]);
+    expect(result.imported).toBe(1);
+    expect(result.rowErrors).toEqual([
+      {
+        row: 1,
+        code: 'invalid_vehicle_id',
+        details: { value: '"00:1A:2B:3C:4D:5G"', tokenType: 'MacAddress' },
+      },
+    ]);
   });
 
   it('imports valid rows and returns count', async () => {
@@ -1540,7 +1767,7 @@ describe('importTokensCsv', () => {
     expect(result.errors).toEqual([]);
     // The audit rows were written in the import transaction (the client's
     // begin holds the notice until the commit, after-commit.test.ts).
-    expect(announceAuditChange).toHaveBeenCalled();
+    expect(insertAudits).toHaveBeenCalled();
   });
 
   it('returns errors for rows with missing fields', async () => {
@@ -1589,6 +1816,29 @@ describe('importTokensCsv', () => {
     expect(result.errors[0]).toContain('already exists');
   });
 
+  it('names the refused rows in the order of the file, whichever check refused them', async () => {
+    // The first check refuses row 3; the driver lookup row 2; the lookup of tokens row 1.
+    setupDbResults([], [{ idToken: 'EXISTS', tokenType: 'ISO14443' }]);
+
+    const result = await importTokensCsv(
+      [
+        { idToken: 'EXISTS', tokenType: 'ISO14443' },
+        { idToken: 'T2', tokenType: 'ISO14443', driverEmail: 'nobody@example.com' },
+        { idToken: '', tokenType: 'ISO14443' },
+      ],
+      undefined,
+      READ_DRIVERS,
+    );
+
+    expect(result.rowErrors.map(({ row, code }) => [row, code])).toEqual([
+      [1, 'token_exists'],
+      [2, 'driver_not_found'],
+      [3, 'missing_id_or_type'],
+    ]);
+    expect(result.errors).toHaveLength(3);
+    expect(result.errors[2]).toContain('Row 3');
+  });
+
   it('imports a row with a valid expiresAt date', async () => {
     const insertedRows = [{ id: 't1', idToken: 'EXP', tokenType: 'ISO14443', driverId: null }];
     // no driverEmail -> no driver lookup; existing (empty); insert returning; audit insert
@@ -1611,7 +1861,7 @@ describe('importTokensCsv', () => {
 
     expect(result.imported).toBe(0);
     expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toContain('invalid expiresAt');
+    expect(result.errors[0]).toContain('expiresAt "not-a-date" is not a date');
   });
 
   it('returns empty result when every row fails parsing (no transaction)', async () => {
@@ -1637,7 +1887,35 @@ describe('importTokensCsv', () => {
     );
 
     expect(result.imported).toBe(0);
-    expect(result.errors).toEqual(['Row 2: unknown tokenType Bogus', 'Row 3: invalid driverEmail']);
+    expect(result.errors).toEqual([
+      'Row 2: unknown tokenType "Bogus"',
+      'Row 3: invalid driverEmail',
+    ]);
+  });
+
+  it('refuses only the row with an unknown status, a wrong date or an over-long value', async () => {
+    const insertedRows = [{ id: 't1', idToken: 'GOOD', tokenType: 'ISO14443', driverId: null }];
+    setupDbResults([], [], insertedRows, []);
+
+    const result = await importTokensCsv(
+      [
+        { idToken: 'S1', tokenType: 'ISO14443', isActive: 'inactive' },
+        { idToken: 'S2', tokenType: 'ISO14443', isActive: '-1' },
+        { idToken: 'D1', tokenType: 'ISO14443', expiresAt: '2027-02-30' },
+        { idToken: 'L1', tokenType: 'ISO14443', driverEmail: `${'x'.repeat(300)}@example.com` },
+        { idToken: 'GOOD', tokenType: 'ISO14443', isActive: 'TRUE' },
+      ],
+      { type: 'system' },
+      READ_DRIVERS,
+    );
+
+    expect(result.imported).toBe(1);
+    expect(result.errors).toEqual([
+      'Row 1: isActive takes true, false or nothing, not "inactive"',
+      'Row 2: isActive takes true, false or nothing, not "-1"',
+      'Row 3: expiresAt "2027-02-30" is not a date like 2027-12-31 or 2027-12-31T18:00',
+      'Row 4: driverEmail is longer than 254 characters',
+    ]);
   });
 
   it('treats a blank expiresAt string as no expiry', async () => {
@@ -2189,6 +2467,119 @@ describe('fleet RFID cards', () => {
       );
     });
 
+    describe('an RFID card that is added again', () => {
+      const added = { idToken: 'CARD-1', tokenType: 'ISO14443', driverId: 'drv_1' };
+      const off = { ...card, id: 'dtk_1', driverId: 'drv_1', isActive: false };
+      // A fleet user's checks of the fleet and the member come before the lookup of the value.
+      const checked = [[FLEET_ROW], [OWNER_ROW], [{ driverId: 'drv_1' }]];
+
+      it('turns on, without touching the expiry the operator set', async () => {
+        const captured = captureTx();
+        const suspended = { ...off, deactivatedBy: 'fleet' };
+        setupDbResults(
+          [suspended],
+          [],
+          [suspended],
+          [], // its charge sites
+          [FLEET_ROW],
+          [OWNER_ROW],
+          [{ driverId: 'drv_1' }],
+          [{ ...suspended, isActive: true }],
+        );
+        await createToken({ ...added, fleetId: 'flt_1' }, operator, operatorScope);
+        expect(captured.set).toHaveBeenCalledWith(expect.objectContaining({ isActive: true }));
+        expect(captured.set.mock.calls[0]?.[0]).not.toHaveProperty('expiresAt');
+      });
+
+      it.each([
+        ['another member holds it now', { driverId: 'drv_2' }, 'suspended', false],
+        ['the member left and nobody holds it', { driverId: null }, 'suspended', false],
+        ['somebody turned it on meanwhile', { isActive: true }, 'active', false],
+        [
+          'an operator took it back',
+          { driverId: null, deactivatedBy: 'operator' },
+          'suspended',
+          true,
+        ],
+      ])('changes nothing when %s', async (_, now, status, blocked) => {
+        const captured = captureTx();
+        const suspended = { ...off, deactivatedBy: 'fleet' };
+        setupDbResults([suspended], [], [{ ...suspended, ...now }]);
+        await expect(
+          createToken({ ...added, fleetId: 'flt_1', label: 'Mine' }, operator, operatorScope),
+        ).rejects.toMatchObject({
+          name: 'DuplicateTokenError',
+          inThisFleet: status,
+          blockedByOperator: blocked,
+        });
+        expect(captured.set).not.toHaveBeenCalled();
+      });
+
+      it('stays off in a fleet that does not bill on account, or without an active member', async () => {
+        const captured = captureTx();
+        const suspended = { ...off, deactivatedBy: 'fleet' };
+        setupDbResults(
+          [suspended],
+          [],
+          [suspended],
+          [],
+          [{ ...FLEET_ROW, accountBillingEnabled: false }],
+        );
+        await expect(
+          createToken({ ...added, fleetId: 'flt_1' }, operator, operatorScope),
+        ).rejects.toBeInstanceOf(FleetCardNotBillableError);
+        setupDbResults([suspended], [], [suspended], [], [FLEET_ROW], [OWNER_ROW], []);
+        await expect(
+          createToken({ ...added, fleetId: 'flt_1' }, operator, operatorScope),
+        ).rejects.toBeInstanceOf(FleetCardDriverNotMemberError);
+        expect(captured.set).not.toHaveBeenCalled();
+      });
+
+      it('is not turned on by its number in another type', async () => {
+        const captured = captureTx();
+        setupDbResults(...checked, [{ ...off, deactivatedBy: 'operator' }]);
+        await expect(
+          createToken(
+            { ...added, tokenType: 'ISO15693', fleetId: 'flt_1' },
+            operator,
+            fleetUserScope,
+          ),
+        ).rejects.toMatchObject({ inThisFleet: 'suspended', blockedByOperator: true });
+        expect(captured.set).not.toHaveBeenCalled();
+      });
+
+      it('stays off when it was deactivated or an operator turned it off', async () => {
+        for (const [state, refusal] of [
+          [{ deactivatedBy: 'fleet', revokedAt: new Date() }, FleetCardDeactivatedError],
+          [{ deactivatedBy: 'operator' }, TokenReactivationBlockedError],
+        ] as const) {
+          const row = { ...off, ...state };
+          setupDbResults(...checked, [row], [], [row]);
+          await expect(
+            createToken({ ...added, fleetId: 'flt_1' }, operator, fleetUserScope),
+          ).rejects.toBeInstanceOf(refusal);
+        }
+      });
+
+      it.each([
+        ['active', { isActive: true }],
+        ['suspended', {}],
+        ['deactivated', { revokedAt: new Date() }],
+      ])('is named as %s in this fleet only', async (status, state) => {
+        const another = { ...added, driverId: 'drv_2', fleetId: 'flt_1' };
+        setupDbResults(...checked, [{ ...off, ...state }]);
+        await expect(createToken(another, operator, fleetUserScope)).rejects.toMatchObject({
+          name: 'DuplicateTokenError',
+          inThisFleet: status,
+        });
+        setupDbResults(...checked, [{ ...off, ...state, fleetId: 'flt_2' }]);
+        await expect(createToken(another, operator, fleetUserScope)).rejects.toMatchObject({
+          name: 'DuplicateTokenError',
+          inThisFleet: undefined,
+        });
+      });
+    });
+
     it('sets the monthly limit of a fleet card through the fleet routes', async () => {
       const captured = captureTx();
       // The locked card, its charge sites, the updated row.
@@ -2230,6 +2621,24 @@ describe('fleet RFID cards', () => {
       expect(captured.set).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false, deactivatedBy: 'fleet', revokedAt: null }),
       );
+    });
+
+    it('keeps the block with the operator who turns off a card the fleet had turned off', async () => {
+      const captured = captureTx();
+      const suspended = { ...card, isActive: false, deactivatedBy: 'fleet' };
+      setupDbResults([suspended], [{ ...suspended, id: 'dtk_1' }]);
+      await updateToken('dtk_1', { isActive: false }, operator, operatorScope);
+      expect(captured.set).toHaveBeenLastCalledWith(
+        expect.objectContaining({ deactivatedBy: 'operator', revokedAt: null }),
+      );
+      // A fleet user who sends it again takes nothing over.
+      const again = captureTx();
+      setupDbResults(
+        [{ ...suspended, deactivatedBy: 'operator' }],
+        [{ ...suspended, id: 'dtk_1' }],
+      );
+      await updateToken('dtk_1', { isActive: false }, operator, fleetUserScope);
+      expect(again.set.mock.lastCall?.[0]).not.toHaveProperty('deactivatedBy');
     });
 
     it('revokes a card an operator suspended on the fleet delete and audits it as revoked', async () => {

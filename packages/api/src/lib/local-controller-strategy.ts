@@ -10,7 +10,7 @@ export const LOCAL_CONTROLLER_STRATEGIES = ['equal_share', 'priority_based'] as 
 
 export function strategyUnsupported(): AppError {
   return new AppError(
-    'Local controllers support Equal Share and station priority only',
+    'Local controllers support Equal Share and Priority Based only',
     409,
     'LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED',
   );
@@ -22,10 +22,9 @@ export type StrategyTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /**
  * Locks the site row for a write of `site_load_management`; false when the
  * site is gone. FOR NO KEY UPDATE: it keeps out every other site lock, and
- * lets a foreign key check pass. The load management cycle holds the
- * `site_load_management` row while it inserts its log, whose foreign key takes
- * FOR KEY SHARE on the site. With FOR UPDATE here the two would wait for each
- * other.
+ * lets a foreign key check pass: a transaction that holds the
+ * `site_load_management` row and inserts a row of the site takes FOR KEY SHARE
+ * on it. With FOR UPDATE here the two would wait for each other.
  */
 export async function lockSiteForSettings(tx: StrategyTx, siteId: string): Promise<boolean> {
   const rows = await tx

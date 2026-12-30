@@ -29,7 +29,11 @@ vi.mock('@evtivity/lib/storage-upload', () => ({ sendStorageUpload: uploadMock }
 import { ApiError } from '@/lib/api';
 import { MessageThread } from '../MessageThread';
 
-function renderThread(s3Configured: boolean | undefined, onMessageSent = vi.fn()): void {
+function renderThread(
+  s3Configured: boolean | undefined,
+  onMessageSent = vi.fn(),
+  messages: React.ComponentProps<typeof MessageThread>['messages'] = [],
+): void {
   getMock.mockResolvedValue({ enabled: false });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -40,7 +44,7 @@ function renderThread(s3Configured: boolean | undefined, onMessageSent = vi.fn()
           messagePage={1}
           messageTotalPages={1}
           onMessagePageChange={vi.fn()}
-          messages={[]}
+          messages={messages}
           timezone="UTC"
           s3Configured={s3Configured}
           supportAiEnabled={false}
@@ -55,6 +59,28 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.restoreAllMocks();
+});
+
+describe('the size of a file in a message', () => {
+  it('is named in bytes below one KB, never as 0 KB', () => {
+    const file = { messageId: 1, contentType: 'text/plain', createdAt: '2026-12-29T09:00:00Z' };
+    renderThread(true, vi.fn(), [
+      {
+        id: 1,
+        senderType: 'driver',
+        senderId: null,
+        body: 'Here are the files.',
+        isInternal: false,
+        createdAt: '2026-12-29T09:00:00Z',
+        attachments: [
+          { ...file, id: 1, fileName: 'charger.log', fileSize: 144 },
+          { ...file, id: 2, fileName: 'photo.png', fileSize: 1536 },
+        ],
+      },
+    ]);
+    expect(screen.getByText('(144 B)')).toBeTruthy();
+    expect(screen.getByText('(1.5 KB)')).toBeTruthy();
+  });
 });
 
 describe('MessageThread attachments without file storage', () => {
@@ -153,6 +179,29 @@ describe('MessageThread files and text in one step', () => {
     expect(bodies(MESSAGES)).toEqual([]);
     expect(onMessageSent).not.toHaveBeenCalled();
     expect(screen.getByText('big.txt')).toBeTruthy();
+  });
+
+  it('says that the driver reads a reply, not an internal note', () => {
+    renderThread(true);
+    expect(screen.getByText('supportCases.driverSeesText')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByText('supportCases.driverSeesText')).toBeNull();
+  });
+
+  it('says that only the first part of a text file above 2 MB is stored', () => {
+    renderThread(true);
+    const sized = (name: string, type: string, size: number): File => {
+      const file = new File(['x'], name, { type });
+      Object.defineProperty(file, 'size', { value: size });
+      return file;
+    };
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const limit = 2 * 1024 * 1024;
+    fireEvent.change(input, { target: { files: [sized('exact.txt', 'text/plain', limit)] } });
+    fireEvent.change(input, { target: { files: [sized('p.png', 'image/png', limit + 1)] } });
+    expect(screen.queryByText('supportCases.textShortened')).toBeNull();
+    fireEvent.change(input, { target: { files: [sized('long.log', 'text/plain', limit + 1)] } });
+    expect(screen.getAllByText('supportCases.textShortened')).toHaveLength(1);
   });
 
   it('does not add a file of another type', () => {

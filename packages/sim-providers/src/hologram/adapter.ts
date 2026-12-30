@@ -430,7 +430,7 @@ export class HologramProvider implements SimProvider {
       }),
     );
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
-      throw new SimProviderError('unavailable', 'Hologram answered the SIM count without a number');
+      throw new SimProviderError('bad_reply', 'Hologram answered the SIM count without a number');
     }
     return count;
   }

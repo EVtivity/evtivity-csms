@@ -84,3 +84,18 @@ describe('New Token sessions at once', () => {
     expect(postMock).not.toHaveBeenCalled();
   });
 });
+
+describe('New Token of a vehicle id type', () => {
+  it.each([
+    ['MacAddress', '00:1A:2B:3C:4D:5G', 'tokens.macAddressFormat'],
+    ['EVCCID', '00:1A:2B:3C:4D:5G', 'vehicles.evccidFormat'],
+    ['VIN', 'WVWZZZ1JZXW00000', 'vehicles.vinFormat'],
+  ])('says what a %s looks like and sends nothing', (tokenType, value, message) => {
+    renderPage();
+    fireEvent.change(screen.getByLabelText('tokens.type'), { target: { value: tokenType } });
+    fireEvent.change(screen.getByLabelText('tokens.token'), { target: { value } });
+    submit();
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+});

@@ -94,6 +94,21 @@ describe('StationSimulator status reporting', () => {
     expect(configVariables(sim).get(KEY)?.value).toBe('NotifyEvent');
   });
 
+  it('gives a stored network priority without a slot number the slot in use', async () => {
+    const key = 'OCPPCommCtrlr.NetworkConfigurationPriority';
+    for (const [stored, loaded] of [
+      ['Wired0', '1'],
+      ['2, 1', '2, 1'],
+    ] as const) {
+      const sim = new StationSimulator(
+        makeConfig(),
+        sqlWithConfig([{ key, value: stored, readonly: false }]),
+      );
+      await loadConfigVariables(sim);
+      expect(configVariables(sim).get(key)?.value).toBe(loaded);
+    }
+  });
+
   it('rejects an unknown value in SetVariables', async () => {
     const { sim } = makeSimulator('Both');
     const handler = (

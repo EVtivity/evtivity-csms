@@ -7,6 +7,8 @@ export interface SimDashboardLimitSim {
   iccid: string;
   label: string | null;
   stationOcppId: string | null;
+  /** The SIM provider, which decides the unit its data is shown in. */
+  provider: string | null;
   usedBytes: number;
   limitBytes: number;
   usedPercent: number;

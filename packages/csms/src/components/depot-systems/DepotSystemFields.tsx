@@ -126,6 +126,8 @@ async function readAllSites(): Promise<SiteOption[]> {
 /** The Depot sites a bus depot system may serve (from `GET /v1/sites`, every page). */
 export function useDepotSiteOptions(): {
   sites: { id: string; name: string }[];
+  /** The name of any site, also one that is no Depot site (any more). */
+  nameOf: (id: string) => string | undefined;
   isLoading: boolean;
   /** The sites could not be read, so nobody knows whether there is a Depot site. */
   isError: boolean;
@@ -141,6 +143,7 @@ export function useDepotSiteOptions(): {
     .sort((a, b) => a.name.localeCompare(b.name));
   return {
     sites,
+    nameOf: (id) => data?.find((s) => s.id === id)?.name,
     isLoading,
     isError: isLoadingError,
     retry: () => {
@@ -165,21 +168,24 @@ export function DepotSystemFields({
   disabled?: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const { sites, isLoading, isError, retry } = useDepotSiteOptions();
+  const { sites, nameOf, isLoading, isError, retry } = useDepotSiteOptions();
   // A stored depot that is no Depot site any more still shows, so it can be removed.
   const shownSites = [
     ...sites,
     ...values.siteIds
       .filter((id) => !sites.some((s) => s.id === id))
-      .map((id) => ({ id, name: id })),
+      .map((id) => ({
+        id,
+        name: t('depotSystems.noLongerDepot', {
+          name: nameOf(id) ?? t('depotSystems.unknownSite'),
+        }),
+      })),
   ];
-  const error = (key: string): React.JSX.Element | null =>
-    errors[key] != null ? <FieldError>{errors[key]}</FieldError> : null;
 
   return (
     <div className="grid gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-        <FormField id={`${idPrefix}-name`} label={t('depotSystems.name')} as="custom">
+        <FormField id={`${idPrefix}-name`} label={t('depotSystems.name')} error={errors['name']}>
           <Input
             id={`${idPrefix}-name`}
             value={values.name}
@@ -188,9 +194,7 @@ export function DepotSystemFields({
             onChange={(e) => {
               onChange({ ...values, name: e.target.value });
             }}
-            invalid={errors['name'] != null}
           />
-          {error('name')}
         </FormField>
         <FormField
           id={`${idPrefix}-type`}
@@ -214,7 +218,12 @@ export function DepotSystemFields({
         </FormField>
       </div>
       {creating && (
-        <FormField id={`${idPrefix}-presystem-id`} label={t('depotSystems.systemId')} as="custom">
+        <FormField
+          id={`${idPrefix}-presystem-id`}
+          label={t('depotSystems.systemId')}
+          help={t('depotSystems.systemIdHelp')}
+          error={errors['presystemId']}
+        >
           <Input
             id={`${idPrefix}-presystem-id`}
             value={values.presystemId}
@@ -223,10 +232,7 @@ export function DepotSystemFields({
             onChange={(e) => {
               onChange({ ...values, presystemId: e.target.value });
             }}
-            invalid={errors['presystemId'] != null}
           />
-          <p className="text-xs text-muted-foreground">{t('depotSystems.systemIdHelp')}</p>
-          {error('presystemId')}
         </FormField>
       )}
       <fieldset className="grid gap-2">
@@ -263,13 +269,22 @@ export function DepotSystemFields({
           </div>
         )}
         <p className="text-xs text-muted-foreground">{t('depotSystems.depotsHelp')}</p>
-        {error('siteIds')}
+        {errors['siteIds'] != null && <FieldError>{errors['siteIds']}</FieldError>}
       </fieldset>
       <Collapsible title={t('depotSystems.connectionTimings')}>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
           {DEPOT_TIMING_FIELDS.map((f) => (
-            <div key={f.key} className="grid gap-2">
-              <Label htmlFor={`${idPrefix}-${f.key}`}>{t(`depotSystems.timings.${f.key}`)}</Label>
+            <FormField
+              key={f.key}
+              id={`${idPrefix}-${f.key}`}
+              label={t(`depotSystems.timings.${f.key}`)}
+              help={t(`depotSystems.timingsHelp.${f.key}`, {
+                min: f.range.min,
+                max: f.range.max,
+                default: f.range.default,
+              })}
+              error={errors[f.key]}
+            >
               <Input
                 id={`${idPrefix}-${f.key}`}
                 type="number"
@@ -282,17 +297,8 @@ export function DepotSystemFields({
                 onChange={(e) => {
                   onChange({ ...values, timings: { ...values.timings, [f.key]: e.target.value } });
                 }}
-                invalid={errors[f.key] != null}
               />
-              <p className="text-xs text-muted-foreground">
-                {t(`depotSystems.timingsHelp.${f.key}`, {
-                  min: f.range.min,
-                  max: f.range.max,
-                  default: f.range.default,
-                })}
-              </p>
-              {error(f.key)}
-            </div>
+            </FormField>
           ))}
         </div>
       </Collapsible>

@@ -17,7 +17,7 @@ import {
   chargingStations,
   isOperatorStation,
 } from '@evtivity/database';
-import { createLogger, type PubSubClient } from '@evtivity/lib';
+import { createLogger, PUSH_REPLACED, type PubSubClient } from '@evtivity/lib';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import {
   addPushStations,
@@ -61,7 +61,7 @@ export async function endOpenFreeVendPushes(tx: Tx, site: FreeVendTemplates): Pr
     .update(configTemplatePushStations)
     .set({
       status: 'failed',
-      errorInfo: 'Replaced by a newer switch',
+      errorInfo: PUSH_REPLACED,
       updatedAt: sql`clock_timestamp()`,
     })
     .where(

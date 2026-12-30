@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { IconBadge } from '@/components/ui/icon-badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { HelpTip } from '@/components/ui/help-tip';
 import { ScrollSnapRow } from '@/components/ui/scroll-snap-row';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useHasPermission } from '@/lib/auth';
@@ -150,7 +150,10 @@ export function ActiveInsightsWidget(): React.JSX.Element | null {
       <CardHeader variant="stat">
         <CardTitle variant="stat">
           {t('aiInsights.activeInsights')}
-          <InfoTooltip content={<div className="max-w-56">{t('aiInsights.widget.info')}</div>} />
+          <HelpTip
+            content={<div className="max-w-56">{t('aiInsights.widget.info')}</div>}
+            label={t('aiInsights.widget.info')}
+          />
         </CardTitle>
         <div className="flex items-center gap-3">
           {total > 0 && (

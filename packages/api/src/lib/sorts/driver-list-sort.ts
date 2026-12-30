@@ -20,5 +20,6 @@ export const driverListSort = defineListSort(
   {
     tieBreaker: drivers.id,
     defaultOrder: [desc(drivers.createdAt), desc(drivers.id)],
+    worded: ['status'],
   },
 );

@@ -29,6 +29,7 @@ import {
   SessionsTable,
   type Session,
 } from '@/components/SessionsTable';
+import { useAuth } from '@/lib/auth';
 import { buildDefaultVisibility } from '@/lib/column-visibility';
 
 const SESSION: Session = {
@@ -72,6 +73,7 @@ describe('SessionsTable', () => {
   });
 
   it('shows the session ID in the first cell as the row identifier', () => {
+    useAuth.setState({ permissions: ['sessions:read'], hasAllSiteAccess: true });
     render(
       <MemoryRouter>
         <SessionsTable
@@ -91,5 +93,53 @@ describe('SessionsTable', () => {
     expect(firstCell?.textContent).toBe('ses_abc123');
     expect(firstCell?.className).toContain('text-link');
     expect(firstCell?.className).not.toContain('font-mono');
+  });
+
+  it('shows Manual Billing only while the session waits for it, not once it is invoiced', () => {
+    const table = (manualBilling: boolean): React.JSX.Element => (
+      <MemoryRouter>
+        <SessionsTable
+          sessions={[{ ...SESSION, rebillStatus: 'manual', manualBilling }]}
+          page={1}
+          totalPages={1}
+          onPageChange={() => undefined}
+          timezone="UTC"
+          visibility={buildDefaultVisibility(SESSIONS_COLUMNS, false)}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(table(true));
+    expect(screen.getByText('sessions.manualBilling')).toBeTruthy();
+    rerender(table(false));
+    expect(screen.queryByText('sessions.manualBilling')).toBeNull();
+  });
+
+  it('fits the start and the duration on a Dashboard card (compact)', () => {
+    const table = (compact: boolean): React.JSX.Element => (
+      <MemoryRouter>
+        <SessionsTable
+          sessions={[SESSION]}
+          page={1}
+          totalPages={1}
+          onPageChange={() => undefined}
+          timezone="UTC"
+          visibility={buildDefaultVisibility(SESSIONS_COLUMNS, false)}
+          compact={compact}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(table(true));
+    // The columns of the Sessions page before anyone picks others.
+    expect(screen.getAllByRole('columnheader')).toHaveLength(8);
+    expect(screen.queryByText('sessions.co2Avoided')).toBeNull();
+    expect(screen.getByRole('table').className).toContain('[&_td]:px-2');
+    expect(screen.getByTestId('session-charging-point').parentElement?.className).toContain(
+      'max-w-60',
+    );
+    rerender(table(false));
+    expect(screen.getByRole('table').className).not.toContain('px-2');
+    expect(screen.getByTestId('session-charging-point').parentElement?.className).toContain(
+      'max-w-md',
+    );
   });
 });

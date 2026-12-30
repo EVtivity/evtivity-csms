@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -17,7 +17,8 @@ const { postMock, getMock, canWrite, rows, paginatedQuery } = vi.hoisted(() => (
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: getMock, post: postMock, patch: vi.fn(), delete: vi.fn() },
 }));
 vi.mock('@/lib/auth', async () => {
@@ -42,6 +43,7 @@ vi.mock('@/hooks/use-paginated-query', () => ({
   },
 }));
 
+import { ApiError } from '@/lib/api';
 import { RoamingCdrs } from '../RoamingCdrs';
 
 function cdr(over: Record<string, unknown>): Record<string, unknown> {
@@ -111,7 +113,56 @@ describe('sessions without a final cost', () => {
   });
 });
 
+describe('the notes above the list', () => {
+  const session = { chargingSessionId: 'ses_9', partnerName: 'Peer', endedAt: null };
+
+  it.each([
+    [1, false],
+    [4, true],
+  ])('say how many more sessions have no final cost (%i in all)', async (total, more) => {
+    getMock.mockImplementation((path) =>
+      Promise.resolve(path === '/v1/ocpi/cdrs/missing-costs' ? { total, sessions: [session] } : []),
+    );
+    renderPage();
+    const note = await screen.findByTestId('missing-costs');
+    expect(note.textContent.includes('roaming.cdrs.missingCostMore')).toBe(more);
+  });
+
+  it('show a failed read with Retry', async () => {
+    getMock.mockRejectedValue(new Error('down'));
+    renderPage();
+    const failed = await screen.findByTestId('missing-costs-error');
+    expect(await screen.findByTestId('held-credits-error')).toBeTruthy();
+    getMock.mockResolvedValue([]);
+    fireEvent.click(within(failed).getByRole('button', { name: 'common.retry' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('missing-costs-error')).toBeNull();
+    });
+  });
+});
+
 describe('Roaming CDRs actions', () => {
+  it('keeps the dialog open with the reason of a refusal and what was typed', async () => {
+    postMock.mockRejectedValue(new ApiError(409, { code: 'X', error: 'Already credited' }));
+    rows.value = [cdr({ ocpiCdrId: 'CDR-9' })];
+    renderPage();
+    fireEvent.click(screen.getByText('roaming.cdrs.creditAction'));
+    fireEvent.change(screen.getByLabelText('roaming.cdrs.reason'), {
+      target: { value: '  Wrong tariff ' },
+    });
+    const confirm = screen.getAllByText('roaming.cdrs.creditAction').at(-1);
+    if (confirm == null) throw new Error('no confirm button');
+    fireEvent.click(confirm);
+    expect(await screen.findByText('Already credited')).toBeTruthy();
+    expect(postMock).toHaveBeenCalledWith('/v1/ocpi/cdrs/credit', {
+      originalCdrId: 'CDR-9',
+      reason: 'Wrong tariff',
+    });
+    expect(screen.getByLabelText<HTMLTextAreaElement>('roaming.cdrs.reason').value).toBe(
+      '  Wrong tariff ',
+    );
+  });
+
   it('offers credit, then reissue after a credit, and a push retry for a failed CDR', () => {
     rows.value = [
       cdr({ id: 1, ocpiCdrId: 'CDR-1' }),

@@ -53,6 +53,7 @@ vi.stubGlobal(
   },
 );
 
+import { ApiError } from '@/lib/api';
 import { SessionDetail } from '@/pages/SessionDetail';
 
 const SESSION = {
@@ -125,6 +126,38 @@ afterEach(() => {
   cleanup();
 });
 
+describe('SessionDetail load error', () => {
+  const open = (): void => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter initialEntries={['/sessions/ses_1']}>
+          <Routes>
+            <Route path="/sessions/:id" element={<SessionDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('offers Retry for a failed request, not for a session that does not exist', async () => {
+    apiMock.get.mockRejectedValue(new ApiError(500, { code: 'INTERNAL_ERROR' }));
+    open();
+    expect(await screen.findByText('common.retry')).toBeTruthy();
+    const before = apiMock.get.mock.calls.length;
+    fireEvent.click(screen.getByText('common.retry'));
+    await waitFor(() => {
+      expect(apiMock.get.mock.calls.length).toBeGreaterThan(before);
+    });
+    cleanup();
+    apiMock.get.mockRejectedValue(new ApiError(404, { code: 'SESSION_NOT_FOUND' }));
+    open();
+    await screen.findByRole('alert');
+    expect(screen.queryByText('common.retry')).toBeNull();
+  });
+});
+
 describe('SessionDetail refund', () => {
   it('offers no refund without payments:write', async () => {
     renderPage();
@@ -141,6 +174,17 @@ describe('SessionDetail refund', () => {
       expect(paymentTab).toHaveBeenCalled();
     });
     expect(paymentTab.mock.lastCall?.[0].canRefund).toBe(true);
+  });
+});
+
+describe('SessionDetail without the right to payments', () => {
+  it('has no Payment tab, and a link to it opens Details', async () => {
+    paymentTab.mockClear();
+    renderPage({ ...SESSION, paymentRecord: null, paymentVisible: false });
+    const details = await screen.findByRole('tab', { name: 'common.details' });
+    expect(details.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('tab', { name: 'sessions.payment' })).toBeNull();
+    expect(paymentTab).not.toHaveBeenCalled();
   });
 });
 
@@ -210,6 +254,45 @@ describe('SessionDetail stop', () => {
         variant: 'success',
         title: 'stations.stopSessionDispatched',
       });
+    });
+  });
+
+  it('keeps the question open until the station answered, then says why it still charges', async () => {
+    perms.add('stations:write');
+    perms.add('sessions:write');
+    const { ApiError } = await import('@/lib/api');
+    let refuse: (error: unknown) => void = () => undefined;
+    apiMock.post.mockReturnValue(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'sessions.stopSession' }));
+    const inDialog = () =>
+      screen
+        .getAllByRole<HTMLButtonElement>('button', { name: /sessions\.stopSession/ })
+        .find((b) => b.closest('[role="dialog"]') != null);
+    fireEvent.click(inDialog() as HTMLButtonElement);
+    await waitFor(() => {
+      expect(inDialog()?.disabled).toBe(true);
+    });
+    const reads = apiMock.get.mock.calls.filter(([path]) => path === '/v1/sessions/ses_1').length;
+    refuse(
+      new ApiError(409, { error: 'The station rejected the stop', code: 'SESSION_STOP_REJECTED' }),
+    );
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        variant: 'destructive',
+        title: 'The station rejected the stop',
+      });
+    });
+    expect(screen.queryByText('sessions.stopSessionConfirmTitle')).toBeNull();
+    // The session is read again: a station that went offline offers End Session.
+    await waitFor(() => {
+      expect(
+        apiMock.get.mock.calls.filter(([path]) => path === '/v1/sessions/ses_1').length,
+      ).toBeGreaterThan(reads);
     });
   });
 });

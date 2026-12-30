@@ -34,6 +34,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { StatusDot, type StatusDotTone } from '@/components/ui/status-dot';
 import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 import { useDriverTimezone } from '@/lib/timezone';
+import { zonedDay } from '@evtivity/lib/timezone';
 import { useListPage } from '@/hooks/use-list-page';
 import { PressArea } from '@/components/ui/press-area';
 interface Session {
@@ -146,7 +147,10 @@ export function Activity(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const distanceUnit = useAuth((s) => s.driver?.distanceUnit ?? 'miles');
   const timezone = useDriverTimezone();
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date());
+  // The month in the driver's zone, as the API counts it, never the browser's.
+  const [selectedMonth, setSelectedMonth] = useState(() =>
+    monthParamToDate(zonedDay(new Date(), timezone)),
+  );
   const [selectedMetric, setSelectedMetric] = useState<Metric>('cost');
 
   const monthParam = formatMonthParam(selectedMonth);
@@ -203,7 +207,7 @@ export function Activity(): React.JSX.Element {
 
   function nextMonth(): void {
     const next = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 1);
-    if (next <= new Date()) {
+    if (formatMonthParam(next) <= zonedDay(new Date(), timezone).slice(0, 7)) {
       setSelectedMonth(next);
     }
   }

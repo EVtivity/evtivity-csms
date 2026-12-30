@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
+import { FeatureOffCard } from '@/components/feature-off-card';
 import { Select } from '@/components/ui/select';
 import { StationIdCombobox } from '@/components/station-id-combobox';
 import { FormField } from '@/components/ui/form-field';
@@ -26,6 +27,7 @@ import {
   type SimListItem,
 } from '@/components/sims/SimsTable';
 import { useListSort } from '@/hooks/use-list-sort';
+import { booleanTexts, textsAt } from '@/lib/sort-texts';
 import {
   SIM_ATTACHMENT_FILTERS,
   SIM_CSMS_STATUSES,
@@ -40,9 +42,11 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { LoadingLogo } from '@/components/loading-logo';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
+import { isAnswerLost } from '@/lib/answer-lost';
 import { api } from '@/lib/api';
 import { downloadApiFile } from '@/lib/csv-download';
-import { csvTableProblem, readCsvTable } from '@/lib/csv-parse';
+import { readCsvTable } from '@evtivity/lib/csv-parse';
+import { csvTableProblem } from '@/lib/csv-table-problem';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
@@ -53,6 +57,7 @@ interface SimImportResult {
   created: number;
   updated: number;
   attached: number;
+  unchanged: number;
   errors: string[];
 }
 
@@ -72,11 +77,7 @@ export function Sims(): React.JSX.Element {
     return (
       <div className="space-y-6">
         <ListPageHeader title={t('sims.title')} />
-        <Card>
-          <CardContent className="p-6 text-center text-muted-foreground">
-            {t('sims.featureOff')}
-          </CardContent>
-        </Card>
+        <FeatureOffCard>{t('sims.featureOff')}</FeatureOffCard>
       </div>
     );
   }
@@ -125,14 +126,19 @@ function SimsList(): React.JSX.Element {
 
   const filterStationId = filters.stationId ?? '';
 
-  const listSort = useListSort(SIM_SORT_KEYS);
+  const listSort = useListSort(SIM_SORT_KEYS, {
+    provider: PROVIDER_NAMES,
+    status: textsAt(t, 'sims.csmsStatus'),
+    providerStatus: textsAt(t, 'stations.sim.state'),
+    confirmed: booleanTexts(t('common.yes'), t('common.no')),
+  });
   const extraParams = useMemo(() => {
     const params = { ...(filters as Record<string, string>), ...listSort.params };
     return Object.keys(params).length > 0 ? params : undefined;
   }, [filters, listSort.params]);
   const listSearch = useUrlSearch();
   const {
-    total: listTotal,
+    resultCount,
     data: sims,
     isLoading,
     isError,
@@ -152,6 +158,10 @@ function SimsList(): React.JSX.Element {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sims'] });
       setImportDialogOpen(false);
+    },
+    onError: (error) => {
+      // The rows may be stored: the list shows them.
+      if (isAnswerLost(error)) void queryClient.invalidateQueries({ queryKey: ['sims'] });
     },
   });
 
@@ -177,9 +187,12 @@ function SimsList(): React.JSX.Element {
     const reader = new FileReader();
     reader.onload = (event) => {
       const table = readCsvTable(event.target?.result as string);
-      const problem = csvTableProblem(table);
+      const problem = csvTableProblem(table, 'iccid');
       if (problem != null) {
-        toast({ title: t(problem, { filename: file.name }), variant: 'destructive' });
+        toast({
+          title: t(problem, { filename: file.name, column: 'iccid', row: table.joinedRow }),
+          variant: 'destructive',
+        });
         return;
       }
       const rows = table.rows.map((row) =>
@@ -204,7 +217,7 @@ function SimsList(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
-      resultCount={listTotal}
+      resultCount={resultCount}
       placeholder={t('sims.searchPlaceholder')}
       className="w-full"
     />
@@ -360,6 +373,9 @@ function SimsList(): React.JSX.Element {
             ...(result.attached > 0
               ? [t('sims.importResult.attached', { count: result.attached })]
               : []),
+            ...(result.unchanged > 0
+              ? [t('sims.importResult.unchanged', { count: result.unchanged })]
+              : []),
           ]}
           errors={result.errors}
         />
@@ -374,7 +390,6 @@ function SimsList(): React.JSX.Element {
             activeCount={activeFilterCount}
             onClearAll={clearFilters}
             columns={columnsToggle}
-            gridClassName="md:grid-cols-3 xl:grid-cols-6"
           />
         </CardContent>
       </Card>

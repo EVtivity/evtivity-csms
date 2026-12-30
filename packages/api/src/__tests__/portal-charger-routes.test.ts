@@ -221,6 +221,7 @@ const {
   mockAuthorizeSessionHold,
   mockCancelOpenSessionHold,
   mockDispatchFleetCreditLimitNotices,
+  mockSendReachedLimitNotices,
   mockScheduleRemoteStartTimeout,
   mockOtherGuestStartOpen,
   mockTakeEvse,
@@ -231,6 +232,7 @@ const {
   mockAuthorizeSessionHold: vi.fn(),
   mockCancelOpenSessionHold: vi.fn(),
   mockDispatchFleetCreditLimitNotices: vi.fn(),
+  mockSendReachedLimitNotices: vi.fn(() => Promise.resolve()),
   mockScheduleRemoteStartTimeout: vi.fn(),
   mockOtherGuestStartOpen: vi.fn(() => Promise.resolve(false)),
   mockTakeEvse: vi.fn((_tx: unknown, _place: unknown) => Promise.resolve()),
@@ -253,6 +255,7 @@ vi.mock('@evtivity/payments', () => ({
   takeEvse: mockTakeEvse,
   dispatchFleetCreditLimitNotices: mockDispatchFleetCreditLimitNotices,
   dispatchTooLittleLeftNotice: vi.fn(() => Promise.resolve()),
+  sendReachedLimitNotices: mockSendReachedLimitNotices,
   chargeReservationFee: vi.fn(),
 }));
 
@@ -1394,10 +1397,10 @@ describe('Portal charger routes - handler logic', () => {
       expect(response.statusCode).toBe(402);
       expect(response.json().code).toBe('FLEET_CREDIT_LIMIT_REACHED');
       expect(checkFleetCreditLimit).toHaveBeenCalledWith(expect.anything(), 'flt_1');
-      expect(mockDispatchFleetCreditLimitNotices).toHaveBeenCalledWith(
-        check,
+      // Told of every used up limit, not only of the credit that refused the start.
+      expect(mockSendReachedLimitNotices).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ templatesDirs: expect.any(Array) as unknown[] }),
-        expect.anything(),
+        { tokenId: null, fleetId: 'flt_1', driverId: DRIVER_ID, cardFleetId: null },
       );
       expect(sessionInsertValues()).toHaveLength(0);
       expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
@@ -1431,8 +1434,14 @@ describe('Portal charger routes - handler logic', () => {
             states: [reached],
             reached,
           } as never);
+          mockSendReachedLimitNotices.mockClear();
           const response = await startOnAccount();
           expect(response.statusCode).toBe(402);
+          // The fleet is told, since no session starts that would tell it.
+          expect(mockSendReachedLimitNotices).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ templatesDirs: expect.any(Array) as unknown[] }),
+            { tokenId: null, fleetId: 'flt_1', driverId: DRIVER_ID, cardFleetId: null },
+          );
           expect(response.json().code).toBe('FLEET_USAGE_LIMIT_REACHED');
           expect(readUsageLimits).toHaveBeenCalledWith(expect.anything(), {
             tokenId: null,
@@ -2595,24 +2604,29 @@ describe('Portal charger routes - handler logic', () => {
 
     it('cancels an active reservation', async () => {
       const startsAt = new Date(Date.now() + 30 * 60 * 1000);
-      setupDbResults(
-        [
-          {
-            id: VALID_STATION_ID,
-            reservationId: 1,
-            status: 'active',
-            stationOcppId: 'CS-001',
-            siteTimezone: null,
-            siteId: null,
-            startsAt,
-            createdAt: new Date('2024-01-01T00:00:00Z'),
-          },
-        ],
-        // Helper conditional UPDATE+RETURNING wins the race; chargeFee=true
-        // but the default settings have cancellationFeeCents=0, so the helper
-        // returns early without firing the post-charge UPDATE.
-        [{ id: VALID_RESERVATION_ID }],
-      );
+      setupDbResults([
+        {
+          id: VALID_STATION_ID,
+          reservationId: 1,
+          status: 'active',
+          stationOcppId: 'CS-001',
+          siteTimezone: null,
+          siteId: null,
+          startsAt,
+          createdAt: new Date('2024-01-01T00:00:00Z'),
+        },
+      ]);
+      // The locked row still has the driver and the station that were shown. chargeFee=true, but the
+      // default settings have cancellationFeeCents=0, so no fee is charged.
+      vi.mocked(db.execute).mockResolvedValueOnce([
+        {
+          status_before: 'active',
+          starts_at: startsAt,
+          station_id: VALID_STATION_ID,
+          station_ocpp_id: 'CS-001',
+          driver_id: DRIVER_ID,
+        },
+      ] as never);
       const response = await app.inject({
         method: 'DELETE',
         url: `/portal/reservations/${VALID_RESERVATION_ID}`,

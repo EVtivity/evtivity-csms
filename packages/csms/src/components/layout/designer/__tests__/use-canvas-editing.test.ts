@@ -40,6 +40,7 @@ function editing(
   siteType: 'parking_lot' | 'depot' = 'parking_lot',
   equipment: PlacedEquipment[] = [],
   pick: DesignerPick | null = null,
+  panDrag = false,
 ) {
   const site = SITES['parking lot'] as DesignerSite;
   const [drawn] = layoutForType(site, 'parking_lot').floors as [DesignFloor];
@@ -52,6 +53,7 @@ function editing(
   const chargers = new Map();
   const notify = vi.fn();
   const commitFloor = vi.fn();
+  const holdCamera = vi.fn();
   const api = {
     // 10 px per meter, and nothing directly under the pointer but added equipment.
     toScreen: (p: { x: number; z: number }) => ({ x: p.x * 10, y: p.z * 10 }),
@@ -60,7 +62,7 @@ function editing(
       x: p.clientX / 10,
       z: p.clientY / 10,
     }),
-    holdCamera: () => undefined,
+    holdCamera,
     screenBoxOf: () => ({ minX: 0, minY: 0, maxX: 1, maxY: 1 }),
   } as unknown as DesignerSceneApi;
   const { result, rerender } = renderHook(
@@ -77,13 +79,14 @@ function editing(
         dims,
         boxSelect: false,
         boxTool: false,
+        panDrag,
         commitFloor,
         notify,
         canvasMiddle: () => null,
       }),
     { initialProps: { standardSign: () => '' } },
   );
-  return { result, rerender, notify, commitFloor, floor };
+  return { result, rerender, notify, commitFloor, holdCamera, floor };
 }
 
 describe('a selection managed on another tab', () => {
@@ -350,6 +353,143 @@ describe('a locked item', () => {
     });
     expect(commitFloor).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith('pinned');
+  });
+});
+
+describe('Pan in the 3D view', () => {
+  const label = {
+    id: 'l1',
+    kind: 'label',
+    v: 1,
+    text: 'Yard',
+    geometry: { type: 'point', at: { x: -60, z: -50 }, angleDeg: 0 },
+  } as DesignElement;
+  const stage = document.createElement('div');
+  const canvas = stage.appendChild(document.createElement('canvas'));
+  Object.assign(stage, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  const event = (x: number, more = {}) =>
+    ({
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      pointerType: 'mouse',
+      shiftKey: false,
+      altKey: false,
+      clientX: x,
+      clientY: -500,
+      target: canvas,
+      stopPropagation: vi.fn(),
+      preventDefault: vi.fn(),
+      currentTarget: stage,
+      ...more,
+    }) as unknown as React.PointerEvent<HTMLElement>;
+  const panning = (panDrag: boolean) =>
+    editing([label], US_LOT_DIMENSIONS, [], 'parking_lot', [], null, panDrag);
+  /** A press on the fence that travels to `x`. */
+  const press = (view: ReturnType<typeof panning>, x: number) => {
+    const down = event(-400);
+    act(() => {
+      view.result.current.containerHandlers.onPointerDownCapture(down);
+      view.result.current.containerHandlers.onPointerMove(event(x));
+      view.result.current.containerHandlers.onPointerUp(event(x, { buttons: 0 }));
+    });
+    return down;
+  };
+
+  it('leaves a drag from an item to the camera, and the item and the selection as they were', () => {
+    const view = panning(true);
+    act(() => {
+      view.result.current.selectIds(['el:l1']);
+    });
+    const down = press(view, -300);
+    expect(down.stopPropagation).not.toHaveBeenCalled();
+    expect(view.holdCamera).not.toHaveBeenCalledWith(true);
+    expect(view.commitFloor).not.toHaveBeenCalled();
+    expect(view.result.current.selection).toEqual(['el:l1']);
+    // With Orbit the same drag moves the item.
+    const orbit = panning(false);
+    press(orbit, -300);
+    expect(orbit.commitFloor).toHaveBeenCalledTimes(1);
+  });
+
+  it('still selects an item by a click', () => {
+    const view = panning(true);
+    press(view, -400);
+    expect(view.result.current.selection).toEqual(['el:f1']);
+  });
+
+  it('gives the camera a drag from a label of the selection, and lets its handles work', () => {
+    const cover = document.createElement('button');
+    cover.setAttribute('data-canvas-part', '');
+    const drag = (view: ReturnType<typeof panning>, onPress?: (e: React.PointerEvent) => void) => {
+      const taken = vi.fn();
+      canvas.addEventListener('pointerdown', taken);
+      act(() => {
+        const down = event(-600, { target: cover });
+        view.result.current.containerHandlers.onPointerDownCapture(down);
+        onPress?.(down);
+        view.result.current.containerHandlers.onPointerMove(event(-602));
+      });
+      // A press that does not travel stays a click on the label.
+      expect(taken).not.toHaveBeenCalled();
+      act(() => {
+        view.result.current.containerHandlers.onPointerMove(event(-500));
+        view.result.current.containerHandlers.onPointerUp(event(-500, { buttons: 0 }));
+      });
+      canvas.removeEventListener('pointerdown', taken);
+      return taken;
+    };
+    const choosing = (panDrag: boolean, ids: string[]) => {
+      const view = panning(panDrag);
+      act(() => {
+        view.result.current.selectIds(ids);
+      });
+      return view;
+    };
+    const onLabel = choosing(true, ['el:l1']);
+    // From where the press began, so the view does not jump.
+    expect(drag(onLabel).mock.calls[0]?.[0]).toMatchObject({ clientX: -600 });
+    expect(onLabel.commitFloor).not.toHaveBeenCalled();
+    // With Orbit a label is no way to turn the view.
+    const orbit = choosing(false, ['el:l1']);
+    expect(drag(orbit)).not.toHaveBeenCalled();
+    expect(orbit.commitFloor).not.toHaveBeenCalled();
+    const turn = { id: 'turn', kind: 'turn', at: { x: 0, z: 0 } } as const;
+    const one = choosing(true, ['el:l1']);
+    expect(
+      drag(one, (e) => {
+        one.result.current.onHandleDown(turn, e);
+      }),
+    ).not.toHaveBeenCalled();
+    expect(one.commitFloor).toHaveBeenCalledTimes(1);
+    const several = choosing(true, ['el:l1', 'el:f1']);
+    expect(
+      drag(several, (e) => {
+        several.result.current.onSelectionHandleDown('turn', e);
+      }),
+    ).not.toHaveBeenCalled();
+    expect(several.holdCamera).toHaveBeenCalledWith(true);
+  });
+
+  it('gives the camera a drag from the text of an item', () => {
+    const view = panning(true);
+    const taken = vi.fn();
+    canvas.addEventListener('pointerdown', taken, { once: true });
+    act(() => {
+      view.result.current.selectIds(['el:l1']);
+    });
+    act(() => {
+      view.result.current.onTextDown(event(-600));
+      view.result.current.containerHandlers.onPointerMove(event(-602));
+    });
+    expect(taken).not.toHaveBeenCalled();
+    act(() => {
+      view.result.current.containerHandlers.onPointerMove(event(-500));
+      view.result.current.containerHandlers.onPointerUp(event(-500, { buttons: 0 }));
+    });
+    // From where the press began, so the view does not jump.
+    expect(taken.mock.calls[0]?.[0]).toMatchObject({ clientX: -600, clientY: -500, button: 0 });
+    expect(view.commitFloor).not.toHaveBeenCalled();
   });
 });
 

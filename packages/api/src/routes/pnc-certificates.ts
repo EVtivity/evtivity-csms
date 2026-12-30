@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
-import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, getTableColumns, inArray, sql as dsql } from 'drizzle-orm';
+import { eq, and, count, getTableColumns, inArray, sql as dsql, isNull } from 'drizzle-orm';
 import type { AnyColumn, SQL } from 'drizzle-orm';
 import {
   client,
@@ -15,16 +15,18 @@ import {
   writeAudit,
   certificateAuditLog,
   isPncEnabled,
+  certificateInstalls,
   chargingStations,
   inOperatorStation,
 } from '@evtivity/database';
 import { getAuditActor } from '../lib/audit-actor.js';
+import { keepCertificatesOnly } from '../lib/certificate-only.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
 import { awaitPubSubReply, PNC_COMMANDS_CHANNEL, PNC_COMMAND_RESULTS_CHANNEL } from '@evtivity/lib';
-import { csrSubject, sendSignedCertificate } from '@evtivity/ocpp';
+import { HAND_SIGN_PROBLEMS, acceptHandSignedCertificate, csrSubject } from '@evtivity/ocpp';
 import type { PncCommand, PncCommandResult } from '@evtivity/lib';
 import { paginationQuery } from '../lib/pagination.js';
 import {
@@ -33,7 +35,7 @@ import {
   stationCertificateListSort,
 } from '../lib/sorts/certificate-list-sort.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import {
   checkStationSiteAccess,
   getUserSiteIds,
@@ -66,6 +68,14 @@ const PKI_CERTIFICATE_TYPES = [
   'ManufacturerRootCertificate',
   'OEMRootCertificate',
   'ChargingStationCertificate',
+] as const;
+
+/** The certificates a station asks for: OCPP CertificateSigningUseEnumType, and the Local Controller one. */
+const REQUESTED_CERTIFICATE_TYPES = [
+  'ChargingStationCertificate',
+  'V2GCertificate',
+  'V2G20Certificate',
+  LC_CERTIFICATE_TYPE,
 ] as const;
 
 const caCertItem = z
@@ -105,7 +115,7 @@ const csrItem = z
     stationOcppId: z.string().nullable().describe('OCPP station ID of the station that asked'),
     subject: z.string().nullable().describe('Subject the station asks the certificate for'),
     csr: z.string().max(20000).describe('PEM-encoded certificate signing request'),
-    certificateType: z.enum(PKI_CERTIFICATE_TYPES).describe('Certificate type requested'),
+    certificateType: z.enum(REQUESTED_CERTIFICATE_TYPES).describe('Certificate type requested'),
     requestId: z.number().int().min(0).nullable().describe('OCPP request ID from the station'),
     status: z
       .enum(['pending', 'submitted', 'signed', 'rejected', 'expired'])
@@ -131,6 +141,9 @@ const csrItem = z
       .string()
       .nullable()
       .describe('The reason the station gave for refusing the certificate'),
+    endsInstallation: z
+      .boolean()
+      .describe('An open certificate installation waits for this request: Reject ends it'),
     submittedAt: z
       .string()
       .nullable()
@@ -181,6 +194,11 @@ const stationCertItem = z
     refusedByStation: z
       .boolean()
       .describe('Revoked because the station refused it, not by a person'),
+    revokedReason: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Why it ended; not_listed: the station listed its root certificates without it'),
     createdAt: z.string().describe('Created timestamp (ISO 8601)'),
     updatedAt: z.string().describe('Updated timestamp (ISO 8601)'),
   })
@@ -201,6 +219,16 @@ const csrQuery = paginationQuery.extend({
     .optional()
     .describe('Filter by CSR status'),
   stationId: ID_PARAMS.stationId.optional().describe('Filter by charging station ID'),
+  certificateType: z
+    .enum(REQUESTED_CERTIFICATE_TYPES)
+    .optional()
+    .describe('Filter by certificate type'),
+  signable: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe(
+      'true leaves out the requests the authority of the CSMS may not sign: their name, key or number is not allowed',
+    ),
   ...csrRequestListSort.query,
 });
 
@@ -300,12 +328,54 @@ function sameCertificate(pem: string, certificate: crypto.X509Certificate): bool
   }
 }
 
-/** A CSR the user may act on: it has a station and the station is in scope. */
-async function csrInScope(stationId: string | null, userId: string): Promise<boolean> {
+const CHARGER_CERTIFICATE_TYPE = 'ChargingStationCertificate';
+
+/** An open run asked for this request, so the station waits for its certificate. */
+const ENDS_INSTALLATION = dsql<boolean>`${pkiCsrRequests.status} = 'pending'
+  AND ${pkiCsrRequests.certificateType} = ${CHARGER_CERTIFICATE_TYPE} AND EXISTS (
+    SELECT 1 FROM ${certificateInstalls} i
+    WHERE i.station_id = ${pkiCsrRequests.stationId} AND i.kind <> 'server_root'
+      AND i.state NOT IN ('done', 'failed', 'cancelled') AND i.requested_at <= ${pkiCsrRequests.updatedAt}
+  )`;
+
+/**
+ * Whether the caller holds the permissions of an installation, for a request that lets a charger
+ * in or ends one; false after the 403.
+ */
+async function mayInstall(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+  for (const permission of ['stations:write', 'settings.stationConfig:write']) {
+    if (await requestHasPermission(request, permission)) continue;
+    await reply
+      .status(403)
+      .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
+    return false;
+  }
+  return true;
+}
+
+/** Without Plug and Charge only the requests for the certificate a charger signs in with exist. */
+const shownType = async (type: string): Promise<boolean> =>
+  type === CHARGER_CERTIFICATE_TYPE || (await isPncEnabled());
+
+/** A CSR the user may act on: its type is shown, it has a station and the station is in scope. */
+async function csrInScope(
+  { stationId, certificateType }: { stationId: string | null; certificateType: string },
+  userId: string,
+): Promise<boolean> {
+  if (!(await shownType(certificateType))) return false;
   if ((await getUserSiteIds(userId)) == null) return true;
   if (stationId == null) return false;
   return checkStationSiteAccess(stationId, userId);
 }
+
+/**
+ * Whether a route exists only while Plug and Charge is on: not its settings, and not the requests,
+ * whose routes leave out every type but the certificate a charger signs in with (`shownType`).
+ */
+export const needsPnc = (url: string): boolean =>
+  url.startsWith('/v1/pnc/') &&
+  !url.startsWith('/v1/pnc/settings') &&
+  !url.startsWith('/v1/pnc/csr-requests');
 
 export function pncCertificateRoutes(app: FastifyInstance): void {
   // Gate the entire PnC certificate API on the pnc.enabled feature flag.
@@ -313,11 +383,12 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
   // Settings routes are exempt and registered separately in pnc-settings.ts,
   // so operators can still configure the provider while PnC is disabled.
   // Without this gate, an operator with certificates:write can still manage
-  // CA certs and CSRs even after PnC has been disabled.
+  // CA certs and CSRs even after PnC has been disabled. The requests of chargers for the
+  // certificate they sign in with (security profile 3) have nothing to do with Plug and Charge:
+  // their routes stay open and leave out every other type (`shownType`).
   app.addHook('preHandler', async (request, reply) => {
     const url = routePath(request);
-    if (!url.startsWith('/v1/pnc/')) return;
-    if (url.startsWith('/v1/pnc/settings')) return;
+    if (!needsPnc(url)) return;
     const enabled = await isPncEnabled();
     if (!enabled) {
       await reply.status(403).send({
@@ -387,6 +458,8 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
           200: itemResponse(caCertItem),
           400: errorWith('Invalid certificate', [
             ERROR_CODES.CERTIFICATE_EXPIRED,
+            ERROR_CODES.CERTIFICATE_ONLY,
+            ERROR_CODES.CERTIFICATE_UNREADABLE,
             ERROR_CODES.VALIDATION_ERROR,
           ]),
           404: errorWith('CA certificate not found', [ERROR_CODES.CA_CERT_NOT_FOUND]),
@@ -397,6 +470,7 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_CA_CERT_NOT_FOUND))) return;
       const body = request.body as z.infer<typeof uploadCaCertBody>;
+      keepCertificatesOnly(body, 'certificate');
 
       // Parse the PEM up front and extract metadata (serial, issuer, subject,
       // validity window, hashes) so list responses match the declared Zod
@@ -410,7 +484,7 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         request.log.debug({ err }, 'Uploaded CA certificate did not parse, refusing it');
         await reply.status(400).send({
           error: 'certificate is not a valid PEM-encoded X.509 certificate',
-          code: 'VALIDATION_ERROR',
+          code: 'CERTIFICATE_UNREADABLE',
         });
         return;
       }
@@ -550,6 +624,8 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['PnC'],
         summary: 'List CSR requests',
+        description:
+          'Without Plug and Charge only the requests for the certificate a charger signs in with (ChargingStationCertificate).',
         operationId: 'listPncCsrRequests',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(csrQuery),
@@ -570,6 +646,13 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
       if (query.status != null) {
         conditions.push(eq(pkiCsrRequests.status, query.status));
       }
+      if (query.certificateType != null) {
+        conditions.push(eq(pkiCsrRequests.certificateType, query.certificateType));
+      }
+      if (query.signable === 'true') conditions.push(isNull(pkiCsrRequests.refusal));
+      if (!(await isPncEnabled())) {
+        conditions.push(eq(pkiCsrRequests.certificateType, CHARGER_CERTIFICATE_TYPE));
+      }
       if (query.stationId != null) {
         conditions.push(eq(pkiCsrRequests.stationId, query.stationId));
       } else {
@@ -585,6 +668,7 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
           .select({
             ...getTableColumns(pkiCsrRequests),
             stationOcppId: chargingStations.stationId,
+            endsInstallation: ENDS_INSTALLATION,
           })
           .from(pkiCsrRequests)
           .leftJoin(chargingStations, eq(chargingStations.id, pkiCsrRequests.stationId))
@@ -610,19 +694,34 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         tags: ['PnC'],
         summary: 'Sign a CSR request',
         description:
-          'Sends the operator-supplied PEM certificate to the station (CertificateSigned with the requestId of its SignCertificate request). The certificate must carry the public key of the request and be valid now. It is stored before it is sent, so the station can sign in with it even when its answer is lost; the answer shows in stationStatus. A request already signed can be signed again until the station installed its certificate. Returns 404 for any other request.',
+          'Sends the operator-supplied PEM certificate to the station (CertificateSigned with the requestId of its SignCertificate request). The certificate must carry the public key of the request and be valid now. It is stored before it is sent, so the station can sign in with it even when its answer is lost; the answer shows in stationStatus. A certificate the authority of the CSMS signed must carry the name of the charger and no host name; while an installation of the charger is open, that sends it, on security profile 3 when no car charges and the charger may reconnect. A request for the certificate a charger signs in with needs stations:write and settings.stationConfig:write too, as an installation does; one of a blocked charger, or one a charger made without a password (security profile 0), is refused. A request already signed can be signed again until the station installed its certificate. Returns 404 for any other request.',
         operationId: 'signPncCsrRequest',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),
         body: zodSchema(signCsrBody),
         response: {
           200: successResponse,
-          400: errorWith('Invalid signed certificate', [
-            ERROR_CODES.CERTIFICATE_EXPIRED,
-            ERROR_CODES.CERTIFICATE_NOT_YET_VALID,
-            ERROR_CODES.CERTIFICATE_CHAIN_ORDER,
-            ERROR_CODES.CERTIFICATE_NOT_FOR_REQUEST,
-            ERROR_CODES.VALIDATION_ERROR,
+          400: errorWith(
+            'Invalid signed certificate',
+            [
+              ERROR_CODES.CERTIFICATE_EXPIRED,
+              ERROR_CODES.CERTIFICATE_NOT_YET_VALID,
+              ERROR_CODES.CERTIFICATE_CHAIN_ORDER,
+              ERROR_CODES.CERTIFICATE_NOT_ALLOWED,
+              ERROR_CODES.CERTIFICATE_NOT_FOR_REQUEST,
+              ERROR_CODES.CERTIFICATE_ONLY,
+              ERROR_CODES.CERTIFICATE_UNREADABLE,
+              ERROR_CODES.VALIDATION_ERROR,
+            ],
+            {
+              problem: z
+                .enum(HAND_SIGN_PROBLEMS)
+                .optional()
+                .describe('What is wrong with a certificate that is not allowed'),
+            },
+          ),
+          403: errorWith('A certificate a charger signs in with needs more permissions', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
           409: errorWith('The certificate was revoked', [ERROR_CODES.CERTIFICATE_REVOKED]),
           404: errorWith('Csr not found', [ERROR_CODES.CSR_NOT_FOUND]),
@@ -632,6 +731,7 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof idParams>;
       const body = request.body as z.infer<typeof signCsrBody>;
+      keepCertificatesOnly(body, 'signedCertificateChain');
 
       const [csrRow] = await db
         .select({
@@ -642,8 +742,15 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         .where(eq(pkiCsrRequests.id, id));
 
       const { userId } = request.user as JwtPayload;
-      if (csrRow == null || !(await csrInScope(csrRow.stationId, userId))) {
+      if (csrRow == null || !(await csrInScope(csrRow, userId))) {
         await reply.status(404).send({ error: 'Pending CSR not found', code: 'CSR_NOT_FOUND' });
+        return;
+      }
+      // The certificate lets the charger in: the permissions of an installation.
+      if (
+        csrRow.certificateType === CHARGER_CERTIFICATE_TYPE &&
+        !(await mayInstall(request, reply))
+      ) {
         return;
       }
       // A Local Controller server certificate is signed only on its
@@ -656,11 +763,18 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const result = await sendSignedCertificate(client, getPubSub(), {
+      const result = await acceptHandSignedCertificate(client, getPubSub(), {
         csrId: id,
         certificateChain: body.signedCertificateChain,
-        repeat: true,
       });
+      if (typeof result !== 'string') {
+        await reply.status(400).send({
+          error: 'This certificate cannot be used for the charger',
+          code: 'CERTIFICATE_NOT_ALLOWED',
+          problem: result.problem,
+        });
+        return;
+      }
       switch (result) {
         case 'not_open':
           await reply.status(404).send({ error: 'Pending CSR not found', code: 'CSR_NOT_FOUND' });
@@ -668,7 +782,7 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         case 'not_a_certificate':
           await reply.status(400).send({
             error: 'signedCertificateChain is not a valid PEM-encoded certificate',
-            code: 'VALIDATION_ERROR',
+            code: 'CERTIFICATE_UNREADABLE',
           });
           return;
         case 'other_key':
@@ -728,12 +842,15 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         tags: ['PnC'],
         summary: 'Reject a pending CSR request',
         description:
-          'Marks the pending CSR rejected. Nothing is sent to the station: OCPP has no rejection message, so a station that gets no CertificateSigned resends its SignCertificate request. Returns 404 if the CSR is not pending.',
+          'Marks the pending CSR rejected. Nothing is sent to the station: OCPP has no rejection message, so a station that gets no CertificateSigned resends its SignCertificate request. A request an open installation waits for (endsInstallation) needs stations:write and settings.stationConfig:write too, as Cancel does: the installation ends with it. Returns 404 if the CSR is not pending.',
         operationId: 'rejectPncCsrRequest',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),
         response: {
           200: successResponse,
+          403: errorWith('Ending an installation needs more permissions', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
           404: errorWith('Csr not found', [ERROR_CODES.CSR_NOT_FOUND]),
         },
       },
@@ -744,13 +861,18 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
 
       // Check the CSR's station site before changing anything.
       const [csrRow] = await db
-        .select({ stationId: pkiCsrRequests.stationId })
+        .select({
+          stationId: pkiCsrRequests.stationId,
+          certificateType: pkiCsrRequests.certificateType,
+          endsInstallation: ENDS_INSTALLATION,
+        })
         .from(pkiCsrRequests)
         .where(and(eq(pkiCsrRequests.id, id), eq(pkiCsrRequests.status, 'pending')));
-      if (csrRow == null || !(await csrInScope(csrRow.stationId, userId))) {
+      if (csrRow == null || !(await csrInScope(csrRow, userId))) {
         await reply.status(404).send({ error: 'Pending CSR not found', code: 'CSR_NOT_FOUND' });
         return;
       }
+      if (csrRow.endsInstallation && !(await mayInstall(request, reply))) return;
 
       const [updated] = await db
         .update(pkiCsrRequests)
@@ -854,7 +976,7 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         tags: ['PnC'],
         summary: 'Refresh root certificates from provider',
         description:
-          'The OCPP server fetches the V2G root certificates from the configured PKI provider (Hubject or manual) and stores the self-signed roots not yet in pki_ca_certificates, in any status, so a revoked root is not re-added. Used to pick up newly issued or rotated roots without manual upload. Returns the number fetched and added, or 502 when the provider call fails or no OCPP server replies within 30 seconds.',
+          'With Hubject as the PKI provider, the OCPP server fetches the V2G root certificates it publishes and stores the self-signed roots not yet in pki_ca_certificates, in any status, so a revoked root is not re-added. Used to pick up newly issued or rotated roots without manual upload. The providers Manual and Local Contract CA publish none, so fetched is 0. Returns the number fetched and added, or 502 when the provider call fails or no OCPP server replies within 30 seconds.',
         operationId: 'refreshPncRootCertificates',
         security: [{ bearerAuth: [] }],
         response: {
