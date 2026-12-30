@@ -81,6 +81,8 @@ interface Site extends SiteAiInsightsState {
   freeVendTemplateId21: string | null;
   freeVendTemplateId16: string | null;
   stationMessageLanguage: string | null;
+  /** Any station, whatever its state; `stationCount` holds the accepted ones only. */
+  hasStations: boolean;
   stationCount: number;
   siteType?: SiteType;
   chargerPlacement?: ChargerPlacement;
@@ -175,7 +177,7 @@ export function SiteDetailsTab({
   const { data: layoutStations } = useQuery({
     queryKey: ['sites', siteId, 'layout'],
     queryFn: () => api.get<LayoutStation[]>(`/v1/sites/${siteId}/layout`),
-    enabled: readsStations && site.stationCount > 0,
+    enabled: readsStations && site.hasStations,
   });
   // The lot of the site's region, as the Layout tab places the equipment on it.
   const region = siteRegion(site);
@@ -314,10 +316,7 @@ export function SiteDetailsTab({
               <EditButton access="sites:write" label={t('common.edit')} onClick={startEdit} />
             )}
             {canWrite && (
-              <DisabledWithReason
-                reason={t('sites.removeStationsFirst')}
-                active={site.stationCount > 0}
-              >
+              <DisabledWithReason reason={t('sites.removeStationsFirst')} active={site.hasStations}>
                 <RemoveButton
                   access="sites:write"
                   label={t('common.delete')}
@@ -325,7 +324,7 @@ export function SiteDetailsTab({
                     onDeleteOpen();
                     setDeleteOpen(true);
                   }}
-                  disabled={deleteIsPending || site.stationCount > 0}
+                  disabled={deleteIsPending || site.hasStations}
                 />
               </DisabledWithReason>
             )}

@@ -122,6 +122,39 @@ describe('TC_A_19_CSMS step 10 (A05.FR.07)', () => {
   });
 });
 
+describe('TC_A_19_CSMS network configuration of the station', () => {
+  it('has values for slot 1 only, so the CSMS finds a free slot', async () => {
+    tryConnect.mockResolvedValue(401);
+    const ctx = makeContext('ws://ocpp.example:7103', 'wss://ocpp.example:7443');
+    await TC_A_19_CSMS.execute(ctx);
+    const handler = vi.mocked(ctx.client.setIncomingCallHandler).mock.calls[0]?.[0];
+    const answer = await handler?.('m9', 'GetVariables', {
+      getVariableData: [
+        {
+          component: { name: 'OCPPCommCtrlr' },
+          variable: { name: 'NetworkConfigurationPriority' },
+        },
+        ...['1', '2'].map((instance) => ({
+          component: { name: 'NetworkConfiguration', instance },
+          variable: { name: 'OcppCsmsUrl' },
+        })),
+        {
+          component: { name: 'OCPPCommCtrlr' },
+          variable: { name: 'MessageTimeout', instance: 'Default' },
+        },
+      ],
+    });
+    const results = answer?.['getVariableResult'] as { attributeValue?: string }[];
+    expect(results.map(({ attributeValue }) => attributeValue)).toEqual([
+      '1',
+      'ws://ocpp.example:7103',
+      undefined,
+      '30',
+    ]);
+    expect(results[2]).toMatchObject({ attributeStatus: 'UnknownVariable' });
+  });
+});
+
 describe('TC_A_19_CSMS operator action', () => {
   it('names the network interface for an OCPP 2.0.1 station (no NetworkConfiguration)', async () => {
     tryConnect.mockResolvedValue(401);

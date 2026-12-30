@@ -5,8 +5,11 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  CONTROLLER_PACKAGES_VERSION,
+  hasControllerPackages,
   isControllerImageReference,
   isControllerReleaseVersion,
+  isControllerUpdatePlatform,
 } from '@evtivity/lib/local-controller-update';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -35,7 +38,8 @@ const EMPTY_FORM: UpdateForm = {
 
 /**
  * The controller's own software and the Update Controller action: an image by
- * digest for a container, a release version for a package on the host.
+ * digest for a container, a release version for a package on the host. Where the
+ * API refuses the update (Windows, macOS) the card says to install the package there.
  */
 export function LocalControllerUpdatePanel({
   controller,
@@ -49,6 +53,7 @@ export function LocalControllerUpdatePanel({
   const [form, setForm] = useState<UpdateForm>(EMPTY_FORM);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const native = controller.installKind === 'native';
+  const onHost = native && !isControllerUpdatePlatform(controller.platform);
 
   const update = useMutation({
     mutationFn: (body: UpdateForm) =>
@@ -74,6 +79,10 @@ export function LocalControllerUpdatePanel({
   if (target === '') errors.target = t('validation.required');
   else if (native && !isControllerReleaseVersion(target)) {
     errors.target = t('localControllers.update.invalidRelease');
+  } else if (native && !hasControllerPackages(target)) {
+    errors.target = t('localControllers.update.withoutPackages', {
+      version: CONTROLLER_PACKAGES_VERSION,
+    });
   } else if (!native && !isControllerImageReference(target)) {
     errors.target = t('localControllers.update.invalidImage');
   }
@@ -87,19 +96,23 @@ export function LocalControllerUpdatePanel({
     <>
       <TabPanel
         title={t('localControllers.update.title')}
-        description={t(`localControllers.update.${native ? 'descriptionRelease' : 'description'}`)}
+        description={t(
+          `localControllers.update.${onHost ? 'descriptionOnHost' : native ? 'descriptionRelease' : 'description'}`,
+        )}
         actions={
-          <SendButton
-            access={['stations:write', 'settings.firmware:write']}
-            variant="outline"
-            label={t('localControllers.update.action')}
-            onClick={() => {
-              update.reset();
-              setForm({ ...EMPTY_FORM, target: native ? controller.releaseVersion : '' });
-              setHasSubmitted(false);
-              setOpen(true);
-            }}
-          />
+          onHost ? undefined : (
+            <SendButton
+              access={['stations:write', 'settings.firmware:write']}
+              variant="outline"
+              label={t('localControllers.update.action')}
+              onClick={() => {
+                update.reset();
+                setForm({ ...EMPTY_FORM, target: native ? controller.releaseVersion : '' });
+                setHasSubmitted(false);
+                setOpen(true);
+              }}
+            />
+          )
         }
       >
         <DescriptionList layout="grid" columns={2}>

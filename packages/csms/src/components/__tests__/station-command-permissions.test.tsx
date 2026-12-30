@@ -41,13 +41,21 @@ afterEach(() => {
   cleanup();
 });
 
-function renderCommands(permissions: string[], ocppProtocol = 'ocpp2.1'): void {
+function renderCommands(
+  permissions: string[],
+  ocppProtocol = 'ocpp2.1',
+  isLocalController = false,
+): void {
   useAuth.setState({ permissions });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <StationCommands stationId="CS-1" ocppProtocol={ocppProtocol} />
+        <StationCommands
+          stationId="CS-1"
+          ocppProtocol={ocppProtocol}
+          isLocalController={isLocalController}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -100,6 +108,17 @@ describe('StationCommands permissions', () => {
     expect(triggers).toContain('Heartbeat');
     expect(triggers).not.toContain('SignChargingStationCertificate');
   });
+
+  it.each(['ocpp2.1', 'ocpp1.6'])(
+    'offers no firmware update for a Local Controller (%s), which has a page for it',
+    (protocol) => {
+      renderCommands(permissionCatalog.defaultsFor('admin'), protocol, true);
+      expect(screen.queryByText('commands.hiddenByPermission')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'commands.updateFirmware' })).toBeNull();
+      expect(advancedOptions().filter((action) => action.includes('UpdateFirmware'))).toEqual([]);
+      expect(advancedOptions()).toContain('Reset');
+    },
+  );
 
   it('shows every command and no note to a user with every permission', () => {
     renderCommands(permissionCatalog.defaultsFor('admin'));

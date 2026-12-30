@@ -276,6 +276,7 @@ export const ERROR_CODES = {
   LOCAL_CONTROLLER_ADDRESS_INVALID: 'LOCAL_CONTROLLER_ADDRESS_INVALID',
   LOCAL_CONTROLLER_CA_NOT_CONFIGURED: 'LOCAL_CONTROLLER_CA_NOT_CONFIGURED',
   LOCAL_CONTROLLER_CIRCUIT_INVALID: 'LOCAL_CONTROLLER_CIRCUIT_INVALID',
+  LOCAL_CONTROLLER_COMMAND_REFUSED: 'LOCAL_CONTROLLER_COMMAND_REFUSED',
   LOCAL_CONTROLLER_DELEGATION_INVALID: 'LOCAL_CONTROLLER_DELEGATION_INVALID',
   LOCAL_CONTROLLER_DISABLED: 'LOCAL_CONTROLLER_DISABLED',
   LOCAL_CONTROLLER_DNS_NAME_INVALID: 'LOCAL_CONTROLLER_DNS_NAME_INVALID',
@@ -928,6 +929,7 @@ export type ErrorCode =
   | 'LOCAL_CONTROLLER_ADDRESS_INVALID'
   | 'LOCAL_CONTROLLER_CA_NOT_CONFIGURED'
   | 'LOCAL_CONTROLLER_CIRCUIT_INVALID'
+  | 'LOCAL_CONTROLLER_COMMAND_REFUSED'
   | 'LOCAL_CONTROLLER_DELEGATION_INVALID'
   | 'LOCAL_CONTROLLER_DISABLED'
   | 'LOCAL_CONTROLLER_DNS_NAME_INVALID'
@@ -1671,6 +1673,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   LOCAL_CONTROLLER_CA_NOT_CONFIGURED: 'Set up the Local Controller CA in Settings first',
   LOCAL_CONTROLLER_CIRCUIT_INVALID:
     'This change conflicts with a panel that is delegated to a local controller.',
+  LOCAL_CONTROLLER_COMMAND_REFUSED:
+    'Update the software of a local controller on its own page, under Controller Software.',
   LOCAL_CONTROLLER_DELEGATION_INVALID:
     'The panel cannot be delegated to this local controller. Every station under the panel must belong to this controller, every station of the controller must be under the panel, and no panel above or below it may be delegated to another controller.',
   LOCAL_CONTROLLER_DISABLED: 'Local controllers are turned off in Settings',
@@ -1703,7 +1707,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   LOCAL_CONTROLLER_ORGANIZATION_CHANGED:
     'Another person changed the organization meanwhile, so yours was not saved. What you typed is kept. Check the value the page shows now, then save again to replace it.',
   LOCAL_CONTROLLER_PACKAGE_MISSING:
-    'There is no controller package for the platform of this controller yet, so it cannot be updated from here.',
+    "The CSMS cannot update a controller on its platform. Install the newer package on the controller's computer.",
   LOCAL_CONTROLLER_SETUP_UNAVAILABLE: 'Setup codes are not available for this local controller',
   LOCAL_CONTROLLER_SITE_FIXED:
     'A local controller and its stations cannot move to another site. Remove the station from its local controller first.',

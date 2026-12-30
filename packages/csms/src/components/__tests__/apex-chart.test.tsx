@@ -115,6 +115,32 @@ describe('ApexChart', () => {
     expect(tooltip.textContent).toContain('Energy: 2');
   });
 
+  it('the chart knows the place of a slice before the slice opens its tooltip', () => {
+    const { container, getByRole } = render(
+      <ApexChart label="Energy" type="donut" series={series(1)} options={options()} />,
+    );
+    const slice = container.querySelector('path[data-v="1"]') as Element;
+    vi.spyOn(slice, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 100, 40, 20));
+    // As in the library: the chart keeps the place of an event that bubbles up to it, and the slice
+    // reads that place when the event is still at the slice.
+    let place: number[] = [];
+    const opened: number[][] = [];
+    const host = getByRole('application');
+    host.addEventListener('mousemove', (e) => {
+      place = [e.clientX, e.clientY];
+    });
+    slice.addEventListener('mousemove', () => opened.push(place));
+
+    fireEvent.keyDown(host, { key: 'ArrowRight' });
+    expect(opened).toEqual([[220, 110]]);
+    place = [];
+    fireEvent.click(slice, { clientX: 205, clientY: 112 });
+    expect(opened).toEqual([
+      [220, 110],
+      [205, 112],
+    ]);
+  });
+
   it.each([
     ['left', -14, 40, '22px'],
     ['right', 300, 40, '-118px'],

@@ -135,6 +135,7 @@ const site = {
   address: 'Old street 1',
   timezone: 'UTC',
   contactIsPublic: false,
+  hasStations: false,
   stationCount: 0,
   createdAt: AT,
   updatedAt: AT,

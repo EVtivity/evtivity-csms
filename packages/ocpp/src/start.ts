@@ -30,6 +30,7 @@ import { setSimulatedEventSink } from './lib/payments.js';
 import { queueSimulatedSink } from '@evtivity/payments';
 import { closeJobQueues, initJobQueues } from '@evtivity/lib/job-queues';
 import { config } from './lib/config.js';
+import { databaseNow } from './lib/database-time.js';
 import { buildOcppProcessConfig } from './lib/process-config.js';
 import {
   createRedisKnownGoodStore,
@@ -168,10 +169,7 @@ async function start(): Promise<void> {
     {
       registry,
       instanceId,
-      databaseNow: async () => {
-        const [row] = await client<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
-        return row.now;
-      },
+      databaseNow: () => databaseNow(client),
     },
   );
   await commandListener.start();

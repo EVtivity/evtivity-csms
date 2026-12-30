@@ -3,8 +3,10 @@
 
 import type { TestCase, StepResult } from '../../../../types.js';
 import { OCTT_CSR, OCTT_SIGNED_CERTIFICATE_CHAIN } from '../../../../certificate-fixtures.js';
-import { signPendingCsr, waitFor } from '../../../../security-test-helpers.js';
+import { newTestPassword, signPendingCsr, waitFor } from '../../../../security-test-helpers.js';
 import { defaultReply } from '../../../../default-replies.js';
+
+const PASSWORD = newTestPassword();
 
 export const TC_A_11_CSMS: TestCase = {
   id: 'TC_A_11_CSMS',
@@ -16,6 +18,8 @@ export const TC_A_11_CSMS: TestCase = {
     'The CSMS requests the Charging Station to update its charging station certificate using the TriggerMessage and CertificateSigned flow.',
   purpose:
     'To verify if the CSMS is able to request the Charging Station to update its Charging Station Certificate.',
+  // On profile 0 anybody could have made the request, so the CSMS signs nothing for it.
+  provision: { securityProfile: 1, password: PASSWORD },
   execute: async (ctx) => {
     const steps: StepResult[] = [];
 

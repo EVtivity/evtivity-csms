@@ -92,10 +92,12 @@ import {
   type LcOperatorCa,
 } from '@evtivity/ocpp';
 import {
+  CONTROLLER_PACKAGES_VERSION,
   buildControllerUpdateFirmware,
   buildNativeReleaseLocation,
+  hasControllerPackages,
   isControllerImageReference,
-  isControllerReleasePlatform,
+  isControllerUpdatePlatform,
   isControllerReleaseVersion,
 } from '@evtivity/lib/local-controller-update';
 import { config as apiConfig } from '../lib/config.js';
@@ -1550,12 +1552,17 @@ async function updateLocation(
       'releaseVersion must name a controller release such as 0.1.57: this controller is installed from a package',
     );
   }
-  if (!isControllerReleasePlatform(installed.platform)) {
+  if (!isControllerUpdatePlatform(installed.platform)) {
     throw new RefusedError(
-      `The controller releases have no package for ${installed.platform ?? 'its platform'}`,
+      `The CSMS cannot update a controller on ${installed.platform ?? 'an unknown platform'}: install the newer package on its computer`,
       409,
       'LOCAL_CONTROLLER_PACKAGE_MISSING',
       { details: { platform: installed.platform ?? '-' } },
+    );
+  }
+  if (!hasControllerPackages(version)) {
+    throw new ValidationError(
+      `The controller release ${version} has no packages: the first one is ${CONTROLLER_PACKAGES_VERSION}`,
     );
   }
   return buildNativeReleaseLocation({

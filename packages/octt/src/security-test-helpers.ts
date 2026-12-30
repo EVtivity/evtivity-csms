@@ -197,7 +197,11 @@ export async function signPendingCsr(
   const signed = await ctx.callApi('POST', `/pnc/csr-requests/${String(csr.id)}/sign`, {
     signedCertificateChain: certificateChain,
   });
-  return signed.status === 200 ? null : `Sign failed: HTTP ${String(signed.status)}`;
+  if (signed.status === 200) return null;
+  const { code, problem } = signed.body as { code?: string; problem?: string };
+  return ['Sign failed: HTTP', signed.status, code, problem]
+    .filter((part) => part != null)
+    .join(' ');
 }
 
 /** Polls `received` until it returns true or the timeout passes. */

@@ -128,6 +128,14 @@ const NEVER_QUEUED_ACTIONS: ReadonlySet<string> = new Set([
   'UnlockConnector',
 ]);
 
+/**
+ * Commands that start an installation. A Local Controller takes them from its own update route
+ * alone, which decides by its platform and release (`updateLocation`). Every command route, and so
+ * the AI assistant and MCP, sends through `dispatchCommandRaw`; a firmware campaign targets
+ * operator stations only.
+ */
+const INSTALL_ACTIONS: ReadonlySet<string> = new Set(['UpdateFirmware', 'SignedUpdateFirmware']);
+
 // ---------------------------------------------------------------------------
 // Shared response schemas
 // ---------------------------------------------------------------------------
@@ -338,6 +346,17 @@ async function dispatchCommandRaw(
         body: {
           error: 'Local controllers are turned off in Settings',
           code: 'LOCAL_CONTROLLER_DISABLED',
+        },
+      };
+    }
+    if (station.kind === 'local_controller' && INSTALL_ACTIONS.has(action)) {
+      return {
+        code: 409,
+        body: {
+          error:
+            'A Local Controller is updated with POST /v1/local-controllers/{id}/firmware-update, not with this command',
+          code: 'LOCAL_CONTROLLER_COMMAND_REFUSED',
+          action,
         },
       };
     }
@@ -1524,7 +1543,7 @@ export function ocppCommandRoutes(app: FastifyInstance): void {
     'ocpp2.1',
     'Update station firmware',
     updateFirmwareV21Body,
-    'Instructs the station to download and install firmware from the given URI at the scheduled time. For a secure firmware update (L01) set firmware.signingCertificate (PEM) and firmware.signature (base64) together; 400 VALIDATION_ERROR when only one is set or either is malformed. The station replies Accepted/Rejected synchronously, then streams FirmwareStatusNotification messages as it downloads, installs, and reboots. The station answer comes back with HTTP 200 in `response`, also when it is Rejected. 502 COMMAND_ERROR means the station answered with an OCPP error or the command could not be delivered; 504 COMMAND_TIMEOUT means no answer in time.',
+    'Instructs the station to download and install firmware from the given URI at the scheduled time. For a secure firmware update (L01) set firmware.signingCertificate (PEM) and firmware.signature (base64) together; 400 VALIDATION_ERROR when only one is set or either is malformed. The station replies Accepted/Rejected synchronously, then streams FirmwareStatusNotification messages as it downloads, installs, and reboots. The station answer comes back with HTTP 200 in `response`, also when it is Rejected. 502 COMMAND_ERROR means the station answered with an OCPP error or the command could not be delivered; 504 COMMAND_TIMEOUT means no answer in time. 409 LOCAL_CONTROLLER_COMMAND_REFUSED for a Local Controller, which has an update route of its own.',
     validateFirmwarePayload,
   );
 
@@ -2170,7 +2189,7 @@ export function ocppCommandRoutes(app: FastifyInstance): void {
     'ocpp1.6',
     'Update station firmware',
     updateFirmwareV16Body,
-    'Instructs the OCPP 1.6 station to download firmware from the given URI starting at retrieveDate. The station streams FirmwareStatusNotification messages as it downloads, installs, and reboots. This is the unsigned variant; use SignedUpdateFirmware for SP2/SP3 stations. Returns 504 on timeout.',
+    'Instructs the OCPP 1.6 station to download firmware from the given URI starting at retrieveDate. The station streams FirmwareStatusNotification messages as it downloads, installs, and reboots. This is the unsigned variant; use SignedUpdateFirmware for SP2/SP3 stations. Returns 504 on timeout. 409 LOCAL_CONTROLLER_COMMAND_REFUSED for a Local Controller, which has an update route of its own.',
   );
 
   commandRoute(
@@ -2240,7 +2259,7 @@ export function ocppCommandRoutes(app: FastifyInstance): void {
     'ocpp1.6',
     'Update firmware with signature verification',
     signedUpdateFirmwareV16Body,
-    'OCPP 1.6 Security Extension variant of UpdateFirmware that requires the firmware image to be signed by an installed manufacturer root certificate. Used by SP2/SP3 stations. Returns 400 VALIDATION_ERROR when the signing certificate is not PEM or the signature is not base64, 502 with Rejected, AcceptedCanceled, InvalidCertificate, or RevokedCertificate, or 504 on timeout.',
+    'OCPP 1.6 Security Extension variant of UpdateFirmware that requires the firmware image to be signed by an installed manufacturer root certificate. Used by SP2/SP3 stations. Returns 400 VALIDATION_ERROR when the signing certificate is not PEM or the signature is not base64, 502 with Rejected, AcceptedCanceled, InvalidCertificate, or RevokedCertificate, or 504 on timeout. 409 LOCAL_CONTROLLER_COMMAND_REFUSED for a Local Controller, which has an update route of its own.',
     validateFirmwarePayload,
   );
 

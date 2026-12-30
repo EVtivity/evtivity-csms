@@ -43,12 +43,14 @@ export const TC_A_19_CSMS: TestCase = {
       reason: 'PowerUp',
     });
 
-    // The Test System's configured network connection (slot 1).
+    // The Test System's configured network connection is slot 1. Every other slot is empty, so
+    // only instance 1 of NetworkConfiguration has values (B09.FR.08).
     const deviceModel: Record<string, string> = {
-      NetworkConfigurationPriority: '1',
-      OcppCsmsUrl: ctx.config.serverUrl,
-      OcppInterface: OCPP_INTERFACE,
-      MessageTimeout: String(MESSAGE_TIMEOUT),
+      'OCPPCommCtrlr.NetworkConfigurationPriority': '1',
+      'OCPPCommCtrlr.MessageTimeout#Default': String(MESSAGE_TIMEOUT),
+      'NetworkConfiguration[1].OcppCsmsUrl': ctx.config.serverUrl,
+      'NetworkConfiguration[1].OcppInterface': OCPP_INTERFACE,
+      'NetworkConfiguration[1].MessageTimeout': String(MESSAGE_TIMEOUT),
     };
     let networkProfile: Record<string, unknown> | null = null;
     let priority: string | null = null;
@@ -56,16 +58,21 @@ export const TC_A_19_CSMS: TestCase = {
     ctx.client.setIncomingCallHandler((_messageId, action, payload) => {
       if (action === 'GetVariables') {
         const items = (payload['getVariableData'] ?? []) as {
-          component: Record<string, unknown>;
-          variable: { name: string };
+          component: { name: string; instance?: string };
+          variable: { name: string; instance?: string };
         }[];
         return Promise.resolve({
-          getVariableResult: items.map((item) => ({
-            attributeStatus: item.variable.name in deviceModel ? 'Accepted' : 'UnknownVariable',
-            attributeValue: deviceModel[item.variable.name],
-            component: item.component,
-            variable: item.variable,
-          })),
+          getVariableResult: items.map(({ component, variable }) => {
+            const slot = component.instance == null ? '' : `[${component.instance}]`;
+            const instance = variable.instance == null ? '' : `#${variable.instance}`;
+            const value = deviceModel[`${component.name}${slot}.${variable.name}${instance}`];
+            return {
+              attributeStatus: value == null ? 'UnknownVariable' : 'Accepted',
+              ...(value == null ? {} : { attributeValue: value }),
+              component,
+              variable,
+            };
+          }),
         });
       }
       if (action === 'SetNetworkProfile') {

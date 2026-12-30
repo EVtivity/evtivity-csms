@@ -24,7 +24,7 @@ interface ClaimedDispatch {
   signature: string | null;
   retries: number | null;
   retry_interval: number | null;
-  install_date_time: Date | null;
+  install_date_time: Date | string | null;
 }
 
 interface StationRef {

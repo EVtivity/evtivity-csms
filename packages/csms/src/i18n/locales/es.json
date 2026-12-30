@@ -7115,6 +7115,7 @@
     "LOCAL_CONTROLLER_SITE_FIXED": "Un controlador local y sus estaciones no pueden pasar a otro sitio. Quite primero la estación de su controlador local.",
     "LOCAL_CONTROLLER_ADDRESS_INVALID": "La estación no se envió al controlador local, porque el controlador no ha informado de una dirección web válida para sus estaciones. Compruebe el nombre DNS y la conexión del controlador e inténtelo de nuevo.",
     "LOCAL_CONTROLLER_CIRCUIT_INVALID": "Este cambio entra en conflicto con un panel delegado a un controlador local.",
+    "LOCAL_CONTROLLER_COMMAND_REFUSED": "Actualice el software de un controlador local en su propia página, en Software del controlador.",
     "LOCAL_CONTROLLER_DELEGATION_INVALID": "El panel no se puede delegar a este controlador local. Todas las estaciones bajo el panel deben pertenecer a este controlador, todas las estaciones del controlador deben estar bajo el panel y ningún panel superior o inferior puede estar delegado a otro controlador.",
     "LOCAL_CONTROLLER_DISABLED": "Los controladores locales están desactivados en Configuración",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Los controladores locales solo admiten las estrategias Reparto equitativo y Basado en prioridad",
@@ -7160,7 +7161,7 @@
     "LOCAL_CONTROLLER_OFFLINE": "El controlador local está sin conexión. Conéctelo primero y después añada la estación.",
     "LOCAL_CONTROLLER_LIST_REFUSED": "El controlador local no aceptó su lista de estaciones, por lo que la estación no se añadió. Compruebe la conexión y los mensajes del controlador local y vuelva a intentarlo.",
     "LOCAL_CONTROLLER_ORGANIZATION_CHANGED": "Otra persona ha cambiado la organización mientras tanto, por lo que la suya no se ha guardado. Lo que ha escrito se conserva. Revise el valor que muestra ahora la página y guarde de nuevo para sustituirlo.",
-    "LOCAL_CONTROLLER_PACKAGE_MISSING": "Todavía no hay un paquete del controlador para la plataforma {{platform}}, por lo que este controlador no se puede actualizar desde aquí.",
+    "LOCAL_CONTROLLER_PACKAGE_MISSING": "El CSMS no puede actualizar un controlador en la plataforma {{platform}}. Instale el paquete más reciente en el equipo del controlador.",
     "PAYMENT_TERMINAL_OFFLINE": "El terminal de pago está sin conexión. Compruebe la alimentación y la conexión de red. La pestaña Detalles muestra cuándo se vio por última vez.",
     "CERTIFICATE_REVOKED": "Este certificado fue revocado, por lo que la estación no lo recibe de nuevo. Firme la solicitud otra vez y pegue el nuevo certificado.",
     "CDR_CREDIT_NOT_OPEN": "Solo un abono que aún no se envió al socio puede marcarse como liquidado por otra vía.",
@@ -13588,7 +13589,9 @@
       "dialogDescriptionRelease": "El controlador descarga la versión, comprueba su firma y la instala. El progreso aparece en la pestaña Actualizaciones de firmware de la página de estación del controlador.",
       "releaseVersion": "Versión",
       "releaseVersionHelp": "La versión que se instalará, por ejemplo 0.1.57. Ya aparece la versión que corresponde a este CSMS.",
-      "invalidRelease": "Introduzca una versión como 0.1.57."
+      "invalidRelease": "Introduzca una versión como 0.1.57.",
+      "descriptionOnHost": "El software que ejecuta el controlador local. El CSMS no puede actualizar un controlador en este sistema. Descargue el paquete de la versión más reciente en Instalación y ejecútelo en el equipo del controlador. Su configuración se conserva.",
+      "withoutPackages": "Esta versión no tiene paquetes. La primera versión con paquetes es la {{version}}."
     },
     "extension": {
       "evtivity": "Modo EVtivity",
@@ -13614,8 +13617,13 @@
       "downloads": "Paquetes de la versión {{version}}",
       "package": {
         "deb": "Debian y Ubuntu, {{architecture}} (.deb)",
-        "rpm": "RHEL y Fedora, {{architecture}} (.rpm)"
+        "rpm": "RHEL y Fedora, {{architecture}} (.rpm)",
+        "exe": "Instalador, {{architecture}} (.exe)",
+        "pkg": "Instalador, chips de Apple (.pkg)"
       },
+      "unsigned": "Windows y macOS muestran un aviso al abrir el instalador, porque no tiene firma propia. Compare antes su suma de comprobación con la lista firmada.",
+      "checksums": "Sumas de comprobación (SHA256SUMS)",
+      "signature": "Firma de las sumas de comprobación (SHA256SUMS.asc)",
       "problem": {
         "securityProfile": "Los códigos de configuración funcionan para controladores con perfil de seguridad 2 o 3. Configure este controlador con su archivo de configuración.",
         "stationUrl": "Los códigos de configuración necesitan la dirección OCPP pública de este CSMS. Defina OCPP_STATION_TLS_URL en el despliegue.",
@@ -13627,9 +13635,20 @@
       "shownOnce": "El código solo se muestra ahora. Funciona una vez y deja de funcionar a las 24 horas.",
       "csmsAddress": "Dirección del CSMS",
       "code": "Código de configuración",
-      "linuxCommand": "Comando de instalación",
+      "hostSystem": "Sistema del host",
+      "systems": {
+        "linux": "Linux",
+        "win-x64": "Windows (x64)",
+        "win-arm64": "Windows (ARM64)",
+        "darwin-arm64": "macOS"
+      },
+      "command": "Comando para {{system}}",
+      "commandHelp": {
+        "windows": "Descargue primero el instalador. Abra un símbolo del sistema como administrador en la carpeta de la descarga y ejecute allí el comando.",
+        "macos": "Descargue primero el instalador. Abra Terminal en la carpeta de la descarga y ejecute allí el comando."
+      },
       "openPage": "Abra la página de administración del controlador en un navegador: {{page}} o https://localhost:9443/ en su propio equipo. Elija EVtivity CSMS e introduzca la dirección y el código. Hace falta el controlador local {{version}} o posterior y un archivo de arranque que no indique ni un CSMS ni un modo.",
-      "orCommand": "O ejecute el comando en el equipo Linux.",
+      "orCommand": "O elija el sistema del host y ejecute allí el comando.",
       "tooOld": "Este controlador usa la versión {{current}}. Su página de administración acepta un código de configuración desde la versión {{version}}. Actualícelo primero o configúrelo con su archivo de arranque.",
       "certificateEnds": "Este controlador inicia sesión con un certificado. Cuando se usa el código, ese certificado deja de funcionar. Los cargadores que inician sesión con un certificado quedan sin conexión hasta que el controlador tenga uno nuevo.",
       "afterTheft": "Después de un robo no basta con un código nuevo. El dispositivo anterior conoce las contraseñas de los cargadores que tenía detrás y conserva la clave privada de su certificado de servidor. Sustituya las contraseñas y los certificados de esos cargadores. Después asigne al controlador un nombre DNS nuevo o configure una nueva autoridad de certificación para controladores locales."

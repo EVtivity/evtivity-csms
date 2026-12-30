@@ -1322,7 +1322,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Update the local controller software',
         description:
-          'Sends a controller software update (UpdateFirmware on the controller own connection): imageReference, the controller image named by digest, for a controller that runs in a container, or releaseVersion for one installed from a package (installKind native), which installs only a release signed by EVtivity. The controller and its updater install only an image of their configured repository named by digest, and install once no member charges, or at once with installWhileCharging (customData com.evtivity.lc). A new image that does not pass its health check within 10 minutes is rolled back. Status reports arrive as FirmwareStatusNotification with the requestId. Not queued: an offline controller answers delivery unreachable. 400 VALIDATION_ERROR for an image not named by digest, or for the field that does not fit how the controller is installed; 409 LOCAL_CONTROLLER_PACKAGE_MISSING when the releases have no package for its platform (details.platform).',
+          'Sends a controller software update (UpdateFirmware on the controller own connection): imageReference, the controller image named by digest, for a controller that runs in a container, or releaseVersion for one installed from a package (installKind native), which installs only a release signed by EVtivity. The controller and its updater install only an image of their configured repository named by digest, and install once no member charges, or at once with installWhileCharging (customData com.evtivity.lc). A new image that does not pass its health check within 10 minutes is rolled back. Status reports arrive as FirmwareStatusNotification with the requestId. Not queued: an offline controller answers delivery unreachable. 400 VALIDATION_ERROR for an image not named by digest, for the field that does not fit how the controller is installed, or for a release without packages; 409 LOCAL_CONTROLLER_PACKAGE_MISSING when the CSMS cannot update a controller on its platform (details.platform), such as Windows and macOS: install the newer package on that computer.',
         operationId: 'updateLocalControllerFirmware',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),
@@ -1334,7 +1334,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
             ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
           ]),
           404: notFoundError,
-          409: errorWith('No release package for the platform of the controller', [
+          409: errorWith('The CSMS cannot update a controller on its platform', [
             ERROR_CODES.LOCAL_CONTROLLER_PACKAGE_MISSING,
           ]),
         },

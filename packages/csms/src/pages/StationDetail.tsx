@@ -563,7 +563,11 @@ export function StationDetail(): React.JSX.Element {
           )}
 
           <TabsContent value="commands">
-            <StationCommands stationId={station.stationId} ocppProtocol={station.ocppProtocol} />
+            <StationCommands
+              stationId={station.stationId}
+              ocppProtocol={station.ocppProtocol}
+              isLocalController={station.kind === 'local_controller'}
+            />
             <OcppMessageLog stationDbId={station.id} timezone={siteTimezone} />
           </TabsContent>
 

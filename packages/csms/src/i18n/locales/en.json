@@ -7115,6 +7115,7 @@
     "LOCAL_CONTROLLER_SITE_FIXED": "A local controller and its stations cannot move to another site. Remove the station from its local controller first.",
     "LOCAL_CONTROLLER_ADDRESS_INVALID": "The station was not sent to the local controller, because the controller has not reported a valid web address for its stations. Check the DNS name and the connection of the controller, then try again.",
     "LOCAL_CONTROLLER_CIRCUIT_INVALID": "This change conflicts with a panel that is delegated to a local controller.",
+    "LOCAL_CONTROLLER_COMMAND_REFUSED": "Update the software of a local controller on its own page, under Controller Software.",
     "LOCAL_CONTROLLER_DELEGATION_INVALID": "The panel cannot be delegated to this local controller. Every station under the panel must belong to this controller, every station of the controller must be under the panel, and no panel above or below it may be delegated to another controller.",
     "LOCAL_CONTROLLER_DISABLED": "Local controllers are turned off in Settings",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "Local controllers support only the strategies Equal Share and Priority Based",
@@ -7160,7 +7161,7 @@
     "LOCAL_CONTROLLER_OFFLINE": "The Local Controller is offline. Connect it first, then add the station.",
     "LOCAL_CONTROLLER_LIST_REFUSED": "The Local Controller did not take its list of stations, so the station was not added. Check the connection and the messages of the Local Controller, then try again.",
     "LOCAL_CONTROLLER_ORGANIZATION_CHANGED": "Another person changed the organization meanwhile, so yours was not saved. What you typed is kept. Check the value the page shows now, then save again to replace it.",
-    "LOCAL_CONTROLLER_PACKAGE_MISSING": "There is no controller package for the platform {{platform}} yet, so this controller cannot be updated from here.",
+    "LOCAL_CONTROLLER_PACKAGE_MISSING": "The CSMS cannot update a controller on the platform {{platform}}. Install the newer package on the controller's computer.",
     "PAYMENT_TERMINAL_OFFLINE": "The payment terminal is offline. Check its power and its network connection. Its Details tab shows when it was last seen.",
     "CERTIFICATE_REVOKED": "This certificate was revoked, so the station does not get it again. Sign the request again and paste the new certificate.",
     "CDR_CREDIT_NOT_OPEN": "Only a credit that was not sent to the partner yet can be settled outside.",
@@ -13588,7 +13589,9 @@
       "dialogDescriptionRelease": "The controller downloads the release, checks its signature and installs it. Progress shows on the Firmware Updates tab of the controller's station page.",
       "releaseVersion": "Release Version",
       "releaseVersionHelp": "The version to install, such as 0.1.57. The version that goes with this CSMS is filled in.",
-      "invalidRelease": "Enter a version such as 0.1.57."
+      "invalidRelease": "Enter a version such as 0.1.57.",
+      "descriptionOnHost": "The software the local controller runs. The CSMS cannot update a controller on this system. Download the package of the newer version under Installation and run it on the controller's computer. Its settings stay.",
+      "withoutPackages": "This version has no packages. The first version with packages is {{version}}."
     },
     "extension": {
       "evtivity": "EVtivity Mode",
@@ -13614,8 +13617,13 @@
       "downloads": "Packages of Version {{version}}",
       "package": {
         "deb": "Debian and Ubuntu, {{architecture}} (.deb)",
-        "rpm": "RHEL and Fedora, {{architecture}} (.rpm)"
+        "rpm": "RHEL and Fedora, {{architecture}} (.rpm)",
+        "exe": "Installer, {{architecture}} (.exe)",
+        "pkg": "Installer, Apple chips (.pkg)"
       },
+      "unsigned": "Windows and macOS warn when you open the installer, because it has no signature of its own. Compare its checksum with the signed list first.",
+      "checksums": "Checksums (SHA256SUMS)",
+      "signature": "Signature of the checksums (SHA256SUMS.asc)",
       "problem": {
         "securityProfile": "Setup codes work for controllers with security profile 2 or 3. Set this controller up with its configuration file.",
         "stationUrl": "Setup codes need the public OCPP address of this CSMS. Set OCPP_STATION_TLS_URL in the deployment.",
@@ -13627,9 +13635,20 @@
       "shownOnce": "The code is shown only now. It works once and stops working after 24 hours.",
       "csmsAddress": "CSMS Address",
       "code": "Setup Code",
-      "linuxCommand": "Command for Linux",
+      "hostSystem": "System of the Host",
+      "systems": {
+        "linux": "Linux",
+        "win-x64": "Windows (x64)",
+        "win-arm64": "Windows (ARM64)",
+        "darwin-arm64": "macOS"
+      },
+      "command": "Command for {{system}}",
+      "commandHelp": {
+        "windows": "Download the installer first. Open a command prompt as administrator in the folder of the download and run the command there.",
+        "macos": "Download the installer first. Open Terminal in the folder of the download and run the command there."
+      },
       "openPage": "Open the admin page of the controller in a browser, {{page}} or https://localhost:9443/ on its own computer. Choose EVtivity CSMS and enter the address and the code. This needs Local Controller {{version}} or newer and a bootstrap file that names neither a CSMS nor a mode.",
-      "orCommand": "Or run the command on the Linux host.",
+      "orCommand": "Or choose the system of the host and run the command there.",
       "tooOld": "This controller runs version {{current}}. Its admin page takes a setup code from version {{version}} on. Update it first, or set it up with its bootstrap file.",
       "certificateEnds": "This controller signs in with a certificate. When the code is used, that certificate stops working. Chargers that sign in with a certificate stay out until the controller has a new one.",
       "afterTheft": "After a theft a new code is not enough. The former device knows the passwords of the chargers behind it and keeps the private key of its server certificate. Replace the passwords and certificates of those chargers. Then give the controller a new DNS name, or set up a new Local Controller CA."

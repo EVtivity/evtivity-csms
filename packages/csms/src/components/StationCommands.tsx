@@ -109,6 +109,8 @@ const TRIGGER_MESSAGE_TYPES_16 = [
 interface StationCommandsProps {
   stationId: string;
   ocppProtocol: string | null;
+  /** A Local Controller is updated on its own page: the API refuses UpdateFirmware for it. */
+  isLocalController?: boolean;
 }
 
 type QuickAction =
@@ -1334,6 +1336,7 @@ function QuickActionForm16({
 export function StationCommands({
   stationId,
   ocppProtocol,
+  isLocalController = false,
 }: StationCommandsProps): React.JSX.Element {
   const { t } = useTranslation();
   const { id: internalStationId = '' } = useParams<{ id: string }>();
@@ -1560,12 +1563,13 @@ export function StationCommands({
 
   // Commands the user cannot send (the feature permission of the action)
   // are hidden, with a note that some are.
-  const allQuickActions = is16 ? QUICK_ACTIONS_16 : QUICK_ACTIONS;
-  const allCsmsActions = is16
-    ? CSMS_ACTIONS_16
-    : ocppProtocol === 'ocpp2.0.1'
-      ? CSMS_ACTIONS_201
-      : CSMS_ACTIONS;
+  const offered = (action: string): boolean => !isLocalController || action !== 'UpdateFirmware';
+  const allQuickActions = (is16 ? QUICK_ACTIONS_16 : QUICK_ACTIONS).filter(({ action }) =>
+    offered(action),
+  );
+  const allCsmsActions = (
+    is16 ? CSMS_ACTIONS_16 : ocppProtocol === 'ocpp2.0.1' ? CSMS_ACTIONS_201 : CSMS_ACTIONS
+  ).filter(offered);
   const quickActions = allQuickActions.filter(({ action }) => canSend(action));
   const csmsActions = allCsmsActions.filter((action) => canSend(action));
   const canSendAdvanced = csmsActions.length > 0;

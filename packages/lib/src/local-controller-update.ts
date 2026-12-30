@@ -22,21 +22,51 @@ export function isControllerImageReference(value: string): boolean {
 /** How a controller is installed: a container image, or a package on the host. */
 export type ControllerInstallKind = 'image' | 'native';
 
-export type ControllerReleasePlatform = 'linux-x64' | 'linux-arm64';
+/** The platforms the Local Controller releases have packages for: the CSMS offers these downloads. */
+export const CONTROLLER_RELEASE_PLATFORMS = [
+  'linux-x64',
+  'linux-arm64',
+  'win-x64',
+  'win-arm64',
+  'darwin-arm64',
+] as const;
+export type ControllerReleasePlatform = (typeof CONTROLLER_RELEASE_PLATFORMS)[number];
 
 /**
- * The platforms the Local Controller release of this version has packages for.
- * The CSMS offers downloads, the Linux command and native updates for these
- * only. Empty until a release has packages; a setup code works without them, on
- * the setup page of a controller in a container. Add a platform in the release
- * that first carries it, never before (RELEASE.md of the controller).
+ * The platforms whose controllers the CSMS updates. A platform joins only after its update passed
+ * on a real computer: offering a download is a smaller promise. The API
+ * decides with this list, the page only follows it.
  */
-export const CONTROLLER_RELEASE_PLATFORMS: readonly ControllerReleasePlatform[] = [];
+export const CONTROLLER_UPDATE_PLATFORMS = [
+  'linux-x64',
+  'linux-arm64',
+] as const satisfies readonly ControllerReleasePlatform[];
 
-export function isControllerReleasePlatform(
+export function isControllerUpdatePlatform(
   value: string | null | undefined,
-): value is ControllerReleasePlatform {
-  return (CONTROLLER_RELEASE_PLATFORMS as readonly string[]).includes(value ?? '');
+): value is (typeof CONTROLLER_UPDATE_PLATFORMS)[number] {
+  return (CONTROLLER_UPDATE_PLATFORMS as readonly string[]).includes(value ?? '');
+}
+
+/** The first controller release with packages; the ones before it are container images only. */
+export const CONTROLLER_PACKAGES_VERSION = '0.1.57-beta.4';
+
+/**
+ * Whether the controller release of this version has packages. The controller has stable and beta
+ * releases only, so an alpha or a development version of the CSMS has none to offer.
+ */
+export function hasControllerPackages(version: string): boolean {
+  const parse = (text: string): number[] | null => {
+    const parts = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(text);
+    if (parts == null) return null;
+    const [major, minor, patch, beta]: (string | undefined)[] = parts.slice(1);
+    // A stable release comes after all of its betas.
+    return [major, minor, patch, beta ?? Infinity].map(Number);
+  };
+  const [have, first] = [parse(version), parse(CONTROLLER_PACKAGES_VERSION)];
+  if (have == null || first == null) return false;
+  const at = first.findIndex((n, i) => n !== have[i]);
+  return at === -1 || (have[at] ?? 0) > (first[at] ?? 0);
 }
 
 /** The first controller release whose admin page takes a setup code. */
@@ -79,34 +109,100 @@ export function buildNativeReleaseLocation(args: {
 
 export interface ControllerDownload {
   platform: ControllerReleasePlatform;
-  format: 'deb' | 'rpm';
+  format: 'deb' | 'rpm' | 'exe' | 'pkg';
   url: string;
 }
 
-/** The packages of one release, for the platforms it has. */
+function releaseFile(version: string, name: string): string {
+  return `${CONTROLLER_RELEASES_URL}/download/v${version}/${name}`;
+}
+
+/** The file names of a platform, as packaging/<system>/build.sh of the controller builds them. */
+function packageFiles(
+  version: string,
+  platform: ControllerReleasePlatform,
+): [ControllerDownload['format'], string][] {
+  switch (platform) {
+    case 'linux-x64':
+      return [
+        ['deb', `evtivity-lc_${version}_amd64.deb`],
+        ['rpm', `evtivity-lc-${version}-1.x86_64.rpm`],
+      ];
+    case 'linux-arm64':
+      return [
+        ['deb', `evtivity-lc_${version}_arm64.deb`],
+        ['rpm', `evtivity-lc-${version}-1.aarch64.rpm`],
+      ];
+    case 'win-x64':
+      return [['exe', `evtivity-lc-${version}-setup-x64.exe`]];
+    case 'win-arm64':
+      return [['exe', `evtivity-lc-${version}-setup-arm64.exe`]];
+    case 'darwin-arm64':
+      return [['pkg', `evtivity-lc-${version}-arm64.pkg`]];
+  }
+}
+
+/** The packages of one release; none for a version without packages. */
 export function controllerDownloads(version: string): ControllerDownload[] {
-  const base = `${CONTROLLER_RELEASES_URL}/download/v${version}`;
-  return CONTROLLER_RELEASE_PLATFORMS.flatMap((platform) => {
-    const [deb, rpm] = platform === 'linux-x64' ? ['amd64', 'x86_64'] : ['arm64', 'aarch64'];
-    return [
-      { platform, format: 'deb' as const, url: `${base}/evtivity-lc_${version}_${deb}.deb` },
-      { platform, format: 'rpm' as const, url: `${base}/evtivity-lc-${version}-1.${rpm}.rpm` },
-    ];
-  });
+  if (!hasControllerPackages(version)) return [];
+  return CONTROLLER_RELEASE_PLATFORMS.flatMap((platform) =>
+    packageFiles(version, platform).map(([format, name]) => ({
+      platform,
+      format,
+      url: releaseFile(version, name),
+    })),
+  );
 }
 
-/** Text a POSIX shell takes as one word. */
-function shellWord(text: string): string {
-  return /^[A-Za-z0-9_.:/@=-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+/** The checksums of every file of a release, and their signature by EVtivity. */
+export function controllerChecksums(version: string): { list: string; signature: string } {
+  return {
+    list: releaseFile(version, 'SHA256SUMS'),
+    signature: releaseFile(version, 'SHA256SUMS.asc'),
+  };
 }
 
-/** The one-line install and setup on Linux, ready to paste. */
+/**
+ * The CSMS address as one word of a command, or null when it holds a character a command line could
+ * read as its own. Every system has the same rule. The brackets of an IPv6 address are quoted,
+ * because the shell of macOS reads them as a pattern.
+ */
+function addressWord(address: string): string | null {
+  if (!/^[A-Za-z0-9.:/_[\]-]+$/.test(address)) return null;
+  return /[[\]]/.test(address) ? `"${address}"` : address;
+}
+
+/** The systems with a command of their own: Linux finds the architecture itself. */
+export const CONTROLLER_COMMAND_SYSTEMS = [
+  'linux',
+  'win-x64',
+  'win-arm64',
+  'darwin-arm64',
+] as const;
+export type ControllerCommandSystem = (typeof CONTROLLER_COMMAND_SYSTEMS)[number];
+
+/**
+ * The one-line installation and setup, ready to paste. Linux downloads the package itself; Windows
+ * and macOS run it from the folder it was downloaded to. Null for an address no command may hold.
+ */
 export function controllerInstallCommand(args: {
+  system: ControllerCommandSystem;
   version: string;
   csmsAddress: string;
   code: string;
-}): string {
-  return `curl -fsSL ${CONTROLLER_RELEASES_URL}/download/v${args.version}/install.sh | sudo sh -s -- --version ${args.version} --csms ${shellWord(args.csmsAddress)} --code ${args.code}`;
+}): string | null {
+  const { system, version, csmsAddress, code } = args;
+  const address = addressWord(csmsAddress);
+  if (address === null) return null;
+  const options = `--csms ${address} --code ${code}`;
+  if (system === 'linux') {
+    return `curl -fsSL ${releaseFile(version, 'install.sh')} | sudo sh -s -- --version ${version} ${options}`;
+  }
+  const [file] = packageFiles(version, system).map(([, name]) => name);
+  if (system === 'darwin-arm64') {
+    return `sudo installer -pkg ${file ?? ''} -target / && sudo evtivity-lc setup ${options}`;
+  }
+  return `.\\${file ?? ''} /S /CSMS=${address} /CODE=${code}`;
 }
 
 /** A PublishFirmware checksum: the MD5 of the whole file, 32 hexadecimal characters. */

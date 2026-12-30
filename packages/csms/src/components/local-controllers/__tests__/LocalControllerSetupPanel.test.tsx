@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -31,13 +31,8 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 
-import { CONTROLLER_RELEASE_PLATFORMS } from '@evtivity/lib/local-controller-update';
 import { LocalControllerSetupPanel } from '../LocalControllerSetupPanel';
 import type { LocalControllerDetail } from '../local-controller-types';
-
-beforeAll(() => {
-  (CONTROLLER_RELEASE_PLATFORMS as string[]).push('linux-x64', 'linux-arm64');
-});
 
 function controller(overrides: Partial<LocalControllerDetail> = {}): LocalControllerDetail {
   return {
@@ -133,7 +128,7 @@ describe('Local controller installation', () => {
     expect((code as HTMLInputElement).value).toBe('AAAAA-BBBBB-CCCCC-DDDDD-EEEEEE');
     const address = screen.getByLabelText<HTMLInputElement>('localControllers.setup.csmsAddress');
     expect(address.value).toMatch(/^http.*[^/]$/);
-    const command = screen.getByLabelText<HTMLInputElement>('localControllers.setup.linuxCommand');
+    const command = screen.getByLabelText<HTMLInputElement>('localControllers.setup.command');
     expect(command.value).toContain(
       `/download/v0.1.57/install.sh | sudo sh -s -- --version 0.1.57 --csms ${address.value} --code AAAAA-`,
     );
@@ -143,32 +138,56 @@ describe('Local controller installation', () => {
     });
   });
 
-  it('offers packages for the platforms the release has only', () => {
-    setup(controller());
-    const links = screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '');
-    expect(links).toHaveLength(4);
-    expect(
-      links.every((href) => /\/v0\.1\.57\/evtivity-lc[_-]0\.1\.57.*\.(deb|rpm)$/.test(href)),
-    ).toBe(true);
+  /** Makes a code and returns the field of the command. */
+  async function commandField(detail: LocalControllerDetail): Promise<HTMLInputElement | null> {
+    apiMock.post.mockResolvedValue({ code: 'AAAAA', expiresAt: '2026-12-24T12:00:00.000Z' });
+    setup(detail);
+    fireEvent.click(screen.getByRole('button', { name: CREATE }));
+    const confirm = await screen.findByRole('dialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: CREATE }));
+    await screen.findByLabelText('localControllers.setup.code');
+    return screen.queryByLabelText<HTMLInputElement>('localControllers.setup.command');
+  }
+
+  it('shows the command of the chosen system and what to do before it', async () => {
+    const command = await commandField(controller());
+    expect(command?.value).toMatch(/^curl /);
+    expect(screen.queryByText(/setup\.commandHelp/)).toBeNull();
+    const system = screen.getByLabelText<HTMLSelectElement>('localControllers.setup.hostSystem');
+    fireEvent.change(system, { target: { value: 'win-arm64' } });
+    expect(command?.value).toMatch(/-setup-arm64\.exe \/S \/CSMS=.* \/CODE=AAAAA$/);
+    expect(screen.getByText('localControllers.setup.commandHelp.windows')).toBeTruthy();
+    fireEvent.change(system, { target: { value: 'darwin-arm64' } });
+    expect(command?.value).toMatch(/^sudo installer .*-arm64\.pkg .* --code AAAAA$/);
+    expect(screen.getByText('localControllers.setup.commandHelp.macos')).toBeTruthy();
   });
 
-  it('before a release has packages: the code for the setup page, no links and no command', async () => {
-    const platforms = CONTROLLER_RELEASE_PLATFORMS as string[];
-    const before = platforms.splice(0);
-    try {
-      apiMock.post.mockResolvedValue({ code: 'AAAAA', expiresAt: '2026-12-24T12:00:00.000Z' });
-      setup(controller());
-      expect(screen.queryAllByRole('link')).toEqual([]);
-      fireEvent.click(screen.getByRole('button', { name: CREATE }));
-      const confirm = await screen.findByRole('dialog');
-      fireEvent.click(within(confirm).getByRole('button', { name: CREATE }));
-      await screen.findByLabelText('localControllers.setup.code');
-      expect(screen.getByText('localControllers.setup.openPage')).toBeTruthy();
-      expect(screen.queryByLabelText('localControllers.setup.linuxCommand')).toBeNull();
-    } finally {
-      platforms.push(...before);
-    }
+  it('starts with the system the controller reported', async () => {
+    const command = await commandField(controller({ platform: 'win-x64' }));
+    expect(command?.value).toContain('-setup-x64.exe');
   });
+
+  it('offers the packages of every system with the signed checksums, and no code', () => {
+    setup(controller());
+    const links = screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '');
+    expect(links.map((href) => href.split('/v0.1.57/')[1]?.replace(/^.*\./, ''))).toEqual([
+      ...['deb', 'rpm', 'deb', 'rpm', 'exe', 'exe', 'pkg'],
+      ...['SHA256SUMS', 'asc'],
+    ]);
+    for (const name of ['Linux', 'Windows', 'macOS']) expect(screen.getByText(name)).toBeTruthy();
+    expect(screen.getByText('localControllers.setup.unsigned')).toBeTruthy();
+    expect(screen.queryByLabelText('localControllers.setup.command')).toBeNull();
+  });
+
+  it.each(['0.1.57-beta.3', '0.1.58-alpha.1'])(
+    'with %s, a version without packages: the code for the setup page, no links and no command',
+    async (releaseVersion) => {
+      expect(await commandField(controller({ releaseVersion }))).toBeNull();
+      expect(screen.queryAllByRole('link', { hidden: true })).toEqual([]);
+      expect(screen.queryByLabelText('localControllers.setup.hostSystem')).toBeNull();
+      expect(screen.getByText('localControllers.setup.openPage')).toBeTruthy();
+    },
+  );
 
   it('says that an older controller has no setup page', () => {
     setup(controller({ firmwareVersion: '0.1.56' }));

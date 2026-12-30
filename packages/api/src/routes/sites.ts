@@ -769,6 +769,11 @@ function withoutEquipmentPlaces(settings: SiteLayoutSettings | null): SiteLayout
 
 const siteDetailItem = siteItem
   .extend({
+    hasStations: z
+      .boolean()
+      .describe(
+        'Whether any station is at the site, also one that waits for approval or is blocked and so is not in stationCount. A site with a station cannot be deleted',
+      ),
     powerEquipment: layoutPowerEquipmentSchema
       .optional()
       .describe(
@@ -1961,7 +1966,11 @@ export function siteRoutes(app: FastifyInstance): void {
         return;
       }
       const [row] = await db
-        .select(siteSelect)
+        .select({
+          ...siteSelect,
+          // Any station holds back the delete, as DELETE /sites/:id checks it.
+          hasStations: sql<boolean>`EXISTS (SELECT 1 FROM charging_stations any_st WHERE any_st.site_id = ${sites.id})`,
+        })
         .from(sites)
         // Only the stations in service count at a site, as on the Dashboard.
         .leftJoin(chargingStations, and(eq(chargingStations.siteId, sites.id), isCountedStation()))

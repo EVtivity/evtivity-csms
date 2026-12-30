@@ -341,13 +341,14 @@ export async function offeredPasswordOf(
   sql: postgres.Sql,
   stationDbId: string,
 ): Promise<OfferedPassword | null> {
-  const [row] = await sql<{ since: Date; restart: boolean }[]>`
+  // Text over the client Drizzle shares.
+  const [row] = await sql<{ since: Date | string; restart: boolean }[]>`
     SELECT ssc.offered_since AS since, ssc.password_after_restart AS restart
     FROM station_security_changes ssc JOIN charging_stations cs ON cs.id = ssc.station_id
     WHERE cs.id = ${stationDbId} AND cs.security_profile IN (1, 2)
       AND cs.basic_auth_password_hash IS NOT NULL AND ssc.offered_since IS NOT NULL
   `;
-  return row == null ? null : { since: row.since, restartNeeded: row.restart };
+  return row == null ? null : { since: new Date(row.since), restartNeeded: row.restart };
 }
 
 /** SQL: station `alias` was told of security profile 3 and is not on it. It may still switch. */

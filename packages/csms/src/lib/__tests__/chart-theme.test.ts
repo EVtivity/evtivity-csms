@@ -270,6 +270,10 @@ describe('colors that carry a meaning', () => {
     expect(y.formatter(8657)).toBe('8,657');
   });
 
+  it('keeps the tooltip off the color of its slice, where its text is hard to read', () => {
+    expect(donutOptions(false, ['Available'], ['#fff']).tooltip?.fillSeriesColor).toBe(false);
+  });
+
   it('writes no percent on the ring, which is thinner than a percent is wide', () => {
     expect(donutOptions(false, ['Available'], ['#fff']).dataLabels?.enabled).toBe(false);
   });

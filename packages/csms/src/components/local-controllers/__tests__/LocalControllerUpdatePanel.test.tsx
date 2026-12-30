@@ -176,6 +176,9 @@ describe('Local controller software update', () => {
     const send = within(dialog).getByRole('button', { name: 'localControllers.update.action' });
     fireEvent.click(send);
     expect(await within(dialog).findByText('localControllers.update.invalidRelease')).toBeTruthy();
+    fill(dialog, { 'localControllers.update.releaseVersion': '0.1.57-beta.3' });
+    fireEvent.click(send);
+    expect(await within(dialog).findByText('localControllers.update.withoutPackages')).toBeTruthy();
     expect(apiMock.post).not.toHaveBeenCalled();
     fill(dialog, { 'localControllers.update.releaseVersion': '0.1.58' });
     fireEvent.click(send);
@@ -186,6 +189,15 @@ describe('Local controller software update', () => {
       });
     });
   });
+
+  it.each(['win-x64', 'win-arm64', 'darwin-arm64', null])(
+    'says to install the package on the computer of a controller on %s',
+    (platform) => {
+      setup(controller({ installKind: 'native', platform }));
+      expect(screen.getByText('localControllers.update.descriptionOnHost')).toBeTruthy();
+      expect(screen.queryByRole('button')).toBeNull();
+    },
+  );
 
   it('hides the action without the firmware permission', () => {
     granted.delete('settings.firmware:write');

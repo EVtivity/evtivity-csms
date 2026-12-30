@@ -73,7 +73,7 @@ vi.mock('@evtivity/database', async () => ({
 }));
 
 vi.mock('drizzle-orm', () => {
-  const sqlTag = (...args: unknown[]) => ({ __brand: 'SQL', args });
+  const sqlTag = (...args: unknown[]) => ({ __brand: 'SQL', args, mapWith: vi.fn() });
   return {
     eq: vi.fn(),
     and: vi.fn(),

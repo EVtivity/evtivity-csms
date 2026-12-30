@@ -149,6 +149,15 @@ describe('security test helpers', () => {
         'C',
       ),
     ).resolves.toBe('Sign failed: HTTP 409');
+    const body = { code: 'CERTIFICATE_NOT_ALLOWED', problem: 'without_password' };
+    await expect(
+      signPendingCsr(
+        makeCtx((m) =>
+          m === 'GET' ? { status: 200, body: { data: [{ id: 1 }] } } : { status: 400, body },
+        ).ctx,
+        'C',
+      ),
+    ).resolves.toBe('Sign failed: HTTP 400 CERTIFICATE_NOT_ALLOWED without_password');
     await expect(signPendingCsr(makeCtx(null).ctx, 'C')).resolves.toBe('API client not available');
   });
 

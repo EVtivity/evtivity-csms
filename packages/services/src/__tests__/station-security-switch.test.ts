@@ -100,6 +100,35 @@ describe('the new network profile', () => {
     });
   });
 
+  it('takes slot 2 of a station that reports its slot 1 and knows nothing of the others', async () => {
+    const reported: Record<string, string> = {
+      'OCPPCommCtrlr#.NetworkConfigurationPriority': '1',
+      'NetworkConfiguration#1.OcppCsmsUrl': 'ws://ocpp.example.com',
+    };
+    const send = vi.fn((_s: string, _a: string, payload: Record<string, unknown>) =>
+      Promise.resolve({
+        commandId: 'c',
+        response: {
+          getVariableResult: (
+            payload['getVariableData'] as {
+              component: { name: string; instance?: string };
+              variable: { name: string };
+            }[]
+          ).map((item) => {
+            const { name, instance = '' } = item.component;
+            const value = reported[`${name}#${instance}.${item.variable.name}`];
+            return value == null
+              ? { ...item, attributeStatus: 'UnknownVariable' }
+              : { ...item, attributeStatus: 'Accepted', attributeValue: value };
+          }),
+        },
+      }),
+    );
+    const plain = { ...station, securityProfile: 1 };
+    const plan = await networkProfile21(plain, 2, undefined, { tlsUrl: TLS_URL }, send);
+    expect(plan).toMatchObject({ slots: ['1'], slot: 2, connectionData: { ocppCsmsUrl: TLS_URL } });
+  });
+
   it('never takes a slot that holds the entry of somebody else outside the priority list', async () => {
     const slots: Record<string, string> = {
       '1': 'wss://balancer.example.com',

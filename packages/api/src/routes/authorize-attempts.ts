@@ -205,7 +205,7 @@ export function authorizeAttemptRoutes(app: FastifyInstance): void {
                 AND ${chargingSessions.stationId} = ${chargingStations.id}
               ORDER BY ${chargingSessions.startedAt} ASC
               LIMIT 1
-            )`,
+            )`.mapWith(chargingSessions.startedAt),
             outcome: authorizeAttempts.outcome,
             ocppVersion: authorizeAttempts.ocppVersion,
             reason: authorizeAttempts.reason,

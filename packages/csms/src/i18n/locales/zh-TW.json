@@ -7108,6 +7108,7 @@
     "LOCAL_CONTROLLER_SITE_FIXED": "本地控制器及其充電樁不能移到其他充電站。請先將充電樁從其本地控制器中移除。",
     "LOCAL_CONTROLLER_ADDRESS_INVALID": "充電樁未轉到本地控制器，因為控制器沒有回報供其充電樁使用的有效網址。請檢查控制器的 DNS 名稱和連線，然後重試。",
     "LOCAL_CONTROLLER_CIRCUIT_INVALID": "此變更與委派給本地控制器的配電盤衝突。",
+    "LOCAL_CONTROLLER_COMMAND_REFUSED": "請在本地控制器自己的頁面上，在「控制器軟體」下更新其軟體。",
     "LOCAL_CONTROLLER_DELEGATION_INVALID": "無法將配電盤委派給此本地控制器。該配電盤下的每個充電樁都必須屬於此控制器，控制器的每個充電樁都必須位於該配電盤之下，並且其上層或下層配電盤不得委派給其他控制器。",
     "LOCAL_CONTROLLER_DISABLED": "本地控制器已在設定中關閉",
     "LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED": "本地控制器僅支援「均等分配」和「基於優先順序」策略",
@@ -7153,7 +7154,7 @@
     "LOCAL_CONTROLLER_OFFLINE": "本地控制器處於離線狀態。請先將其連線，然後再新增充電樁。",
     "LOCAL_CONTROLLER_LIST_REFUSED": "本地控制器未接受其充電樁清單，因此未新增該充電樁。請檢查本地控制器的連線和訊息，然後再試一次。",
     "LOCAL_CONTROLLER_ORGANIZATION_CHANGED": "另一位使用者剛剛變更了組織，因此您的變更未儲存。您輸入的內容已保留。請檢查頁面現在顯示的值，然後重新儲存以取代它。",
-    "LOCAL_CONTROLLER_PACKAGE_MISSING": "平台 {{platform}} 尚無控制器安裝套件，因此無法從此處更新該控制器。",
+    "LOCAL_CONTROLLER_PACKAGE_MISSING": "CSMS 無法更新平台 {{platform}} 上的控制器。請在控制器所在的電腦上安裝較新的安裝套件。",
     "PAYMENT_TERMINAL_OFFLINE": "支付終端機處於離線狀態。請檢查其電源和網路連線。「詳細資料」索引標籤會顯示其最後上線時間。",
     "CERTIFICATE_REVOKED": "此憑證已被撤銷，因此不會再次傳送給充電樁。請重新簽署該請求並貼上新憑證。",
     "CDR_CREDIT_NOT_OPEN": "只有尚未傳送給合作夥伴的沖銷才能標記為已線下結清。",
@@ -13574,7 +13575,9 @@
       "dialogDescriptionRelease": "控制器下載該版本、檢查其簽章並安裝。進度顯示在控制器充電樁頁面的「固件更新」分頁。",
       "releaseVersion": "版本",
       "releaseVersionHelp": "要安裝的版本，例如 0.1.57。已填入與此 CSMS 對應的版本。",
-      "invalidRelease": "請輸入版本，例如 0.1.57。"
+      "invalidRelease": "請輸入版本，例如 0.1.57。",
+      "descriptionOnHost": "本地控制器執行的軟體。CSMS 無法更新此系統上的控制器。請在「安裝」下下載較新版本的安裝套件，並在控制器所在的電腦上執行。其設定會保留。",
+      "withoutPackages": "此版本沒有安裝套件。第一個提供安裝套件的版本是 {{version}}。"
     },
     "extension": {
       "evtivity": "EVtivity 模式",
@@ -13600,8 +13603,13 @@
       "downloads": "版本 {{version}} 的套件",
       "package": {
         "deb": "Debian 和 Ubuntu，{{architecture}} (.deb)",
-        "rpm": "RHEL 和 Fedora，{{architecture}} (.rpm)"
+        "rpm": "RHEL 和 Fedora，{{architecture}} (.rpm)",
+        "exe": "安裝程式，{{architecture}} (.exe)",
+        "pkg": "安裝程式，Apple 晶片 (.pkg)"
       },
+      "unsigned": "開啟安裝程式時，Windows 和 macOS 會發出警告，因為安裝程式本身沒有簽章。請先將其總和檢查碼與已簽署的清單比對。",
+      "checksums": "總和檢查碼 (SHA256SUMS)",
+      "signature": "總和檢查碼的簽章 (SHA256SUMS.asc)",
       "problem": {
         "securityProfile": "設定碼適用於安全設定檔 2 或 3 的控制器。請使用設定檔案設定此控制器。",
         "stationUrl": "設定碼需要此 CSMS 的公開 OCPP 位址。請在部署中設定 OCPP_STATION_TLS_URL。",
@@ -13613,9 +13621,20 @@
       "shownOnce": "設定碼僅現在顯示。只能使用一次，24 小時後失效。",
       "csmsAddress": "CSMS 位址",
       "code": "設定碼",
-      "linuxCommand": "Linux 命令",
+      "hostSystem": "主機系統",
+      "systems": {
+        "linux": "Linux",
+        "win-x64": "Windows (x64)",
+        "win-arm64": "Windows (ARM64)",
+        "darwin-arm64": "macOS"
+      },
+      "command": "{{system}} 指令",
+      "commandHelp": {
+        "windows": "請先下載安裝程式。在下載資料夾中以系統管理員身分開啟命令提示字元，然後在其中執行該指令。",
+        "macos": "請先下載安裝程式。在下載資料夾中開啟「終端機」，然後在其中執行該指令。"
+      },
       "openPage": "在瀏覽器中開啟控制器的管理頁面：{{page}}，或在控制器所在的電腦上開啟 https://localhost:9443/。選擇 EVtivity CSMS，然後輸入位址和設定碼。需要本機控制器 {{version}} 或更新版本，且啟動設定檔未指定 CSMS 和模式。",
-      "orCommand": "或在 Linux 主機上執行該命令。",
+      "orCommand": "或者選擇主機的系統，並在主機上執行該指令。",
       "tooOld": "此控制器執行的版本是 {{current}}。其管理頁面從版本 {{version}} 起接受設定碼。請先更新控制器，或使用啟動設定檔進行設定。",
       "certificateEnds": "此控制器使用憑證登入。使用設定碼後，該憑證失效。使用憑證登入的充電樁將無法連線，直到控制器取得新憑證。",
       "afterTheft": "設備被竊後，僅使用新的設定碼是不夠的。原設備知道其後充電樁的密碼，並保留其伺服器憑證的私密金鑰。請更換這些充電樁的密碼和憑證，然後為控制器設定新的 DNS 名稱，或設定新的本地控制器 CA。"

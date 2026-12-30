@@ -104,6 +104,8 @@ interface Site {
   layoutSettings?: SiteLayoutSettings | null;
   /** The site's transformers and energy assets as the layout labels them. */
   powerEquipment?: LayoutPowerEquipment;
+  /** Any station, whatever its state; `stationCount` holds the accepted ones only. */
+  hasStations: boolean;
   stationCount: number;
   createdAt: string;
   updatedAt: string;

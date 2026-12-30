@@ -83,6 +83,7 @@ const SITE = {
   freeVendTemplateId16: null,
   carbonRegionCode: null,
   stationMessageLanguage: null as string | null,
+  hasStations: false,
   stationCount: 0,
   layoutSettings: null as SiteLayoutSettings | null,
   createdAt: '2026-01-01T00:00:00Z',
@@ -182,12 +183,19 @@ describe('SiteDetailsTab writes', () => {
     expect(screen.queryByLabelText('sites.carbonRegion')).toBeNull();
   });
 
-  it('says why a site with stations cannot be deleted', () => {
-    renderTab({ ...SITE, stationCount: 2 });
+  it('says why a site with stations cannot be deleted, also when none is accepted', () => {
+    renderTab({ ...SITE, hasStations: true, stationCount: 0 });
     const button = screen.getByRole('button', { name: 'common.delete' });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     // The button takes no mouse and no focus: the shared tooltip around it holds the reason.
     expect(screen.getByText('sites.removeStationsFirst')).toBeTruthy();
+  });
+
+  it('reads the stations for the layout also when none is accepted yet', async () => {
+    renderTab({ ...SITE, hasStations: true, stationCount: 0 });
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_1/layout');
+    });
   });
 
   it('forgets an earlier refusal when the delete question opens', () => {

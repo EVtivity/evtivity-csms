@@ -345,7 +345,11 @@ export function donutOptions(
     },
     // The ring is thinner than a percent is wide: the legend has it, beside the count.
     dataLabels: { enabled: false },
-    tooltip: { y: { formatter: (count: number) => formatNumber(count, 0) } },
+    // By default the tooltip takes the color of its slice, on which its text is hard to read.
+    tooltip: {
+      fillSeriesColor: false,
+      y: { formatter: (count: number) => formatNumber(count, 0) },
+    },
     ...(height == null
       ? {}
       : { responsive: [{ breakpoint: COMPACT_CHART_BREAKPOINT, options: { chart: { height } } }] }),

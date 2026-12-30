@@ -108,7 +108,8 @@ export function OcppLogTable({
       emptyMessage={emptyMessage}
       actions={
         showFilter ? (
-          <div className="flex items-center gap-2">
+          // A long action name goes under the label on a phone, never past the card.
+          <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
             <Label htmlFor="ocpp-action-filter" className="text-sm font-normal whitespace-nowrap">
               {t('ocppLogs.filterAction')}
             </Label>
