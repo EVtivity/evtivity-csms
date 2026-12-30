@@ -297,6 +297,7 @@ export default defineConfig({
         test: {
           name: '@evtivity/portal',
           root: 'packages/portal',
+          setupFiles: ['src/__tests__/setup/unmount.ts'],
           include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
           environment: 'jsdom',
           // A `?raw` stylesheet import returns the file (status-badge-contrast.test.ts); other CSS stays empty.
@@ -313,6 +314,7 @@ export default defineConfig({
         test: {
           name: '@evtivity/csms',
           root: 'packages/csms',
+          setupFiles: ['src/__tests__/setup/unmount.ts'],
           include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
           environment: 'jsdom',
           // A `?raw` stylesheet import returns the file (print-css.test.ts); other CSS stays empty.
