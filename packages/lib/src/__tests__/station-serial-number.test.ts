@@ -1,14 +1,23 @@
 // Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import schema16 from '../../../../schemas/ocpp-1.6/BootNotification.json' with { type: 'json' };
-import schema21 from '../../../../schemas/ocpp-2.1/BootNotificationRequest.json' with { type: 'json' };
 import {
   BOOT_SERIAL_NUMBER_MAX,
   bootSerialNumber,
   defaultSerialNumber,
 } from '../station-serial-number.js';
+
+/** Read, not imported: the image of the migrations compiles these files without the schemas. */
+const schema = (file: string): unknown =>
+  JSON.parse(readFileSync(new URL(`../../../../schemas/${file}`, import.meta.url), 'utf8'));
+const schema16 = schema('ocpp-1.6/BootNotification.json') as {
+  properties: { chargePointSerialNumber: { maxLength: number } };
+};
+const schema21 = schema('ocpp-2.1/BootNotificationRequest.json') as {
+  definitions: { ChargingStationType: { properties: { serialNumber: { maxLength: number } } } };
+};
 
 describe('the serial number of a simulated station', () => {
   it('is at most as long as BootNotification takes', () => {

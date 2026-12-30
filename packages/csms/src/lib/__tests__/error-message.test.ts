@@ -5,7 +5,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import i18next, { type TFunction } from 'i18next';
 import en from '../../i18n/locales/en.json';
 import { tooManyRowsMessage } from '@evtivity/lib/csv-parse';
-import { ocpp201ChargingProfileRefusal } from '@evtivity/lib';
+import { ocpp201ChargingProfileRefusal } from '@evtivity/lib/ocpp201-charging-profile';
 import { ApiError } from '../api';
 import { getErrorMessage, rateLimitedMessage } from '../error-message';
 

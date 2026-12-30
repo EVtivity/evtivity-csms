@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { signalBars } from '@evtivity/lib';
+import { signalBars } from '@evtivity/lib/signal-grade';
 import de from '@/i18n/locales/de.json';
 import en from '@/i18n/locales/en.json';
 import es from '@/i18n/locales/es.json';

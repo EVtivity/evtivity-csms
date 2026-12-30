@@ -554,6 +554,9 @@
     "./worker-metrics": {
       "import": "./src/worker-metrics.ts"
     },
+    "./ocpp201-charging-profile": {
+      "import": "./src/ocpp201-charging-profile.ts"
+    },
     "./signal-grade": {
       "import": "./src/signal-grade.ts"
     },
