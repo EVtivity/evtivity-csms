@@ -957,7 +957,7 @@
   {
     "path": "/docs/csms/local-controller-setup-code",
     "title": "Set Up a Local Controller With a Setup Code",
-    "description": "Create a one-time setup code in the CSMS and enter it on the admin page of the Local Controller."
+    "description": "Create a one-time setup code in the CSMS. Use it in the installation command or on the admin page of the Local Controller."
   },
   {
     "path": "/docs/csms/local-controller-sign-certificate",

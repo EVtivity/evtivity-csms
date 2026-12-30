@@ -74,7 +74,14 @@ function send(target: Element, type: string, clientX = 0, clientY = 0): void {
   target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY }));
 }
 
+/**
+ * A ring or pie puts its tooltip where the chart last heard of the mouse, and the chart hears of
+ * an event only after the slice. So the chart gets the place first, else the first tooltip opened
+ * in the corner of the page.
+ */
 export function showTooltipAt(stop: ChartStop): void {
+  const canvas = stop.element.closest('.apexcharts-canvas');
+  if (canvas !== null) send(canvas, 'mousemove', stop.clientX, stop.clientY);
   send(stop.element, 'mousemove', stop.clientX, stop.clientY);
 }
 
