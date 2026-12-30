@@ -203,6 +203,11 @@ function coloredText(source: string, color: string, tags: string[]): number[] {
 const PENDING_LABEL =
   /\b[\w.]*(?:isPending|[pP]ending|[lL]oading|[sS]ending|[sS]aving|[sS]ubmitting)\s*\?\s*t\('[^']+'\)\s*:\s*t\(/g;
 
+/** Progress text that stands for a value on the page, not on a button. */
+const PENDING_TEXT_ALLOWED: Record<string, string> = {
+  'csms/src/components/pricing/TariffScopeFields.tsx': 'the name of a site that is still loading',
+};
+
 const isButtonSpinnerHome = (rel: string): boolean =>
   /\/components\/ui\//.test(rel) ||
   /\/ButtonPendingLabel\.tsx$/.test(rel) ||
@@ -360,6 +365,7 @@ describe('notices and save feedback use the shared components', () => {
     const offenders: string[] = [];
     for (const file of files) {
       const rel = path.relative(PACKAGES_DIR, file);
+      if (PENDING_TEXT_ALLOWED[rel] != null) continue;
       const source = withoutComments(readFileSync(file, 'utf8'));
       for (const m of source.matchAll(PENDING_LABEL)) {
         // An <option> placeholder may say it is loading: no ring can show there.
@@ -401,6 +407,10 @@ describe('notices and save feedback use the shared components', () => {
     for (const rel of Object.keys(SPINNER_ALLOWED)) {
       const source = readFileSync(path.join(PACKAGES_DIR, rel), 'utf8');
       if (!/<Spinner\b/.test(source)) stale.push(rel);
+    }
+    for (const rel of Object.keys(PENDING_TEXT_ALLOWED)) {
+      const source = readFileSync(path.join(PACKAGES_DIR, rel), 'utf8');
+      if (source.match(PENDING_LABEL) == null) stale.push(rel);
     }
     for (const rel of Object.keys(BUTTON_SPINNER_ALLOWED)) {
       const source = withoutComments(readFileSync(path.join(PACKAGES_DIR, rel), 'utf8'));

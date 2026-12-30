@@ -15,17 +15,13 @@ import { DateRangeControl } from '../DateRangeControl';
 afterEach(cleanup);
 
 // Independent reimplementation of the preset window (today - N days through
-// today, local calendar dates) so the test does not assert the component
-// against its own helper.
+// today, calendar dates in the time zone the control is given) so the test does
+// not assert the component against its own helper.
 function expectedRange(days: number): { from: string; to: string } {
-  const fmt = (d: Date): string =>
-    `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate(),
-    ).padStart(2, '0')}`;
-  const today = new Date();
-  const start = new Date();
-  start.setDate(today.getDate() - days);
-  return { from: fmt(start), to: fmt(today) };
+  const to = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+  const start = new Date(`${to}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - days);
+  return { from: start.toISOString().slice(0, 10), to };
 }
 
 function getDateInputs(container: HTMLElement): HTMLInputElement[] {

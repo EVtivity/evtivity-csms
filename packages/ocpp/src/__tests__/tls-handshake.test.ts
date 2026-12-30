@@ -279,7 +279,9 @@ function createSql(): postgres.Sql {
   const sql = async (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> => {
     const text = strings.join('?');
     if (text.includes('FROM charging_stations') && text.includes('basic_auth_password_hash')) {
-      const station = STATIONS[values[0] as string];
+      // By its station ID at the connection, by its database id once the password matched.
+      const key = values[0] as string;
+      const station = STATIONS[key] ?? Object.values(STATIONS).find((s) => s.id === key);
       return station == null
         ? []
         : [
@@ -310,10 +312,12 @@ function createSql(): postgres.Sql {
     }
     return [];
   };
-  return Object.assign(sql, {
+  const client = Object.assign(sql, {
     json: (value: unknown) => value,
     options: { max: 20 },
-  }) as unknown as postgres.Sql;
+    begin: (work: (tx: unknown) => Promise<unknown>) => work(client),
+  });
+  return client as unknown as postgres.Sql;
 }
 
 let nextPort = 19960;

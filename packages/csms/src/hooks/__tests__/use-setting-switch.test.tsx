@@ -125,7 +125,9 @@ describe('useSettingSwitch', () => {
     expect(result.current.checked).toBe(false);
     // Read again: still the value from before, so the loaded settings do not change.
     await refetched();
-    expect(result.current.checked).toBe(true);
+    await waitFor(() => {
+      expect(result.current.checked).toBe(true);
+    });
   });
 
   it('keeps the saved value when the settings cannot be read again', async () => {

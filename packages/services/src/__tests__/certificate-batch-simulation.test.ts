@@ -222,14 +222,15 @@ const SITUATIONS: [string, Partial<Situation>][] = [
   ],
 ];
 
+// One simulation per case, so none comes near the time limit of a test on a slow machine.
 describe('a batch of 200 chargers that cannot use their certificate', () => {
   for (const protocol of ['ocpp2.1', 'ocpp1.6'] as const) {
     for (const kind of ['install', 'renewal'] as const) {
-      it.each(SITUATIONS)(
-        `never takes more than one group out (${protocol}, ${kind}): %s`,
-        (_name, situation) => {
-          for (const groupSize of [1, 10, 50]) {
-            for (const seed of [1, 2]) {
+      for (const groupSize of [1, 10, 50]) {
+        for (const seed of [1, 2]) {
+          it.each(SITUATIONS)(
+            `never takes more than one group out (${protocol}, ${kind}, groups of ${String(groupSize)}, seed ${String(seed)}): %s`,
+            (_name, situation) => {
               const { out, status } = simulate(seed, {
                 ...base,
                 protocol,
@@ -237,28 +238,26 @@ describe('a batch of 200 chargers that cannot use their certificate', () => {
                 ...situation,
                 groupSize,
               });
-              expect(out, `groups of ${String(groupSize)}`).toBeLessThanOrEqual(groupSize);
+              expect(out).toBeLessThanOrEqual(groupSize);
               expect(status).toBe('stopped');
-            }
-          }
-        },
-      );
+            },
+          );
+        }
+      }
     }
   }
 
-  it('stops as well when one in ten is bad', () => {
-    for (const [, situation] of SITUATIONS) {
-      const { out } = simulate(3, { ...base, bad: 0.1, ...situation });
-      expect(out).toBeLessThanOrEqual(10);
-    }
+  it.each(SITUATIONS)('stops as well when one in ten is bad: %s', (_name, situation) => {
+    const { out } = simulate(3, { ...base, bad: 0.1, ...situation });
+    expect(out).toBeLessThanOrEqual(10);
   });
 });
 
 describe('a batch of 200 good chargers', () => {
-  it.each(SITUATIONS)('gets through: %s', (_name, situation) => {
-    for (const kind of ['install', 'renewal'] as const) {
+  for (const kind of ['install', 'renewal'] as const) {
+    it.each(SITUATIONS)(`gets through (${kind}): %s`, (_name, situation) => {
       const { out, done, status } = simulate(4, { ...base, kind, bad: 0, hours: 40, ...situation });
       expect({ out, done, status }).toEqual({ out: 0, done: 200, status: 'completed' });
-    }
-  });
+    });
+  }
 });

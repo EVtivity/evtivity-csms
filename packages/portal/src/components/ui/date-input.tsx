@@ -335,8 +335,8 @@ export function DateInput({
                 onChange={(e) => {
                   showMonth(viewYear, Number(e.target.value));
                 }}
-                className="min-w-0 flex-1 pr-7 pl-2"
-                style={{ backgroundPosition: 'right 0.5rem center' }}
+                className="min-w-0 flex-1"
+                compact
               >
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                   <option key={m} value={String(m)}>
@@ -350,8 +350,8 @@ export function DateInput({
                 onChange={(e) => {
                   showMonth(Number(e.target.value), viewMonth);
                 }}
-                className="w-20 shrink-0 pr-7 pl-2"
-                style={{ backgroundPosition: 'right 0.5rem center' }}
+                className="w-20 shrink-0"
+                compact
               >
                 {years.map((y) => (
                   <option key={y} value={String(y)}>
