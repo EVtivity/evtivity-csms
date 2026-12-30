@@ -310,25 +310,30 @@ describe('checkDesignForWrite: shape point cap', () => {
 
   it('checks a design at the cap within the time budget', () => {
     const count = MAX_DESIGN_POINTS / 500;
-    /** The fastest of three checks of a design with so many shapes of 500 points, ms. */
-    const checkMs = (shapes: number): number => {
-      const doc = design([
+    const withShapes = (shapes: number) =>
+      design([
         floor(
           'f1',
           Array.from({ length: shapes }, (_, i) => area(`a${String(i)}`, 500)),
         ),
       ]);
-      return Math.min(
-        ...[1, 2, 3].map(() => {
-          const started = performance.now();
-          expect(checkDesignForWrite(doc).ok).toBe(true);
-          return performance.now() - started;
-        }),
-      );
+    /** The CPU time of one check, ms: what else the machine does meanwhile does not count. */
+    const checkMs = (doc: ReturnType<typeof withShapes>): number => {
+      const before = process.threadCpuUsage();
+      const { ok } = checkDesignForWrite(doc);
+      const { user, system } = process.threadCpuUsage(before);
+      expect(ok).toBe(true);
+      return (user + system) / 1000;
     };
-    const full = checkMs(count);
+    const [whole, half] = [withShapes(count), withShapes(count / 2)];
+    let [full, halved] = [Infinity, Infinity];
+    // In turn, so a slow moment of the machine meets both sizes. The fastest of each counts.
+    for (let i = 0; i < 5; i++) {
+      full = Math.min(full, checkMs(whole));
+      halved = Math.min(halved, checkMs(half));
+    }
     // Twice the shapes take about twice as long, on every machine: four times would be quadratic.
-    expect(full / checkMs(count / 2)).toBeLessThan(3);
+    expect(full / halved).toBeLessThan(3);
     // Measuring coverage slows the check many times over: seconds say nothing then.
     if (!inject('coverageRun')) expect(full).toBeLessThan(TIME_BUDGET_MS);
   }, 60_000);
